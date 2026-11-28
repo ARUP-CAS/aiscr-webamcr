@@ -2577,11 +2577,14 @@ def run_data_import(job_id, user_id, lock_token):
                             import_primary_keys[record_id] = "ident_cely: {}".format(primary_key_record.ident_cely)
                         else:
                             import_primary_keys[record_id] = records[0].pk
-                        redis_connector.set(
-                            job_key("import_data_primary_keys"),
-                            json.dumps(import_primary_keys),
-                            ex=IMPORT_DATA_RUNNING_TTL_SECONDS,
-                        )
+                        # The whole map is rewritten, so only every VALIDATION_REDIS_UPDATE_INTERVAL records;
+                        # the final state is written after the loop.
+                        if (record_id + 1) % VALIDATION_REDIS_UPDATE_INTERVAL == 0:
+                            redis_connector.set(
+                                job_key("import_data_primary_keys"),
+                                json.dumps(import_primary_keys),
+                                ex=IMPORT_DATA_RUNNING_TTL_SECONDS,
+                            )
                     except Exception as err:
                         logger.error(
                             "cron.tasks.run_data_import.error",
@@ -2638,6 +2641,11 @@ def run_data_import(job_id, user_id, lock_token):
                         redis_connector.set(job_key("import_data_stop"), 1)
                         logger.info("cron.tasks.run_data_import.files.insert.stopped", extra={"job_id": job_id})
                         break
+                redis_connector.set(
+                    job_key("import_data_primary_keys"),
+                    json.dumps(import_primary_keys),
+                    ex=IMPORT_DATA_RUNNING_TTL_SECONDS,
+                )
                 if not failed and not stopped and pending_soubor_fedora_deletes:
                     try:
                         for delete_index, entry in enumerate(pending_soubor_fedora_deletes):
@@ -3282,10 +3290,6 @@ def run_data_import(job_id, user_id, lock_token):
                             import_history_record_result[record_id] = translation_value(
                                 "cron.tasks.run_data_import.history_record_created", pk=history_record.pk
                             )
-                            redis_connector.set(
-                                job_key("import_data_history_record_result_tr"),
-                                json.dumps(import_history_record_result),
-                            )
                         for related_history_target in SouborMapper.get_related_history_targets(soubor):
                             if not getattr(related_history_target, "ident_cely", None):
                                 continue
@@ -3334,6 +3338,10 @@ def run_data_import(job_id, user_id, lock_token):
                             file_index + 1,
                             ex=IMPORT_DATA_RUNNING_TTL_SECONDS,
                         )
+                        # Both result maps are rewritten whole, so only every HISTORY_REDIS_UPDATE_INTERVAL files;
+                        # the final state is written after the file phase.
+                        if (file_index + 1) % HISTORY_REDIS_UPDATE_INTERVAL == 0:
+                            save_distribution_results()
                     if not failed and not stopped:
                         record_id = None
                         filename = None
@@ -3367,7 +3375,6 @@ def run_data_import(job_id, user_id, lock_token):
                                         message="{} ({})".format(fedora_transaction.uid, entry["ident_cely"]),
                                     )
                                 )
-                            redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
                     if not failed and not stopped and (import_distributions_list or import_paradata_list):
                         try:
                             import_distributions_and_paradata()
@@ -3531,6 +3538,10 @@ def run_data_import(job_id, user_id, lock_token):
                         translation_value("cron.tasks.run_data_import.cannot_read_from_directory"),
                     )
                     failed = True
+                finally:
+                    # The file phase writes its results only every HISTORY_REDIS_UPDATE_INTERVAL files; the final
+                    # state must reach the report on every exit.
+                    save_distribution_results()
 
         if failed:
             redis_connector.set(

@@ -1,6 +1,7 @@
 """Jednotkové testy pro ``cron.tasks.run_data_import`` — mapper ``HistorieMapper``."""
 
 import datetime
+import json
 from unittest.mock import patch
 
 from core.constants import IMPORT
@@ -110,6 +111,18 @@ class RunDataImportHistorieTest(RunDataImportMapperTestBase):
         self.assertFalse(
             Historie.objects.filter(poznamka__in=["batch-1", "batch-2", "batch-3"]).exists(),
         )
+
+    def test_primary_keys_of_all_records_are_stored_despite_batched_writes(self):
+        """Mapa importovaných klíčů se zapisuje po dávkách, po importu ale obsahuje všechny záznamy."""
+        fake_redis, _ = self.run_import_records(
+            HISTORIE_FILE_KEY,
+            [{**self._base_payload(), "poznamka": f"batched-{index}"} for index in range(3)],
+            extra_patches=[patch("cron.tasks.VALIDATION_REDIS_UPDATE_INTERVAL", 2)],
+        )
+
+        self.assert_import_success(fake_redis)
+        primary_keys = json.loads(fake_redis.get(f"import_data_primary_keys_{JOB_ID}"))
+        self.assertEqual(sorted(primary_keys), ["0", "1", "2"])
 
     def test_user_stop_during_import_marks_status_as_stopped(self):
         """Ověřuje, že uživatelské zastavení importu záznamu historie nastaví stav zastaveno."""
