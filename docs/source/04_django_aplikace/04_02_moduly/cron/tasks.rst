@@ -138,6 +138,19 @@ Funkce
 
    Každý den kontrola a odeslání emailů E-N-01 a E-N-02
 
+.. py:function:: skip_while_data_import_running(task_func)
+
+   Dekorátor periodické úlohy: během zapisující fáze importu dat se úloha odloží, případně vynechá.
+
+   Spuštěná jako Celery úloha se odloží o ``DATA_IMPORT_GUARD_RETRY_COUNTDOWN_SECONDS``, nejvýš
+   ``DATA_IMPORT_GUARD_MAX_RETRIES``krát; potom (a při přímém volání) se běh jen zaloguje a vynechá.
+   Úlohy vybírají práci podle stavu dat, takže vynechaný běh dohoní další plánovaný běh. Zaseknutý
+   import úlohy neblokuje trvale: ``RedisConnector.is_data_import_running`` platí jen s živým zámkem
+   importu, který má TTL.
+
+   :param task_func: Funkce periodické úlohy.
+   :return: Obalená funkce.
+
 .. py:function:: delete_personal_data_canceled_projects()
 
    Rok po zrušení projektu nahradit související údaje v tabulce oznamovatel řetězcem “RRRR-MM-DD: údaj odstraněn”,

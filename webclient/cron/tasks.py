@@ -1,4 +1,5 @@
 import datetime
+import functools
 import io
 import itertools
 import json
@@ -15,7 +16,7 @@ import pandas as pd
 import requests
 from arch_z.models import Akce
 from cacheops import invalidate_model
-from celery import shared_task
+from celery import current_task, shared_task
 from celery.signals import task_postrun
 from core.connectors import RedisConnector
 from core.constants import (
@@ -464,7 +465,48 @@ def send_notifications_en():
         )
 
 
+#: Za kolik sekund se periodická úloha odložená kvůli běžícímu importu zkusí znovu.
+DATA_IMPORT_GUARD_RETRY_COUNTDOWN_SECONDS = 15 * 60
+#: Kolikrát se periodická úloha během importu nejvýš odloží, než se běh vynechá.
+DATA_IMPORT_GUARD_MAX_RETRIES = 8
+
+
+def skip_while_data_import_running(task_func):
+    """
+    Dekorátor periodické úlohy: během zapisující fáze importu dat se úloha odloží, případně vynechá.
+
+    Spuštěná jako Celery úloha se odloží o ``DATA_IMPORT_GUARD_RETRY_COUNTDOWN_SECONDS``, nejvýš
+    ``DATA_IMPORT_GUARD_MAX_RETRIES``krát; potom (a při přímém volání) se běh jen zaloguje a vynechá.
+    Úlohy vybírají práci podle stavu dat, takže vynechaný běh dohoní další plánovaný běh. Zaseknutý
+    import úlohy neblokuje trvale: ``RedisConnector.is_data_import_running`` platí jen s živým zámkem
+    importu, který má TTL.
+
+    :param task_func: Funkce periodické úlohy.
+    :return: Obalená funkce.
+    """
+
+    @functools.wraps(task_func)
+    def wrapper(*args, **kwargs):
+        """Spustí úlohu, pokud právě nezapisuje import dat; jinak ji odloží nebo vynechá."""
+        if not RedisConnector.is_data_import_running(RedisConnector.get_connection()):
+            return task_func(*args, **kwargs)
+        if (
+            current_task
+            and not current_task.request.called_directly
+            and current_task.request.retries < DATA_IMPORT_GUARD_MAX_RETRIES
+        ):
+            logger.info("cron.tasks.deferred_during_data_import", extra={"task": task_func.__name__})
+            raise current_task.retry(
+                countdown=DATA_IMPORT_GUARD_RETRY_COUNTDOWN_SECONDS, max_retries=DATA_IMPORT_GUARD_MAX_RETRIES
+            )
+        logger.info("cron.tasks.skipped_during_data_import", extra={"task": task_func.__name__})
+        return None
+
+    return wrapper
+
+
 @shared_task
+@skip_while_data_import_running
 def delete_personal_data_canceled_projects():
     """
     Rok po zrušení projektu nahradit související údaje v tabulce oznamovatel řetězcem “RRRR-MM-DD: údaj odstraněn”,
@@ -507,6 +549,7 @@ def delete_personal_data_canceled_projects():
 
 
 @shared_task
+@skip_while_data_import_running
 def delete_reporter_data_ten_years():
     """
     Deset let po zápisu projektu smazat související záznam z tabulky oznamovatel + odstranit projektovou dokumentaci
@@ -548,6 +591,7 @@ def delete_reporter_data_ten_years():
 
 
 @shared_task
+@skip_while_data_import_running
 def change_document_accessibility():
     """
     Každý den změnit přístupnost dokumentů, u kterých datum_zverejneni<=[dnes], a to na přístupnost stanovenou
@@ -608,6 +652,7 @@ def change_document_accessibility():
 
 
 @shared_task
+@skip_while_data_import_running
 def delete_unsubmited_projects():
     """Každý den smazat projekty ve stavu -1, které vznikly před více než 12 hodinami."""
     logger.debug("core.cron.delete_unsubmited_projects.do.start")
@@ -647,6 +692,7 @@ def delete_unsubmited_projects():
 
 
 @shared_task
+@skip_while_data_import_running
 def cancel_old_projects():
     """
     Každý den převést na P8 projekty v P1 starší tří let, které mají plánované datum zahájení více než rok
@@ -3814,6 +3860,7 @@ _ruian_sync_lock = ruian_sync_lock
 
 
 @shared_task
+@skip_while_data_import_running
 def sync_ruian_changes(reassign_records: bool = True):
     """
     Periodická aktualizace heslářů RÚIAN podle denních změnových VFR souborů.
