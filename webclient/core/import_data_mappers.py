@@ -5533,7 +5533,8 @@ class SouborMapper(ImportModelMapper):
             pokud je předána, detekuje duplicity v rámci jednoho importu.
         :param args: Nepoužité poziční argumenty zachované kvůli sjednocenému rozhraní mapperů.
         :param kwargs: Nepoužité pojmenované argumenty zachované kvůli sjednocenému rozhraní mapperů.
-        :return: Slovník s podmínkou pro dohledání souboru, případně výsledek bázové validace.
+        :return: Při INSERT slovník s názvem souboru a identifikátorem vlastníka z importu (pro report),
+            jinak výsledek bázové validace.
         :raises SouborImportIntegrityError: Při INSERT, pokud soubor stejného jména už existuje v DB nebo v dávce.
         :raises ImportDataFileExtensionNotAllowedError: Při INSERT a UPDATE, pokud přípona souboru
             neodpovídá žádnému MIME typu povolenému pro navázaný záznam.
@@ -5555,7 +5556,7 @@ class SouborMapper(ImportModelMapper):
             if key in seen_in_batch:
                 raise SouborImportIntegrityError(self.value_dict.get("vazba"), nazev)
             seen_in_batch.add(key)
-        return {"nazev": nazev, "vazba": vazba_instance}
+        return {"nazev": nazev, "vazba": self.value_dict.get("vazba")}
 
     @staticmethod
     def get_related_history_targets(record: Soubor) -> list:

@@ -2756,7 +2756,8 @@ Třídy
           pokud je předána, detekuje duplicity v rámci jednoho importu.
       :param args: Nepoužité poziční argumenty zachované kvůli sjednocenému rozhraní mapperů.
       :param kwargs: Nepoužité pojmenované argumenty zachované kvůli sjednocenému rozhraní mapperů.
-      :return: Slovník s podmínkou pro dohledání souboru, případně výsledek bázové validace.
+      :return: Při INSERT slovník s názvem souboru a identifikátorem vlastníka z importu (pro report),
+          jinak výsledek bázové validace.
       :raises SouborImportIntegrityError: Při INSERT, pokud soubor stejného jména už existuje v DB nebo v dávce.
       :raises ImportDataFileExtensionNotAllowedError: Při INSERT a UPDATE, pokud přípona souboru
           neodpovídá žádnému MIME typu povolenému pro navázaný záznam.

@@ -86,14 +86,14 @@ class SouborMapperImportValidationSeenInBatchTest(TestCase):
 
     @patch("core.import_data_mappers.Soubor.objects")
     def test_first_occurrence_returns_dict_and_adds_to_batch(self, mock_objects):
-        """import_validation() INSERT vrátí slovník a přidá klíč do seen_in_batch.
+        """import_validation() INSERT vrátí název souboru a vlastníka z importu a přidá klíč do seen_in_batch.
 
         :param mock_objects: Mock pro ``Soubor.objects`` simulující prázdnou DB.
         """
         mock_objects.filter.return_value.exists.return_value = False
         seen = set()
         result = self._make_mapper("test.pdf", 1).import_validation(INSERT, seen_in_batch=seen)
-        self.assertIsInstance(result, dict)
+        self.assertEqual(result, {"nazev": "test.pdf", "vazba": VALID_ROW["vazba"]})
         self.assertIn(("test.pdf", 1), seen)
 
     @patch("core.import_data_mappers.Soubor.objects")

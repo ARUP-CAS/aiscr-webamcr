@@ -188,6 +188,19 @@ class RunDataImportSamostatnyNalezTest(RunDataImportMapperTestBase):
             payloads.append(payload)
         return payloads
 
+    def test_fedora_sheet_distinguishes_created_and_updated_targets(self):
+        """Nález vytvořený importem je v listu Fedora jako vytvořený, sdílený nadřazený cíl jako aktualizovaný."""
+        fake_redis, _ = self.run_import_records(FILE_KEY, self._three_fedora_payloads()[:1])
+
+        self.assert_import_success(fake_redis)
+        targets = {
+            target["ident_cely"]: target["result"]
+            for target in json.loads(fake_redis.get(f"import_fedora_target_results_tr_{JOB_ID}"))
+        }
+        self.assertEqual(targets.pop("C-202399001-N00100"), "cron.tasks.run_data_import.fedora_target_created")
+        self.assertTrue(targets)
+        self.assertEqual(set(targets.values()), {"cron.tasks.run_data_import.fedora_target_success"})
+
     def test_fedora_failure_preserves_success_failed_and_unattempted_targets(self):
         """Selhání druhého cíle ponechá v reportu i úspěšný první a neprovedený třetí cíl."""
         closed_count = 0
@@ -209,7 +222,7 @@ class RunDataImportSamostatnyNalezTest(RunDataImportMapperTestBase):
         self.assertCountEqual(
             [target["result"] for target in targets],
             [
-                "cron.tasks.run_data_import.fedora_target_success",
+                "cron.tasks.run_data_import.fedora_target_created",
                 "cron.tasks.run_data_import.fedora_target_error",
                 "cron.tasks.run_data_import.fedora_target_unattempted",
                 "cron.tasks.run_data_import.fedora_target_unattempted",
@@ -238,7 +251,7 @@ class RunDataImportSamostatnyNalezTest(RunDataImportMapperTestBase):
         self.assertCountEqual(
             [target["result"] for target in targets],
             [
-                "cron.tasks.run_data_import.fedora_target_success",
+                "cron.tasks.run_data_import.fedora_target_created",
                 "cron.tasks.run_data_import.fedora_target_unattempted",
                 "cron.tasks.run_data_import.fedora_target_unattempted",
                 "cron.tasks.run_data_import.fedora_target_unattempted",

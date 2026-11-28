@@ -275,6 +275,7 @@ TRANSLATABLE_MESSAGE_IDS = (
     _("cron.tasks.run_data_import.fedora_error"),
     _("cron.tasks.run_data_import.fedora_delete_commit_failed"),
     _("cron.tasks.run_data_import.fedora_target_success"),
+    _("cron.tasks.run_data_import.fedora_target_created"),
     _("cron.tasks.run_data_import.fedora_target_error"),
     _("cron.tasks.run_data_import.fedora_target_skipped"),
     _("cron.tasks.run_data_import.fedora_target_unattempted"),
@@ -1903,6 +1904,8 @@ def run_data_import(job_id, user_id, lock_token):
         stopped = False
         fedora_update_targets_dict: dict = {}
         fedora_update_targets_record_ids_dict = defaultdict(set)
+        # Fedora targets created by this import (INSERT); the report lists them as created, not updated.
+        created_fedora_targets: set = set()
         updated_history_dict = defaultdict(lambda: {"files": set(), "record_ids": set()})
         # Records deleted by this import, (class, pk) -> ident_cely; they must not be targets of the
         # history or Fedora phases, which run after the commit and would no longer find them.
@@ -2488,6 +2491,10 @@ def run_data_import(job_id, user_id, lock_token):
                                             record.save()
                                         mapper_class.after_record_change(record)
                                         record_saved = mapper_class.load_record_from_db(record)
+                                        if performed_action == ImportDataAdminForm.PERFORMED_ACTION_INSERT:
+                                            created_fedora_targets.add((record.__class__, record.pk))
+                                            if getattr(record, "ident_cely", None):
+                                                created_fedora_targets.add(record.ident_cely)
                                         pending_fedora_update.append((mapper_class, record_saved or record))
                                         for related_target in mapper_class.get_related_update_targets(record):
                                             add_updated_history(mapper_class, related_target, record_id)
@@ -2951,7 +2958,11 @@ def run_data_import(job_id, user_id, lock_token):
                             "ident_cely": getattr(record, "ident_cely", None)
                             or fedora_target_results[fedora_index]["ident_cely"],
                             "transaction_uid": fedora_transaction.uid,
-                            "result": translation_value("cron.tasks.run_data_import.fedora_target_success"),
+                            "result": translation_value(
+                                "cron.tasks.run_data_import.fedora_target_created"
+                                if item in created_fedora_targets
+                                else "cron.tasks.run_data_import.fedora_target_success"
+                            ),
                         }
                     )
                     for record_id in affected_record_ids:

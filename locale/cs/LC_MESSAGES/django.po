@@ -5974,6 +5974,9 @@ msgstr ""
 msgid "cron.tasks.run_data_import.fedora_target_success"
 msgstr "Aktualizováno"
 
+msgid "cron.tasks.run_data_import.fedora_target_created"
+msgstr "Vytvořeno"
+
 #: cron/tasks.py:247
 msgid "cron.tasks.run_data_import.fedora_target_error"
 msgstr "Chyba"
@@ -6096,7 +6099,7 @@ msgstr "Vygenerovaná cesta k reportu leží mimo adresář reportů."
 #: cron/tasks.py:1071 cron/tasks.py:1085
 #: templates/admin/import_data/import_data.html:110
 msgid "core.templates.admin.import_data.import_order"
-msgstr "Operace"
+msgstr "Pořadí"
 
 #: cron/tasks.py:1072 templates/admin/import_data/import_data.html:111
 msgid "core.templates.admin.import_data.fila_name"

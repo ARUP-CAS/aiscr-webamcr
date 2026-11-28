@@ -5999,6 +5999,9 @@ msgstr ""
 msgid "cron.tasks.run_data_import.fedora_target_success"
 msgstr "Updated"
 
+msgid "cron.tasks.run_data_import.fedora_target_created"
+msgstr "Created"
+
 #: cron/tasks.py:247
 msgid "cron.tasks.run_data_import.fedora_target_error"
 msgstr "Error"
@@ -6120,7 +6123,7 @@ msgstr "Generated report path is outside reports directory."
 #: cron/tasks.py:1071 cron/tasks.py:1085
 #: templates/admin/import_data/import_data.html:110
 msgid "core.templates.admin.import_data.import_order"
-msgstr "Operation"
+msgstr "Order"
 
 #: cron/tasks.py:1072 templates/admin/import_data/import_data.html:111
 msgid "core.templates.admin.import_data.fila_name"
