@@ -5255,13 +5255,24 @@ class UzivatelNotifikaceProjektMapper(ImportModelMapper):
                :param serialize: Parametr ``serialize`` předává se do volání ``map()``.
                :param include_primary_key: Parametr ``include_primary_key`` předává se do volání ``map()``.
         :return: Výstup funkce odpovídající implementované logice.
+        :raises ImportDataError: Pokud zadaný ``content_type`` neodpovídá typu objektu podle kódu RÚIAN.
         """
         mapping_dict = super().map(performed_action, instance_values, serialize, include_primary_key)
         content_object = self._ruian_content_object
         content_type: ContentType = ContentType.objects.get_for_model(content_object)
+        derived_content_type = f"{content_type.app_label}.{content_type.model}"
+        supplied_content_type = self.value_dict.get("content_type")
+        if supplied_content_type is not None and str(supplied_content_type).strip().lower() != derived_content_type:
+            raise ImportDataError(
+                format_message(
+                    gettext_noop("core_admin.ImportDataError.message.content_type_mismatch"),
+                    supplied=supplied_content_type,
+                    derived=derived_content_type,
+                )
+            )
         return {
             "uzivatel": mapping_dict["uzivatel"],
-            "content_type": f"{content_type.app_label}.{content_type.model}",
+            "content_type": derived_content_type,
             "object_id": content_object.kod,
         }
 

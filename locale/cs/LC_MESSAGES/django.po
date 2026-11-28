@@ -3130,6 +3130,9 @@ msgstr "Hodnoty porušují pravidla záznamu"
 msgid "core_admin.ImportDataError.message.duplicate_in_batch"
 msgstr "Unikátní hodnota se v importu opakuje"
 
+msgid "core_admin.ImportDataError.message.content_type_mismatch"
+msgstr "Typ objektu {supplied} neodpovídá kódu RÚIAN (očekáváno {derived})."
+
 msgid "core_admin.ImportDataError.message.delete_restricted"
 msgstr "Záznam nelze smazat, odkazují na něj jiné záznamy"
 

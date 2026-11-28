@@ -3127,6 +3127,9 @@ msgstr "The values violate the record's rules"
 msgid "core_admin.ImportDataError.message.duplicate_in_batch"
 msgstr "A unique value is repeated in the import"
 
+msgid "core_admin.ImportDataError.message.content_type_mismatch"
+msgstr "Object type {supplied} doesn't match the RÚIAN code (expected {derived})."
+
 msgid "core_admin.ImportDataError.message.delete_restricted"
 msgstr "The record can't be deleted because other records reference it"
 

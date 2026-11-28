@@ -2588,6 +2588,7 @@ Třídy
       :param serialize: Parametr ``serialize`` předává se do volání ``map()``.
       :param include_primary_key: Parametr ``include_primary_key`` předává se do volání ``map()``.
       :return: Výstup funkce odpovídající implementované logice.
+      :raises ImportDataError: Pokud zadaný ``content_type`` neodpovídá typu objektu podle kódu RÚIAN.
 
    .. py:method:: _get_updated_ident_cely_record_list()
 
