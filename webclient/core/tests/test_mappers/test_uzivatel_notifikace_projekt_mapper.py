@@ -1,5 +1,6 @@
 from unittest.mock import patch
 
+from core.constants import ROLE_BADATEL_ID
 from core.forms import ImportDataAdminForm
 from core.import_data_mappers import (
     ImportDataError,
@@ -7,6 +8,7 @@ from core.import_data_mappers import (
     UzivatelNotifikaceProjektMapper,
 )
 from cron.tests._import_test_fixtures import create_heslar_fixtures, create_organizace, create_ruian_with_pian
+from django.contrib.auth.models import Group
 from django.test import TestCase
 from uzivatel.models import User
 
@@ -77,6 +79,7 @@ class UzivatelNotifikaceProjektMapperContentTypeTest(TestCase):
             "core.repository_connector.FedoraRepositoryConnector.check_container_deleted_or_not_exists",
             return_value=True,
         ), patch("xml_generator.models.ModelWithMetadata.save_metadata", lambda *a, **kw: None):
+            Group.objects.get_or_create(id=ROLE_BADATEL_ID, defaults={"name": "badatel"})
             heslars = create_heslar_fixtures("o7")
             cls.katastr, _ = create_ruian_with_pian("o7", "P-0001-907001", heslars)
             cls.user = User.objects.create_user(  # type: ignore[attr-defined]
