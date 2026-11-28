@@ -112,6 +112,16 @@ Funkce
        výjimku použijte ``raw=True`` a ``message=<str(err)>``.
    :return: Hodnota připravená k zápisu do Redis (ID nebo JSON obálka).
 
+.. py:function:: import_error_translation_value(err)
+
+   Převede chybu importu na hodnotu pro Redis, kterou přeloží až čtenář.
+
+   Chyba s překladovým ID (``ImportDataError.message_id``) se uloží jako ID s parametry, takže se přeloží
+   v jazyce čtenáře a nezávisí na překladech načtených workerem. Ostatní chyby se uloží jako text výjimky.
+
+   :param err: Zachycená výjimka.
+   :return: Hodnota pro Redis (obálka ``{id, params}`` nebo text výjimky).
+
 .. py:function:: send_notifications_enz()
 
    Každý den zkontrolovat a případně odeslat upozornění uživatelům na základě pole projekt.datum_odevzdani_NZ,

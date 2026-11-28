@@ -152,9 +152,26 @@ class ImportDataValidationResult:
 
 
 class ImportDataError(Exception):
-    """Základní výjimka pro chyby při importu dat."""
+    """
+    Základní výjimka pro chyby při importu dat.
 
-    pass
+    Výjimky se zprávou z ``format_message`` si pamatují překladové ID a parametry (``message_id``,
+    ``message_params``), aby se zpráva do Redis ukládala jako ID a přeložila až při zobrazení.
+    """
+
+    message_id = None
+    message_params: dict = {}
+
+    def _init_message(self, message_id, **params) -> None:
+        """
+        Uloží překladové ID a parametry zprávy a nastaví přeložený text výjimky.
+
+        :param message_id: Překladové ID zprávy označené ``gettext_noop``.
+        :param params: Hodnoty pro zástupné znaky ve zprávě.
+        """
+        self.message_id = message_id
+        self.message_params = params
+        super().__init__(format_message(message_id, **params))
 
 
 class ImportDataIncorrectStructureError(ImportDataError):
@@ -199,12 +216,10 @@ class ImportDataIncorrectStructureContentObjectError(ImportDataError):
         :param columns: Parametr ``columns`` se předává do volání ``__init__()``, ``join()``.
         :param expected_colummns_options: Parametr ``expected_colummns_options`` se předává do volání ``__init__()``, ``join()``.
         """
-        super().__init__(
-            format_message(
-                gettext_noop("core_admin.ImportDataIncorrectStructureContentObjectError.message"),
-                columns=", ".join(columns),
-                options="; ".join([str(op) for op in expected_colummns_options]),
-            )
+        self._init_message(
+            gettext_noop("core_admin.ImportDataIncorrectStructureContentObjectError.message"),
+            columns=", ".join(columns),
+            options="; ".join([str(op) for op in expected_colummns_options]),
         )
 
 
@@ -232,9 +247,7 @@ class ImportDataMissingReferencedValueError(ImportDataError):
             message_id = gettext_noop("core_admin.ImportDataMissingReferencedValueError.message.field")
         else:
             message_id = gettext_noop("core_admin.ImportDataMissingReferencedValueError.message")
-        super().__init__(
-            format_message(message_id, value=missing_value_id, model=missing_model_name, field=missing_field_name)
-        )
+        self._init_message(message_id, value=missing_value_id, model=missing_model_name, field=missing_field_name)
 
 
 class ImportDataIntegrityError(ImportDataError):
@@ -256,13 +269,11 @@ class ImportDataIntegrityError(ImportDataError):
         self.record_id = record_id
         self.model_name = model_name
         self.performed_action = performed_action
-        super().__init__(
-            format_message(
-                gettext_noop("core_admin.ImportDataIntegrityError.message"),
-                record=record_id,
-                model=model_name,
-                action=performed_action,
-            )
+        self._init_message(
+            gettext_noop("core_admin.ImportDataIntegrityError.message"),
+            record=record_id,
+            model=model_name,
+            action=performed_action,
         )
 
 
@@ -283,9 +294,7 @@ class SouborImportIntegrityError(ImportDataError):
         """
         self.vazba = vazba
         self.nazev = nazev
-        super().__init__(
-            format_message(gettext_noop("core_admin.SouborImportIntegrityError.message"), nazev=nazev, vazba=vazba)
-        )
+        self._init_message(gettext_noop("core_admin.SouborImportIntegrityError.message"), nazev=nazev, vazba=vazba)
 
 
 class ImportDataFileExtensionNotAllowedError(ImportDataError):
@@ -306,10 +315,8 @@ class ImportDataFileExtensionNotAllowedError(ImportDataError):
         """
         self.nazev = nazev
         self.vazba = vazba
-        super().__init__(
-            format_message(
-                gettext_noop("core_admin.ImportDataFileExtensionNotAllowedError.message"), nazev=nazev, vazba=vazba
-            )
+        self._init_message(
+            gettext_noop("core_admin.ImportDataFileExtensionNotAllowedError.message"), nazev=nazev, vazba=vazba
         )
 
 
@@ -328,10 +335,8 @@ class ImportDataReservedDistributionError(ImportDataError):
         :param distribution: Vyhrazený název distribuce, který nelze použít.
         """
         self.distribution = distribution
-        super().__init__(
-            format_message(
-                gettext_noop("core_admin.ImportDataReservedDistributionError.message"), distribution=distribution
-            )
+        self._init_message(
+            gettext_noop("core_admin.ImportDataReservedDistributionError.message"), distribution=distribution
         )
 
 
@@ -351,10 +356,8 @@ class ImportDataInvalidDistributionError(ImportDataError):
         :param distribution: Neplatný název distribuce, který nelze použít.
         """
         self.distribution = distribution
-        super().__init__(
-            format_message(
-                gettext_noop("core_admin.ImportDataInvalidDistributionError.message"), distribution=distribution
-            )
+        self._init_message(
+            gettext_noop("core_admin.ImportDataInvalidDistributionError.message"), distribution=distribution
         )
 
 
@@ -435,9 +438,7 @@ class DistribuceMissingRepositoryUuidError(ImportDataError):
         :param soubor_id: Identifikace dotčeného souboru z importu (``id`` nebo ``path``).
         """
         self.soubor_id = soubor_id
-        super().__init__(
-            format_message(gettext_noop("core_admin.DistribuceMissingRepositoryUuidError.message"), soubor_id=soubor_id)
-        )
+        self._init_message(gettext_noop("core_admin.DistribuceMissingRepositoryUuidError.message"), soubor_id=soubor_id)
 
 
 class DistribuceMissingVazbaError(ImportDataError):
@@ -456,9 +457,7 @@ class DistribuceMissingVazbaError(ImportDataError):
         :param soubor_id: Identifikace dotčeného souboru z importu (``id`` nebo ``path``).
         """
         self.soubor_id = soubor_id
-        super().__init__(
-            format_message(gettext_noop("core_admin.DistribuceMissingVazbaError.message"), soubor_id=soubor_id)
-        )
+        self._init_message(gettext_noop("core_admin.DistribuceMissingVazbaError.message"), soubor_id=soubor_id)
 
 
 # Path separators would escape the import directory; quotes and line breaks would break Content-Disposition.
@@ -482,7 +481,7 @@ class DistribuceUnsafeFilenameError(ImportDataError):
         :param nazev: Neplatný název souboru z importu.
         """
         self.nazev = nazev
-        super().__init__(format_message(gettext_noop("core_admin.DistribuceUnsafeFilenameError.message"), nazev=nazev))
+        self._init_message(gettext_noop("core_admin.DistribuceUnsafeFilenameError.message"), nazev=nazev)
 
 
 class DistribuceImportIntegrityError(ImportDataError):
@@ -504,13 +503,11 @@ class DistribuceImportIntegrityError(ImportDataError):
         self.soubor_id = soubor_id
         self.distribution = distribution
         self.performed_action = performed_action
-        super().__init__(
-            format_message(
-                gettext_noop("core_admin.DistribuceImportIntegrityError.message"),
-                distribution=distribution,
-                soubor_id=soubor_id,
-                performed_action=performed_action,
-            )
+        self._init_message(
+            gettext_noop("core_admin.DistribuceImportIntegrityError.message"),
+            distribution=distribution,
+            soubor_id=soubor_id,
+            performed_action=performed_action,
         )
 
 
@@ -530,13 +527,11 @@ class ImportDataLimitChoicesError(ImportDataError):
         self.limit_choices_to = limit_choices_to
         self.target_field_verbose_name = target_field_verbose_name
         self.import_field_verbose_name = import_field_verbose_name
-        super().__init__(
-            format_message(
-                gettext_noop("core_admin.ImportDataLimitChoicesError.message"),
-                record=record_id,
-                import_field=import_field_verbose_name,
-                heslar=target_field_verbose_name,
-            )
+        self._init_message(
+            gettext_noop("core_admin.ImportDataLimitChoicesError.message"),
+            record=record_id,
+            import_field=import_field_verbose_name,
+            heslar=target_field_verbose_name,
         )
 
 
@@ -560,14 +555,12 @@ class ImportDataMissingHeslarValueError(ImportDataError):
         self.value = value
         self.target_field_verbose_name = target_field_verbose_name
         self.import_field_verbose_name = import_field_verbose_name
-        super().__init__(
-            format_message(
-                gettext_noop("core_admin.ImportDataMissingHeslarValueError.message"),
-                value=value,
-                import_field=import_field_verbose_name,
-                heslar=target_field_verbose_name,
-                field_name=field_name,
-            )
+        self._init_message(
+            gettext_noop("core_admin.ImportDataMissingHeslarValueError.message"),
+            value=value,
+            import_field=import_field_verbose_name,
+            heslar=target_field_verbose_name,
+            field_name=field_name,
         )
 
 
@@ -581,11 +574,9 @@ class ImportDataUnsupportedFileError(ImportDataError):
         :param file_name: Parametr ``file_name`` se předává do volání ``__init__()``, ``format()``.
         """
         self.file_name = file_name
-        super().__init__(
-            format_message(
-                gettext_noop("core_admin.ImportDataUnsupportedFileError.message"),
-                file=file_name,
-            )
+        self._init_message(
+            gettext_noop("core_admin.ImportDataUnsupportedFileError.message"),
+            file=file_name,
         )
 
 
@@ -601,11 +592,9 @@ class ImportDataUnsupportedFilesError(ImportDataError):
         :param file_names: Parametr ``file_names`` se předává do volání ``__init__()``, ``format()``.
         """
         self.file_names = file_names
-        super().__init__(
-            format_message(
-                gettext_noop("core_admin.ImportDataUnsupportedFilesError.message"),
-                files=", ".join(file_names),
-            )
+        self._init_message(
+            gettext_noop("core_admin.ImportDataUnsupportedFilesError.message"),
+            files=", ".join(file_names),
         )
 
 
@@ -692,13 +681,11 @@ class ImportDataBatchOrderingError(ImportDataError):
         self.child_ident_cely = child_ident_cely
         self.parent_ident_cely = parent_ident_cely
         self.field_name = field_name
-        super().__init__(
-            format_message(
-                gettext_noop("core_admin.ImportDataBatchOrderingError.message"),
-                child=child_ident_cely,
-                field=field_name,
-                parent=parent_ident_cely,
-            )
+        self._init_message(
+            gettext_noop("core_admin.ImportDataBatchOrderingError.message"),
+            child=child_ident_cely,
+            field=field_name,
+            parent=parent_ident_cely,
         )
 
 
@@ -713,11 +700,9 @@ class ImportDataOrganizationCycleError(ImportDataError):
             ``soucast``; první uzel je zopakován na konci.
         """
         self.cycle = cycle
-        super().__init__(
-            format_message(
-                gettext_noop("core_admin.ImportDataOrganizationCycleError.message"),
-                organizations=" -> ".join(cycle),
-            )
+        self._init_message(
+            gettext_noop("core_admin.ImportDataOrganizationCycleError.message"),
+            organizations=" -> ".join(cycle),
         )
 
 

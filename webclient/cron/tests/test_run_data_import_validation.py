@@ -447,6 +447,18 @@ class RunDataImportValidationTest(TestCase):
         self.assertEqual([result["item_order"] for result in persisted_results], [0, 1])
         self.assertGreaterEqual(self.validation_report_save_mock.call_count, 2)
 
+    def test_rejected_row_stores_message_id_for_reader_translation(self):
+        """Chyba řádku se uloží jako překladové ID s parametry a přeloží ji až čtenář."""
+        rows = [_uzivatel_row(ident_cely="U-VAL-BAD", email="bad@example.cz", organizace="ORG-DOES-NOT-EXIST")]
+        fake_redis = self._build_redis(blob=_build_zip(rows))
+
+        self._run_validation(fake_redis)
+
+        result = json.loads(fake_redis.lrange(f"import_data_validation_details_{JOB_ID}", 0, -1)[0])
+        stored = json.loads(result["validation_result"])
+        self.assertTrue(stored["id"].startswith("core_admin.ImportDataMissingReferencedValueError.message"))
+        self.assertEqual(stored["params"]["value"], "ORG-DOES-NOT-EXIST")
+
     def test_nonexistent_user_insert_in_uzivatele_opravneni_is_rejected_per_row(self):
         """INSERT s neexistujícím uživatelem v uzivatele_opravneni.csv odmítne konkrétní řádek.
 

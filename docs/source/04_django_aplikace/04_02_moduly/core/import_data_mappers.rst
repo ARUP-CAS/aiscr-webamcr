@@ -29,6 +29,18 @@ Třídy
 
    Základní výjimka pro chyby při importu dat.
 
+   Výjimky se zprávou z ``format_message`` si pamatují překladové ID a parametry (``message_id``,
+   ``message_params``), aby se zpráva do Redis ukládala jako ID a přeložila až při zobrazení.
+
+   **Metody:**
+
+   .. py:method:: _init_message()
+
+      Uloží překladové ID a parametry zprávy a nastaví přeložený text výjimky.
+
+      :param message_id: Překladové ID zprávy označené ``gettext_noop``.
+      :param params: Hodnoty pro zástupné znaky ve zprávě.
+
 
 .. py:class:: ImportDataIncorrectStructureError
 

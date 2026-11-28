@@ -228,6 +228,21 @@ def translation_value(message_id: str, raw: bool = False, **params) -> str:
     return json.dumps({"id": message_id, "params": params})
 
 
+def import_error_translation_value(err: Exception) -> str:
+    """Převede chybu importu na hodnotu pro Redis, kterou přeloží až čtenář.
+
+    Chyba s překladovým ID (``ImportDataError.message_id``) se uloží jako ID s parametry, takže se přeloží
+    v jazyce čtenáře a nezávisí na překladech načtených workerem. Ostatní chyby se uloží jako text výjimky.
+
+    :param err: Zachycená výjimka.
+    :return: Hodnota pro Redis (obálka ``{id, params}`` nebo text výjimky).
+    """
+    message_id = getattr(err, "message_id", None)
+    if message_id is None:
+        return str(err)
+    return translation_value(message_id, **{name: str(value) for name, value in err.message_params.items()})
+
+
 # Registry všech překladových ID, která se ukládají do Redis (přes ``translation_value`` nebo jako
 # bare ID do ``_tr`` klíčů / ``validation_result`` / ``additional_info_tr``). Každé ID je zabaleno
 # do ``_()``, aby ho ``makemessages``/``xgettext`` extrahoval do .po souborů — hodnoty se nepoužívají
@@ -1296,15 +1311,14 @@ def run_data_import_validation(job_id, user_id, lock_token, performed_action):
     record_id = 0  # index platných záznamů — sufix Redis klíče a records_count
     row_order = 0  # index každého CSV řádku (platný i neplatný) — item_order ve validačních výsledcích
 
-    def fail_error(message_id, **params):
-        # Store the translation ID (not a translated string); the reader translates it.
+    def fail_with_value(value):
+        # Store the translation value (not a translated string); the reader translates it.
         nonlocal failure_reason
         failure_reason = IMPORT_FAILURE_REASON_ERROR
-        redis_connector.set(
-            job_key("import_data_status_message_tr"),
-            translation_value(message_id, **params),
-            ex=IMPORT_DATA_RUNNING_TTL_SECONDS,
-        )
+        redis_connector.set(job_key("import_data_status_message_tr"), value, ex=IMPORT_DATA_RUNNING_TTL_SECONDS)
+
+    def fail_error(message_id, **params):
+        fail_with_value(translation_value(message_id, **params))
 
     def fail_lock_lost():
         nonlocal failure_reason
@@ -1450,7 +1464,7 @@ def run_data_import_validation(job_id, user_id, lock_token, performed_action):
                             ImportDataValidationResult(
                                 item_order=row_order,
                                 file_name=file_name,
-                                validation_result=str(err),
+                                validation_result=import_error_translation_value(err),
                             )
                         )
                         invalid_records.append(row_order)
@@ -1506,7 +1520,7 @@ def run_data_import_validation(job_id, user_id, lock_token, performed_action):
                                         item_order=row_order,
                                         file_name=file_name,
                                         primary_key_import=_format_import_primary_key(err.record_id),
-                                        validation_result=str(err),
+                                        validation_result=import_error_translation_value(err),
                                     )
                                 )
                                 invalid_records.append(row_order)
@@ -1515,7 +1529,7 @@ def run_data_import_validation(job_id, user_id, lock_token, performed_action):
                                     ImportDataValidationResult(
                                         item_order=row_order,
                                         file_name=file_name,
-                                        validation_result=str(err),
+                                        validation_result=import_error_translation_value(err),
                                     )
                                 )
                                 invalid_records.append(row_order)
@@ -1549,7 +1563,7 @@ def run_data_import_validation(job_id, user_id, lock_token, performed_action):
             fail_error("core.admin.import_data.error.bad_zip_file")
             return
         except (ImportDataUnsupportedFilesError, ImportDataUnsupportedFileError) as err:
-            fail_error("cron.tasks.run_data_import.error.raw", raw=True, message=str(err))
+            fail_with_value(import_error_translation_value(err))
             return
         except ImportDataEmptyError as err:
             fail_error("cron.tasks.run_data_import.error.raw", raw=True, message=str(err))
