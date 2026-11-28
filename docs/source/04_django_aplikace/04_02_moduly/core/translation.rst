@@ -126,9 +126,11 @@ Funkce
    ``polib``), ``.mo`` zkompilovaný z něj a kopie stávajícího ``.po`` pro zálohu. Selže-li
    cokoli z toho (včetně souboru, který ``polib`` nedokáže načíst), dočasné soubory se smažou
    a katalog ani seznam záloh se nezmění. Teprve když je vše připravené, přejmenují se
-   dočasné soubory bezprostředně po sobě na zálohu ``<název>_backup_<ddmmYYYYHHMMSS>.po``
+   dočasné soubory bezprostředně po sobě na zálohu ``<název>_backup_<ddmmYYYYHHMMSSffffff>.po``
    (název rozpozná seznam záloh), na ``.po`` a na sousední ``.mo``. Běžící procesy tak nikdy
-   nenačtou rozepsaný katalog a změnu převezmou při další kontrole katalogů.
+   nenačtou rozepsaný katalog a změnu převezmou při další kontrole katalogů. Časové razítko
+   zálohy má rozlišení mikrosekund, takže dva importy v téže sekundě vytvoří dvě zálohy;
+   záloha se stejným názvem by se přepsala jen při importech v téže mikrosekundě.
 
    Každé přejmenování je atomické samostatně; nejde o transakci nad dvojicí katalogů.
    Selže-li náhrada ``.po``, publikovaná záloha zůstane. Selže-li následná náhrada ``.mo``,

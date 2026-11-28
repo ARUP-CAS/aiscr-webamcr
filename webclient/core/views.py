@@ -2527,24 +2527,43 @@ class TranslationImportView(RosettaFileLevelMixinWithBackup, FormView):
     template_name = "rosetta/import_form.html"
     form_class = TranslationImportForm
 
+    @cached_property
+    def import_po_file_path(self):
+        """
+        Vrátí cestu k hlavnímu katalogu ``.po``, do kterého se smí importovat.
+
+        Cestu převezme z ``po_file_path``, které ověří jazyk, právo uživatele ho překládat
+        a index katalogu z URL. Seznam katalogů obsahuje i zálohy ``django_backup_*.po``;
+        import do zálohy by ji přepsal a vytvořil k ní ``.mo``, proto pro zálohu vyvolá
+        ``Http404`` stejně jako pro neexistující katalog.
+
+        :return: Absolutní cesta k hlavnímu katalogu ``.po``.
+        :raises Http404: Pokud jazyk nebo katalog neexistuje, uživatel jazyk nesmí překládat,
+            nebo index z URL ukazuje na zálohu.
+        """
+        path = self.po_file_path
+        if "_backup_" in os.path.basename(path):
+            raise Http404
+        return path
+
     def form_valid(self, form):
         """
         Importuje nahraný katalog ``.po`` do runtime katalogu zvoleného jazyka.
 
-        Nejdřív vyhodnotí ``po_file_path``, které ověří jazyk a právo uživatele ho překládat
-        (jinak vyvolá ``Http404``), a teprve potom předá nahraný soubor funkci
-        ``import_translation_catalog`` (záloha, atomická náhrada ``.po`` a ``.mo``). Chybu
-        importu zapíše podrobně do logu a zobrazí pevnou přeloženou hlášku bez textu
-        výjimky a cest k souborům; úspěch oznámí hláškou.
+        Nejdřív vyhodnotí ``import_po_file_path``, které ověří jazyk, právo uživatele ho
+        překládat a že cílem není záloha (jinak vyvolá ``Http404``), a teprve potom předá
+        nahraný soubor funkci ``import_translation_catalog`` (záloha, atomická náhrada
+        ``.po`` a ``.mo``). Chybu importu zapíše podrobně do logu a zobrazí pevnou
+        přeloženou hlášku bez textu výjimky a cest k souborům; úspěch oznámí hláškou.
 
         :param form: Validní ``TranslationImportForm``; nahraný soubor je v ``cleaned_data["file"]``.
         :return: Přesměrování na seznam katalogů (``rosetta-file-list``).
-        :raises Http404: Pokud jazyk neexistuje nebo ho uživatel nesmí překládat.
+        :raises Http404: Pokud jazyk neexistuje, uživatel ho nesmí překládat nebo cílem je záloha.
         """
         new_pofile = form.cleaned_data["file"]
-        # Cesta ke katalogu se vyhodnotí jako první: ověří jazyk a právo uživatele ho překládat
-        # (jinak Http404) dřív, než se nahraný soubor zapíše nebo načte.
-        po_file_path = self.po_file_path
+        # Cesta ke katalogu se vyhodnotí jako první: ověří jazyk, právo uživatele ho překládat
+        # a že cílem není záloha (jinak Http404), dřív než se nahraný soubor zapíše nebo načte.
+        po_file_path = self.import_po_file_path
         try:
             # Záloha a atomická náhrada .po i .mo; nahraný soubor se zapíše jen jednou. Běžící
             # procesy nenačtou rozepsaný katalog a změnu převezmou při další kontrole katalogů.
@@ -2558,11 +2577,14 @@ class TranslationImportView(RosettaFileLevelMixinWithBackup, FormView):
 
     def get_context_data(self, **kwargs):
         """
-        Vrací context data.
+        Vrací kontext formuláře importu pro zvolený jazyk a katalog.
+
+        Cílový katalog se vyhodnotí přes ``import_po_file_path``, takže formulář se nezobrazí
+        pro zálohu ani pro jazyk, který uživatel nesmí překládat.
 
         :param kwargs: Parametr ``kwargs`` se předává do volání ``get_context_data()``.
-
-            :return: Vrací proměnná ``context``.
+        :return: Kontext s filtrem katalogů, jazykem, indexem a názvem aplikace katalogu.
+        :raises Http404: Pokud jazyk neexistuje, uživatel ho nesmí překládat nebo cílem je záloha.
         """
         context = super(TranslationImportView, self).get_context_data(**kwargs)
         rosetta_i18n_lang_name = str(dict(rosetta_settings.ROSETTA_LANGUAGES).get(self.language_id))
@@ -2572,7 +2594,7 @@ class TranslationImportView(RosettaFileLevelMixinWithBackup, FormView):
                 "lang_id": self.kwargs["lang_id"],
                 "idx": self.kwargs["idx"],
                 "rosetta_i18n_lang_name": rosetta_i18n_lang_name,
-                "rosetta_i18n_app": get_app_name(self.po_file_path),
+                "rosetta_i18n_app": get_app_name(self.import_po_file_path),
                 "rosetta_i18n_write": self.po_file_is_writable,
             }
         )

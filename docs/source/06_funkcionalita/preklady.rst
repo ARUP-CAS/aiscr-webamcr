@@ -42,10 +42,13 @@ Služba ``sidecar`` zůstává beze změny a průběžně synchronizuje obsah vo
    aplikace používá nově zacommitované hodnoty.
 
 Import nového souboru v Rosettě nejdřív připraví zálohu (kopii původního katalogu
-``django_backup_DDMMYYYYHHMMSS.po``), nový ``.po`` i zkompilovaný ``.mo`` v dočasných
-souborech vedle katalogu a teprve pak je bezprostředně po sobě přejmenuje na cílové
-soubory. Pokud se nahraný soubor nepodaří načíst nebo se cokoli z přípravy nezdaří,
-katalog ani seznam záloh se nezmění a administrace zobrazí chybovou hlášku.
+``django_backup_DDMMYYYYHHMMSSffffff.po``, časové razítko s mikrosekundami), nový
+``.po`` i zkompilovaný ``.mo`` v dočasných souborech vedle katalogu a teprve pak je
+bezprostředně po sobě přejmenuje na cílové soubory. Dva importy v téže sekundě tak
+vytvoří dvě samostatné zálohy. Pokud se nahraný soubor nepodaří načíst nebo se cokoli
+z přípravy nezdaří, katalog ani seznam záloh se nezmění a administrace zobrazí chybovou
+hlášku. Import je dostupný jen pro hlavní katalog ``django.po``; pro zálohu vrátí
+stránka importu chybu 404, takže zálohu nelze importem přepsat.
 
 Každé přejmenování je atomické samostatně; dvojice katalogů netvoří společnou
 transakci. Selže-li publikace zálohy, katalogy i seznam záloh zůstanou beze změny.

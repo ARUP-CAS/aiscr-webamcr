@@ -281,9 +281,11 @@ def import_translation_catalog(po_file_path, uploaded_file):
     ``polib``), ``.mo`` zkompilovaný z něj a kopie stávajícího ``.po`` pro zálohu. Selže-li
     cokoli z toho (včetně souboru, který ``polib`` nedokáže načíst), dočasné soubory se smažou
     a katalog ani seznam záloh se nezmění. Teprve když je vše připravené, přejmenují se
-    dočasné soubory bezprostředně po sobě na zálohu ``<název>_backup_<ddmmYYYYHHMMSS>.po``
+    dočasné soubory bezprostředně po sobě na zálohu ``<název>_backup_<ddmmYYYYHHMMSSffffff>.po``
     (název rozpozná seznam záloh), na ``.po`` a na sousední ``.mo``. Běžící procesy tak nikdy
-    nenačtou rozepsaný katalog a změnu převezmou při další kontrole katalogů.
+    nenačtou rozepsaný katalog a změnu převezmou při další kontrole katalogů. Časové razítko
+    zálohy má rozlišení mikrosekund, takže dva importy v téže sekundě vytvoří dvě zálohy;
+    záloha se stejným názvem by se přepsala jen při importech v téže mikrosekundě.
 
     Každé přejmenování je atomické samostatně; nejde o transakci nad dvojicí katalogů.
     Selže-li náhrada ``.po``, publikovaná záloha zůstane. Selže-li následná náhrada ``.mo``,
@@ -298,7 +300,7 @@ def import_translation_catalog(po_file_path, uploaded_file):
     """
     path = Path(po_file_path)
     mo_path = path.with_suffix(".mo")
-    backup_path = path.with_name(f"{path.stem}_backup_{datetime.now().strftime('%d%m%Y%H%M%S')}{path.suffix}")
+    backup_path = path.with_name(f"{path.stem}_backup_{datetime.now().strftime('%d%m%Y%H%M%S%f')}{path.suffix}")
 
     def write_uploaded_po(temp_path):
         """
