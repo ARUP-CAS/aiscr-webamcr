@@ -5905,6 +5905,15 @@ msgstr "Import selhal při ukládání dat záznamů."
 msgid "cron.tasks.run_data_import.importing_record_data"
 msgstr "Import záznamů {n}/{total}"
 
+msgid "cron.tasks.run_data_import.deleting_files_progress"
+msgstr "Mazání souborů ve Fedoře {n}/{total}"
+
+msgid "cron.tasks.run_data_import.saving_report"
+msgstr "Ukládání reportu importu"
+
+msgid "cron.tasks.run_data_import.committing_data"
+msgstr "Potvrzování změn v databázi"
+
 #: cron/tasks.py:230
 msgid "cron.tasks.run_data_import.success"
 msgstr "Úspěšně importován"

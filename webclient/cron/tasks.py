@@ -258,6 +258,9 @@ TRANSLATABLE_MESSAGE_IDS = (
     _("cron.tasks.run_data_import.failed_lock_acquisition"),
     _("cron.tasks.run_data_import.failed_during_data_import"),
     _("cron.tasks.run_data_import.importing_record_data"),
+    _("cron.tasks.run_data_import.deleting_files_progress"),
+    _("cron.tasks.run_data_import.saving_report"),
+    _("cron.tasks.run_data_import.committing_data"),
     _("cron.tasks.run_data_import.success"),
     _("cron.tasks.run_data_import.file"),
     _("cron.tasks.run_data_import.rolled_back"),
@@ -2637,8 +2640,18 @@ def run_data_import(job_id, user_id, lock_token):
                         break
                 if not failed and not stopped and pending_soubor_fedora_deletes:
                     try:
-                        for entry in pending_soubor_fedora_deletes:
+                        for delete_index, entry in enumerate(pending_soubor_fedora_deletes):
                             refresh_import_lock()
+                            # Status label every VALIDATION_REDIS_UPDATE_INTERVAL files (plus the first one).
+                            if delete_index % VALIDATION_REDIS_UPDATE_INTERVAL == 0:
+                                redis_connector.set(
+                                    job_key("import_data_status_message_tr"),
+                                    translation_value(
+                                        "cron.tasks.run_data_import.deleting_files_progress",
+                                        n=delete_index + 1,
+                                        total=len(pending_soubor_fedora_deletes),
+                                    ),
+                                )
                             soubor = entry["soubor"]
                             navazany_objekt = entry["navazany_objekt"]
                             delete_fedora_transaction = FedoraDeletionOnlyTransaction()
@@ -2689,6 +2702,10 @@ def run_data_import(job_id, user_id, lock_token):
                         for item in fedora_target_items
                     ]
                     redis_connector.set(job_key("import_fedora_target_results_tr"), json.dumps(fedora_target_results))
+                    redis_connector.set(
+                        job_key("import_data_status_message_tr"),
+                        translation_value("cron.tasks.run_data_import.saving_report"),
+                    )
                     # Fail closed before the data transaction commits. Once the commit succeeds, a
                     # hard worker exit can no longer leave committed database changes without the
                     # complete actionable Fedora plan already present in the durable XLSX report.
@@ -2722,11 +2739,17 @@ def run_data_import(job_id, user_id, lock_token):
                     # Nothing from this batch will persist — do not leave the queued Fedora
                     # transactions open.
                     rollback_pending_fedora_delete_commits()
-                elif pending_fedora_delete_commits:
-                    # The database is the single commit point: Fedora deletions are committed only
-                    # after the database transaction commits, so a rollback — including a failure of
-                    # the database commit itself — can never leave them committed.
-                    transaction.on_commit(commit_pending_fedora_delete_commits)
+                else:
+                    # The commit runs when atomic() exits and reports no progress of its own.
+                    redis_connector.set(
+                        job_key("import_data_status_message_tr"),
+                        translation_value("cron.tasks.run_data_import.committing_data"),
+                    )
+                    if pending_fedora_delete_commits:
+                        # The database is the single commit point: Fedora deletions are committed only
+                        # after the database transaction commits, so a rollback — including a failure of
+                        # the database commit itself — can never leave them committed.
+                        transaction.on_commit(commit_pending_fedora_delete_commits)
         except Exception as err:
             # An exception propagating out of the atomic() block rolls the data phase back. This also
             # covers a failure of the database commit itself: Django then discards the on_commit

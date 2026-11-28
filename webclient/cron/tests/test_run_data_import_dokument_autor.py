@@ -4,6 +4,7 @@ import json
 from unittest.mock import patch
 
 from core.forms import ImportDataAdminForm
+from cron.tasks import translation_value
 from cron.tests._run_data_import_mapper_base import JOB_ID, RunDataImportMapperTestBase
 from dokument.models import Dokument, DokumentAutor
 from historie.models import Historie
@@ -60,6 +61,32 @@ class RunDataImportDokumentAutorTest(RunDataImportMapperTestBase):
         self.assertTrue(
             Historie.objects.filter(vazba=self.dokument.historie, poznamka="dokumenty_autori, dokumenty_osoby").exists()
         )
+
+    def test_status_reports_finishing_steps_before_history(self):
+        """Po posledním záznamu stav ohlásí uložení reportu a potvrzení dat, teprve pak historii."""
+        status_ids = []
+
+        def record_translation_value(message_id, *args, **kwargs):
+            status_ids.append(message_id)
+            return translation_value(message_id, *args, **kwargs)
+
+        fake_redis, _ = self.run_import(
+            FILE_KEY,
+            self._base_payload(),
+            extra_patches=[patch("cron.tasks.translation_value", side_effect=record_translation_value)],
+        )
+
+        self.assert_import_success(fake_redis)
+        positions = [
+            status_ids.index(message_id)
+            for message_id in (
+                "cron.tasks.run_data_import.importing_record_data",
+                "cron.tasks.run_data_import.saving_report",
+                "cron.tasks.run_data_import.committing_data",
+                "cron.tasks.run_data_import.creating_history_records",
+            )
+        ]
+        self.assertEqual(positions, sorted(positions))
 
     def test_update_is_rejected(self):
         """Ověřuje, že UPDATE import záznamu dokument autor je odmítnut."""

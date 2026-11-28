@@ -5930,6 +5930,15 @@ msgstr "Import failed while saving record data."
 msgid "cron.tasks.run_data_import.importing_record_data"
 msgstr "Importing records {n}/{total}"
 
+msgid "cron.tasks.run_data_import.deleting_files_progress"
+msgstr "Deleting files in Fedora {n}/{total}"
+
+msgid "cron.tasks.run_data_import.saving_report"
+msgstr "Saving the import report"
+
+msgid "cron.tasks.run_data_import.committing_data"
+msgstr "Committing changes to the database"
+
 #: cron/tasks.py:230
 msgid "cron.tasks.run_data_import.success"
 msgstr "Successfully imported"
