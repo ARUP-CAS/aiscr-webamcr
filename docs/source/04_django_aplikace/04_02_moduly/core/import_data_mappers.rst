@@ -339,6 +339,36 @@ Třídy
       :param file_names: Parametr ``file_names`` se předává do volání ``__init__()``, ``format()``.
 
 
+.. py:class:: ImportDataInvalidCsvError
+
+   Výjimka vyvolaná, pokud soubor z importního archivu nejde načíst jako CSV (kódování nebo formát).
+
+   **Metody:**
+
+   .. py:method:: __init__()
+
+      Inicializuje instanci třídy; volající používají ``encoding`` nebo ``parse``.
+
+      :param message_id: Překladové ID zprávy.
+      :param file_name: Název souboru v archivu.
+      :param params: Další parametry zprávy.
+
+   .. py:method:: encoding()
+
+      Vytvoří chybu pro soubor, který není v kódování UTF-8.
+
+      :param file_name: Název souboru v archivu.
+      :return: Instance výjimky.
+
+   .. py:method:: parse()
+
+      Vytvoří chybu pro soubor, který není platný CSV (prázdný nebo poškozený).
+
+      :param file_name: Název souboru v archivu.
+      :param reason: Popis chyby z knihovny pandas (např. řádek a počet polí).
+      :return: Instance výjimky.
+
+
 .. py:class:: ImportDataIncorrectPrimaryKeyFormatError
 
    Výjimka vyvolaná při nesouladu hodnoty primárního klíče s očekávaným formátem.

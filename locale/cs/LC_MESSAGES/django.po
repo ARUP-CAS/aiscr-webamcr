@@ -2938,6 +2938,12 @@ msgstr "Soubor {file} neodpovídá žádnému modelu."
 msgid "core_admin.ImportDataUnsupportedFilesError.message"
 msgstr "Soubory {files} se nepodařilo zpracovat."
 
+msgid "core_admin.ImportDataInvalidCsvError.message.encoding"
+msgstr "Soubor {file} není v kódování UTF-8."
+
+msgid "core_admin.ImportDataInvalidCsvError.message.parse"
+msgstr "Soubor {file} není platný CSV soubor: {reason}"
+
 #: core/import_data_mappers.py:622
 msgid "core_admin.ImportDataIncorrectPrimaryKeyFormatError.message"
 msgstr "Chybný formát primárního klíče."

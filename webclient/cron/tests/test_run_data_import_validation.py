@@ -301,6 +301,37 @@ class RunDataImportValidationTest(TestCase):
         self.assertIsNotNone(failure_reason_raw)
         self.assertEqual(failure_reason_raw.decode("utf-8"), cron_tasks.IMPORT_FAILURE_REASON_ERROR)
 
+    def _run_validation_of_raw_csv(self, content: bytes) -> dict:
+        """
+        Spustí validaci ZIPu s jedním souborem ``uzivatele.csv`` s daným obsahem a vrátí uloženou stavovou zprávu.
+
+        :param content: Bajty CSV souboru.
+        :return: Rozbalená obálka stavové zprávy (``{id, params}``).
+        """
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("uzivatele.csv", content)
+        fake_redis = self._build_redis(blob=archive.getvalue())
+
+        self._run_validation(fake_redis)
+
+        self._assert_phase(fake_redis, cron_tasks.IMPORT_PHASE_FAILED)
+        return json.loads(fake_redis.get(f"import_data_status_message_tr_{JOB_ID}"))
+
+    def test_csv_not_in_utf8_reports_file_and_encoding(self):
+        """CSV v jiném kódování než UTF-8 se ohlásí s názvem souboru jako chyba kódování."""
+        status = self._run_validation_of_raw_csv(",".join(UZIVATEL_COLUMNS).encode() + "\nJiří\n".encode("cp1250"))
+
+        self.assertEqual(status["id"], "core_admin.ImportDataInvalidCsvError.message.encoding")
+        self.assertEqual(status["params"]["file"], "uzivatele.csv")
+
+    def test_empty_csv_file_reports_file_and_reason(self):
+        """Úplně prázdný CSV soubor se ohlásí s názvem souboru jako neplatný CSV."""
+        status = self._run_validation_of_raw_csv(b"")
+
+        self.assertEqual(status["id"], "core_admin.ImportDataInvalidCsvError.message.parse")
+        self.assertEqual(status["params"]["file"], "uzivatele.csv")
+
     @override_settings()
     def test_oversized_zip_sets_failed_error(self):
         """ZIP překračující ``IMPORT_ZIP_MAX_UNCOMPRESSED_SIZE`` nastaví fázi ``failed`` s ``error`` reason."""

@@ -2935,6 +2935,12 @@ msgstr "File {file} does not correspond to any model."
 msgid "core_admin.ImportDataUnsupportedFilesError.message"
 msgstr "Files {files} could not be processed."
 
+msgid "core_admin.ImportDataInvalidCsvError.message.encoding"
+msgstr "File {file} is not UTF-8 encoded."
+
+msgid "core_admin.ImportDataInvalidCsvError.message.parse"
+msgstr "File {file} is not a valid CSV file: {reason}"
+
 #: core/import_data_mappers.py:622
 msgid "core_admin.ImportDataIncorrectPrimaryKeyFormatError.message"
 msgstr "Invalid primary key format."

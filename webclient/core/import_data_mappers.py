@@ -598,6 +598,42 @@ class ImportDataUnsupportedFilesError(ImportDataError):
         )
 
 
+class ImportDataInvalidCsvError(ImportDataError):
+    """Výjimka vyvolaná, pokud soubor z importního archivu nejde načíst jako CSV (kódování nebo formát)."""
+
+    def __init__(self, message_id, file_name, **params):
+        """
+        Inicializuje instanci třídy; volající používají ``encoding`` nebo ``parse``.
+
+        :param message_id: Překladové ID zprávy.
+        :param file_name: Název souboru v archivu.
+        :param params: Další parametry zprávy.
+        """
+        self.file_name = file_name
+        self._init_message(message_id, file=file_name, **params)
+
+    @classmethod
+    def encoding(cls, file_name):
+        """
+        Vytvoří chybu pro soubor, který není v kódování UTF-8.
+
+        :param file_name: Název souboru v archivu.
+        :return: Instance výjimky.
+        """
+        return cls(gettext_noop("core_admin.ImportDataInvalidCsvError.message.encoding"), file_name)
+
+    @classmethod
+    def parse(cls, file_name, reason):
+        """
+        Vytvoří chybu pro soubor, který není platný CSV (prázdný nebo poškozený).
+
+        :param file_name: Název souboru v archivu.
+        :param reason: Popis chyby z knihovny pandas (např. řádek a počet polí).
+        :return: Instance výjimky.
+        """
+        return cls(gettext_noop("core_admin.ImportDataInvalidCsvError.message.parse"), file_name, reason=reason)
+
+
 class ImportDataIncorrectPrimaryKeyFormatError(ImportDataError):
     """Výjimka vyvolaná při nesouladu hodnoty primárního klíče s očekávaným formátem."""
 

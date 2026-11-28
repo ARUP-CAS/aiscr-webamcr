@@ -44,6 +44,7 @@ from core.import_data_mappers import (
     ImportDataEmptyError,
     ImportDataError,
     ImportDataIntegrityError,
+    ImportDataInvalidCsvError,
     ImportDataMissingFileError,
     ImportDataOrganizationCycleError,
     ImportDataUnsupportedFileError,
@@ -1446,7 +1447,12 @@ def run_data_import_validation(job_id, user_id, lock_token, performed_action):
 
                 for file_name in file_names:
                     with zf.open(file_name) as file:
-                        sheet = pd.read_csv(file, dtype=str)
+                        try:
+                            sheet = pd.read_csv(file, dtype=str)
+                        except UnicodeDecodeError as err:
+                            raise ImportDataInvalidCsvError.encoding(file_name) from err
+                        except (pd.errors.EmptyDataError, pd.errors.ParserError) as err:
+                            raise ImportDataInvalidCsvError.parse(file_name, str(err)) from err
                     file_name = _normalize_import_file_name(file_name)
                     mapper_class = ImportModelMapper.get_import_data_mapper(file_name)
                     seen_in_batch = seen_in_batch_by_mapper.setdefault(file_name, set())
@@ -1562,7 +1568,7 @@ def run_data_import_validation(job_id, user_id, lock_token, performed_action):
         except zipfile.BadZipFile:
             fail_error("core.admin.import_data.error.bad_zip_file")
             return
-        except (ImportDataUnsupportedFilesError, ImportDataUnsupportedFileError) as err:
+        except (ImportDataUnsupportedFilesError, ImportDataUnsupportedFileError, ImportDataInvalidCsvError) as err:
             fail_with_value(import_error_translation_value(err))
             return
         except ImportDataEmptyError as err:
