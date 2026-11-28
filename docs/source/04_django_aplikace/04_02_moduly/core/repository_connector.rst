@@ -1185,3 +1185,11 @@ Funkce
    :param content: ``True`` pro přenos obsahu binárního souboru nebo commit transakce,
        kde se použije ``FEDORA_CONTENT_READ_TIMEOUT``; jinak ``FEDORA_READ_TIMEOUT``.
    :return: Dvojice ``(connect, read)`` v sekundách pro parametr ``timeout`` knihovny ``requests``.
+
+.. py:function:: defer_digiarchiv_update()
+
+   Odloží aktualizaci DigiArchivu z commitů Fedora transakcí v bloku a po bloku ji spustí jednou.
+
+   Commit se změnou (``FedoraTransaction.mark_transaction_as_closed``) v bloku jen zaznamená, že se něco
+   změnilo, místo aby při každém commitu kontroloval fronty Celery a spouštěl aktualizaci. Používá ho
+   import dat, který provádí tisíce commitů.

@@ -5,6 +5,8 @@ import os
 import re
 import threading
 from abc import ABC
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from email.message import Message
 from enum import Enum
@@ -3068,6 +3070,10 @@ class FedoraTransactionStatus(Enum):
     ABORTED = 3
 
 
+#: Stav odložené aktualizace DigiArchivu uvnitř ``defer_digiarchiv_update``; mimo blok ``None``.
+_digiarchiv_update_deferred: ContextVar[Optional[dict]] = ContextVar("_digiarchiv_update_deferred", default=None)
+
+
 class BaseFedoraTransaction(ABC):
     """
     Abstraktní základní třída pro Fedora transakce.
@@ -3337,7 +3343,11 @@ class FedoraTransaction(BaseFedoraTransaction):
         self._send_transaction_request()
         self._perform_post_commit_tasks()
         if settings.DIGIARCHIV_UPDATE != "" and self.changes_count > 0:
-            self.call_digiarchiv_update()
+            deferred = _digiarchiv_update_deferred.get()
+            if deferred is not None:
+                deferred["changed"] = True
+            else:
+                self.call_digiarchiv_update()
         self.__status = FedoraTransactionStatus.COMMITTED
         logger.debug(
             "core_repository_connector.FedoraTransaction.mark_transaction_as_closed.end",
@@ -3444,6 +3454,25 @@ class FedoraTransaction(BaseFedoraTransaction):
                         return
         call_digiarchiv_update_task.apply_async()
         logger.debug("core_repository_connector.FedoraTransaction.call_digiarchiv_update.end")
+
+
+@contextmanager
+def defer_digiarchiv_update():
+    """
+    Odloží aktualizaci DigiArchivu z commitů Fedora transakcí v bloku a po bloku ji spustí jednou.
+
+    Commit se změnou (``FedoraTransaction.mark_transaction_as_closed``) v bloku jen zaznamená, že se něco
+    změnilo, místo aby při každém commitu kontroloval fronty Celery a spouštěl aktualizaci. Používá ho
+    import dat, který provádí tisíce commitů.
+    """
+    state = {"changed": False}
+    token = _digiarchiv_update_deferred.set(state)
+    try:
+        yield
+    finally:
+        _digiarchiv_update_deferred.reset(token)
+        if state["changed"]:
+            FedoraTransaction.call_digiarchiv_update()
 
 
 class FedoraDeletionOnlyTransaction(FedoraTransaction):

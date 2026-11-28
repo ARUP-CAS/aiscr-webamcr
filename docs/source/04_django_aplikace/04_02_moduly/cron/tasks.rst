@@ -378,6 +378,9 @@ Funkce
    :param user_id: Identifikátor objektu ``user``.
    :param lock_token: Token pro ověření vlastnictví importního zámku v Redis.
 
+   Import běží v ``defer_digiarchiv_update``: commity Fedora transakcí nespouštějí aktualizaci DigiArchivu
+   jednotlivě, spustí se jednou po importu, pokud se ve Fedoře něco změnilo.
+
    Možné hodnoty Redis klíče ``import_data_status_message_tr_{job_id}`` (ukládá se překladové
    ID, případně obálka ``{id, params}`` pro parametrizované zprávy; překlad provádí až čtenář
    v locale přihlášeného admina — viz ``translation_value`` a ``translate_status_value``):

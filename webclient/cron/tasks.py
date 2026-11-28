@@ -66,6 +66,7 @@ from core.repository_connector import (
     FedoraError,
     FedoraRepositoryConnector,
     FedoraTransaction,
+    defer_digiarchiv_update,
 )
 from core.translation import format_message
 from core.utils import (
@@ -1728,6 +1729,7 @@ def run_data_import_validation(job_id, user_id, lock_token, performed_action):
 
 
 @shared_task
+@defer_digiarchiv_update()
 def run_data_import(job_id, user_id, lock_token):
     """
     Spustí data import.
@@ -1735,6 +1737,9 @@ def run_data_import(job_id, user_id, lock_token):
     :param job_id: Identifikátor objektu ``job``.
     :param user_id: Identifikátor objektu ``user``.
     :param lock_token: Token pro ověření vlastnictví importního zámku v Redis.
+
+    Import běží v ``defer_digiarchiv_update``: commity Fedora transakcí nespouštějí aktualizaci DigiArchivu
+    jednotlivě, spustí se jednou po importu, pokud se ve Fedoře něco změnilo.
 
     Možné hodnoty Redis klíče ``import_data_status_message_tr_{job_id}`` (ukládá se překladové
     ID, případně obálka ``{id, params}`` pro parametrizované zprávy; překlad provádí až čtenář
