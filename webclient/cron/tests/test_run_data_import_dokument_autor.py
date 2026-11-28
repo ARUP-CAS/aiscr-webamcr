@@ -1,5 +1,6 @@
 """Jednotkové testy pro ``cron.tasks.run_data_import`` — mapper ``DokumentAutorMapper``."""
 
+import json
 from unittest.mock import patch
 
 from core.forms import ImportDataAdminForm
@@ -106,6 +107,20 @@ class RunDataImportDokumentAutorTest(RunDataImportMapperTestBase):
             fake_redis, _ = self.run_import(FILE_KEY, self._base_payload())
 
         self.assert_import_failed(fake_redis)
+
+    def test_record_failure_shows_message_without_traceback(self):
+        """Chyba záznamu v datové fázi se uživateli zobrazí jako zpráva bez Python tracebacku."""
+
+        def failing_save(self, *args, **kwargs):
+            raise RuntimeError("Simulované selhání DB.")
+
+        with patch.object(DokumentAutor, "save", failing_save):
+            fake_redis, _ = self.run_import(FILE_KEY, self._base_payload())
+
+        details = [json.loads(item) for item in fake_redis.lrange(f"import_data_progress_details_tr_{JOB_ID}", 0, -1)]
+        message = details[-1]["params"]["message"]
+        self.assertIn("Simulované selhání DB.", message)
+        self.assertNotIn("Traceback", message)
 
     def test_history_save_failure_marks_import_as_failed(self):
         """Ověřuje, že selhání uložení historie záznamu dokument autor označí import jako selhaný."""

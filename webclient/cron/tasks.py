@@ -2573,31 +2573,33 @@ def run_data_import(job_id, user_id, lock_token):
                             ex=IMPORT_DATA_RUNNING_TTL_SECONDS,
                         )
                     except Exception as err:
-                        logger.info(
+                        logger.error(
                             "cron.tasks.run_data_import.error",
-                            extra={"error": err, "index": record_id, "job_id": job_id},
+                            extra={
+                                "error": err,
+                                "index": record_id,
+                                "job_id": job_id,
+                                "traceback": traceback.format_exc(),
+                            },
                         )
                         fedora_transaction.rollback_transaction()
                         transaction.set_rollback(True)
                         data_rolled_back = True
                         redis_connector.rpush(job_key("import_data_progress_ids"), record_id)
                         # Raw error envelope: the row-failure message is composed at raise time from
-                        # a translated sentence + runtime data (err, serialized_record, action, traceback);
-                        # rendered verbatim (carve-out, see translation_value docstring).
+                        # a translated sentence + runtime data (err, serialized_record, action);
+                        # rendered verbatim (carve-out, see translation_value docstring). The traceback
+                        # goes only to the log above.
                         redis_connector.rpush(
                             job_key("import_data_progress_details_tr"),
                             translation_value(
                                 "cron.tasks.run_data_import.error.row",
                                 raw=True,
-                                message=(
-                                    format_message(
-                                        gettext_noop("cron.tasks.run_data_import.error.message"),
-                                        error=err,
-                                        record=serialized_record,
-                                        action=performed_action,
-                                    )
-                                    + "\n"
-                                    + traceback.format_exc()
+                                message=format_message(
+                                    gettext_noop("cron.tasks.run_data_import.error.message"),
+                                    error=err,
+                                    record=serialized_record,
+                                    action=performed_action,
                                 ),
                             ),
                         )
@@ -2991,7 +2993,7 @@ def run_data_import(job_id, user_id, lock_token):
                     fedora_error_result = translation_value(
                         "cron.tasks.run_data_import.fedora_error",
                         raw=True,
-                        message="{}: {}".format(_("cron.tasks.run_data_import.fedora_error"), fedora_error_stack),
+                        message="{}: {}".format(_("cron.tasks.run_data_import.fedora_error"), err),
                     )
                     for record_id in affected_record_ids:
                         import_fedora_result[record_id].append(fedora_error_result)
@@ -3452,7 +3454,7 @@ def run_data_import(job_id, user_id, lock_token):
                     fedora_error_result = translation_value(
                         "cron.tasks.run_data_import.fedora_error",
                         raw=True,
-                        message="{}: {}".format(_("cron.tasks.run_data_import.fedora_error"), fedora_error_stack),
+                        message="{}: {}".format(_("cron.tasks.run_data_import.fedora_error"), err),
                     )
                     if record_id is not None:
                         import_fedora_result[record_id] = [fedora_error_result]
@@ -3484,9 +3486,7 @@ def run_data_import(job_id, user_id, lock_token):
                     error_result = translation_value(
                         "cron.tasks.run_data_import.cannot_read_from_directory",
                         raw=True,
-                        message="{}: {}".format(
-                            _("cron.tasks.run_data_import.cannot_read_from_directory"), error_stack
-                        ),
+                        message="{}: {}".format(_("cron.tasks.run_data_import.cannot_read_from_directory"), err),
                     )
                     if record_id is not None:
                         import_fedora_result[record_id] = [error_result]
