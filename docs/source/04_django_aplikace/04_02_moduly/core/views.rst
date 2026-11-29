@@ -629,6 +629,13 @@ Třídy
 
       :return: Kanonická cesta k cíli importu, nebo ``None`` pro ostatní katalogy.
 
+   .. py:method:: _catalog_target_token()
+
+      Označí katalog pro ověření cíle při odeslání formuláře.
+
+      :param path: Cesta ke katalogu vybranému v aktuálním požadavku.
+      :return: Token svázaný s cestou ke katalogu a typem pohledu.
+
 
 .. py:class:: TranslationImportView
 
@@ -699,12 +706,12 @@ Třídy
 
    .. py:method:: post()
 
-      Předá Rosettě úpravy běžného katalogu a odmítne úpravy zálohy.
+      Předá Rosettě úpravy katalogu, pokud odpovídá cíli zobrazeného formuláře.
 
       :param request: Požadavek s úpravami překladu.
       :param args: Poziční argumenty předané pohledu Rosetty.
       :param kwargs: Pojmenované argumenty předané pohledu Rosetty.
-      :return: Odpověď Rosetty po zpracování úprav.
+      :return: Odpověď Rosetty nebo přesměrování na seznam katalogů při změně cíle.
       :raises Http404: Pokud vybraný katalog je záloha.
 
    .. py:method:: get_context_data()

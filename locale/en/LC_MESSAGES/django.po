@@ -4488,6 +4488,10 @@ msgstr "The translation file is not in *.po format."
 msgid "core.message_constants.translationImportTargetChanged.text"
 msgstr "The selected catalog may have changed. Reopen the import form from the catalog list."
 
+#: core/message_constants.py:265
+msgid "core.message_constants.translationEditTargetChanged.text"
+msgstr "The selected catalog may have changed. Reopen it from the catalog list before saving."
+
 #: core/message_constants.py:264
 msgid "core.message_constants.applicationRestartError.text"
 msgstr "An error occurred while restarting the application."

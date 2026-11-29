@@ -40,6 +40,7 @@ from core.message_constants import (
     TRANSLATION_DELETE_CANNOT_MAIN,
     TRANSLATION_DELETE_ERROR,
     TRANSLATION_DELETE_SUCCESS,
+    TRANSLATION_EDIT_TARGET_CHANGED,
     TRANSLATION_UPLOAD_ERROR,
     TRANSLATION_UPLOAD_SUCCESS,
     ZAZNAM_SE_NEPOVEDLO_SMAZAT,
@@ -101,7 +102,7 @@ from django.http import (
 )
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
-from django.utils.crypto import salted_hmac
+from django.utils.crypto import constant_time_compare, salted_hmac
 from django.utils.decorators import method_decorator
 from django.utils.functional import cached_property
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -2545,6 +2546,20 @@ class RosettaFileLevelMixinWithBackup(RosettaFileLevelMixin):
                 return None
         return None
 
+    def _catalog_target_token(self, path):
+        """
+        Označí katalog pro ověření cíle při odeslání formuláře.
+
+        :param path: Cesta ke katalogu vybranému v aktuálním požadavku.
+        :return: Token svázaný s cestou ke katalogu a typem pohledu.
+        """
+        view = type(self)
+        return salted_hmac(
+            f"{view.__module__}.{view.__qualname__}.target",
+            path,
+            algorithm="sha256",
+        ).hexdigest()
+
 
 class TranslationImportView(RosettaFileLevelMixinWithBackup, FormView):
     """
@@ -2578,9 +2593,7 @@ class TranslationImportView(RosettaFileLevelMixinWithBackup, FormView):
         :raises Http404: Pokud vybraný katalog nepřijímá import.
         """
         initial = super().get_initial()
-        initial["target_token"] = salted_hmac(
-            "core.views.TranslationImportView.target", self.import_po_file_path, algorithm="sha256"
-        ).hexdigest()
+        initial["target_token"] = self._catalog_target_token(self.import_po_file_path)
         return initial
 
     def form_valid(self, form):
@@ -2679,16 +2692,20 @@ class TranslationFormWithBackupView(RosettaFileLevelMixinWithBackup, LoginRequir
 
     def post(self, request, *args, **kwargs):
         """
-        Předá Rosettě úpravy běžného katalogu a odmítne úpravy zálohy.
+        Předá Rosettě úpravy katalogu, pokud odpovídá cíli zobrazeného formuláře.
 
         :param request: Požadavek s úpravami překladu.
         :param args: Poziční argumenty předané pohledu Rosetty.
         :param kwargs: Pojmenované argumenty předané pohledu Rosetty.
-        :return: Odpověď Rosetty po zpracování úprav.
+        :return: Odpověď Rosetty nebo přesměrování na seznam katalogů při změně cíle.
         :raises Http404: Pokud vybraný katalog je záloha.
         """
-        if "_backup_" in os.path.basename(self.po_file_path):
+        path = self.po_file_path
+        if "_backup_" in os.path.basename(path):
             raise Http404
+        if not constant_time_compare(request.POST.get("target_token", ""), self._catalog_target_token(path)):
+            messages.error(request, TRANSLATION_EDIT_TARGET_CHANGED)
+            return redirect("rosetta-file-list", po_filter=self.po_filter)
         return super().post(request, *args, **kwargs)
 
     def get_context_data(self, **kwargs):
@@ -2704,6 +2721,7 @@ class TranslationFormWithBackupView(RosettaFileLevelMixinWithBackup, LoginRequir
         context["po_filename"] = po_filename
         context["rosetta_i18n_write"] = self.po_file_is_writable and "_backup_" not in po_filename
         context["rosetta_i18n_import"] = self.runtime_po_file_path is not None
+        context["target_token"] = self._catalog_target_token(self.po_file_path)
         return context
 
 

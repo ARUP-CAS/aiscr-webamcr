@@ -80,3 +80,16 @@ The fields below describe that session's state and verification at the time.
 - **Impacted:** Rosetta views, form and template, the catalog import helper, Czech and English message catalogs, translation tests, operator guides, and generated module docs.
 - **Verification:** 129 tests passed in the disposable Python 3.12.15 container with pinned Django 6.0.10 and Rosetta 0.10.4. The repository was mounted read-only. Both language catalogs compiled with `msgfmt --check-format` and the translated form errors were verified. The runner exercised database-free tests with the documented reCAPTCHA test-key check silenced and reported the existing GDAL 3.6.2 warning. All hooks passed on the second `pre-commit run --all-files` after formatting one test and regenerating two module pages.
 - **Close-out:** The patch is in the local PR worktree. The test container was removed. Deployed Celery acceptance depends on the worker update. [Issue #4541](https://github.com/ARUP-CAS/aiscr-webamcr/issues/4541)
+
+## PR #4543 OBS6 follow-up - 2026-11-29
+
+- **When:** 2026-11-29
+- **Agent / runtime:** Codex via API
+- **Model / backend:** The runtime does not expose the exact backend model ID.
+- **Subagents used:** `aiscr-verify` for the source assessment of OBS6.
+- **MCP servers used:** GitHub for the review thread and pinned Rosetta source.
+- **Workflow context used:** Focused AIS CR PR review and user-approved OBS6 fix on `d37ecf794`.
+- **What:** Bind the edit form to the catalog it displayed. Missing or stale tokens return the translator to the catalog list with a localized message before Rosetta saves. The import and edit views share token generation with view-specific salts. [OBS6](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4543#discussion_r4732275073)
+- **Impacted:** Rosetta edit and import views, edit template, Czech and English catalogs, view tests, and generated view documentation.
+- **Verification:** 130 tests passed with Python 3.12.15, Django 6.0.10 and Rosetta 0.10.4 in a disposable container with a read-only checkout. The new test changes the catalog at the edit index and checks that Rosetta receives no save call and both catalogs stay intact. The updated backup test covers a valid token for a backup and a valid edit submission for the live catalog. Both catalogs passed `msgfmt --check-format` and the localized messages matched the compiled entries. Python compilation and all pre-commit hooks passed. The container reported the existing GDAL 3.6.2 warning.
+- **Close-out:** The fix is in the local PR worktree. The test container was removed.

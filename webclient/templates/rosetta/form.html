@@ -71,6 +71,7 @@
 
         <form method="post" action="" class="results">
             {% csrf_token %}
+            <input type="hidden" name="target_token" value="{{ target_token }}">
             <table id="result_list">
                 <thead>
                     <tr>

@@ -262,6 +262,7 @@ TRANSLATION_FILE_TOOSMALL: Final = _("core.message_constants.translationFileTooS
 TRANSLATION_FILE_TOO_LARGE: Final = _("core.message_constants.translationFileTooLarge.text")
 TRANSLATION_FILE_WRONG_FORMAT: Final = _("core.message_constants.translationFileWrongFormat.text")
 TRANSLATION_IMPORT_TARGET_CHANGED: Final = _("core.message_constants.translationImportTargetChanged.text")
+TRANSLATION_EDIT_TARGET_CHANGED: Final = _("core.message_constants.translationEditTargetChanged.text")
 
 # restart aplikace
 APPLICATION_RESTART_ERROR: Final = _("core.message_constants.applicationRestartError.text")

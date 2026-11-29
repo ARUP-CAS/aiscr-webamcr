@@ -4465,6 +4465,10 @@ msgstr "Soubor s překlady je není ve formátu *.po."
 msgid "core.message_constants.translationImportTargetChanged.text"
 msgstr "Cílový katalog se mohl změnit. Otevřete formulář importu znovu ze seznamu katalogů."
 
+#: core/message_constants.py:265
+msgid "core.message_constants.translationEditTargetChanged.text"
+msgstr "Cílový katalog se mohl změnit. Před uložením jej znovu otevřete ze seznamu katalogů."
+
 #: core/message_constants.py:264
 msgid "core.message_constants.applicationRestartError.text"
 msgstr "Při restartu aplikace došlo k chybě."

@@ -13,6 +13,7 @@ from unittest import mock
 
 from core.constants import MAX_TRANSLATION_CATALOG_FILE_SIZE_BYTES
 from core.forms import TranslationImportForm
+from core.message_constants import TRANSLATION_EDIT_TARGET_CHANGED
 from core.utils import find_pos_with_backup
 from core.views import TranslationFormWithBackupView, TranslationImportView
 from django.conf import settings
@@ -255,17 +256,54 @@ class TranslationImportViewAccessTest(SimpleTestCase):
             self.assertFalse(response.context_data["rosetta_i18n_write"])
             self.assertFalse(response.context_data["rosetta_i18n_import"])
 
-            request = self.factory.post(EDIT_URL)
+            request = self.factory.post(EDIT_URL, {"target_token": response.context_data["target_token"]})
             request.user = user
             with self.assertRaises(Http404):
                 view(request, **{**KWARGS, "idx": 1})
             save.assert_not_called()
 
+            request = self.factory.get(EDIT_URL)
+            request.user = user
+            response = view(request, **KWARGS)
+            request = self.factory.post(EDIT_URL, {"target_token": response.context_data["target_token"]})
+            request.user = user
             self.assertEqual(view(request, **KWARGS).status_code, 204)
             save.assert_called_once()
 
         self.assertEqual(backup_path.read_text(encoding="utf-8"), CATALOG_TEXT)
         self.assertFalse(backup_path.with_suffix(".mo").exists())
+
+    def test_uprava_odmitne_stary_formular_po_presunu_indexu(self):
+        """Přesun indexu při úpravě katalogu vrátí uživatele na seznam a katalogy zůstanou beze změny."""
+        earlier_locale = self.catalog_root / "a" / "locale"
+        user = mock.Mock(is_authenticated=True)
+        view = TranslationFormWithBackupView.as_view()
+        with (
+            override_settings(LOCALE_PATHS=[earlier_locale, self.locale]),
+            mock.patch(ACCESS, return_value=lambda u: True),
+            mock.patch("rosetta.views.TranslationFormView.post", return_value=HttpResponse(status=204)) as save,
+            mock.patch("core.views.messages.error") as error,
+        ):
+            request = self.factory.get(EDIT_URL)
+            request.user = user
+            response = view(request, **KWARGS)
+            token = response.context_data["target_token"]
+            self.assertContains(response, f'<input type="hidden" name="target_token" value="{token}">')
+            earlier_catalog = self._write_catalog(earlier_locale)
+            self.assertNotEqual(view(request, **KWARGS).context_data["target_token"], token)
+
+            for data in ({"target_token": token}, {}):
+                with self.subTest(data=data):
+                    request = self.factory.post(EDIT_URL, data)
+                    request.user = user
+                    response = view(request, **KWARGS)
+                    self.assertRedirects(response, "/rosetta/files/project/", fetch_redirect_response=False)
+                    error.assert_called_with(request, TRANSLATION_EDIT_TARGET_CHANGED)
+
+            save.assert_not_called()
+        for catalog in (self.po_path, earlier_catalog):
+            self.assertEqual(list(catalog.parent.iterdir()), [catalog])
+            self.assertEqual(catalog.read_text(encoding="utf-8"), CATALOG_TEXT)
 
 
 class TranslationImportFormTest(SimpleTestCase):
