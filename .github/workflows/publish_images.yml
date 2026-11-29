@@ -26,6 +26,10 @@ jobs:
   build_publish_images:
     if: startsWith(inputs.tag, 'v')
     name: Build and publish images
+    # secrets: inherit nepředává secrets prostředí; zapisovací token Docker Hub je jen v release.
+    environment:
+      name: release
+      deployment: false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:

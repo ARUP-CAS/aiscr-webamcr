@@ -75,6 +75,7 @@ case "$*" in
   "exec "*)
     [[ "$*" == *"script -e -q -c"* ]] || exit 88
     exit "${CHILD_EXIT:-0}" ;;
+  "stack deploy"*) printf 'images %s %s %s\n' "${amcr_image-}" "${proxy_image-}" "${redis_image-}" >> "$TRACE" ;;
 esac
 exit 0
 """,
@@ -408,6 +409,45 @@ exit 0
                 else:
                     self.assertIn("usage:", result.stdout)
                 self.assert_no_deployment_setup()
+
+    def test_verified_digests_pin_every_image_or_stop_before_docker(self):
+        """Tři ověřené digesty připnou stažení i stack; neúplná či chybná sada skončí před Dockerem."""
+        digests = {
+            "AMCR_WEB_DIGEST": "sha256:" + "a" * 64,
+            "AMCR_PROXY_DIGEST": "sha256:" + "b" * 64,
+            "AMCR_REDIS_DIGEST": "sha256:" + "c" * 64,
+        }
+        base = "ghcr.io/arup-cas/aiscr-webamcr"
+        web = f"{base}:1.2.3@{digests['AMCR_WEB_DIGEST']}"
+        proxy = f"{base}-proxy:1.2.3@{digests['AMCR_PROXY_DIGEST']}"
+        redis = f"{base}-redis:1.2.3@{digests['AMCR_REDIS_DIGEST']}"
+        result = self.execute("prod_deploy.sh", ["GitHub", "-t", "1.2.3"], **digests)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        trace = self.trace.read_text(encoding="utf-8").splitlines()
+        self.assertIn(f"pull {proxy}", trace)
+        self.assertIn(f"pull {web}", trace)
+        self.assertIn(f"images {web} {proxy} {redis}", trace)
+        result = self.execute("ci_deployment/deploy_server.sh", ["1.2.3", self.root.as_posix(), "GitHub"], **digests)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"images {web} {proxy} {redis}", self.trace.read_text(encoding="utf-8").splitlines())
+        for invalid in (
+            {"AMCR_WEB_DIGEST": digests["AMCR_WEB_DIGEST"]},
+            dict(digests, AMCR_REDIS_DIGEST="sha256:short"),
+            dict(digests, AMCR_PROXY_DIGEST="latest"),
+        ):
+            with self.subTest(invalid=invalid):
+                result = self.execute("prod_deploy.sh", ["GitHub", "-t", "1.2.3"], **invalid)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Image digests must be three", result.stderr)
+                self.assertEqual(self.trace.read_text(encoding="utf-8"), "")
+
+    def test_without_digests_images_stay_tag_based(self):
+        """Volající bez digestů, například starší wrapper, nasadí image podle tagu jako dříve."""
+        result = self.execute("prod_deploy.sh", ["DockerHub", "-t", "1.2.3"])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        trace = self.trace.read_text(encoding="utf-8").splitlines()
+        self.assertIn("pull aiscr/webamcr:1.2.3", trace)
+        self.assertIn("images aiscr/webamcr:1.2.3 aiscr/webamcr-proxy:1.2.3 aiscr/webamcr-redis:1.2.3", trace)
 
     def test_production_operation_order_tag_selection_and_guidance(self):
         """Pořadí operací, společný tag i pokyny bez voleb zůstanou zachovány."""

@@ -180,6 +180,14 @@ files, including the local `docker-compose-dev-local-*.yml`. The issue excludes
 those files from deliberate work; their automatic alignment is accepted.
 Dependabot already covers `docker-compose` (`.github/dependabot.yml:97`).
 
+Two findings from implementation: the hook's `--fix` rewrites whole files
+through `ruamel.yaml` and wraps long values and commands at 80 columns, so the
+consumer files are pinned with the same line-level edits as
+`docker-compose.yml` and the hook only confirms alignment. The documentation
+generator derived an image's name and version by splitting on the last `:`;
+it now drops the `@sha256:` suffix first, so pinned images keep their entries in
+the generated image overview (`scripts/test_generate_docker_images.py`).
+
 ### Credential rotation
 
 The TEST SSH key, the release app key and the Docker Hub write token are
@@ -210,10 +218,11 @@ apply phase. No configuration sync is planned.
 ## Risks / Trade-offs
 
 - [The DEV key and the VPN identity remain reachable from any branch] →
-  Documented as accepted; DEV holds no production personal data
-  ([ARUP-CAS/aiscr-webamcr#4264](https://github.com/ARUP-CAS/aiscr-webamcr/issues/4264),
-  reported by the maintainer); a DEV-only VPN identity depends on an open
-  question.
+  Documented as accepted; neither DEV nor TEST holds production personal data
+  (TEST through the anonymisation in
+  [ARUP-CAS/aiscr-webamcr#4264](https://github.com/ARUP-CAS/aiscr-webamcr/issues/4264),
+  DEV as confirmed by the maintainer on 2026-11-29; both reported, not
+  inspected); a DEV-only VPN identity depends on an open question.
 - [Administrators can bypass environment protection and pull request rules] →
   Accepted for a small internal group and documented.
 - [Any branch workflow can push to GHCR] → Deployments verify attestations;

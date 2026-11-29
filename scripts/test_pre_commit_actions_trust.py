@@ -22,6 +22,62 @@ from generate_module_docs import (  # noqa: E402  # pylint: disable=wrong-import
     action_reference_errors,
 )
 
+VPN_CONFIG = Path(".github/vpn/openvpn20_huldio_ci.ovpn")
+VPN_SECRETS = {
+    "VPN_CA_CRT": "ca-fixture",
+    "VPN_USER_CRT": "cert-fixture",
+    "VPN_USER_KEY": "key-fixture",
+    "VPN_SECRET_USERNAME_PASSWORD": "pass'word\"$(printf INJECTION_CANARY >&2)`printf INJECTION_CANARY >&2`",
+}
+# Náhrada OpenVPN řeší --cd v pořadí argumentů a čte soubory z konfigurace jako skutečný klient.
+OPENVPN_STUB = r"""set -euo pipefail
+printf '%s\0' "$#" "$@" >> "$VPN_TRACE"
+config=""
+askpass=""
+while (($#)); do
+  case "$1" in
+    --cd) cd -- "$2"; shift 2 ;;
+    --config) config="$2"; shift 2 ;;
+    --askpass) askpass="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+printf 'config=%s\n' "$config" > "$VPN_RESOLVED"
+while read -r directive value || [[ -n "$directive" ]]; do
+  value="${value%$'\r'}"
+  case "$directive" in
+    ca|cert|key) printf '%s=' "$directive" >> "$VPN_RESOLVED"; cat -- "$value" >> "$VPN_RESOLVED" ;;
+  esac
+done < "$config"
+printf 'askpass=' >> "$VPN_RESOLVED"
+cat -- "$askpass" >> "$VPN_RESOLVED"
+"""
+
+
+def vpn_expression_steps(steps):
+    """Vrátí kroky VPN, jejichž shellový zdroj obsahuje výraz GitHub Actions.
+
+    :param steps: Kroky jobu workflow.
+    :return: Názvy kroků VPN s ``${{`` ve zdroji shellu.
+    """
+    return [step["name"] for step in steps if "VPN" in step.get("name", "") and "${{" in step.get("run", "")]
+
+
+def tree_snapshot(path):
+    """Zachytí obsah složky včetně cílů symbolických odkazů.
+
+    :param path: Kořen sledované složky.
+    :return: Slovník relativních cest na obsah souboru nebo cíl odkazu.
+    """
+    snapshot = {}
+    for item in sorted(path.rglob("*")):
+        key = item.relative_to(path).as_posix()
+        if item.is_symlink():
+            snapshot[key] = "link:" + os.readlink(item)
+        elif item.is_file():
+            snapshot[key] = item.read_bytes()
+    return snapshot
+
 
 class ActionReferenceTests(unittest.TestCase):
     """Záměrně poškodí odkazy a ověří odmítnutí i přesnou diagnostiku."""
@@ -183,6 +239,79 @@ class ActionReferenceTests(unittest.TestCase):
             self.assertNotIn("date_stamp", calls[0])
 
 
+class CredentialScopeTests(unittest.TestCase):
+    """Ověří, že přihlašovací údaje vydání a aplikace pre-commit čtou jen jejich joby."""
+
+    RELEASE_SECRETS = ("AISCR_AMCR_ACTIONS_KEY", "DOCKER_HUB_TOKEN")
+    RELEASE_JOBS = {
+        ("new-version.yml", "update_files"),
+        ("new-version.yml", "new_version"),
+        ("publish_images.yml", "build_publish_images"),
+    }
+
+    def jobs(self):
+        """Načte všechny joby všech workflow.
+
+        :return: Trojice názvu souboru, identifikátoru jobu a jeho definice.
+        """
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+            for job_id, job in workflow["jobs"].items():
+                yield path.name, job_id, job
+
+    def test_release_credentials_stay_in_release_jobs(self):
+        """Jen joby vydání deklarují release a jen ony čtou klíč vydání nebo zapisovací token Docker Hub."""
+        declared, readers = set(), set()
+        for name, job_id, job in self.jobs():
+            environment = job.get("environment")
+            if isinstance(environment, dict) and environment.get("name") == "release":
+                declared.add((name, job_id))
+                self.assertEqual(environment.get("deployment"), "false", (name, job_id))
+            text = json.dumps(job)
+            if any(f"secrets.{secret}" in text for secret in self.RELEASE_SECRETS):
+                readers.add((name, job_id))
+        self.assertEqual(declared, self.RELEASE_JOBS)
+        self.assertEqual(readers, self.RELEASE_JOBS)
+
+    def test_deployment_jobs_read_uniform_secrets_from_their_environment(self):
+        """Nasazení volí prostředí podle vstupu, testy DEV čtou DEV a žádný job nečte secret s příponou prostředí."""
+        jobs = {(name, job_id): job for name, job_id, job in self.jobs()}
+        deployment = jobs[("deployment.yml", "deployment")]
+        tests = jobs[("run-tests.yml", "deployment")]
+        self.assertEqual(deployment["environment"], "${{ inputs.environment }}")
+        workflow = yaml.load(
+            (ROOT / ".github/workflows/deployment.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader
+        )
+        self.assertEqual(workflow["on"]["workflow_dispatch"]["inputs"]["environment"]["options"], ["DEV", "TEST"])
+        self.assertEqual(tests["environment"], {"name": "DEV", "deployment": "false"})
+        allowed = {
+            "DEPLOYMENT_SERVER",
+            "SSH_KNOWN_HOST",
+            "SSH_PRIVATE_KEY_SERVER",
+            "VPN_CA_CRT",
+            "VPN_USER_CRT",
+            "VPN_USER_KEY",
+            "VPN_SECRET_USERNAME_PASSWORD",
+        }
+        for job in (deployment, tests):
+            names = set(re.findall(r"secrets\.([A-Z0-9_]+)", json.dumps(job)))
+            self.assertEqual(names, allowed)
+        for name, job_id, job in self.jobs():
+            self.assertIsNone(re.search(r"secrets\.[A-Z0-9_]+_(DEV|TEST)\b", json.dumps(job)), (name, job_id))
+
+    def test_pre_commit_fixes_and_scout_use_their_own_credentials(self):
+        """Opravné PR mintuje aplikace pre-commit a Docker Scout čte samostatný token mimo prostředí."""
+        jobs = {(name, job_id): job for name, job_id, job in self.jobs()}
+        login = next(step for step in jobs[("pre_commit.yml", "pre-commit")]["steps"] if step.get("id") == "app-token")
+        self.assertEqual(login["with"]["client-id"], "${{ vars.AISCR_PRECOMMIT_CLIENT_ID }}")
+        self.assertEqual(login["with"]["private-key"], "${{ secrets.AISCR_PRECOMMIT_KEY }}")
+        scout = jobs[("docker_scout.yml", "create-report")]
+        self.assertNotIn("environment", scout)
+        self.assertIn("secrets.DOCKER_SCOUT_TOKEN", json.dumps(scout))
+        readers = {key for key, job in jobs.items() if "secrets.AISCR_PRECOMMIT_KEY" in json.dumps(job)}
+        self.assertEqual(readers, {("pre_commit.yml", "pre-commit")})
+
+
 class SSHTestCase(unittest.TestCase):
     """Připraví izolované prostředí pro skutečný agent a náhrady síťových operací."""
 
@@ -200,11 +329,13 @@ class SSHTestCase(unittest.TestCase):
         self.remote = next(step["run"] for step in steps if step.get("name") == "SSH deployment a testy")
         self.results = next(step["run"] for step in steps if step.get("id") == "test-result")
         self.assertEqual(self.cleanup["if"], "always()")
-        self.assertEqual(self.setup["env"]["SSH_PRIVATE_KEY"], "${{ secrets.SSH_PRIVATE_KEY_SERVER_DEV }}")
+        self.assertEqual(self.setup["env"]["SSH_PRIVATE_KEY"], "${{ secrets.SSH_PRIVATE_KEY_SERVER }}")
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.runner_temp = self.root / "runner-temp"
         self.runner_temp.mkdir()
+        self.home = self.root / "home"
+        self.home.mkdir()
         self.state = self.root / "github-env"
         self.state.write_text("", encoding="utf-8")
         executable = self.run_shell("command -v ssh-agent")
@@ -298,7 +429,7 @@ class SSHTestCase(unittest.TestCase):
             GITHUB_OUTPUT=(self.root / "outputs").as_posix(),
             GITHUB_STEP_SUMMARY=(self.root / "summary").as_posix(),
             TEST_BIN=self.bin.as_posix(),
-            TEST_SSH_DIR=(self.root / "ssh").as_posix(),
+            HOME=self.home.as_posix(),
             GITHUB_WORKSPACE=ROOT.as_posix(),
             RUNNER_TEMP=self.runner_temp.as_posix(),
             PYTHON_TEST_EXE=Path(sys.executable).as_posix(),
@@ -323,6 +454,9 @@ class SSHTestCase(unittest.TestCase):
             IMAGE_TAG="1.2.3",
             DEPLOYMENT_SOURCE="GitHub",
             OPERATIONS=(self.root / "operations").as_posix(),
+            WEB_DIGEST="sha256:" + "1" * 64,
+            PROXY_DIGEST="sha256:" + "2" * 64,
+            REDIS_DIGEST="sha256:" + "3" * 64,
         )
         environment.update(values)
         prefix = (
@@ -345,31 +479,41 @@ class SSHTestCase(unittest.TestCase):
         if (self.root / "agent-start").is_file():
             self.run_shell('eval "$(cat "$AGENT_TRACE")" > /dev/null\n' + self.cleanup["run"])
 
-    def deployment_workspace(self, steps, tag, helper=True, tag_has_helper=False):
-        """Připraví dvě oddělené složky podle deklarace checkoutu v deployment workflow.
+    def workflow_source(self, steps):
+        """Ověří checkout revize workflow a vrátí soubory, které z ní deployment čte.
 
         :param steps: Kroky deployment workflow.
-        :param tag: Název testovaného tagu.
-        :param helper: Zda je dostupný soubor z revize workflow.
-        :param tag_has_helper: Zda stejný soubor obsahuje také tag.
-        :return: Kořen lokálního checkoutu tagu.
+        :return: Cílová složka checkoutu a relativní cesty jeho sparse checkoutu.
         """
-        checkout = next(step for step in steps if step.get("id") == "checkout-ssh-helper")
+        checkout = next(step for step in steps if step.get("id") == "checkout-workflow-source")
         release = next(step for step in steps if step.get("with", {}).get("ref", "").startswith("refs/tags/"))
         self.assertEqual(checkout["uses"], release["uses"])
         self.assertEqual(release["with"]["ref"], "refs/tags/${{ steps.normalize-tag.outputs.git_tag }}")
         self.assertEqual(checkout["with"]["ref"], "${{ github.workflow_sha }}")
         self.assertEqual(checkout["with"]["persist-credentials"], "false")
         self.assertEqual(checkout["with"]["sparse-checkout-cone-mode"], "false")
-        relative_helper = Path(checkout["with"]["sparse-checkout"])
-        self.assertEqual(relative_helper.as_posix(), "scripts/ssh_arguments.sh")
+        files = [Path(line) for line in checkout["with"]["sparse-checkout"].split()]
+        self.assertIn(Path("scripts/ssh_arguments.sh"), files)
+        return checkout["with"]["path"], files
+
+    def deployment_workspace(self, steps, tag, helper=True, tag_has_helper=False):
+        """Připraví dvě oddělené složky podle deklarace checkoutu v deployment workflow.
+
+        :param steps: Kroky deployment workflow.
+        :param tag: Název testovaného tagu.
+        :param helper: Zda jsou dostupné soubory z revize workflow.
+        :param tag_has_helper: Zda stejné soubory obsahuje také tag.
+        :return: Kořen lokálního checkoutu tagu.
+        """
+        source, files = self.workflow_source(steps)
         workspace = self.root / tag
         workspace.mkdir(exist_ok=True)
-        for parent, available in ((workspace / checkout["with"]["path"], helper), (workspace, tag_has_helper)):
-            path = parent / relative_helper
-            if available:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes((ROOT / relative_helper).read_bytes())
+        for relative in files:
+            for parent, available in ((workspace / source, helper), (workspace, tag_has_helper)):
+                path = parent / relative
+                if available:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes((ROOT / relative).read_bytes())
         return workspace.as_posix()
 
     def agent_environment(self):
@@ -380,14 +524,26 @@ class SSHTestCase(unittest.TestCase):
         return dict(line.split("=", 1) for line in self.state.read_text(encoding="utf-8").splitlines())
 
     def workflow_script(self, script):
-        """Izoluje known_hosts a nahradí vstupy bez změny řízení SSH kroku.
+        """Nahradí vstupy GitHub Actions bez změny řízení SSH kroku.
+
+        Domovská složka je pro každý test dočasná, takže ``known_hosts`` zapisuje sdílený pomocník mimo uživatelský profil.
 
         :param script: Zdroj shellového kroku se vstupy GitHub Actions.
-        :return: Blok workflow se syntetickým hostem a dočasnou cestou known_hosts.
+        :return: Blok workflow se syntetickým hostem.
         """
-        script = script.replace("~/.ssh", '"$TEST_SSH_DIR"')
-        context = {"secrets.DEPLOYMENT_SERVER_DEV": "test-fixture"}
+        context = {"secrets.DEPLOYMENT_SERVER": "test-fixture"}
         return re.sub(r"\$\{\{\s*(.*?)\s*\}\}", lambda match: context[match.group(1)], script)
+
+    def assert_trusted_host(self, lines):
+        """Ověří záznamy hostitele a na POSIX i oprávnění 700 a 644.
+
+        :param lines: Očekávané řádky souboru ``known_hosts``.
+        """
+        ssh_dir = self.home / ".ssh"
+        self.assertEqual((ssh_dir / "known_hosts").read_text(encoding="utf-8").splitlines(), lines)
+        if os.name != "nt":
+            self.assertEqual(ssh_dir.stat().st_mode & 0o777, 0o700)
+            self.assertEqual((ssh_dir / "known_hosts").stat().st_mode & 0o777, 0o644)
 
     def assert_agent_stopped(self):
         """Ověří nedostupnost zaznamenaného socketu po skutečném úklidu."""
@@ -402,6 +558,7 @@ class SSHAgentTests(SSHTestCase):
         """Klíč s CRLF funguje pro SSH a výsledková SCP bez opětovného načtení."""
         setup = self.run_shell(self.setup["run"], SSH_PRIVATE_KEY=self.private_key.replace("\n", "\r\n"))
         self.assertEqual(setup.returncode, 0, setup.stderr)
+        self.assert_trusted_host(["test-fixture-known-host"])
         state = self.agent_environment()
         self.assertEqual(set(state), {"SSH_AUTH_SOCK", "SSH_AGENT_PID"})
         self.assertNotIn("PRIVATE KEY", setup.stdout + setup.stderr + self.state.read_text(encoding="utf-8"))
@@ -447,6 +604,57 @@ class SSHAgentTests(SSHTestCase):
         """Chyba VPN před inicializací nesmí poškodit cizí agent."""
         cleanup = self.run_shell(self.cleanup["run"])
         self.assertEqual(cleanup.returncode, 0, cleanup.stderr)
+
+
+class SSHHelperTests(SSHTestCase):
+    """Spustí sdílený pomocník SSH samostatně, se skutečným agentem a dočasným domovem."""
+
+    helper = 'source "$GITHUB_WORKSPACE/scripts/ssh_agent.sh"\n'
+    trap = "trap 'ssh-agent -k > /dev/null 2>&1 || true' EXIT\n"
+
+    def test_load_key_strips_carriage_returns(self):
+        """Klíč s CRLF se načte do agenta, který volající uklidí svým trapem."""
+        result = self.run_shell(
+            self.helper + self.trap + 'ssh_agent_load_key "fixture error"\nssh-add -l > "$FINGERPRINTS"\n',
+            SSH_PRIVATE_KEY=self.private_key.replace("\n", "\r\n"),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("actions-trust-test", (self.root / "fingerprints").read_text(encoding="utf-8"))
+        self.assertNotIn("PRIVATE KEY", result.stdout + result.stderr)
+        self.assert_agent_stopped()
+
+    def test_invalid_key_reports_annotation_and_caller_trap_stops_agent(self):
+        """Neplatný klíč vrátí chybu s anotací, bez obsahu klíče, a trap volajícího agent ukončí."""
+        secret = "invalid-helper-key-that-must-not-appear"
+        result = self.run_shell(
+            self.helper + self.trap + 'ssh_agent_load_key "fixture error"\necho UNREACHABLE\n', SSH_PRIVATE_KEY=secret
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("::error::fixture error", result.stdout)
+        self.assertNotIn("UNREACHABLE", result.stdout)
+        self.assertNotIn(secret, result.stdout + result.stderr)
+        self.assert_agent_stopped()
+
+    def test_trust_host_appends_with_restricted_modes(self):
+        """Záznam hostitele se připojí a nastaví 700 pro složku i 644 pro soubor, i když složka existovala volněji."""
+        (self.home / ".ssh").mkdir(mode=0o755)
+        result = self.run_shell(self.helper + 'ssh_trust_host "$SSH_KNOWN_HOST"\nssh_trust_host "second host"\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_trusted_host(["test-fixture-known-host", "second host"])
+
+    def test_workflows_load_keys_and_hosts_only_through_the_helper(self):
+        """Žádný krok obou workflow nenačítá klíč ani nezapisuje host mimo sdílený pomocník."""
+        for name in ("deployment", "run-tests"):
+            with self.subTest(workflow=name):
+                steps = yaml.load(
+                    (ROOT / f".github/workflows/{name}.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader
+                )["jobs"]["deployment"]["steps"]
+                runs = [step.get("run", "") for step in steps]
+                self.assertEqual(sum("ssh_agent_load_key" in run for run in runs), 1)
+                self.assertEqual(sum('ssh_trust_host "$SSH_KNOWN_HOST"' in run for run in runs), 1)
+                for run in runs:
+                    for inline in ("ssh-agent -s", "ssh-add", "known_hosts", ".ssh"):
+                        self.assertNotIn(inline, run)
 
 
 class SummaryResultTests(SSHTestCase):
@@ -687,8 +895,7 @@ class DeploymentAgentTests(SSHTestCase):
         connection = next(step for step in job["steps"] if step.get("name") == "SSH connection")
         for step in job["steps"]:
             self.assertEqual("SSH_PRIVATE_KEY" in step.get("env", {}), step == connection)
-        self.assertIn("secrets.SSH_PRIVATE_KEY_SERVER_DEV", connection["env"]["SSH_PRIVATE_KEY"])
-        self.assertIn("secrets.SSH_PRIVATE_KEY_SERVER_TEST", connection["env"]["SSH_PRIVATE_KEY"])
+        self.assertEqual(connection["env"]["SSH_PRIVATE_KEY"], "${{ secrets.SSH_PRIVATE_KEY_SERVER }}")
         self.write_tool("ping", "exit 0\n")
         workspace = self.deployment_workspace(job["steps"], "v1.2.3")
         for key, client_exit, expected in (
@@ -709,7 +916,266 @@ class DeploymentAgentTests(SSHTestCase):
                 self.assertEqual(clients.exists(), key == self.private_key)
                 self.assertNotIn(key, result.stdout + result.stderr + self.state.read_text(encoding="utf-8"))
                 self.assertNotIn("SSH_AUTH_SOCK", self.state.read_text(encoding="utf-8"))
+                if key == self.private_key:
+                    self.assert_trusted_host(["test-fixture-known-host"])
+                    (self.home / ".ssh" / "known_hosts").unlink()
                 self.assert_agent_stopped()
+
+
+class VPNTests(SSHTestCase):
+    """Spustí skutečné kroky VPN s náhradou OpenVPN, která řeší cesty jako skutečný klient."""
+
+    def setUp(self):
+        """Načte kroky obou workflow a nahradí sudo, OpenVPN a ping záznamem volání."""
+        super().setUp()
+        self.steps = {
+            name: yaml.load(
+                (ROOT / f".github/workflows/{name}.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader
+            )["jobs"]["deployment"]["steps"]
+            for name in ("deployment", "run-tests")
+        }
+        self.write_tool("sudo", 'exec "$@"\n')
+        self.write_tool("openvpn", OPENVPN_STUB)
+        self.write_tool("ping", 'printf "%s\\n" "$3" >> "$PING_TRACE"\n')
+        self.vpn_dir = self.runner_temp / "vpn"
+
+    def step(self, workflow, name):
+        """Vrátí krok workflow podle názvu.
+
+        :param workflow: Název workflow bez přípony.
+        :param name: Název kroku.
+        :return: Definice kroku.
+        """
+        return next(step for step in self.steps[workflow] if step.get("name") == name)
+
+    def checkout(self, workflow):
+        """Připraví checkout, ze kterého daný workflow spouští VPN.
+
+        Deployment dostane checkout tagu s cizí konfigurací a symbolickým odkazem na místě klíče
+        a oddělenou revizi workflow podle sparse checkoutu. Workflow testů čte vlastní revizi.
+
+        :param workflow: Název workflow bez přípony.
+        :return: Kořen checkoutu a cesta konfigurace, kterou má OpenVPN použít.
+        """
+        workspace = self.root / f"{workflow}-checkout"
+        tag_vpn = workspace / VPN_CONFIG.parent
+        tag_vpn.mkdir(parents=True)
+        if workflow == "run-tests":
+            (workspace / VPN_CONFIG).write_bytes((ROOT / VPN_CONFIG).read_bytes())
+            return workspace, workspace / VPN_CONFIG
+        source, files = self.workflow_source(self.steps["deployment"])
+        self.assertIn(VPN_CONFIG, files)
+        (workspace / VPN_CONFIG).write_text("ca tag-controlled.crt\n", encoding="utf-8")
+        try:
+            (tag_vpn / "openvpn20_huldio_ci_user.key").symlink_to(self.root / "outside-canary")
+        except OSError:
+            pass
+        trusted = workspace / source / VPN_CONFIG
+        trusted.parent.mkdir(parents=True)
+        trusted.write_bytes((ROOT / VPN_CONFIG).read_bytes())
+        return workspace, trusted
+
+    def run_vpn(self, workflow, workspace):
+        """Spustí nastavení a připojení VPN s hodnotami secrets pouze v prostředí kroku.
+
+        :param workflow: Název workflow bez přípony.
+        :param workspace: Kořen checkoutu jako GITHUB_WORKSPACE.
+        :return: Výsledky kroků nastavení a připojení.
+        """
+        values = dict(
+            GITHUB_WORKSPACE=workspace.as_posix(),
+            VPN_TRACE=(self.root / "vpn-trace").as_posix(),
+            VPN_RESOLVED=(self.root / "vpn-resolved").as_posix(),
+            **VPN_SECRETS,
+        )
+        setup = self.run_shell(self.step(workflow, "Setup VPN config")["run"], **values)
+        connect = self.run_shell(self.step(workflow, "Connect VPN")["run"], **values)
+        return setup, connect
+
+    def test_vpn_steps_take_values_only_from_their_environment(self):
+        """Kroky VPN nemají výraz ve zdroji shellu a kontrola vložený výraz odhalí."""
+        expected = {key: f"${{{{ secrets.{key} }}}}" for key in VPN_SECRETS}
+        for workflow, steps in self.steps.items():
+            with self.subTest(workflow=workflow):
+                self.assertEqual(vpn_expression_steps(steps), [])
+                self.assertEqual(self.step(workflow, "Setup VPN config")["env"], expected)
+        wait = self.step("run-tests", "Wait for VPN & DNS resolve")
+        self.assertEqual(wait["env"], {"DEPLOYMENT_SERVER": "${{ secrets.DEPLOYMENT_SERVER }}"})
+        reinserted = "\necho ${{ secrets.VPN_USER_KEY }}"
+        mutated = [dict(step, run=step.get("run", "") + reinserted) for step in self.steps["deployment"]]
+        self.assertIn("Setup VPN config", vpn_expression_steps(mutated))
+
+    def test_openvpn_uses_workflow_revision_config_and_private_key_material(self):
+        """OpenVPN čte konfiguraci revize workflow a soubory VPN jen z vlastní složky běhu."""
+        for workflow in ("deployment", "run-tests"):
+            with self.subTest(workflow=workflow):
+                for name in ("vpn-trace", "vpn-resolved"):
+                    (self.root / name).unlink(missing_ok=True)
+                workspace, config = self.checkout(workflow)
+                before = tree_snapshot(workspace)
+                setup, connect = self.run_vpn(workflow, workspace)
+                self.assertEqual(setup.returncode, 0, setup.stderr)
+                self.assertEqual(connect.returncode, 0, connect.stderr)
+                self.assertNotIn("INJECTION_CANARY", setup.stdout + setup.stderr + connect.stdout + connect.stderr)
+                resolved = (self.root / "vpn-resolved").read_text(encoding="utf-8")
+                self.assertEqual(
+                    resolved,
+                    f"config={config.as_posix()}\n"
+                    + "".join(
+                        f"{directive}={VPN_SECRETS[key]}\n"
+                        for directive, key in (("ca", "VPN_CA_CRT"), ("cert", "VPN_USER_CRT"), ("key", "VPN_USER_KEY"))
+                    )
+                    + f"askpass={VPN_SECRETS['VPN_SECRET_USERNAME_PASSWORD']}\n",
+                )
+                fields = (self.root / "vpn-trace").read_text(encoding="utf-8").split("\0")[1:-1]
+                self.assertLess(fields.index("--cd"), fields.index("--config"))
+                self.assertEqual(fields[fields.index("--cd") + 1], self.vpn_dir.as_posix())
+                self.assertEqual(fields[fields.index("--askpass") + 1], (self.vpn_dir / "askpass.txt").as_posix())
+                self.assertEqual(tree_snapshot(workspace), before)
+                self.assertFalse((self.root / "outside-canary").exists())
+                if os.name != "nt":
+                    modes = {path.name: path.stat().st_mode & 0o777 for path in self.vpn_dir.iterdir()}
+                    self.assertEqual(set(modes.values()), {0o600}, modes)
+                    self.assertEqual(self.vpn_dir.stat().st_mode & 0o777, 0o700)
+                for path in self.vpn_dir.iterdir():
+                    path.unlink()
+
+    def test_wait_step_passes_the_server_address_as_data(self):
+        """Adresa serveru z prostředí dojde do ping beze změny a nic z ní se nevykoná."""
+        address = "dev.example$(printf INJECTION_CANARY >&2)"
+        for workflow in ("deployment", "run-tests"):
+            with self.subTest(workflow=workflow):
+                trace = self.root / "ping-trace"
+                trace.unlink(missing_ok=True)
+                result = self.run_shell(
+                    self.step(workflow, "Wait for VPN & DNS resolve")["run"],
+                    DEPLOYMENT_SERVER=address,
+                    PING_TRACE=trace.as_posix(),
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("INJECTION_CANARY", result.stdout + result.stderr)
+                self.assertEqual(trace.read_text(encoding="utf-8").splitlines(), [address, address])
+
+
+class ProvenanceTests(SSHTestCase):
+    """Spustí kontrolu původu nad skutečným repozitářem Git a náhradou ``gh``, která zaznamená volání."""
+
+    GH_STUB = r"""printf '%s\0' "$#" "$@" >> "$GH_TRACE"
+image="${3#oci://}"
+if [[ -n "${GH_FAIL_IMAGE:-}" && "$image" == *"$GH_FAIL_IMAGE"* ]]; then echo "no attestation" >&2; exit 1; fi
+if [[ "${GH_TWO_DIGESTS:-}" == 1 ]]; then printf '%064d\n%064d\n' 1 2; exit 0; fi
+printf '%s' "$image" | sha256sum | cut -c1-64
+"""
+
+    def setUp(self):
+        """Připraví repozitář s tagem v historii main i mimo ni a načte kroky nasazení."""
+        super().setUp()
+        steps = yaml.load(
+            (ROOT / ".github/workflows/deployment.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader
+        )["jobs"]["deployment"]["steps"]
+        self.steps = steps
+        self.provenance = next(step for step in steps if step.get("id") == "provenance")
+        self.repo = self.root / "release-checkout"
+        script = (
+            "set -e\n"
+            'git init -q -b main "$FIXTURE_REPO"\ncd "$FIXTURE_REPO"\n'
+            "git -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m released\n"
+            "git tag v1.2.3\ngit checkout -q -b side\n"
+            "git -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m unreviewed\n"
+            "git tag v9.9.9\ngit checkout -q main\ngit update-ref refs/remotes/origin/main refs/heads/main\n"
+        )
+        created = self.run_shell(script, FIXTURE_REPO=self.repo.as_posix())
+        self.assertEqual(created.returncode, 0, created.stderr)
+        self.write_tool("gh", self.GH_STUB)
+        self.outputs = self.root / "outputs"
+        self.trace = self.root / "gh-trace"
+
+    def verify(self, tag, source="GitHub", **values):
+        """Spustí skutečný krok kontroly původu v checkoutu tagu.
+
+        :param tag: Tag vydání s předponou ``v``.
+        :param source: Zdroj image ze vstupu workflow.
+        :param values: Další proměnné náhrady ``gh``.
+        :return: Výsledek kroku.
+        """
+        self.outputs.write_text("", encoding="utf-8")
+        self.trace.unlink(missing_ok=True)
+        return self.run_shell(
+            'cd "$FIXTURE_REPO"\n' + self.provenance["run"],
+            FIXTURE_REPO=self.repo.as_posix(),
+            GIT_TAG=tag,
+            IMAGE_TAG=tag[1:],
+            DEPLOYMENT_SOURCE=source,
+            GITHUB_REPOSITORY="ARUP-CAS/aiscr-webamcr",
+            GH_TOKEN="fixture-token",
+            GH_TRACE=self.trace.as_posix(),
+            **values,
+        )
+
+    def calls(self):
+        """Načte argumenty volání ``gh`` oddělené znakem NUL.
+
+        :return: Seznam argumentů každého volání.
+        """
+        fields = self.trace.read_text(encoding="utf-8").split("\0")[:-1] if self.trace.exists() else []
+        calls = []
+        while fields:
+            count = int(fields[0])
+            calls.append(fields[1 : 1 + count])
+            fields = fields[1 + count :]
+        return calls
+
+    def test_provenance_runs_before_any_credential_and_feeds_the_ssh_step(self):
+        """Kontrola předchází VPN i SSH a krok SSH bere digesty jen z jejích výstupů."""
+        names = [step.get("name") for step in self.steps]
+        index = self.steps.index(self.provenance)
+        for name in ("Install OpenVPN", "Setup VPN config", "Connect VPN", "SSH connection"):
+            self.assertLess(index, names.index(name))
+        connection = self.steps[names.index("SSH connection")]
+        for variable, output in (("WEB_DIGEST", "web"), ("PROXY_DIGEST", "proxy"), ("REDIS_DIGEST", "redis")):
+            self.assertEqual(connection["env"][variable], f"${{{{ steps.provenance.outputs.{output}_digest }}}}")
+        self.assertNotIn("${{", self.provenance["run"])
+
+    def test_tag_from_main_with_attested_images_yields_three_digests(self):
+        """Tag v historii main a ověřené image dají tři digesty pro oba registry."""
+        for source, prefix in (("GitHub", "ghcr.io/arup-cas/aiscr-"), ("DockerHub", "docker.io/aiscr/")):
+            with self.subTest(source=source):
+                result = self.verify("v1.2.3", source)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                images = [f"{prefix}webamcr{suffix}:1.2.3" for suffix in ("", "-proxy", "-redis")]
+                self.assertEqual([call[2] for call in self.calls()], [f"oci://{image}" for image in images])
+                for call in self.calls():
+                    self.assertEqual(call[:2], ["attestation", "verify"])
+                    for flag, value in (
+                        ("--repo", "ARUP-CAS/aiscr-webamcr"),
+                        ("--signer-workflow", "ARUP-CAS/aiscr-webamcr/.github/workflows/publish_images.yml"),
+                        ("--source-ref", "refs/heads/main"),
+                    ):
+                        self.assertEqual(call[call.index(flag) + 1], value)
+                    self.assertIn("--deny-self-hosted-runners", call)
+                expected = [
+                    f"{name}_digest=sha256:{hashlib.sha256(image.encode()).hexdigest()}"
+                    for name, image in zip(("web", "proxy", "redis"), images, strict=True)
+                ]
+                self.assertEqual(self.outputs.read_text(encoding="utf-8").splitlines(), expected)
+
+    def test_tag_outside_main_is_refused_before_any_image_check(self):
+        """Tag mimo historii main skončí chybou dřív, než se ověří jakýkoli image."""
+        result = self.verify("v9.9.9")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not in the history of main", result.stdout)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.outputs.read_text(encoding="utf-8"), "")
+
+    def test_image_without_provenance_or_with_ambiguous_digest_is_refused(self):
+        """Chybějící atestace i nejednoznačný digest zastaví nasazení s názvem image."""
+        result = self.verify("v1.2.3", GH_FAIL_IMAGE="aiscr-webamcr-proxy")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("aiscr-webamcr-proxy:1.2.3 has no build provenance from main", result.stdout)
+        result = self.verify("v1.2.3", GH_TWO_DIGESTS="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("did not verify to exactly one digest", result.stdout)
+        self.assertEqual(self.outputs.read_text(encoding="utf-8"), "")
 
 
 class WorkflowInputTests(SSHTestCase):
@@ -741,7 +1207,13 @@ class WorkflowInputTests(SSHTestCase):
             path = self.root / name
             path.write_text(
                 f'#!/usr/bin/env bash\nprintf "%s\\0" {operation} "$#" "$@" >> "$OPERATIONS"\n'
-                + ('cat > /dev/null\nexit "${DEPLOY_FIXTURE_EXIT:-0}"\n' if operation == "deploy" else ""),
+                + (
+                    'printf "%s\\n" "${AMCR_WEB_DIGEST-}" "${AMCR_PROXY_DIGEST-}" "${AMCR_REDIS_DIGEST-}"'
+                    ' > "${DIGEST_TRACE:-/dev/null}"\n'
+                    'cat > /dev/null\nexit "${DEPLOY_FIXTURE_EXIT:-0}"\n'
+                    if operation == "deploy"
+                    else ""
+                ),
                 encoding="utf-8",
                 newline="\n",
             )
@@ -883,8 +1355,24 @@ class WorkflowInputTests(SSHTestCase):
         self.assertEqual(result.returncode, 7, result.stderr)
         self.assertEqual([operation for operation, _ in self.operations()], ["deploy"])
 
+    DIGESTS = {name: "sha256:" + hashlib.sha256(name.encode()).hexdigest() for name in ("web", "proxy", "redis")}
+
+    def digest_values(self, **overrides):
+        """Sestaví proměnné kroku SSH s ověřenými digesty.
+
+        :param overrides: Náhrady jednotlivých digestů.
+        :return: Proměnné ``WEB_DIGEST``, ``PROXY_DIGEST`` a ``REDIS_DIGEST`` a cesta záznamu.
+        """
+        digests = dict(self.DIGESTS, **overrides)
+        return dict(
+            WEB_DIGEST=digests["web"],
+            PROXY_DIGEST=digests["proxy"],
+            REDIS_DIGEST=digests["redis"],
+            DIGEST_TRACE=(self.root / "digests").as_posix(),
+        )
+
     def test_deployment_transport_preserves_source_and_tag_arguments(self):
-        """Deployment předá normalizovaný tag a oba zdroje beze změny přes vzdálený shell."""
+        """Deployment předá normalizovaný tag, oba zdroje a ověřené digesty beze změny přes vzdálený shell."""
         for source, tag, tag_has_helper in (("GitHub", "v1.4.0", False), ("DockerHub", "v2.0.0", True)):
             with self.subTest(source=source, tag=tag):
                 (self.root / "operations").unlink(missing_ok=True)
@@ -896,23 +1384,48 @@ class WorkflowInputTests(SSHTestCase):
                     GITHUB_WORKSPACE=workspace,
                     GIT_TAG=tag,
                     IMAGE_TAG=tag[1:],
+                    **self.digest_values(),
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(self.operations()[-1], ("deploy", [tag[1:], self.root.as_posix(), source]))
                 self.assertIn(("git", ["checkout", "-f", f"refs/tags/{tag}"]), self.operations())
+                self.assertEqual(
+                    (self.root / "digests").read_text(encoding="utf-8").splitlines(), list(self.DIGESTS.values())
+                )
+                self.assert_agent_stopped()
+
+    def test_malformed_digest_stops_the_remote_body_before_deployment(self):
+        """Digest mimo tvar sha256 se odmítne na serveru dřív, než se změní pracovní kopie či stack."""
+        workspace = self.deployment_workspace(self.deployment_steps, "v1.4.0")
+        for value in ("", "sha256:short", "sha256:" + "A" * 64, "sha256:" + "a" * 64 + "; printf INJECTION_CANARY"):
+            with self.subTest(value=value):
+                (self.root / "operations").unlink(missing_ok=True)
+                result = self.run_shell(
+                    self.workflow_script(self.deploy["run"]),
+                    SSH_PRIVATE_KEY=self.private_key,
+                    GITHUB_WORKSPACE=workspace,
+                    GIT_TAG="v1.4.0",
+                    IMAGE_TAG="1.4.0",
+                    **self.digest_values(proxy=value),
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Invalid image digest", result.stdout + result.stderr)
+                self.assertNotIn("INJECTION_CANARY", result.stdout + result.stderr)
+                self.assertEqual(self.operations(), [])
                 self.assert_agent_stopped()
 
     def test_missing_workflow_helper_stops_before_ssh(self):
-        """Chybějící pomocník workflow zastaví SSH i při dostupné kopii v tagu."""
+        """Chybějící pomocníci workflow zastaví krok před agentem i při dostupné kopii v tagu."""
         workspace = self.deployment_workspace(self.deployment_steps, "v2.0.0", helper=False, tag_has_helper=True)
         result = self.run_shell(
             self.workflow_script(self.deploy["run"]), SSH_PRIVATE_KEY=self.private_key, GITHUB_WORKSPACE=workspace
         )
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("ssh_arguments.sh", result.stderr)
+        self.assertIn("ssh_agent.sh", result.stderr)
         self.assertFalse((self.root / "clients").exists())
         self.assertEqual(self.operations(), [])
-        self.assert_agent_stopped()
+        self.assertFalse((self.root / "agent-start").exists())
+        self.assertFalse((self.home / ".ssh").exists())
 
 
 if __name__ == "__main__":

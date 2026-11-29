@@ -42,6 +42,10 @@ jobs:
   update_files:
     name: Update citation
     needs: release_gate
+    # Klíč aplikace vydání je jen v prostředí release, které připouští pouze main.
+    environment:
+      name: release
+      deployment: false
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -195,6 +199,9 @@ jobs:
   new_version:
     name: Create new tag
     needs: update_files
+    environment:
+      name: release
+      deployment: false
     permissions:
       contents: read
     runs-on: ubuntu-latest

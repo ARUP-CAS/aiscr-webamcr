@@ -57,7 +57,7 @@ services:
       start_period: 30s
 
   sidecar:
-    image: eeacms/rsync:3.1
+    image: eeacms/rsync:3.1@sha256:0a1aeb0be88aac159aedbd6c59b2d6f0dcf8fcc61d7fdf6445a2b7dd60e541b7
     environment:
       - CRON_TASK_1=*/1 * * * * rsync -a /vol/web/locale/* /backup/
     volumes:
@@ -88,7 +88,7 @@ services:
       start_period: 30s
   
   redis-exporter:
-    image: oliver006/redis_exporter:v1.97.0-alpine
+    image: oliver006/redis_exporter:v1.97.0-alpine@sha256:ae30be386ab25600a8b222538a868d1b156b7e411073f7d2d5208fe79cc98d81
     ports:
       - "9121:9121"
     secrets:
@@ -154,7 +154,7 @@ services:
       - redis
 
   celery_exporter:
-    image: danihodovic/celery-exporter:0.10.14
+    image: danihodovic/celery-exporter:0.10.14@sha256:7e4622746e7d07eca0040a476ba4d904383f70ef7f90ef2db68a49bdf4c1b203
     networks:
       - prod-net
     secrets:
@@ -169,7 +169,7 @@ services:
     entrypoint: ["/bin/sh", "/docker-entrypoint.d/celery_exporter_entrypoint.sh"]
 
   grafana:
-    image: grafana/grafana-enterprise:13.3
+    image: grafana/grafana-enterprise:13.3@sha256:dbaedd1c24b184e4e2cb3838a6da6b0d6800df7b5c7e5314b7ebdf144f8a9f14
     restart: always
     depends_on:
       - prometheus
@@ -186,7 +186,7 @@ services:
       - prod-net
 
   prometheus:
-    image: prom/prometheus:v3.16.0
+    image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
     restart: always
     volumes:
       - ./prometheus:/etc/prometheus
@@ -204,7 +204,7 @@ services:
 
 
   logstash:
-    image: docker.elastic.co/logstash/logstash:9.5.6
+    image: docker.elastic.co/logstash/logstash:9.5.6@sha256:1c121727d99978dd119c7c748cff53b76508263618785bb1fa03f17c5ef31d32
     restart: always
     # Image Logstashe neumí *_FILE proměnné; heslo pro logstash.conf (${ES_PASSWORD}) se načte ze secretu.
     entrypoint:
@@ -220,7 +220,7 @@ services:
       - logstash_elastic_pass
 
   elasticsearch:
-    image: docker.elastic.co/elasticsearch/elasticsearch:9.5.6
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.5.6@sha256:79b4f1de4c15e6eca824723086a51e5934406d614d410cc11be77748cafac537
     hostname: elasticsearch
     restart: always
     environment:
@@ -245,7 +245,7 @@ services:
           memory: "2G"
 
   kibana:
-    image: docker.elastic.co/kibana/kibana:9.5.6
+    image: docker.elastic.co/kibana/kibana:9.5.6@sha256:c7ed45da5c3cfea020fc6c99ce027f4d21d19dab330379c5115d5eb95f6ecebc
     restart: always
     environment:
       - ELASTICSEARCH_URL=http://elasticsearch:9200
@@ -259,7 +259,7 @@ services:
       - ./kibana/kibana.yml:/usr/share/kibana/config/kibana.yml:ro
 
   selenium:
-    image: selenium/standalone-chromium:156.0
+    image: selenium/standalone-chromium:156.0@sha256:63b48b7cfab51ae3604bd11f83d62146961f707bebbce4f98ac542e0be29b645
     ports:
       - 4444:4444
       - 7900:7900
@@ -286,7 +286,7 @@ services:
       start_period: 30s
 
   cadvisor:
-    image: gcr.io/cadvisor/cadvisor:v0.55.1
+    image: gcr.io/cadvisor/cadvisor:v0.55.1@sha256:3de2bd5203120b866d74a9b283b2ffb8ec382fbf9dc321814700c6ea6f44ec57
     volumes:
       - "/:/rootfs:ro"
       - "/var/run:/var/run:ro"
@@ -304,7 +304,7 @@ services:
     restart: always
 
   postgresql_exporter:
-    image: prometheuscommunity/postgres-exporter:v0.20.1
+    image: prometheuscommunity/postgres-exporter:v0.20.1@sha256:ac5ec343104fae0e2d84a27bb8d69b38430a11910c5382cad85d478d2bab713e
     restart: always
     environment:
       - DATA_SOURCE_URI_FILE=/run/secrets/postgresql_exporter_uri
