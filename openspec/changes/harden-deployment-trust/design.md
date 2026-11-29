@@ -1,0 +1,262 @@
+# Design
+
+Source: [ARUP-CAS/aiscr-webamcr#4570](https://github.com/ARUP-CAS/aiscr-webamcr/issues/4570).
+The issue's Problem section holds the evidence with its tiers; this document
+cites it rather than repeating it. Motivation: proposal.md, Why.
+
+## Context
+
+- Line references below are to `00c68a561`, the head of
+  [ARUP-CAS/aiscr-webamcr#4544](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4544).
+  The workflows and `.github/vpn/` are unchanged since `e0831d563`.
+- `deployment.yml` checks out the selected tag (`:66-69`) and reads only
+  `scripts/ssh_arguments.sh` from `github.workflow_sha` (`:71-79`). The VPN
+  configuration, its relative key paths
+  (`.github/vpn/openvpn20_huldio_ci.ovpn:16-18`) and the secrets written for it
+  (`:88-91`) all live in the tag checkout. `run-tests.yml` checks out its own
+  revision (`:74-75`).
+- Both deployment jobs read every deployment secret at repository level
+  (`deployment.yml:39-44,114`, `run-tests.yml:42-45,111,136-137`) and expand
+  secrets into VPN script text (`deployment.yml:88-91,101,106`,
+  `run-tests.yml:84-87,97,102`) (read).
+- `aiscr-amcr-actions` is exempt from the `main` and `test` branch rulesets, has
+  `contents: write` without `workflows`, and its key is a repository-level secret
+  (read via API). It pushes the citation commit straight to `main`
+  (`new-version.yml:183-184`; commit `3d4a4dd15` has no pull request,
+  instrumented). That any branch workflow can mint its token and write to
+  `main` is inferred and was not attempted.
+- `publish_images.yml` signs images and attaches build-provenance attestations
+  (`:166-191`) since `a38f7efbd`. `gh attestation verify` pinned to
+  `publish_images.yml` on `refs/heads/main` accepts `1.2.1-beta3` and later and
+  refuses `1.2.1-alpha5` and `1.2.0`, which were built from `dev`
+  (instrumented on 2026-11-29, GitHub registry only). Server scripts pull images
+  by tag (`scripts/prod_deploy.sh:170-177,206`).
+- DEV tests run from any branch and build their own images
+  (`scripts/test_deploy.sh:158`); `deployment.yml` has run only from `main` since
+  2026-04 (read via API).
+- The capabilities `github-actions-trust` and `deployment-automation` exist only
+  as deltas of the unarchived change `pin-github-actions`.
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- Each credential is readable only from the branches and jobs that need it.
+- Everything a deployment runs on the runner comes from the workflow revision;
+  everything it deploys on a server traces back to reviewed `main`.
+- Older releases stay deployable only when they meet the same provenance rule.
+
+**Non-Goals:**
+
+- Restricting GHCR writes to `main`; the only mechanism is a personal token.
+- A `creation` rule for release tags; the ancestry check covers the same risk.
+- Changing the deployment scripts of existing tags or unifying SSH agent
+  lifetimes.
+- Any asset from the aiscr-management hub: every file is created locally and no
+  configuration sync is involved.
+
+## Decisions
+
+### OpenVPN configuration and key material
+
+`deployment.yml` adds `.github/vpn/openvpn20_huldio_ci.ovpn` to its existing
+`github.workflow_sha` sparse checkout. Both workflows write the VPN files from
+step environment variables into `$RUNNER_TEMP/vpn` under umask 077 and run
+`sudo openvpn --cd "$RUNNER_TEMP/vpn" --config <absolute path>`, with `--cd`
+before `--config`. The configuration names bare file names. `run-tests.yml`
+reads the same file from its own revision, so both change in one commit.
+
+Alternatives: keeping the tag's configuration and comparing its hash breaks
+older tags whose file differs; writing the key material into `.workflow-source`
+places it inside a repository checkout, which the spec excludes. The
+current behaviour of relative paths without `--cd` is inferred; `--cd` makes
+the resolution explicit instead of relying on it.
+
+### Secrets in VPN steps
+
+The VPN setup and wait steps take secrets and the server address from step
+`env`. The existing assertion that refuses `${{` in script text
+(`scripts/test_pre_commit_actions_trust.py:785-786`) extends to every VPN step
+in both workflows. Leaving the expansions in place was rejected: the repository
+already passes inputs as data, and the values only stay safe while no secret
+contains shell syntax.
+
+### Shared SSH helper
+
+A new sourced `scripts/ssh_agent.sh` provides one function that starts the agent
+and loads the key without carriage returns, and one that records the host with
+modes 700 and 644. `scripts/ssh_arguments.sh` keeps only argument quoting.
+`deployment.yml` lists both files in its sparse checkout and keeps its `trap`;
+`run-tests.yml` sources the helper from its own checkout and keeps its
+`GITHUB_ENV` hand-off and the "Stop SSH agent" step. Extending
+`scripts/ssh_arguments.sh` instead was rejected because it would mix a pure
+quoting helper with side effects. The generated script reference page is
+regenerated with `docs/generate_module_docs.py`.
+
+### Environments for deployment secrets
+
+`DEV` has no branch policy and no reviewers: DEV tests must run from any
+branch, and approving 10 to 18 test runs a month would add friction without a
+basis for the reviewer's decision. The separation is organisational and the
+accepted risk is documented. `TEST` admits only `main` and requires approval by
+designated deployers, who may approve their own run; the reviewer list is the
+list of people allowed to deploy TEST. Reusing `testing` was rejected because it
+is the release gate and would mix release approvals with deployments.
+
+The names match the workflow input (`DEV`, `TEST`), so `deployment.yml`
+declares `environment: ${{ inputs.environment }}` and both environments carry
+`DEPLOYMENT_SERVER`, `SSH_KNOWN_HOST`, `SSH_PRIVATE_KEY_SERVER` and copies of
+`VPN_*`. `run-tests.yml` declares `DEV` with `deployment: false`, because a test
+run is not a deployment record; whether environment secrets reach a job with
+`deployment: false` is to be confirmed by the first DEV run, with a plain
+environment declaration as the fallback.
+
+### Release credentials confined to main
+
+This is variant b of the issue: the release app keeps its `main` exemption for
+the citation commit, and its key moves into a `release` environment that admits
+only `main`, has no reviewers and is declared with `deployment: false`. The
+existing `release_gate` remains the approval. The jobs that use the key
+(`update_files`, `new_version`) and the reusable publishing job declare
+`release`, because `secrets: inherit` does not pass environment secrets to a
+reusable workflow; the release run verifies this.
+
+A second GitHub App with `contents` and `pull_requests` write and no ruleset
+bypass creates the pre-commit fix pull requests. Its key stays at repository
+level because pre-commit runs for pull requests to `main` and `test`; with it,
+a writer can act only within their own rights. The release app loses its unused
+`test` exemption, and GitHub Actions may no longer approve pull requests.
+Variant a, dropping the citation push and the exemption, was rejected by the
+maintainer because it adds a manual step to every release.
+
+### Registry credentials
+
+The Docker Hub write token moves into `release`. Docker Scout gets a distinct
+read-only token; if Docker Scout needs more than read access, the narrowest
+working scope is recorded instead. GHCR writes through `GITHUB_TOKEN` with
+`packages: write` stay possible from any branch; deployment verification is the
+control for them.
+
+### Tag provenance
+
+After the tag checkout, `deployment.yml` checks
+`git merge-base --is-ancestor <tag commit> origin/main` for DEV and TEST alike,
+before the VPN connection and without an override. 479 of 480 release tags pass;
+`v0.4.68` is refused and stays in place. A `creation` ruleset rule was rejected:
+it would need the release app as a bypass actor and add nothing over the
+ancestry check.
+
+### Image provenance and digests
+
+Before the VPN connection, the runner verifies the web, proxy and redis images
+of the selected registry with
+`gh attestation verify --repo ARUP-CAS/aiscr-webamcr --signer-workflow ARUP-CAS/aiscr-webamcr/.github/workflows/publish_images.yml --source-ref refs/heads/main`
+and records each digest. The `gh` CLI is preinstalled on hosted runners and was
+used for the probes; `cosign verify` with the same certificate identity is an
+equivalent fallback. The Docker Hub variant has not been probed yet and is
+verified during implementation.
+
+The digests travel to the server as `ssh_command` arguments under the static
+remote body from the workflow revision. `scripts/prod_deploy.sh` in new tags
+accepts them and deploys `image@sha256:` references; scripts of older tags
+ignore them and pull by tag, which leaves a short gap that the documentation
+records. Verifying only on the server was rejected for TEST, because the
+scripts of older tags cannot verify anything.
+
+### Manual production verification
+
+`scripts/prod_deploy.sh` verifies the same rule on the server before pulling and
+stops without touching the running stack when verification fails. The tool and
+the network access from the servers are an open question; the requirement does
+not depend on the answer.
+
+### Third-party images
+
+Third-party images in `docker-compose.yml` get `tag@digest` references. The
+`container-image-reference-parity` hook
+(`scripts/check_container_image_reference_parity.py --fix`) treats
+`docker-compose.yml` as the source of truth and aligns the consumer compose
+files, including the local `docker-compose-dev-local-*.yml`. The issue excludes
+those files from deliberate work; their automatic alignment is accepted.
+Dependabot already covers `docker-compose` (`.github/dependabot.yml:97`).
+
+### Credential rotation
+
+The TEST SSH key, the release app key and the Docker Hub write token are
+replaced during the move, and the old values are revoked only after the new path
+is verified. Moving a secret does not revoke a copy read earlier, and earlier
+reads cannot be ruled out, although nothing indicates a leak. The DEV key and
+the VPN identity stay reachable from any branch, so rotating them would close
+nothing.
+
+### Archive order
+
+This change archives after `pin-github-actions`: its MODIFIED delta of
+`deployment-automation` needs that capability's main spec, and
+`openspec validate` reports that archive would refuse it until then. The branch
+is stacked on the branch of
+[ARUP-CAS/aiscr-webamcr#4544](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4544);
+when that pull request merges, the draft pull request moves to `test`, and a
+squash merge requires `git rebase --onto test`.
+
+### Operations outside the code
+
+Creating the environments and the second app, editing rulesets and the Actions
+setting, rotating credentials and deleting repository-level secrets are
+administrator actions, each approved on its own. Live runs on DEV and TEST and
+the release run touch live environments and need explicit approval in the
+apply phase. No configuration sync is planned.
+
+## Risks / Trade-offs
+
+- [The DEV key and the VPN identity remain reachable from any branch] →
+  Documented as accepted; DEV holds no production personal data
+  ([ARUP-CAS/aiscr-webamcr#4264](https://github.com/ARUP-CAS/aiscr-webamcr/issues/4264),
+  reported by the maintainer); a DEV-only VPN identity depends on an open
+  question.
+- [Administrators can bypass environment protection and pull request rules] →
+  Accepted for a small internal group and documented.
+- [Any branch workflow can push to GHCR] → Deployments verify attestations;
+  external consumers are told to verify them.
+- [Older attested releases pull by tag after verification] → The gap is short
+  and documented; new releases deploy by digest.
+- [An attestation proves origin, not version] → An older signed image under a
+  newer tag would deploy an older reviewed release; accepted and documented.
+- [The release run breaks after the key move] → Repository-level copies are
+  removed only after a successful release run; until then a revert restores the
+  old path.
+- [Branches created before the secret move fail `Run tests`] → The deployment
+  guide tells contributors to rebase onto `test`.
+- [Production verification is blocked by server tooling or network access] →
+  TEST keeps the runner check meanwhile and the production gap stays documented.
+- [#4544 is squash-merged] → Rebase this branch with `git rebase --onto test`.
+
+## Migration Plan
+
+1. Land the code-only groups (VPN source, shared helper) with their regression
+   tests; DEV can be verified from the feature branch.
+2. Create the `release` environment and the second app and store the new
+   credentials there while the repository-level copies stay, so the current
+   `main` keeps working.
+3. Create `DEV` and `TEST` with the uniform secrets and the new TEST key before
+   the workflows that read them reach any branch that runs.
+4. After the change reaches `main`, verify a TEST deployment, the branch probe
+   and a release run; only then delete the repository-level copies, revoke the
+   old credentials, remove the `test` exemption and turn off pull request
+   approval by Actions.
+5. Enable the provenance checks with digest deployment and pin the third-party
+   images, then verify the refusal probes.
+
+Rollback before step 4 is a revert of the workflow commits. After step 4 it
+means re-creating repository-level secrets from the rotated values.
+
+## Open Questions
+
+- Where does the CI VPN identity reach in the institute network, and can a
+  DEV-only identity be issued? Owner: vojtakus (task in the source issue). `VPN_*` is
+  duplicated into both environments either way; a separate identity would be
+  follow-up work outside this change.
+- Which tool and network path do the TEST and production servers use to verify
+  image attestations before pulling? Owner: jhavrlant (task in the source issue). The
+  requirement is tool-independent; the production verification task waits for
+  the answer.
