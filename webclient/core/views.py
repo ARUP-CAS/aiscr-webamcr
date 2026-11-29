@@ -7,6 +7,7 @@ import unicodedata
 import zipfile
 from datetime import datetime
 from io import BytesIO
+from pathlib import Path
 
 import pandas
 from adb.models import Adb
@@ -100,11 +101,12 @@ from django.http import (
 )
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils.crypto import salted_hmac
 from django.utils.decorators import method_decorator
 from django.utils.functional import cached_property
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext as _
-from django.utils.translation import gettext_noop
+from django.utils.translation import gettext_noop, to_locale
 from django.views import View
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_protect
@@ -2515,6 +2517,34 @@ class RosettaFileLevelMixinWithBackup(RosettaFileLevelMixin):
             raise Http404
         return path
 
+    @cached_property
+    def runtime_po_file_path(self):
+        """
+        Ověří, zda je vybraný katalog zapisovatelný runtime ``django.po`` pro zvolený jazyk.
+
+        Cesta musí odpovídat umístění překladů v ``LOCALE_PATHS`` i po rozlišení symbolických odkazů.
+
+        :return: Kanonická cesta k cíli importu, nebo ``None`` pro ostatní katalogy.
+        """
+        path = Path(self.po_file_path)
+        if path.name != "django.po" or not self.po_file_is_writable:
+            return None
+        if self.language_id not in dict(settings.LANGUAGES):
+            return None
+
+        catalog = Path(to_locale(self.language_id), "LC_MESSAGES", "django.po")
+        for locale_path in settings.LOCALE_PATHS:
+            root = Path(os.path.abspath(locale_path))
+            if path != root / catalog:
+                continue
+            try:
+                resolved_path = path.resolve(strict=True)
+                if resolved_path == root.resolve(strict=True) / catalog and resolved_path.is_file():
+                    return str(resolved_path)
+            except (OSError, RuntimeError):
+                return None
+        return None
+
 
 class TranslationImportView(RosettaFileLevelMixinWithBackup, FormView):
     """
@@ -2530,39 +2560,42 @@ class TranslationImportView(RosettaFileLevelMixinWithBackup, FormView):
     @cached_property
     def import_po_file_path(self):
         """
-        Vrátí cestu k hlavnímu katalogu ``.po``, do kterého se smí importovat.
+        Ověří oprávnění překládat zvolený jazyk a dostupnost cíle importu.
 
-        Cestu převezme z ``po_file_path``, které ověří jazyk, právo uživatele ho překládat
-        a index katalogu z URL. Seznam katalogů obsahuje i zálohy ``django_backup_*.po``;
-        import do zálohy by ji přepsal a vytvořil k ní ``.mo``, proto pro zálohu vyvolá
-        ``Http404`` stejně jako pro neexistující katalog.
-
-        :return: Absolutní cesta k hlavnímu katalogu ``.po``.
-        :raises Http404: Pokud jazyk nebo katalog neexistuje, uživatel jazyk nesmí překládat,
-            nebo index z URL ukazuje na zálohu.
+        :return: Kanonická cesta k zapisovatelnému runtime katalogu ``django.po``.
+        :raises Http404: Pokud uživatel jazyk nesmí překládat nebo vybraný katalog nepřijímá import.
         """
-        path = self.po_file_path
-        if "_backup_" in os.path.basename(path):
+        path = self.runtime_po_file_path
+        if path is None:
             raise Http404
         return path
+
+    def get_initial(self):
+        """
+        Sváže formulář s katalogem, na který právě ukazuje index v URL.
+
+        :return: Výchozí hodnoty formuláře s identifikátorem vypočteným z kanonické cesty.
+        :raises Http404: Pokud vybraný katalog nepřijímá import.
+        """
+        initial = super().get_initial()
+        initial["target_token"] = salted_hmac(
+            "core.views.TranslationImportView.target", self.import_po_file_path, algorithm="sha256"
+        ).hexdigest()
+        return initial
 
     def form_valid(self, form):
         """
         Importuje nahraný katalog ``.po`` do runtime katalogu zvoleného jazyka.
 
-        Nejdřív vyhodnotí ``import_po_file_path``, které ověří jazyk, právo uživatele ho
-        překládat a že cílem není záloha (jinak vyvolá ``Http404``), a teprve potom předá
-        nahraný soubor funkci ``import_translation_catalog`` (záloha, atomická náhrada
-        ``.po`` a ``.mo``). Chybu importu zapíše podrobně do logu a zobrazí pevnou
-        přeloženou hlášku bez textu výjimky a cest k souborům; úspěch oznámí hláškou.
+        Formulář při vytváření ověří cíl a při validaci jeho identifikátor. Potom pohled předá
+        nahraný soubor funkci ``import_translation_catalog`` (záloha, atomická náhrada ``.po``
+        a ``.mo``). Výsledek oznámí přeloženou hláškou a podrobnosti případné chyby zapíše do logu.
 
         :param form: Validní ``TranslationImportForm``; nahraný soubor je v ``cleaned_data["file"]``.
         :return: Přesměrování na seznam katalogů (``rosetta-file-list``).
-        :raises Http404: Pokud jazyk neexistuje, uživatel ho nesmí překládat nebo cílem je záloha.
+        :raises Http404: Pokud vybraný katalog nepřijímá import.
         """
         new_pofile = form.cleaned_data["file"]
-        # Cesta ke katalogu se vyhodnotí jako první: ověří jazyk, právo uživatele ho překládat
-        # a že cílem není záloha (jinak Http404), dřív než se nahraný soubor zapíše nebo načte.
         po_file_path = self.import_po_file_path
         try:
             # Záloha a atomická náhrada .po i .mo; nahraný soubor se zapíše jen jednou. Běžící
@@ -2579,12 +2612,11 @@ class TranslationImportView(RosettaFileLevelMixinWithBackup, FormView):
         """
         Vrací kontext formuláře importu pro zvolený jazyk a katalog.
 
-        Cílový katalog se vyhodnotí přes ``import_po_file_path``, takže formulář se nezobrazí
-        pro zálohu ani pro jazyk, který uživatel nesmí překládat.
+        Cílový katalog se ověří při vytváření formuláře.
 
         :param kwargs: Parametr ``kwargs`` se předává do volání ``get_context_data()``.
         :return: Kontext s filtrem katalogů, jazykem, indexem a názvem aplikace katalogu.
-        :raises Http404: Pokud jazyk neexistuje, uživatel ho nesmí překládat nebo cílem je záloha.
+        :raises Http404: Pokud vybraný katalog nepřijímá import.
         """
         context = super(TranslationImportView, self).get_context_data(**kwargs)
         rosetta_i18n_lang_name = str(dict(rosetta_settings.ROSETTA_LANGUAGES).get(self.language_id))
@@ -2643,7 +2675,21 @@ class TranslationFileListWithBackupView(TranslationFileListView):
 
 
 class TranslationFormWithBackupView(RosettaFileLevelMixinWithBackup, LoginRequiredMixin, TranslationFormView):
-    """Třída pohledu pro zobrazení formulaře s prekladmi i pro backup soubory"""
+    """Pohled pro překlady a prohlížení záložních katalogů."""
+
+    def post(self, request, *args, **kwargs):
+        """
+        Předá Rosettě úpravy běžného katalogu a odmítne úpravy zálohy.
+
+        :param request: Požadavek s úpravami překladu.
+        :param args: Poziční argumenty předané pohledu Rosetty.
+        :param kwargs: Pojmenované argumenty předané pohledu Rosetty.
+        :return: Odpověď Rosetty po zpracování úprav.
+        :raises Http404: Pokud vybraný katalog je záloha.
+        """
+        if "_backup_" in os.path.basename(self.po_file_path):
+            raise Http404
+        return super().post(request, *args, **kwargs)
 
     def get_context_data(self, **kwargs):
         """
@@ -2654,9 +2700,10 @@ class TranslationFormWithBackupView(RosettaFileLevelMixinWithBackup, LoginRequir
             :return: Vrací proměnná ``context``.
         """
         context = super(TranslationFormWithBackupView, self).get_context_data(**kwargs)
-        po_filename = self.po_file_path.split("/")[-1]
+        po_filename = os.path.basename(self.po_file_path)
         context["po_filename"] = po_filename
         context["rosetta_i18n_write"] = self.po_file_is_writable and "_backup_" not in po_filename
+        context["rosetta_i18n_import"] = self.runtime_po_file_path is not None
         return context
 
 

@@ -314,11 +314,12 @@ def import_translation_catalog(po_file_path, uploaded_file):
 
     def copy_current_po(temp_path):
         """
-        Zkopíruje stávající ``.po`` (včetně metadat) do dočasného souboru zálohy.
+        Zkopíruje stávající ``.po`` a nastaví čas zálohy na okamžik jejího vytvoření.
 
         :param temp_path: Cesta k dočasnému souboru.
         """
         shutil.copy2(path, temp_path)
+        os.utime(temp_path, None)
 
     prepared = []
     try:

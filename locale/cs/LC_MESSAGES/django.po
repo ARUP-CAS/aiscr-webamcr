@@ -4453,9 +4453,17 @@ msgstr "Nepodařilo se smazat soubor s překlady."
 msgid "core.message_constants.translationFileTooSmall.text"
 msgstr "Soubor s překlady je příliš malý, pravděpodobně neobsahuje data."
 
-#: core/message_constants.py:261
+#: core/message_constants.py:262
+msgid "core.message_constants.translationFileTooLarge.text"
+msgstr "Soubor s překlady je příliš velký. Nejvyšší povolená velikost je %(limit_mib)d MiB."
+
+#: core/message_constants.py:263
 msgid "core.message_constants.translationFileWrongFormat.text"
 msgstr "Soubor s překlady je není ve formátu *.po."
+
+#: core/message_constants.py:264
+msgid "core.message_constants.translationImportTargetChanged.text"
+msgstr "Cílový katalog se mohl změnit. Otevřete formulář importu znovu ze seznamu katalogů."
 
 #: core/message_constants.py:264
 msgid "core.message_constants.applicationRestartError.text"

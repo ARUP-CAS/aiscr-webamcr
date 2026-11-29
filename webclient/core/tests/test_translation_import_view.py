@@ -5,34 +5,63 @@ Pokrývají kontrolu přihlášení a oprávnění (issue #4542), odmítnutí z�
 a úklid dočasného souboru při vyhledávání katalogů (``find_pos_with_backup``).
 """
 
+import gettext
 import os
 import tempfile
 from pathlib import Path
 from unittest import mock
 
+from core.constants import MAX_TRANSLATION_CATALOG_FILE_SIZE_BYTES
+from core.forms import TranslationImportForm
 from core.utils import find_pos_with_backup
-from core.views import TranslationImportView
+from core.views import TranslationFormWithBackupView, TranslationImportView
+from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
+from django.core.exceptions import NON_FIELD_ERRORS
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.http import Http404
+from django.http import Http404, HttpResponse
 from django.test import RequestFactory, SimpleTestCase, override_settings
 from django.views.generic import View
 
 URL = "/rosetta/files/import/project/cs/0/"
+EDIT_URL = "/rosetta/files/project/cs/0/"
 KWARGS = {"po_filter": "project", "lang_id": "cs", "idx": 0}
 ACCESS = "rosetta.access.get_access_control_function"
+CATALOG_TEXT = 'msgid ""\nmsgstr ""\n"Content-Type: text/plain; charset=UTF-8\\n"\n\nmsgid "key"\nmsgstr "Původní"\n'
 
 
 class TranslationImportViewAccessTest(SimpleTestCase):
     """Pohled importu musí procházet dekorátory Rosetty dřív, než se zpracuje nahraný soubor."""
 
     def setUp(self):
-        """Připraví ``RequestFactory`` pro sestavení požadavků."""
+        """Připraví požadavky a izolovaný adresář pro jednoznačný výběr runtime katalogu."""
         self.factory = RequestFactory()
+        self.catalog_root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.locale = self.catalog_root / "b" / "locale"
+        self.po_path = self._write_catalog(self.locale)
+        self.enterContext(
+            override_settings(
+                LOCALE_PATHS=[self.locale],
+                STORAGES={
+                    **settings.STORAGES,
+                    "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+                },
+            )
+        )
 
-    def _request(self, method, user):
+    def _write_catalog(self, locale, filename="django.po"):
+        path = locale / "cs" / "LC_MESSAGES" / filename
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(CATALOG_TEXT, encoding="utf-8")
+        return path
+
+    def _request(self, method, user, token=None):
         if method == "post":
-            request = self.factory.post(URL, {"file": SimpleUploadedFile("cs.po", b'msgid ""\nmsgstr ""\n' * 100)})
+            content = "# " + "a" * 1000 + "\n" + CATALOG_TEXT.replace("Původní", "Importovaný")
+            data = {"file": SimpleUploadedFile("cs.po", content.encode("utf-8"))}
+            if token is not None:
+                data["target_token"] = token
+            request = self.factory.post(URL, data)
         else:
             request = self.factory.get(URL)
         request.user = user
@@ -90,18 +119,65 @@ class TranslationImportViewAccessTest(SimpleTestCase):
     def test_prekladatel_projde_a_odpoved_ma_no_cache_hlavicky(self):
         """Překladatel dostane formulář a odpověď zakazuje cache."""
         user = mock.Mock(is_authenticated=True)
-        # Katalog se dodá z dočasného adresáře, aby test nezávisel na lokálním svazku s překlady.
-        with tempfile.TemporaryDirectory() as tmpdir:
-            po_path = Path(tmpdir, "locale", "cs", "LC_MESSAGES", "django.po")
-            po_path.parent.mkdir(parents=True)
-            po_path.write_text('msgid ""\nmsgstr ""\n', encoding="utf-8")
-            with (
-                mock.patch(ACCESS, return_value=lambda u: True),
-                mock.patch("core.views.find_pos_with_backup", return_value=[str(po_path)]),
-            ):
-                response = TranslationImportView.as_view()(self._request("get", user), **KWARGS)
+        with mock.patch(ACCESS, return_value=lambda u: True):
+            response = TranslationImportView.as_view()(self._request("get", user), **KWARGS)
         self.assertEqual(response.status_code, 200)
         self.assertIn("no-cache", response["Cache-Control"])
+
+    def test_import_stejneho_katalogu_z_formulare(self):
+        """Odeslání formuláře s aktuálním identifikátorem nahradí PO i MO a zachová původní obsah v záloze."""
+        user = mock.Mock(is_authenticated=True)
+        view = TranslationImportView.as_view()
+        with (
+            mock.patch(ACCESS, return_value=lambda u: True),
+            mock.patch("core.views.messages.add_message"),
+        ):
+            edit_request = self.factory.get(EDIT_URL)
+            edit_request.user = user
+            edit_page = TranslationFormWithBackupView.as_view()(edit_request, **KWARGS)
+            self.assertContains(edit_page, f'href="{URL}"')
+
+            response = view(self._request("get", user), **KWARGS)
+            token = response.context_data["form"]["target_token"].value()
+            self.assertContains(response, f'<input type="hidden" name="target_token" value="{token}"', html=False)
+            response = view(self._request("post", user, token), **KWARGS)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn('msgstr "Importovaný"', self.po_path.read_text(encoding="utf-8"))
+        with self.po_path.with_suffix(".mo").open("rb") as catalog:
+            self.assertEqual(gettext.GNUTranslations(catalog).gettext("key"), "Importovaný")
+        (backup,) = self.po_path.parent.glob("django_backup_*.po")
+        self.assertEqual(backup.read_text(encoding="utf-8"), CATALOG_TEXT)
+
+    @mock.patch("core.views.import_translation_catalog")
+    def test_presun_indexu_odmitne_stary_formular(self, import_mock):
+        """
+        Nový runtime katalog přesune index a původní identifikátor nepovolí změnu žádného katalogu.
+
+        :param import_mock: Mock zápisu katalogu pro ověření, že se nespustí.
+        """
+        earlier_locale = self.catalog_root / "a" / "locale"
+        user = mock.Mock(is_authenticated=True)
+        view = TranslationImportView.as_view()
+        with (
+            override_settings(LOCALE_PATHS=[earlier_locale, self.locale]),
+            mock.patch(ACCESS, return_value=lambda u: True),
+        ):
+            response = view(self._request("get", user), **KWARGS)
+            token = response.context_data["form"]["target_token"].value()
+            earlier_catalog = self._write_catalog(earlier_locale)
+
+            for submitted_token in (token, None):
+                with self.subTest(submitted_token=submitted_token):
+                    response = view(self._request("post", user, submitted_token), **KWARGS)
+                    form = response.context_data["form"]
+                    self.assertNotEqual(form.initial["target_token"], token)
+                    self.assertTrue(form.has_error(NON_FIELD_ERRORS, "target_changed"))
+
+        import_mock.assert_not_called()
+        for catalog in (self.po_path, earlier_catalog):
+            self.assertEqual(list(catalog.parent.iterdir()), [catalog])
+            self.assertEqual(catalog.read_text(encoding="utf-8"), CATALOG_TEXT)
 
     @mock.patch("core.views.import_translation_catalog")
     def test_zaloha_neni_cilem_importu(self, import_mock):
@@ -110,19 +186,100 @@ class TranslationImportViewAccessTest(SimpleTestCase):
         :param import_mock: Mock funkce ``import_translation_catalog`` v ``core.views``.
         """
         user = mock.Mock(is_authenticated=True)
-        with tempfile.TemporaryDirectory() as tmpdir:
-            backup_path = Path(tmpdir, "locale", "cs", "LC_MESSAGES", "django_backup_28112026143050123456.po")
-            backup_path.parent.mkdir(parents=True)
-            backup_path.write_text('msgid ""\nmsgstr ""\n', encoding="utf-8")
-            with (
-                mock.patch(ACCESS, return_value=lambda u: True),
-                mock.patch("core.views.find_pos_with_backup", return_value=[str(backup_path)]),
-            ):
-                for method in ("get", "post"):
-                    with self.subTest(method=method), self.assertRaises(Http404):
-                        TranslationImportView.as_view()(self._request(method, user), **KWARGS)
-            self.assertTrue(backup_path.exists())
+        backup_path = self._write_catalog(self.locale, "django_backup_28112026143050123456.po")
+        with mock.patch(ACCESS, return_value=lambda u: True):
+            for method in ("get", "post"):
+                with self.subTest(method=method), self.assertRaises(Http404):
+                    TranslationImportView.as_view()(self._request(method, user), **{**KWARGS, "idx": 1})
+        self.assertEqual(backup_path.read_text(encoding="utf-8"), CATALOG_TEXT)
         import_mock.assert_not_called()
+
+    @mock.patch("core.views.import_translation_catalog")
+    def test_import_odmitne_jiny_nez_hlavni_runtime_katalog(self, import_mock):
+        """
+        Aplikační katalog mimo LOCALE_PATHS a runtime djangojs.po nepřijímají import.
+
+        :param import_mock: Mock zápisu katalogu pro ověření, že se nespustí.
+        """
+        app_catalog = self._write_catalog(self.catalog_root / "app" / "locale")
+        javascript_catalog = self._write_catalog(self.locale, "djangojs.po")
+        user = mock.Mock(is_authenticated=True)
+        with mock.patch(ACCESS, return_value=lambda u: True):
+            for catalog in (app_catalog, javascript_catalog):
+                with (
+                    self.subTest(catalog=catalog),
+                    mock.patch("core.views.find_pos_with_backup", return_value=[str(catalog)]),
+                ):
+                    for method in ("get", "post"):
+                        with self.subTest(method=method), self.assertRaises(Http404):
+                            TranslationImportView.as_view()(self._request(method, user), **KWARGS)
+                    request = self.factory.get(EDIT_URL)
+                    request.user = user
+                    response = TranslationFormWithBackupView.as_view()(request, **KWARGS)
+                    self.assertTrue(response.context_data["rosetta_i18n_write"])
+                    self.assertNotContains(response, f'href="{URL}"')
+
+        import_mock.assert_not_called()
+        for catalog in (app_catalog, javascript_catalog):
+            self.assertEqual(catalog.read_text(encoding="utf-8"), CATALOG_TEXT)
+            self.assertFalse(catalog.with_suffix(".mo").exists())
+
+    def test_import_odmitne_odkaz_mimo_runtime_adresar(self):
+        """Katalog odkazující mimo svůj runtime adresář se odmítne po rozlišení cesty."""
+        app_catalog = self._write_catalog(self.catalog_root / "app" / "locale")
+        linked_locale = self.catalog_root / "linked" / "locale"
+        linked_catalog = linked_locale / "cs" / "LC_MESSAGES" / "django.po"
+        linked_catalog.parent.mkdir(parents=True)
+        try:
+            linked_catalog.symlink_to(app_catalog)
+        except (NotImplementedError, OSError):
+            self.skipTest("Prostředí nepovoluje vytváření symbolických odkazů.")
+
+        user = mock.Mock(is_authenticated=True)
+        with override_settings(LOCALE_PATHS=[linked_locale]), mock.patch(ACCESS, return_value=lambda u: True):
+            with self.assertRaises(Http404):
+                TranslationImportView.as_view()(self._request("get", user), **KWARGS)
+
+    def test_zaloha_je_jen_pro_cteni(self):
+        """Záloha se zobrazí bez odkazu na import a úpravy se nepředají ukládacímu pohledu Rosetty."""
+        backup_path = self._write_catalog(self.locale, "django_backup_28112026143050123456.po")
+        user = mock.Mock(is_authenticated=True)
+        view = TranslationFormWithBackupView.as_view()
+        with (
+            mock.patch(ACCESS, return_value=lambda u: True),
+            mock.patch("rosetta.views.TranslationFormView.post", return_value=HttpResponse(status=204)) as save,
+        ):
+            request = self.factory.get(EDIT_URL)
+            request.user = user
+            response = view(request, **{**KWARGS, "idx": 1})
+            self.assertFalse(response.context_data["rosetta_i18n_write"])
+            self.assertFalse(response.context_data["rosetta_i18n_import"])
+
+            request = self.factory.post(EDIT_URL)
+            request.user = user
+            with self.assertRaises(Http404):
+                view(request, **{**KWARGS, "idx": 1})
+            save.assert_not_called()
+
+            self.assertEqual(view(request, **KWARGS).status_code, 204)
+            save.assert_called_once()
+
+        self.assertEqual(backup_path.read_text(encoding="utf-8"), CATALOG_TEXT)
+        self.assertFalse(backup_path.with_suffix(".mo").exists())
+
+
+class TranslationImportFormTest(SimpleTestCase):
+    """Validace velikosti importovaného katalogu."""
+
+    def test_velikost_na_limitu_a_bajt_nad_limitem(self):
+        """Formulář přijme přesně 10 MiB a odmítne o bajt větší soubor."""
+        data = {"target_token": "catalog"}
+        limit = MAX_TRANSLATION_CATALOG_FILE_SIZE_BYTES
+        form = TranslationImportForm(data, {"file": SimpleUploadedFile("cs.po", b"a" * limit)}, initial=data)
+        self.assertTrue(form.is_valid())
+
+        form = TranslationImportForm(data, {"file": SimpleUploadedFile("cs.po", b"a" * (limit + 1))}, initial=data)
+        self.assertTrue(form.has_error("file", "file_too_large"))
 
 
 class FindPosWithBackupTemporaryFileTest(SimpleTestCase):

@@ -4476,9 +4476,17 @@ msgid "core.message_constants.translationFileTooSmall.text"
 msgstr ""
 "The translation file is too small, it probably does not contain any data."
 
-#: core/message_constants.py:261
+#: core/message_constants.py:262
+msgid "core.message_constants.translationFileTooLarge.text"
+msgstr "The translation file is too large. The maximum size is %(limit_mib)d MiB."
+
+#: core/message_constants.py:263
 msgid "core.message_constants.translationFileWrongFormat.text"
 msgstr "The translation file is not in *.po format."
+
+#: core/message_constants.py:264
+msgid "core.message_constants.translationImportTargetChanged.text"
+msgstr "The selected catalog may have changed. Reopen the import form from the catalog list."
 
 #: core/message_constants.py:264
 msgid "core.message_constants.applicationRestartError.text"

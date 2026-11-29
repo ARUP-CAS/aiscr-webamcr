@@ -3,6 +3,7 @@ import os
 import re
 import shutil
 import tempfile
+import time
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import MagicMock, PropertyMock, patch
@@ -802,6 +803,18 @@ class AtomicCatalogImportTest(CatalogImportTestMixin, SimpleTestCase):
             self.assertEqual(source.read(), self.new_po)
         self.assertEqual(self.mo_text(), "Druhý import")
 
+    def test_backup_mtime_reflects_import_not_source_age(self):
+        """Záloha starého katalogu dostane aktuální čas a při startu se neposoudí jako stará."""
+        now = time.time()
+        old_time = now - 400 * 24 * 60 * 60
+        os.utime(self.po_path, (old_time, old_time))
+
+        backup_path = import_translation_catalog(self.po_path, self.uploaded())
+
+        self.assertGreater(os.path.getmtime(backup_path), now - 60)
+        with open(backup_path, encoding="utf-8") as source:
+            self.assertIn('msgstr "Původní"', source.read())
+
     def test_upload_is_written_once(self):
         """Nahraný soubor se při importu čte a zapisuje jen jednou."""
         uploaded = self.uploaded()
@@ -900,6 +913,16 @@ class AtomicCatalogImportTest(CatalogImportTestMixin, SimpleTestCase):
 class TranslationImportViewTest(CatalogImportTestMixin, SimpleTestCase):
     """Test pohledu ``TranslationImportView``: atomický import a zachování seznamu záloh."""
 
+    def setUp(self):
+        """Pro přímé volání pohledu nastaví runtime adresář a povolený jazyk."""
+        from core.views import TranslationImportView
+
+        super().setUp()
+        self.enterContext(override_settings(LOCALE_PATHS=[self.locale_dir]))
+        self.enterContext(
+            patch.object(TranslationImportView, "language_id", new_callable=PropertyMock, return_value="cs")
+        )
+
     def test_view_import_keeps_backup_listed(self):
         """Po importu přes pohled drží soubory nový obsah a záloha je v seznamu katalogů se zálohami."""
         from core.utils import find_pos_with_backup
@@ -992,7 +1015,7 @@ class TranslationImportViewTest(CatalogImportTestMixin, SimpleTestCase):
         catalog_path = "/vol/web/locale/cs/LC_MESSAGES/django.po"
         temporary_path = "/vol/web/locale/cs/LC_MESSAGES/.django.mo.example.tmp"
         error_text = f"cannot replace {temporary_path} with {catalog_path}"
-        with override_settings(LOCALE_PATHS=[message_locale]):
+        with override_settings(LOCALE_PATHS=[message_locale, self.locale_dir]):
             for language_code, expected_message in translations.items():
                 with (
                     self.subTest(language=language_code),

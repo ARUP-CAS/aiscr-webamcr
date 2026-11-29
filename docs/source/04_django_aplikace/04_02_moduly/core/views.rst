@@ -621,6 +621,14 @@ Třídy
       :return: Vrací proměnná ``path``.
       :raises Http404: Vyvolá se při zpracování zachycené výjimky typu ``IndexError``.
 
+   .. py:method:: runtime_po_file_path()
+
+      Ověří, zda je vybraný katalog zapisovatelný runtime ``django.po`` pro zvolený jazyk.
+
+      Cesta musí odpovídat umístění překladů v ``LOCALE_PATHS`` i po rozlišení symbolických odkazů.
+
+      :return: Kanonická cesta k cíli importu, nebo ``None`` pro ostatní katalogy.
+
 
 .. py:class:: TranslationImportView
 
@@ -633,41 +641,39 @@ Třídy
 
    .. py:method:: import_po_file_path()
 
-      Vrátí cestu k hlavnímu katalogu ``.po``, do kterého se smí importovat.
+      Ověří oprávnění překládat zvolený jazyk a dostupnost cíle importu.
 
-      Cestu převezme z ``po_file_path``, které ověří jazyk, právo uživatele ho překládat
-      a index katalogu z URL. Seznam katalogů obsahuje i zálohy ``django_backup_*.po``;
-      import do zálohy by ji přepsal a vytvořil k ní ``.mo``, proto pro zálohu vyvolá
-      ``Http404`` stejně jako pro neexistující katalog.
+      :return: Kanonická cesta k zapisovatelnému runtime katalogu ``django.po``.
+      :raises Http404: Pokud uživatel jazyk nesmí překládat nebo vybraný katalog nepřijímá import.
 
-      :return: Absolutní cesta k hlavnímu katalogu ``.po``.
-      :raises Http404: Pokud jazyk nebo katalog neexistuje, uživatel jazyk nesmí překládat,
-          nebo index z URL ukazuje na zálohu.
+   .. py:method:: get_initial()
+
+      Sváže formulář s katalogem, na který právě ukazuje index v URL.
+
+      :return: Výchozí hodnoty formuláře s identifikátorem vypočteným z kanonické cesty.
+      :raises Http404: Pokud vybraný katalog nepřijímá import.
 
    .. py:method:: form_valid()
 
       Importuje nahraný katalog ``.po`` do runtime katalogu zvoleného jazyka.
 
-      Nejdřív vyhodnotí ``import_po_file_path``, které ověří jazyk, právo uživatele ho
-      překládat a že cílem není záloha (jinak vyvolá ``Http404``), a teprve potom předá
-      nahraný soubor funkci ``import_translation_catalog`` (záloha, atomická náhrada
-      ``.po`` a ``.mo``). Chybu importu zapíše podrobně do logu a zobrazí pevnou
-      přeloženou hlášku bez textu výjimky a cest k souborům; úspěch oznámí hláškou.
+      Formulář při vytváření ověří cíl a při validaci jeho identifikátor. Potom pohled předá
+      nahraný soubor funkci ``import_translation_catalog`` (záloha, atomická náhrada ``.po``
+      a ``.mo``). Výsledek oznámí přeloženou hláškou a podrobnosti případné chyby zapíše do logu.
 
       :param form: Validní ``TranslationImportForm``; nahraný soubor je v ``cleaned_data["file"]``.
       :return: Přesměrování na seznam katalogů (``rosetta-file-list``).
-      :raises Http404: Pokud jazyk neexistuje, uživatel ho nesmí překládat nebo cílem je záloha.
+      :raises Http404: Pokud vybraný katalog nepřijímá import.
 
    .. py:method:: get_context_data()
 
       Vrací kontext formuláře importu pro zvolený jazyk a katalog.
 
-      Cílový katalog se vyhodnotí přes ``import_po_file_path``, takže formulář se nezobrazí
-      pro zálohu ani pro jazyk, který uživatel nesmí překládat.
+      Cílový katalog se ověří při vytváření formuláře.
 
       :param kwargs: Parametr ``kwargs`` se předává do volání ``get_context_data()``.
       :return: Kontext s filtrem katalogů, jazykem, indexem a názvem aplikace katalogu.
-      :raises Http404: Pokud jazyk neexistuje, uživatel ho nesmí překládat nebo cílem je záloha.
+      :raises Http404: Pokud vybraný katalog nepřijímá import.
 
 
 .. py:class:: TranslationFileListWithBackupView
@@ -687,9 +693,19 @@ Třídy
 
 .. py:class:: TranslationFormWithBackupView
 
-   Třída pohledu pro zobrazení formulaře s prekladmi i pro backup soubory
+   Pohled pro překlady a prohlížení záložních katalogů.
 
    **Metody:**
+
+   .. py:method:: post()
+
+      Předá Rosettě úpravy běžného katalogu a odmítne úpravy zálohy.
+
+      :param request: Požadavek s úpravami překladu.
+      :param args: Poziční argumenty předané pohledu Rosetty.
+      :param kwargs: Pojmenované argumenty předané pohledu Rosetty.
+      :return: Odpověď Rosetty po zpracování úprav.
+      :raises Http404: Pokud vybraný katalog je záloha.
 
    .. py:method:: get_context_data()
 

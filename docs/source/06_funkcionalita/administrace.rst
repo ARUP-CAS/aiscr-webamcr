@@ -171,16 +171,19 @@ Rosetta (Translations)
 * Obsahuje samostatný soubor s definicí pro každý jazyk aplikace
 * Po kliknutí na soubor jazyka se zobrazí editovací tabulka v které je možné editovat překlad
 * Po uložení překladu se automaticky pregenerují soubory pro překlad, které používá aplikace
-* Překlady je možné importovat a exportovat pomocí standardních PO souborů; import nejdřív připraví
-  zálohu původního souboru, nový ``.po`` i ``.mo`` a teprve pak je jednotlivě nahradí. Chyba při
-  přípravě ponechá oba katalogy i seznam záloh beze změny. Každý soubor se nahradí v jednom kroku,
-  takže aplikace nenačte rozepsaný soubor z tohoto importu
+* Překlady je možné exportovat ve formátu PO. Do hlavního zapisovatelného runtime katalogu
+  ``django.po`` zvoleného jazyka lze importovat soubor ``.po`` o velikosti od 1000 B do 10 MiB včetně.
+  Import nejdřív připraví zálohu původního souboru, nový ``.po`` i ``.mo`` a teprve pak je jednotlivě
+  nahradí. Chyba při přípravě ponechá oba katalogy i seznam záloh beze změny. Každý soubor se nahradí
+  v jednom kroku, takže aplikace nenačte rozepsaný soubor z tohoto importu
 * Náhrada katalogů netvoří společnou transakci. Při chybě během přejmenování může zůstat zveřejněná
   záloha nebo nové ``.po`` s původním ``.mo``; aplikace pak překládá podle původního ``.mo``.
   Import zobrazí chybu a odstraní zbývající dočasné soubory. Automatická obnova při ukončení procesu
   není zaručena
-* Uložený, importovaný nebo ze zálohy obnovený překlad v katalozích aplikace (``LOCALE_PATHS``, runtime
-  volume ``/vol/web/locale``) se přebírá bez restartu. Každý webový proces kontroluje změny na začátku
+* Záložní katalog lze v Rosettě zobrazit a stáhnout. Pro obnovu vyjměte ``.po`` ze staženého archivu ZIP
+  a importujte jej do hlavního runtime katalogu stejného jazyka. Import přitom zkompiluje ``django.mo``
+* Změny zkompilovaného ``django.mo`` v katalozích aplikace (``LOCALE_PATHS``, runtime volume
+  ``/vol/web/locale``) se přebírají bez restartu. Každý webový proces kontroluje změny na začátku
   požadavku a worker Celery na začátku úlohy, nejvýše jednou za výchozích 60 sekund. Platná změna se
   převezme při další způsobilé kontrole; nečinný proces čeká na další požadavek či úlohu. E-mailová část
   platí, jakmile služby Celery běží s verzí obsahující tuto kontrolu (nasazení, které aktualizuje jen
