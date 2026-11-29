@@ -81,7 +81,8 @@ Třídy
 
       Vykreslí polling UI navázané na běžící nebo terminální importní úlohu ``job_id``.
 
-      Do kontextu vkládá pouze ne-datové položky (URL, popisek akce, konfigurace adresáře);
+      Do kontextu vkládá pouze ne-datové položky (URL, popisek akce, volbu pokračování po chybě,
+      konfigurace adresáře);
       veškerá importní a validační data si stránka tahá z progress endpointu.
 
       :param request: HTTP požadavek.

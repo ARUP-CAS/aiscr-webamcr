@@ -2832,6 +2832,9 @@ msgstr "ZIP soubor s importem"
 msgid "core.forms.ImportDataAdminForm.action.label"
 msgstr "Operace"
 
+msgid "core.forms.ImportDataAdminForm.continue_on_error.label"
+msgstr "Pokračovat v importu i po chybě"
+
 #: core/import_data_mappers.py:170
 msgid "core_admin.ImportDataIncorrectStructureError.message"
 msgstr "Chybný formát CSV souboru s daty."
@@ -6068,6 +6071,9 @@ msgstr "Import byl dokončen."
 #: cron/tasks.py:266
 msgid "cron.tasks.run_data_import.finished_with_skipped_files"
 msgstr "Import byl dokončen. Počet přeskočených souborů: {skipped}."
+
+msgid "cron.tasks.run_data_import.finished_with_errors"
+msgstr "Import byl dokončen s chybami. Podrobnosti jsou v reportu."
 
 #: cron/tasks.py:267
 msgid "cron.tasks.run_data_import.cancelled"

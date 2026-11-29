@@ -2830,6 +2830,9 @@ msgstr "ZIP file with import"
 msgid "core.forms.ImportDataAdminForm.action.label"
 msgstr "Operation"
 
+msgid "core.forms.ImportDataAdminForm.continue_on_error.label"
+msgstr "Continue the import after an error"
+
 #: core/import_data_mappers.py:170
 msgid "core_admin.ImportDataIncorrectStructureError.message"
 msgstr "Incorrect CSV data file format."
@@ -6092,6 +6095,9 @@ msgstr "Import completed."
 #: cron/tasks.py:266
 msgid "cron.tasks.run_data_import.finished_with_skipped_files"
 msgstr "Import completed. Skipped files: {skipped}."
+
+msgid "cron.tasks.run_data_import.finished_with_errors"
+msgstr "Import completed with errors. See the report for details."
 
 #: cron/tasks.py:267
 msgid "cron.tasks.run_data_import.cancelled"

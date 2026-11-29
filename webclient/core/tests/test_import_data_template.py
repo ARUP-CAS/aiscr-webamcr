@@ -10,6 +10,7 @@ DOM elementech).
 
 from django.template.loader import get_template
 from django.test import SimpleTestCase
+from django.utils import translation
 
 TEMPLATE_NAME = "admin/import_data/import_data.html"
 
@@ -83,3 +84,12 @@ class ImportDataTemplateBranchOrderTest(SimpleTestCase):
         html = self._render(maintenance=True, import_data_running=False)
         self.assertIn('id="id_data_file"', html)
         self.assertNotIn("core.templates.admin.import_data.not_maintenance", html)
+
+    def test_polling_ui_shows_continue_on_error_choice(self):
+        """Stránka běžící úlohy ukáže, zda admin zvolil pokračování importu po chybě."""
+        polling_context = {"maintenance": True, "job_id": "job-123", "url": "/progress/", "url_reset": "/reset/"}
+        with translation.override("en"):
+            continued = self._render(continue_on_error=True, **polling_context)
+            stopped = self._render(continue_on_error=False, **polling_context)
+        self.assertIn('<span id="continueOnError">Yes</span>', continued)
+        self.assertIn('<span id="continueOnError">No</span>', stopped)

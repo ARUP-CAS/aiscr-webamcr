@@ -710,3 +710,9 @@ class ImportDataAdminForm(forms.Form):
             ]
         ),
     )
+
+    # Zaškrtnuté pole: import po chybě záznamu pokračuje dalšími záznamy, místo aby skončil.
+    continue_on_error = forms.BooleanField(
+        required=False,
+        label=_("core.forms.ImportDataAdminForm.continue_on_error.label"),
+    )

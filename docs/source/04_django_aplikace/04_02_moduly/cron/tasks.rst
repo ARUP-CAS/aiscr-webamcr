@@ -458,6 +458,14 @@ Funkce
          - Při importu souborů nastane chyba čtení z adresáře nebo zpracování souboru.
        * - ``cron.tasks.run_data_import.finished``
          - Import doběhl úspěšně, nebyl zastaven a nebyla nastavena chyba.
+       * - ``cron.tasks.run_data_import.finished_with_errors``
+         - Import pokračoval po chybách (``import_stop_when_error_{job_id}`` = ``0``) a doběhl do konce.
+
+   Redis klíč ``import_stop_when_error_{job_id}`` nese rozhodnutí admina z formuláře. Výchozí ``1``
+   ukončí import po první chybě. Při ``0`` import pokračuje: chybný datový řádek se vrátí na svůj
+   savepoint a vypadne z plánu historie i Fedory, chybný cíl historie, Fedory, soubor nebo skupina
+   distribucí se zapíše do reportu a zpracování pokračuje dalším. Chyby, po kterých pokračovat nelze
+   (uložení reportu, nastavení adresáře, selhání celé datové transakce), import ukončí vždy.
 
    Pokud import zpracovával organizační záznamy, závěrečný blok ``finally`` při úklidu po
    importní fázi zkontroluje celou hierarchii organizací, i když importní transakce selhala

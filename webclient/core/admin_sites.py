@@ -427,7 +427,8 @@ class AmcrCustomAdminSite(admin.AdminSite):
         """
         Vykreslí polling UI navázané na běžící nebo terminální importní úlohu ``job_id``.
 
-        Do kontextu vkládá pouze ne-datové položky (URL, popisek akce, konfigurace adresáře);
+        Do kontextu vkládá pouze ne-datové položky (URL, popisek akce, volbu pokračování po chybě,
+        konfigurace adresáře);
         veškerá importní a validační data si stránka tahá z progress endpointu.
 
         :param request: HTTP požadavek.
@@ -447,6 +448,8 @@ class AmcrCustomAdminSite(admin.AdminSite):
         context["performed_action_label"] = self._import_performed_action_labels().get(
             performed_action, performed_action
         )
+        # Volba z formuláře, aby admin viděl, zda import po chybě pokračuje; bez klíče import končí.
+        context["continue_on_error"] = self.redis_connector.get(f"import_stop_when_error_{job_id}") == "0"
         context["import_directory_configured"] = self._import_directory_configured()
         return TemplateResponse(request, "admin/import_data/import_data.html", context)
 
@@ -534,6 +537,7 @@ class AmcrCustomAdminSite(admin.AdminSite):
                 return TemplateResponse(request, "admin/import_data/import_data.html", context)
             context["form"] = form
             performed_action = form.cleaned_data["performed_action"]
+            stop_when_error = not form.cleaned_data["continue_on_error"]
             data_file = form.cleaned_data.get("data_file")
             if not data_file:
                 context["error_message"] = _("core.admin.import_data.error.import_error")
@@ -570,6 +574,7 @@ class AmcrCustomAdminSite(admin.AdminSite):
                 ex=ttl,
             )
             self.redis_connector.set(f"import_performed_action_{job_id}", performed_action, ex=ttl)
+            self.redis_connector.set(f"import_stop_when_error_{job_id}", int(stop_when_error), ex=ttl)
 
             chunk_count = 0
             try:
