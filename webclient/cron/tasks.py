@@ -1984,7 +1984,20 @@ def run_data_import(job_id, user_id, lock_token):
         fedora_update_targets_record_ids_dict = defaultdict(set)
         # Fedora targets created by this import (INSERT); the report lists them as created, not updated.
         created_fedora_targets: set = set()
-        updated_history_dict = defaultdict(lambda: {"files": set(), "record_ids": set()})
+
+        def new_history_entry():
+            """
+            Vytvoří prázdný záznam cíle historie.
+
+            ``own_record_ids`` jsou řádky, jejichž vlastní záznam je cílem historie; ostatní řádky
+            (``record_ids`` bez nich) zapisují do historie jiného záznamu, např. část dokumentu do
+            historie dokumentu.
+
+            :return: Slovník s množinami ``files``, ``record_ids`` a ``own_record_ids``.
+            """
+            return {"files": set(), "record_ids": set(), "own_record_ids": set()}
+
+        updated_history_dict = defaultdict(new_history_entry)
         # Records deleted by this import, (class, pk) -> ident_cely; they must not be targets of the
         # history or Fedora phases, which run after the commit and would no longer find them.
         deleted_records: dict = {}
@@ -2071,11 +2084,13 @@ def run_data_import(job_id, user_id, lock_token):
                         extra={"job_id": job_id, "error": redis_err},
                     )
 
-        def add_updated_history(mapper_class, history_target, record_id):
+        def add_updated_history(mapper_class, history_target, record_id, own_record=False):
             if history_target:
                 entry = updated_history_dict[(history_target.__class__, history_target.pk)]
                 entry["files"].add(mapper_class.get_file_name_for_mapper(mapper_class))
                 entry["record_ids"].add(record_id)
+                if own_record:
+                    entry["own_record_ids"].add(record_id)
 
         def drop_deleted_record_targets():
             """Vyřadí záznamy smazané tímto importem z cílů fáze historie a fáze Fedory.
@@ -2622,7 +2637,10 @@ def run_data_import(job_id, user_id, lock_token):
 
                         for item in pending_history_update:
                             mapper_class, record = item
-                            add_updated_history(mapper_class, mapper_class.get_record_history(record), record_id)
+                            history_target = mapper_class.get_record_history(record)
+                            add_updated_history(
+                                mapper_class, history_target, record_id, own_record=history_target == record
+                            )
                         pending_history_update.clear()
 
                         for item in pending_fedora_update:
@@ -2692,7 +2710,7 @@ def run_data_import(job_id, user_id, lock_token):
                             ),
                         )
                         fedora_update_targets_dict = {}
-                        updated_history_dict = defaultdict(lambda: {"files": set(), "record_ids": set()})
+                        updated_history_dict = defaultdict(new_history_entry)
                         deleted_records.clear()
                         pending_fedora_update.clear()
                         pending_history_update.clear()
@@ -2858,7 +2876,7 @@ def run_data_import(job_id, user_id, lock_token):
                 )
             failed = True
             fedora_update_targets_dict = {}
-            updated_history_dict = defaultdict(lambda: {"files": set(), "record_ids": set()})
+            updated_history_dict = defaultdict(new_history_entry)
             deleted_records.clear()
             fedora_target_items = []
             fedora_target_results = []
@@ -2949,8 +2967,21 @@ def run_data_import(job_id, user_id, lock_token):
                 history_result_value = translation_value(
                     "cron.tasks.run_data_import.history_record_created", pk=history_record.pk
                 )
+                target_ident_cely = getattr(record, "ident_cely", None)
+                # Řádek, jehož změna se zapsala do historie jiného záznamu, ukáže identifikátor toho záznamu.
+                other_record_result_value = (
+                    translation_value(
+                        "cron.tasks.run_data_import.history_record_created_for",
+                        pk=history_record.pk,
+                        ident_cely=target_ident_cely,
+                    )
+                    if target_ident_cely
+                    else history_result_value
+                )
                 for record_id in record_ids:
-                    import_history_record_result[record_id] = history_result_value
+                    import_history_record_result[record_id] = (
+                        history_result_value if record_id in entry["own_record_ids"] else other_record_result_value
+                    )
             except Exception as err:
                 logger.error(
                     "cron.tasks.run_data_import.history.error",

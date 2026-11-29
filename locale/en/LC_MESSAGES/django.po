@@ -5970,6 +5970,9 @@ msgstr "Skipped"
 msgid "cron.tasks.run_data_import.history_record_created"
 msgstr "History record created"
 
+msgid "cron.tasks.run_data_import.history_record_created_for"
+msgstr "History record created ({ident_cely})"
+
 #: cron/tasks.py:237
 msgid "cron.tasks.run_data_import.failed_during_history"
 msgstr "Import failed while creating history records."

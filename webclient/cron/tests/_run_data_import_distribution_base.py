@@ -130,15 +130,6 @@ class RunDataImportDistributionTestBase(RunDataImportMapperTestBase):
         raw = fake_redis.get("import_fedora_result_tr_{}".format(JOB_ID))
         return json.loads(raw.decode("utf-8"))
 
-    def history_record_result(self, fake_redis):
-        """Vrátí report zapsané historie z Redisu.
-
-        :param fake_redis: Testovací Redis použitý v importním běhu.
-        :return: Slovník ``record_id`` → hlášení o historii.
-        """
-        raw = fake_redis.get("import_data_history_record_result_tr_{}".format(JOB_ID))
-        return json.loads(raw.decode("utf-8"))
-
     def progress_details(self, fake_redis):
         """Vrátí značky průběhu importu z Redisu.
 
