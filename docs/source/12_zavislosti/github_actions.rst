@@ -31,12 +31,12 @@ Zdrojem verze a commitu jsou workflow, nikoli ručně udržovaný seznam.
      - `actions <https://github.com/actions>`__
      - `v4.2.2 <https://github.com/actions/attest/releases/tag/v4.2.2>`__
      - `1e69f48acb82d1966a394da916b4c1698aa569d6 <https://github.com/actions/attest/tree/1e69f48acb82d1966a394da916b4c1698aa569d6>`__
-     - ``.github/workflows/publish_images.yml:209``, ``.github/workflows/publish_images.yml:220``
+     - ``.github/workflows/publish_images.yml:211``, ``.github/workflows/publish_images.yml:222``
    * - ``actions/attest-build-provenance``
      - `actions <https://github.com/actions>`__
      - `v4.2.2 <https://github.com/actions/attest-build-provenance/releases/tag/v4.2.2>`__
      - `4d101475d8b20a2381f78447822ac1eab6504dd8 <https://github.com/actions/attest-build-provenance/tree/4d101475d8b20a2381f78447822ac1eab6504dd8>`__
-     - ``.github/workflows/publish_images.yml:183``, ``.github/workflows/publish_images.yml:191``
+     - ``.github/workflows/publish_images.yml:185``, ``.github/workflows/publish_images.yml:193``
    * - ``actions/cache``
      - `actions <https://github.com/actions>`__
      - `v6.1.0 <https://github.com/actions/cache/releases/tag/v6.1.0>`__
@@ -46,7 +46,7 @@ Zdrojem verze a commitu jsou workflow, nikoli ručně udržovaný seznam.
      - `actions <https://github.com/actions>`__
      - `v7.0.1 <https://github.com/actions/checkout/releases/tag/v7.0.1>`__
      - `3d3c42e5aac5ba805825da76410c181273ba90b1 <https://github.com/actions/checkout/tree/3d3c42e5aac5ba805825da76410c181273ba90b1>`__
-     - ``.github/workflows/deployment.yml:69``, ``.github/workflows/deployment.yml:76``, ``.github/workflows/new-version.yml:218``, ``.github/workflows/new-version.yml:74``, ``.github/workflows/pre_commit.yml:111``, ``.github/workflows/publish_images.yml:72``, ``.github/workflows/run-tests.yml:79``
+     - ``.github/workflows/deployment.yml:69``, ``.github/workflows/deployment.yml:76``, ``.github/workflows/new-version.yml:218``, ``.github/workflows/new-version.yml:74``, ``.github/workflows/pre_commit.yml:111``, ``.github/workflows/publish_images.yml:74``, ``.github/workflows/run-tests.yml:79``
    * - ``actions/create-github-app-token``
      - `actions <https://github.com/actions>`__
      - `v3.4.0 <https://github.com/actions/create-github-app-token/releases/tag/v3.4.0>`__
@@ -71,22 +71,22 @@ Zdrojem verze a commitu jsou workflow, nikoli ručně udržovaný seznam.
      - `aquasecurity <https://github.com/aquasecurity>`__
      - `v0.36.0 <https://github.com/aquasecurity/trivy-action/releases/tag/v0.36.0>`__
      - `ed142fd0673e97e23eac54620cfb913e5ce36c25 <https://github.com/aquasecurity/trivy-action/tree/ed142fd0673e97e23eac54620cfb913e5ce36c25>`__
-     - ``.github/workflows/publish_images.yml:200``, ``.github/workflows/publish_images.yml:231``
+     - ``.github/workflows/publish_images.yml:202``, ``.github/workflows/publish_images.yml:233``
    * - ``docker/build-push-action``
      - `docker <https://github.com/docker>`__
      - `v7.4.0 <https://github.com/docker/build-push-action/releases/tag/v7.4.0>`__
      - `c3c9e263c25d99ce0380d002d59b67737d91b0dc <https://github.com/docker/build-push-action/tree/c3c9e263c25d99ce0380d002d59b67737d91b0dc>`__
-     - ``.github/workflows/docker_scout.yml:57``, ``.github/workflows/publish_images.yml:125``
+     - ``.github/workflows/docker_scout.yml:57``, ``.github/workflows/publish_images.yml:127``
    * - ``docker/login-action``
      - `docker <https://github.com/docker>`__
      - `v4.8.0 <https://github.com/docker/login-action/releases/tag/v4.8.0>`__
      - `8aa5831fb8d48d8f76594c7ddde61ae58019f550 <https://github.com/docker/login-action/tree/8aa5831fb8d48d8f76594c7ddde61ae58019f550>`__
-     - ``.github/workflows/docker_scout.yml:34``, ``.github/workflows/publish_images.yml:91``, ``.github/workflows/publish_images.yml:98``
+     - ``.github/workflows/docker_scout.yml:34``, ``.github/workflows/publish_images.yml:100``, ``.github/workflows/publish_images.yml:93``
    * - ``docker/metadata-action``
      - `docker <https://github.com/docker>`__
      - `v6.2.0 <https://github.com/docker/metadata-action/releases/tag/v6.2.0>`__
      - `dc802804100637a589fabce1cb79ff13a1411302 <https://github.com/docker/metadata-action/tree/dc802804100637a589fabce1cb79ff13a1411302>`__
-     - ``.github/workflows/docker_scout.yml:43``, ``.github/workflows/publish_images.yml:105``
+     - ``.github/workflows/docker_scout.yml:43``, ``.github/workflows/publish_images.yml:107``
    * - ``docker/scout-action``
      - `docker <https://github.com/docker>`__
      - `v1.30.0 <https://github.com/docker/scout-action/releases/tag/v1.30.0>`__
@@ -96,17 +96,17 @@ Zdrojem verze a commitu jsou workflow, nikoli ručně udržovaný seznam.
      - `docker <https://github.com/docker>`__
      - `v4.4.1 <https://github.com/docker/setup-buildx-action/releases/tag/v4.4.1>`__
      - `f87e5991a6d7451dcb8d9637bfbc97413f497069 <https://github.com/docker/setup-buildx-action/tree/f87e5991a6d7451dcb8d9637bfbc97413f497069>`__
-     - ``.github/workflows/docker_scout.yml:30``, ``.github/workflows/publish_images.yml:88``
+     - ``.github/workflows/docker_scout.yml:30``, ``.github/workflows/publish_images.yml:90``
    * - ``github/codeql-action/upload-sarif``
      - `github <https://github.com/github>`__
      - `v4.39.4 <https://github.com/github/codeql-action/releases/tag/v4.39.4>`__
      - `1bd86f2fdb4b86187fa4059f16f31a3202acc9ea <https://github.com/github/codeql-action/tree/1bd86f2fdb4b86187fa4059f16f31a3202acc9ea/upload-sarif>`__
-     - ``.github/workflows/publish_images.yml:240``
+     - ``.github/workflows/publish_images.yml:242``
    * - ``sigstore/cosign-installer``
      - `sigstore <https://github.com/sigstore>`__
      - `v4.1.3 <https://github.com/sigstore/cosign-installer/releases/tag/v4.1.3>`__
      - `756fe2d284c7292c4e9b62c8a28f1e5629c59532 <https://github.com/sigstore/cosign-installer/tree/756fe2d284c7292c4e9b62c8a28f1e5629c59532>`__
-     - ``.github/workflows/publish_images.yml:171``
+     - ``.github/workflows/publish_images.yml:173``
 
 .. END GENERATED GITHUB ACTIONS
 

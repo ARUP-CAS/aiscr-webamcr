@@ -102,6 +102,10 @@ Třídy
 
       Opravné PR mintuje aplikace pre-commit a Docker Scout čte samostatný token mimo prostředí.
 
+   .. py:method:: test_publishing_job_may_create_attestation_storage_records()
+
+      Publikační job deklaruje artifact-metadata: write a volající job vydání mu ho předává.
+
 
 .. py:class:: SSHTestCase
 

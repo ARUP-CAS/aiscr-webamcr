@@ -66,6 +66,8 @@ jobs:
       contents: read
       security-events: write
       attestations: write
+      # Kroky atestace s push-to-registry zakládají záznamy o uložení (storage records).
+      artifact-metadata: write
 
     steps:
       - name: Checkout repository

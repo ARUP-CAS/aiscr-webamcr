@@ -164,6 +164,42 @@ ignore them and pull by tag, which leaves a short gap that the documentation
 records. Verifying only on the server was rejected for TEST, because the
 scripts of older tags cannot verify anything.
 
+Because the server runs the deployment scripts of the selected tag, only a
+release cut after this change deploys by digest. The TEST deployment that
+proves criterion 8 therefore follows the first release after the merge;
+`v2.0.0-alpha.2` passes the checks but still pulls by tag.
+
+### Attestation storage records
+
+Observation O1 of the review of
+[ARUP-CAS/aiscr-webamcr#4572](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4572#pullrequestreview-6104632421):
+`build_publish_images` declares its own permissions and so never received the
+`artifact-metadata: write` that `new-version.yml` grants since `0c1c1b5dd`.
+The token of the `v2.0.0-alpha.2` release run lists no `ArtifactMetadata`, and
+each of its attestation steps logged
+`Failed to create storage record: ... no artifacts found`. The job now declares
+the permission.
+
+The repair is expected to be sufficient. GitHub documents two conditions for
+the attest action's storage record, `push-to-registry: true` and this
+permission. Public organisation repositories using the same pinned
+`actions/attest` commit with the permission create storage records for both
+`ghcr.io` and `docker.io` subjects, including a Docker Hub namespace that
+differs from the GitHub organisation. The read endpoint returns the same
+`no artifacts found` for the `v2.0.0-alpha.2` digest, because no record was
+ever created. ARUP-CAS is on the Free plan; the documentation states no plan
+requirement, and the organisation's linked-artifacts page is available
+(checked by the maintainer on 2026-11-29). The release run in the follow-up
+confirms that records are created; if the warning persists while the token
+lists `ArtifactMetadata: write`, the four attestation steps get
+`create-storage-record: false` and the caller's grant is removed.
+
+Storage records feed only the organisation's linked-artifacts view. Deployment
+verification does not read them, and `v2.0.0-alpha.2` verifies without one. The
+permission lets this job, which also runs third-party actions, write artifact
+metadata of the organisation; no control in this repository reads that
+metadata.
+
 ### Manual production verification (follow-up)
 
 Not part of this change. `scripts/prod_deploy.sh` deploys the verified digests

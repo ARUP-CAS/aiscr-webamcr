@@ -311,6 +311,14 @@ class CredentialScopeTests(unittest.TestCase):
         readers = {key for key, job in jobs.items() if "secrets.AISCR_PRECOMMIT_KEY" in json.dumps(job)}
         self.assertEqual(readers, {("pre_commit.yml", "pre-commit")})
 
+    def test_publishing_job_may_create_attestation_storage_records(self):
+        """Publikační job deklaruje artifact-metadata: write a volající job vydání mu ho předává."""
+        jobs = {(name, job_id): job for name, job_id, job in self.jobs()}
+        caller = jobs[("new-version.yml", "docker_deploy")]
+        self.assertEqual(caller["uses"], "./.github/workflows/publish_images.yml")
+        for key in (("new-version.yml", "docker_deploy"), ("publish_images.yml", "build_publish_images")):
+            self.assertEqual(jobs[key]["permissions"].get("artifact-metadata"), "write", key)
+
 
 class SSHTestCase(unittest.TestCase):
     """Připraví izolované prostředí pro skutečný agent a náhrady síťových operací."""

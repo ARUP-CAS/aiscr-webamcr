@@ -59,6 +59,9 @@ the evidence and the decisions; this change turns them into requirements.
   is follow-up work, because the server tooling is still to be chosen.
 - Third-party runtime images in the deployment compose files are pinned by
   digest.
+- The image publishing job declares the `artifact-metadata: write` permission
+  its caller already grants, so its attestation steps create their storage
+  records (review observation O1).
 
 ### Deployment automation
 
