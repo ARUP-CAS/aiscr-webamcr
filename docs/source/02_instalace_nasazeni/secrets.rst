@@ -67,6 +67,8 @@ Jsou definovány následující secrets:
      - Nepovinné. Maximální čekání na další data od Fedory v sekundách (výchozí 300); omezuje čekání na zámek ve Fedoře
    * - ``FEDORA_CONTENT_READ_TIMEOUT``
      - Nepovinné. Read timeout pro zápis obsahu souborů, náhledů a distribucí a pro commit transakce v sekundách (výchozí 600). Nemá být vyšší než ``uwsgi_read_timeout`` v ``proxy/default.conf``, jinak nginx vrátí 504, zatímco zápis doběhne
+   * - ``FEDORA_IMPORT_WORKERS``
+     - Nepovinné. Počet vláken, která v importu dat souběžně zapisují metadata do Fedory (výchozí 20, na vývojovém prostředí 10). Hodnota 1 zapisuje záznamy postupně jako dřív. Import drží až ``FEDORA_IMPORT_WORKERS + 1`` spojení do PostgreSQL, hodnota se tedy musí vejít do ``max_connections`` databáze
    * - ``DIGIARCHIV_SERVER_URL``
      - Základní URL pro odkazy do Digiarchivu
    * - ``ALLOWED_HOSTS``

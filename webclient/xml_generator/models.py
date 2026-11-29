@@ -103,6 +103,10 @@ class ModelWithMetadata(BaseAmcrModel):
         self.close_active_transaction_when_finished = False
         self.deletion_record_saved = False
         self.skip_container_check = False
+        # Import zakládá chybějící link v /model/{model}/member až v samostatné transakci, aby žádná
+        # transakce nezapisovala do dvou sdílených rodičů zároveň (viz FedoraRepositoryConnector).
+        self.defer_fedora_link = False
+        self.fedora_link_missing = False
         super(ModelWithMetadata, self).__init__(*args, **kwargs)
 
     def create_transaction(self, transaction_user, success_message=None, error_message=None):

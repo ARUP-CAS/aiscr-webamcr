@@ -282,9 +282,9 @@ Třídy
 
    .. py:method:: _create_container()
 
-      Vytvoří container.
+      Vytvoří kontejner záznamu v ``/record`` a s ním i link v ``/model/{model}/member``.
 
-      :return: Nově vytvořená hodnota připravená touto funkcí.
+      Při ``defer_link`` se link nezakládá; jeho chybění pak zjistí a poznačí ``_check_container``.
 
    .. py:method:: create_link()
 
@@ -313,9 +313,10 @@ Třídy
 
    .. py:method:: _check_container()
 
-      Ověří container.
+      Ověří kontejner záznamu: chybějící založí, smazaný obnoví a doplní chybějící link.
 
-      :return: Vrací výsledek ověření nebo validačního pravidla.
+      Při ``defer_link`` se chybějící link nezakládá, jen se nastaví ``record.fedora_link_missing``;
+      volající ho pak založí v samostatné transakci.
 
    .. py:method:: _create_binary_file_container()
 

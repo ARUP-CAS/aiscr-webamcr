@@ -75,6 +75,24 @@ Třídy
       :param navazany_ident_cely: Identifikátor navázaného záznamu, pro který MIME typ není povolen.
 
 
+.. py:class:: FedoraTargetWriteError
+
+   Zápis jednoho cíle Fedora fáze importu selhal.
+
+   Nese původní výjimku, záznam a selhanou transakci, aby hlavní vlákno mohlo chybu zapsat do reportu
+   stejně jako dřívější sériová smyčka.
+
+   **Metody:**
+
+   .. py:method:: __init__()
+
+      Inicializuje výjimku.
+
+      :param error: Původní výjimka zápisu.
+      :param record: Zapisovaný záznam, nebo ``None``, pokud se ho nepodařilo načíst.
+      :param fedora_transaction: Transakce, ve které zápis selhal, nebo ``None``.
+
+
 .. py:class:: ImportLockLostError
 
    Vyvoláno, když ``refresh_import_lock`` zjistí, že importní lock byl ztracen.

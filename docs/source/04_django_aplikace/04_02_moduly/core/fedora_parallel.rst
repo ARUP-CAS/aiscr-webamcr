@@ -1,0 +1,75 @@
+CORE fedora_parallel
+====================
+
+Modul fedora_parallel.
+
+Přehled modulu
+--------------
+
+Souběžné zpracování položek, které zapisují do Fedory, s omezeným počtem vláken.
+
+Zápis jednoho záznamu do Fedory tráví většinu času čekáním na odpovědi (otevření transakce, kontrola
+kontejneru, metadata, commit). Vlákna tato čekání překryjí. Hlavní vlákno úlohy přebírá výsledky
+postupně, jak dobíhají, a samo zapisuje stav do Redisu a reportu; vlákna jen zpracují položku a vrátí
+výsledek.
+
+Třídy
+------
+
+.. py:class:: OutcomeStatus
+
+   Stav zpracování jedné položky.
+
+
+.. py:class:: Outcome
+
+   Výsledek zpracování jedné položky.
+
+   :param status: Stav zpracování.
+   :param value: Návratová hodnota úlohy (jen u ``SUCCESS``).
+   :param error: Výjimka, kterou úloha skončila (jen u ``FAILED``).
+   :param traceback: Textový výpis zásobníku výjimky (jen u ``FAILED``).
+
+
+Funkce
+------
+
+.. py:function:: _run_task(task, item, close_connections)
+
+   Zpracuje jednu položku a převede výsledek nebo výjimku na ``Outcome``.
+
+   :param task: Funkce zpracovávající jednu položku.
+   :param item: Zpracovávaná položka.
+   :param close_connections: ``True`` ve vlákně exekutoru: po úloze se zavřou DB spojení tohoto
+       vlákna, aby po skončení fáze nezůstala otevřená. V hlavním vlákně se spojení nezavírají.
+   :return: ``SUCCESS`` s návratovou hodnotou úlohy, nebo ``FAILED`` s výjimkou a výpisem zásobníku.
+
+.. py:function:: run_parallel(items, task)
+
+   Zpracuje položky souběžně v nejvýš ``workers`` vláknech a vrací výsledky, jak dobíhají.
+
+   Po prvním neúspěchu nebo když ``should_stop`` vrátí ``True`` se už žádná další položka nespustí:
+   rozběhnuté úlohy doběhnou a jejich výsledky se vrátí, nespuštěné položky se nakonec vrátí jako
+   ``UNATTEMPTED``. ``should_stop`` se volá v hlavním vlákně před první položkou a pak nejméně
+   jednou za ``_WAIT_TIMEOUT`` sekund.
+
+   Úlohy běží v kopii kontextu volajícího (``contextvars``), aby se ve vláknech uplatnily
+   kontextové proměnné, např. odložení aktualizace DigiArchivu během importu.
+
+   Při ``workers <= 1`` se položky zpracují postupně v hlavním vlákně, se stejným pořadím kontrol
+   jako dřívější sériová smyčka.
+
+   :param items: Položky ke zpracování.
+   :param task: Funkce zpracovávající jednu položku; její výjimka znamená neúspěch položky.
+   :param workers: Nejvyšší počet souběžně zpracovávaných položek.
+   :param should_stop: Funkce vracející ``True``, když se už nemají spouštět další položky.
+   :return: Iterátor trojic ``(index položky, položka, Outcome)``, každá položka právě jednou.
+
+.. py:function:: _run_inline(items, task, should_stop)
+
+   Zpracuje položky postupně v hlavním vlákně.
+
+   :param items: Položky ke zpracování.
+   :param task: Funkce zpracovávající jednu položku.
+   :param should_stop: Funkce vracející ``True``, když se už nemají spouštět další položky.
+   :return: Iterátor trojic ``(index položky, položka, Outcome)``.

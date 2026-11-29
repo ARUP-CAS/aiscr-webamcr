@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 from datetime import timedelta
 from pathlib import Path
 
@@ -724,6 +725,13 @@ FEDORA_TRANSACTION_URL = get_secret("FEDORA_TRANSACTION_URL", "")
 FEDORA_CONNECT_TIMEOUT = float(get_secret("FEDORA_CONNECT_TIMEOUT", 10))
 FEDORA_READ_TIMEOUT = float(get_secret("FEDORA_READ_TIMEOUT", 300))
 FEDORA_CONTENT_READ_TIMEOUT = float(get_secret("FEDORA_CONTENT_READ_TIMEOUT", 600))
+# Počet vláken, která v importu dat souběžně zapisují metadata do Fedory. Každé vlákno drží
+# vlastní spojení do PostgreSQL, import tedy potřebuje až FEDORA_IMPORT_WORKERS + 1 spojení.
+# Hodnota 1 zapisuje záznamy postupně v hlavním vlákně jako dřív. Testy běží vždy s 1: vlákna
+# mají vlastní DB spojení a neviděla by data nepotvrzené testovací transakce.
+FEDORA_IMPORT_WORKERS = int(get_secret("FEDORA_IMPORT_WORKERS", 20))
+if "test" in sys.argv:
+    FEDORA_IMPORT_WORKERS = 1
 
 DATACITE_URL = get_secret("DATACITE_URL", "")
 DOI_USER = get_secret("DOI_USER", "")

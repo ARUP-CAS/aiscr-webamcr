@@ -74,6 +74,7 @@ class CreatorRdfParityTest(SimpleTestCase):
         connector.transaction = None
         connector.skip_container_check = True
         connector.restored_container = False
+        connector.defer_link = False
         return connector
 
     @staticmethod

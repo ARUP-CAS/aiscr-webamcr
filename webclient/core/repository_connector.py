@@ -402,6 +402,9 @@ class FedoraRepositoryConnector:
             self.transaction_uid = None
         self.restored_container = False
         self.skip_container_check = skip_container_check
+        # Při ``defer_fedora_link`` se chybějící link nezakládá v téže transakci, jen se poznačí do
+        # ``record.fedora_link_missing``; volající ho založí v samostatné transakci (viz ``_check_container``).
+        self.defer_link = getattr(record, "defer_fedora_link", False) is True
         self.transaction = transaction
         if transaction and not transaction.main_record:
             transaction.main_record = record
@@ -1110,9 +1113,9 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
 
     def _create_container(self):
         """
-        Vytvoří container.
+        Vytvoří kontejner záznamu v ``/record`` a s ním i link v ``/model/{model}/member``.
 
-        :return: Nově vytvořená hodnota připravená touto funkcí.
+        Při ``defer_link`` se link nezakládá; jeho chybění pak zjistí a poznačí ``_check_container``.
         """
         logger.debug(
             "core_repository_connector._create_container.start",
@@ -1126,7 +1129,8 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         }
         rdf = f"@prefix dcterms: <http://purl.org/dc/terms/> . <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/record/{self.user}> ."
         self._send_request(url, FedoraRequestType.CREATE_CONTAINER, headers=headers, data=rdf)
-        self.create_link()
+        if not self.defer_link:
+            self.create_link()
         logger.debug(
             "core_repository_connector._create_container.end",
             extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
@@ -1228,9 +1232,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
 
     def _check_container(self):
         """
-        Ověří container.
+        Ověří kontejner záznamu: chybějící založí, smazaný obnoví a doplní chybějící link.
 
-        :return: Vrací výsledek ověření nebo validačního pravidla.
+        Při ``defer_link`` se chybějící link nezakládá, jen se nastaví ``record.fedora_link_missing``;
+        volající ho pak založí v samostatné transakci.
         """
         logger.debug(
             "core_repository_connector._check_container.start",
@@ -1253,7 +1258,13 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
             )
             self._create_container()
         if not self.link_exists():
-            self.create_link()
+            if self.defer_link:
+                # Commit transakce aktualizuje containment index každého dotčeného sdíleného rodiče.
+                # Zápis do /record (nebo /model/deleted/member) i do /model/{model}/member v jedné
+                # transakci by při souběhu vedl k deadlocku (FCREPO-4109), proto link až zvlášť.
+                self.record.fedora_link_missing = True
+            else:
+                self.create_link()
         logger.debug(
             "core_repository_connector._check_container.end",
             extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
