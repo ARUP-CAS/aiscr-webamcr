@@ -153,8 +153,9 @@ of the selected registry with
 `gh attestation verify --repo ARUP-CAS/aiscr-webamcr --signer-workflow ARUP-CAS/aiscr-webamcr/.github/workflows/publish_images.yml --source-ref refs/heads/main`
 and records each digest. The `gh` CLI is preinstalled on hosted runners and was
 used for the probes; `cosign verify` with the same certificate identity is an
-equivalent fallback. The Docker Hub variant has not been probed yet and is
-verified during implementation.
+equivalent fallback. The Docker Hub variant was probed during implementation:
+`docker.io/aiscr/webamcr:1.4.0` verifies with the same digest as GHCR, because
+each attestation names both registries.
 
 The digests travel to the server as `ssh_command` arguments under the static
 remote body from the workflow revision. `scripts/prod_deploy.sh` in new tags
@@ -163,12 +164,14 @@ ignore them and pull by tag, which leaves a short gap that the documentation
 records. Verifying only on the server was rejected for TEST, because the
 scripts of older tags cannot verify anything.
 
-### Manual production verification
+### Manual production verification (follow-up)
 
-`scripts/prod_deploy.sh` verifies the same rule on the server before pulling and
-stops without touching the running stack when verification fails. The tool and
-the network access from the servers are an open question; the requirement does
-not depend on the answer.
+Not part of this change. `scripts/prod_deploy.sh` deploys the verified digests
+when the deployment workflow passes them, but an operator running it by hand on
+the production server still pulls by tag without any verification. Which tool
+and which network path the servers use is an open question, so the requirement
+was removed from this change rather than archived unimplemented; the
+documentation records the gap and the source issue tracks the work.
 
 ### Third-party images
 
@@ -236,28 +239,58 @@ apply phase. No configuration sync is planned.
   old path.
 - [Branches created before the secret move fail `Run tests`] → The deployment
   guide tells contributors to rebase onto `test`.
-- [Production verification is blocked by server tooling or network access] →
-  TEST keeps the runner check meanwhile and the production gap stays documented.
+- [A manual production deployment does not verify image provenance] → The
+  workflow-driven deployments verify; the production gap is documented and
+  closed by follow-up work once the server tooling is chosen.
 - [#4544 is squash-merged] → Rebase this branch with `git rebase --onto test`.
 
 ## Migration Plan
 
-1. Land the code-only groups (VPN source, shared helper) with their regression
-   tests; DEV can be verified from the feature branch.
-2. Create the `release` environment and the second app and store the new
-   credentials there while the repository-level copies stay, so the current
-   `main` keeps working.
-3. Create `DEV` and `TEST` with the uniform secrets and the new TEST key before
-   the workflows that read them reach any branch that runs.
-4. After the change reaches `main`, verify a TEST deployment, the branch probe
-   and a release run; only then delete the repository-level copies, revoke the
-   old credentials, remove the `test` exemption and turn off pull request
-   approval by Actions.
-5. Enable the provenance checks with digest deployment and pin the third-party
-   images, then verify the refusal probes.
+1. In this pull request: the code, tests and documentation; the `DEV`, `TEST`
+   and `release` environments, the second app and the rotated release
+   credentials, created beside the repository-level copies that the current
+   `main` still reads; and the settings nothing on `main` uses (pull request
+   approval by Actions, the `test` exemption, `DNS_RESOLVER`).
+2. Before the first run of the new workflows (follow-up): the SSH key, host key
+   and VPN secrets in `DEV` and `TEST`, with a new TEST key pair.
+3. After the merge to `main` (follow-up): the live deployments and refusal
+   probes, a release run, the first fix pull request from the pre-commit app
+   and a Docker Scout run.
+4. Then the cleanup (follow-up): delete the repository-level copies, revoke the
+   old app key and Docker Hub token, and remove the old TEST public key from
+   the host.
 
-Rollback before step 4 is a revert of the workflow commits. After step 4 it
-means re-creating repository-level secrets from the rotated values.
+Rollback before step 4 is a revert of the workflow commits, because the
+repository-level copies still exist. After step 4 it means re-creating them
+from the rotated values.
+
+## Issue criteria and PR boundary
+
+The acceptance criteria of
+[ARUP-CAS/aiscr-webamcr#4570](https://github.com/ARUP-CAS/aiscr-webamcr/issues/4570),
+numbered in the issue's order, map to this pull request or to the follow-up
+items in tasks.md. The issue stays open until the follow-up evidence exists.
+
+| # | Criterion (short) | Evidence in this pull request | Follow-up |
+| --- | --- | --- | --- |
+| 1 | OpenVPN from the workflow revision, VPN files outside the tag checkout, no `${{` in VPN steps | `VPNTests` (tasks 1.1-1.5) | none |
+| 2 | One SSH helper with modes 700 and 644 in both workflows | `SSHHelperTests` (tasks 2.1-2.3) | none |
+| 3 | No deployment secret or `DNS_RESOLVER` at repository level; release key and Docker Hub write token only in `release` | `release` holds both and `DNS_RESOLVER` is gone (API, tasks 3.3, 7.1); no job reads a suffixed or repository-level deployment secret (`CredentialScopeTests`) | Delete the repository-level copies after the merge |
+| 4 | A TEST run from another branch fails before it receives secrets | `TEST` admits only `main` (API, task 4.1) | Probe after the merge |
+| 5 | No `test` exemption; fix pull requests from the second app; Actions cannot approve pull requests | Second app and its wiring (tasks 3.1, 3.2); settings (task 7.1) | First fix pull request from the new app |
+| 6 | A release through `new-version.yml` with the key in `release` | `release` declarations and test (task 3.4) | Release run |
+| 7 | A tag outside `main` and an image without attestation are refused before SSH | `ProvenanceTests` (tasks 5.1, 5.2) | Probes for `v0.4.68` and `1.2.0` |
+| 8 | `Run tests` from a feature branch on DEV; TEST deployment by verified digests | Workflow code and tests (tasks 4.2, 5.3) | Runs once the `DEV`/`TEST` secrets exist and after the merge |
+| 9 | `prod_deploy.sh` deploys by digest and verifies before pulling; one verified production deployment | Deployment by digest (task 5.3) | Production verification as separate work |
+| 10 | Third-party images pinned by digest | Task 6.1 | none |
+| 11 | TEST SSH key, release key and Docker Hub write token rotated, old values revoked | New release key and token in `release` (task 3.3, confirmed by the maintainer) | New TEST key with the `DEV`/`TEST` secrets; revocation after the cleanup |
+| 12 | Model, secrets and accepted risks documented | Tasks 1.5, 2.3, 3.6, 4.4, 5.5 | none |
+
+Two scenarios of `github-actions-trust` describe the state after the cleanup
+rather than at archive time: "Repository level holds no deployment secret", and
+the release credentials being reachable only through `release` while the old
+repository-level copy still exists. The workflows already satisfy both; the
+repository settings follow in step 4.
 
 ## Open Questions
 
@@ -266,6 +299,6 @@ means re-creating repository-level secrets from the rotated values.
   duplicated into both environments either way; a separate identity would be
   follow-up work outside this change.
 - Which tool and network path do the TEST and production servers use to verify
-  image attestations before pulling? Owner: jhavrlant (task in the source issue). The
-  requirement is tool-independent; the production verification task waits for
-  the answer.
+  image attestations before pulling? Owner: jhavrlant (task in the source issue).
+  Production verification is follow-up work that waits for the answer; this
+  change does not depend on it.

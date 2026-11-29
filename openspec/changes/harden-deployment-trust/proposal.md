@@ -54,8 +54,9 @@ the evidence and the decisions; this change turns them into requirements.
   attestation from `publish_images.yml` on `main`. **BREAKING**: releases
   before `1.2.1-beta3` and the stray tag `v0.4.68` can no longer be deployed
   through the workflow.
-- Verified digests are passed to the server, new deployment scripts deploy by
-  digest and manual production deployment verifies the same rule on the server.
+- Verified digests are passed to the server and new deployment scripts deploy
+  by digest. Verifying image provenance during a manual production deployment
+  is follow-up work, because the server tooling is still to be chosen.
 - Third-party runtime images in the deployment compose files are pinned by
   digest.
 
@@ -63,6 +64,16 @@ the evidence and the decisions; this change turns them into requirements.
 
 - Selecting an older release tag remains possible only for tags that pass the
   provenance checks.
+
+### Delivery boundary
+
+The pull request carries the code, tests and documentation, the repository
+settings no workflow on `main` depends on, and the new environments and
+credentials created beside the repository-level copies the current `main`
+still reads. The deployment secrets that need other owners, the live
+verification after the merge, the removal of the repository-level copies and
+production verification are follow-up work tracked in the source issue
+(tasks.md, Workflow follow-up).
 
 ### Governance and application behaviour
 
@@ -77,8 +88,8 @@ locally.
 
 ### New Capabilities
 
-- `deployment-provenance`: which release tags and container images may reach
-  DEV, TEST and production, and how their origin is verified before deployment.
+- `deployment-provenance`: which release tags and container images the
+  deployment workflow may deploy, and how their origin is verified first.
 
 ### Modified Capabilities
 
@@ -100,8 +111,9 @@ is archived after it; see design.md, Archive order.
 - Scripts and configuration: new `scripts/ssh_agent.sh`,
   `scripts/prod_deploy.sh`, `.github/vpn/openvpn20_huldio_ci.ovpn` and the
   regression tests in `scripts/test_pre_commit_actions_trust.py`.
-- Compose files: digests in `docker-compose.yml`, propagated to the consumer
-  compose files by the `container-image-reference-parity` pre-commit hook.
+- Compose files: digests in `docker-compose.yml` and the consumer compose
+  files, checked by the `container-image-reference-parity` pre-commit hook; the
+  documentation generator reads pinned references.
 - Repository settings, applied by an administrator: environments `DEV`, `TEST`
   and `release`, secrets, ruleset exemptions, the Actions approval setting, the
   second GitHub App and the rotated credentials.
@@ -109,6 +121,6 @@ is archived after it; see design.md, Archive order.
   `docs/source/02_instalace_nasazeni/nasazovani.rst` and the generated script
   reference page for the new helper.
 - Operations: deployments of releases before `1.2.1-beta3` are refused,
-  branches created before the secret move must rebase, and production
-  verification depends on server tooling still to be chosen (design.md, Open
-  Questions).
+  branches created before the secret move must rebase, and a manual production
+  deployment keeps pulling by tag without verification until the follow-up
+  work lands.

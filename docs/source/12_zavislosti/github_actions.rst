@@ -424,8 +424,10 @@ klíčem získá jen oprávnění, která má sám přispěvatel s právem zápi
 
 Docker Scout se k Docker Hub přihlašuje samostatným tokenem jen pro čtení
 ``DOCKER_SCOUT_TOKEN`` na úrovni repozitáře, protože běží pro PR do ``main``,
-které prostředí ``release`` nepřipouští. GitHub Actions nesmějí schvalovat pull
-requesty; vypíná to nastavení oprávnění workflow v repozitáři. Zápis do GHCR
+které prostředí ``release`` nepřipouští. ``GITHUB_TOKEN`` nesmí vytvářet ani
+schvalovat pull requesty; obojí vypíná jediné nastavení oprávnění workflow
+v repozitáři. Opravné PR zakládá aplikace pre-commit, na jejíž token se toto
+nastavení nevztahuje. Zápis do GHCR
 přes ``GITHUB_TOKEN`` s ``packages: write`` omezit na ``main`` nelze; ochranou
 je ověření původu image při nasazení.
 

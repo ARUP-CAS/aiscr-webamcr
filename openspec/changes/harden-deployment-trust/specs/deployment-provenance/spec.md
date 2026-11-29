@@ -2,9 +2,9 @@
 
 ## Purpose
 
-Ensure that only release tags reviewed into `main` and container images built
-by the release workflow from `main` reach the DEV, TEST and production
-deployments, and that their origin is verified before anything is deployed.
+Ensure that the deployment workflow deploys only release tags reviewed into
+`main` and container images built by the release workflow from `main`, and that
+it verifies their origin before anything is deployed.
 
 ## ADDED Requirements
 
@@ -69,25 +69,6 @@ image by its verified digest instead of by tag.
 - **WHEN** the server deploys the release
 - **THEN** the script pulls the images by tag
 - **AND** the deployment documentation records this gap between verification and pull
-
-### Requirement: Manual production deployment verifies provenance
-
-The server deployment script SHALL verify the same provenance for each image
-before pulling it during a manual production deployment, and SHALL stop
-without changing the running stack when verification fails.
-
-#### Scenario: An image without provenance from main
-
-- **GIVEN** a release with an image that has no attestation from `main`
-- **WHEN** an operator runs the production deployment
-- **THEN** the script stops before pulling any image
-- **AND** the running stack is unchanged
-
-#### Scenario: A release with verified images
-
-- **GIVEN** a release whose images all verify
-- **WHEN** an operator runs the production deployment
-- **THEN** the script deploys every image by its verified digest
 
 ### Requirement: Third-party runtime images are pinned by digest
 
