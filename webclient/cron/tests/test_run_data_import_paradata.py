@@ -1,7 +1,9 @@
 """Jednotkové testy pro ``cron.tasks.run_data_import`` — mapper ``ParadataMapper``."""
 
+import json
 from unittest.mock import patch
 
+from core.constants import NAHRANI_DISTRIBUCE
 from core.forms import ImportDataAdminForm
 from core.models import Soubor
 from cron.tests._run_data_import_distribution_base import (
@@ -116,34 +118,28 @@ class RunDataImportParadataTest(RunDataImportDistributionTestBase):
         self.assertEqual(calls[0].args[:2], (soubor.repository_uuid, "orig"))
         self.assert_no_connector_method_called("save_paradata", "update_paradata")
 
-    def test_paradata_import_writes_no_history_and_no_metadata(self):
-        """Paradata nezanechávají stopu v databázi — žádnou historii ani obnovu metadat.
+    def test_paradata_import_writes_file_history_and_refreshes_owner_metadata(self):
+        """Změna paradat se zapíše do historie souboru a přegeneruje metadata navázaného záznamu (F37).
 
-        Na rozdíl od distribucí jsou paradata čistě fedorovská operace, takže se nesmí
-        zapsat historie souboru ani přegenerovat metadata navázaného záznamu.
+        Paradata mají stejné typy změny jako distribuce a poznámku ``paradata/<distribuce>``.
         """
         soubor = self._create_existing_soubor()
-        historie_count = Historie.objects.filter(vazba=soubor.historie).count()
         soubor_count = Soubor.objects.count()
 
         fake_redis, save_metadata_calls = self._run_paradata_import([self._insert_payload(soubor)])
 
         self.assert_import_success(fake_redis)
-        self.assertEqual(Historie.objects.filter(vazba=soubor.historie).count(), historie_count)
+        self.assertTrue(
+            Historie.objects.filter(
+                vazba=soubor.historie, typ_zmeny=NAHRANI_DISTRIBUCE, poznamka="paradata/orig"
+            ).exists()
+        )
         self.assertEqual(Soubor.objects.count(), soubor_count)
         ident_celies = [getattr(item, "ident_cely", None) for item in save_metadata_calls]
-        self.assertNotIn(
-            self.dokument.ident_cely,
-            ident_celies,
-            "Import paradat nesmí přegenerovat metadata navázaného záznamu. Volání pro: {}".format(ident_celies),
-        )
+        self.assertIn(self.dokument.ident_cely, ident_celies)
 
     def test_paradata_result_is_reported_for_the_record(self):
-        """Zapsaná paradata se musí objevit v reportu Fedora operací u svého řádku.
-
-        Bez vlastního hlášení by řádek zůstal označený jako čekající na import dat, který
-        u paradat nikdy nepřijde.
-        """
+        """Řádek paradat hlásí záznam historie i Fedora transakci navázaného záznamu, stejně jako distribuce."""
         soubor = self._create_existing_soubor()
 
         fake_redis, _ = self._run_paradata_import(
@@ -152,10 +148,9 @@ class RunDataImportParadataTest(RunDataImportDistributionTestBase):
 
         self.assert_import_success(fake_redis)
         reported = self.fedora_result(fake_redis)["0"]
-        self.assertTrue(
-            any("paradata_written" in item for item in reported),
-            "Report musí u řádku paradat obsahovat hlášení ``paradata_written``. Report: {}".format(reported),
-        )
+        self.assertTrue(any("fedora_record" in item for item in reported), reported)
+        history_result = json.loads(fake_redis.get(f"import_data_history_record_result_tr_{JOB_ID}"))["0"]
+        self.assertIn("history_record_created", history_result)
 
     def test_implicit_distribution_name_is_accepted(self):
         """Paradata smí odkazovat na kontejnery vzniklé při importu souboru (``thumb``)."""

@@ -2246,9 +2246,8 @@ def run_data_import(job_id, user_id, lock_token):
             """Zapíše do Fedory alternativní distribuce a paradata nasbíraná v datové fázi.
 
             Distribuce i paradata pracují s existujícími soubory, takže se neukládají jako
-            databázní záznamy — mění se pouze Fedora, u distribucí navíc historie souboru
-            a metadata navázaného záznamu. Volá se z binární fáze, aby chyby spadly do jejích
-            ošetření; proto se přes ``nonlocal`` udržují ``failed``, ``stopped``, ``record_id``,
+            databázní záznamy — mění se Fedora, historie souboru a metadata navázaného záznamu.
+            Volá se z binární fáze, aby chyby spadly do jejích ošetření; proto se přes ``nonlocal`` udržují ``failed``, ``stopped``, ``record_id``,
             ``filename`` a ``fedora_transaction``, ze kterých ošetření skládají hlášení
             a provádějí rollback.
 
@@ -2264,8 +2263,9 @@ def run_data_import(job_id, user_id, lock_token):
             atomická fáze není — dříve potvrzené záznamy zůstanou zapsané, stejně jako u importu
             binárních souborů; opakovaný import téhož CSV je zamýšlená cesta k dorovnání stavu.
 
-            Historie distribucí se zapisuje pod ``ADMIN_USER``, jak vyžaduje zadání #3527;
-            stejně ji pro náhledy zapisuje ``Soubor.zaznamenej_distribuce()``.
+            Historie distribucí i paradat se zapisuje pod ``ADMIN_USER``, jak vyžaduje zadání #3527;
+            stejně ji pro náhledy zapisuje ``Soubor.zaznamenej_distribuce()``. Paradata mají stejné typy
+            změny jako distribuce a poznámku ``paradata/<distribuce>``.
             """
             nonlocal failed, stopped, record_id, filename, fedora_transaction
 
@@ -2409,32 +2409,26 @@ def run_data_import(job_id, user_id, lock_token):
                                     uuid, distribution, filename, row["mimetype"], row["content"]
                                 )
                                 typ_zmeny = UPDATE_DISTRIBUCE
-                            # Paradata leave no trace in the database — no history, no metadata
-                            # refresh — while distributions are recorded in the file history.
-                            if not row["is_paradata"] and soubor.historie is None:
+                            # Distributions and paradata are both recorded in the file history (F37); the note
+                            # tells paradata apart by their Fedora path under the file.
+                            if soubor.historie is None:
                                 # Each row holds its own instance; an earlier row may have created the link already.
                                 soubor.refresh_from_db(fields=["historie"])
-                            if not row["is_paradata"] and soubor.historie is None:
+                            if soubor.historie is None:
                                 # Older files may lack a history link; the record metadata is refreshed below.
                                 soubor.suppress_signal = True
                                 soubor.create_soubor_vazby()
-                            row["history_record"] = (
-                                None
-                                if row["is_paradata"]
-                                else Historie.objects.create(
-                                    typ_zmeny=typ_zmeny,
-                                    uzivatel=admin_user,
-                                    vazba=soubor.historie,
-                                    poznamka=distribution,
-                                )
+                            row["history_record"] = Historie.objects.create(
+                                typ_zmeny=typ_zmeny,
+                                uzivatel=admin_user,
+                                vazba=soubor.historie,
+                                poznamka=f"paradata/{distribution}" if row["is_paradata"] else distribution,
                             )
                         record_id = None
                         filename = None
-                        has_distribution = any(not row["is_paradata"] for row in rows)
-                        if has_distribution:
-                            obj = obj_class.objects.get(pk=obj_pk)
-                            obj.active_transaction = fedora_transaction
-                            obj.save_metadata(fedora_transaction)
+                        obj = obj_class.objects.get(pk=obj_pk)
+                        obj.active_transaction = fedora_transaction
+                        obj.save_metadata(fedora_transaction)
                         # Committed inside atomic(): a failed commit also discards the history rows.
                         fedora_transaction.mark_transaction_as_closed()
                     for row in rows:
@@ -2442,17 +2436,9 @@ def run_data_import(job_id, user_id, lock_token):
                         distribution = row["distribution"]
                         # Distribution deletes drop their paradata too, so every written row stales the file table.
                         row["soubor"].invalidate_paradata_cache()
-                        if rid is not None and row["is_paradata"]:
-                            # Paradata trigger no metadata refresh, so the row would otherwise stay
-                            # labelled as waiting for the data import that never comes.
-                            import_fedora_result[rid] = [
-                                translation_value(
-                                    "cron.tasks.run_data_import.paradata_written", raw=True, message=distribution
-                                )
-                            ]
-                        elif rid is not None:
+                        if rid is not None:
                             # The history phase labels every unrecognised record_id as "skipped";
-                            # distributions write their own DIST* record here, so relabel it now.
+                            # distributions and paradata write their own DIST* record here, so relabel it now.
                             import_history_record_result[rid] = translation_value(
                                 "cron.tasks.run_data_import.history_record_created", pk=row["history_record"].pk
                             )
