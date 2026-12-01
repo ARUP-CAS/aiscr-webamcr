@@ -78,9 +78,10 @@ def run_parallel(
     """
     Zpracuje položky souběžně v nejvýš ``workers`` vláknech a vrací výsledky, jak dobíhají.
 
-    Po prvním neúspěchu nebo když ``should_stop`` vrátí ``True`` se už žádná další položka nespustí:
-    rozběhnuté úlohy doběhnou a jejich výsledky se vrátí, nespuštěné položky se nakonec vrátí jako
-    ``UNATTEMPTED``. ``should_stop`` se volá v hlavním vlákně před první položkou a pak nejméně
+    Když ``should_stop`` vrátí ``True``, žádná další položka se už nespustí: rozběhnuté úlohy doběhnou
+    a jejich výsledky se vrátí, nespuštěné položky se nakonec vrátí jako ``UNATTEMPTED``. Neúspěch
+    položky sám nic nezastaví; zda se po chybě pokračuje, rozhoduje volající přes ``should_stop``.
+    ``should_stop`` se volá v hlavním vlákně před první položkou, po převzetí výsledků a pak nejméně
     jednou za ``_WAIT_TIMEOUT`` sekund.
 
     Úlohy běží v kopii kontextu volajícího (``contextvars``), aby se ve vláknech uplatnily
@@ -116,10 +117,7 @@ def run_parallel(
             done, _ = wait(running, timeout=_WAIT_TIMEOUT, return_when=FIRST_COMPLETED)
             for future in done:
                 index = running.pop(future)
-                outcome = future.result()
-                if outcome.status is OutcomeStatus.FAILED:
-                    stopped = True
-                yield index, items[index], outcome
+                yield index, items[index], future.result()
     finally:
         executor.shutdown(wait=True)
     for index in range(next_index, len(items)):
@@ -142,7 +140,4 @@ def _run_inline(items: list, task: Callable[[Any], Any], should_stop: Callable[[
         if stopped:
             yield index, item, _UNATTEMPTED
             continue
-        outcome = _run_task(task, item, False)
-        if outcome.status is OutcomeStatus.FAILED:
-            stopped = True
-        yield index, item, outcome
+        yield index, item, _run_task(task, item, False)

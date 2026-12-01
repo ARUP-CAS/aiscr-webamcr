@@ -48,9 +48,10 @@ Funkce
 
    Zpracuje položky souběžně v nejvýš ``workers`` vláknech a vrací výsledky, jak dobíhají.
 
-   Po prvním neúspěchu nebo když ``should_stop`` vrátí ``True`` se už žádná další položka nespustí:
-   rozběhnuté úlohy doběhnou a jejich výsledky se vrátí, nespuštěné položky se nakonec vrátí jako
-   ``UNATTEMPTED``. ``should_stop`` se volá v hlavním vlákně před první položkou a pak nejméně
+   Když ``should_stop`` vrátí ``True``, žádná další položka se už nespustí: rozběhnuté úlohy doběhnou
+   a jejich výsledky se vrátí, nespuštěné položky se nakonec vrátí jako ``UNATTEMPTED``. Neúspěch
+   položky sám nic nezastaví; zda se po chybě pokračuje, rozhoduje volající přes ``should_stop``.
+   ``should_stop`` se volá v hlavním vlákně před první položkou, po převzetí výsledků a pak nejméně
    jednou za ``_WAIT_TIMEOUT`` sekund.
 
    Úlohy běží v kopii kontextu volajícího (``contextvars``), aby se ve vláknech uplatnily

@@ -11,7 +11,7 @@ _marker = contextvars.ContextVar("marker", default=None)
 
 
 class RunParallelTest(SimpleTestCase):
-    """Souběh je omezený, každá položka má právě jeden výsledek a první chyba zastaví spouštění."""
+    """Souběh je omezený, každá položka má právě jeden výsledek a spouštění zastaví jen ``should_stop``."""
 
     @staticmethod
     def collect(items, task, *, workers, should_stop=lambda: False):
@@ -60,9 +60,27 @@ class RunParallelTest(SimpleTestCase):
         self.assertEqual({index: outcome.value for index, outcome in outcomes.items()}, {i: i * 10 for i in range(5)})
         self.assertTrue(all(outcome.status is OutcomeStatus.SUCCESS for outcome in outcomes.values()))
 
-    def test_first_failure_stops_submission(self):
-        """Po chybě se nic nového nespustí; nespuštěné položky jsou neprovedené."""
+    def test_failure_does_not_stop_submission(self):
+        """Chyba položky sama nic nezastaví; ostatní položky se zpracují."""
+
+        def task(item):
+            if item == 0:
+                raise ValueError("boom")
+            time.sleep(0.01)
+            return item
+
+        outcomes = self.collect(range(10), task, workers=2)
+
+        self.assertEqual(len(outcomes), 10)
+        self.assertIs(outcomes[0].status, OutcomeStatus.FAILED)
+        self.assertIsInstance(outcomes[0].error, ValueError)
+        self.assertIn("boom", outcomes[0].traceback)
+        self.assertTrue(all(outcomes[i].status is OutcomeStatus.SUCCESS for i in range(1, 10)))
+
+    def test_should_stop_after_failure_stops_submission(self):
+        """Když volající po chybě požádá o zastavení, nic nového se nespustí; zbytek je neprovedený."""
         started = []
+        failed = False
 
         def task(item):
             started.append(item)
@@ -71,12 +89,12 @@ class RunParallelTest(SimpleTestCase):
             time.sleep(0.05)
             return item
 
-        outcomes = self.collect(range(50), task, workers=2)
+        outcomes = {}
+        for index, _, outcome in run_parallel(range(50), task, workers=2, should_stop=lambda: failed):
+            outcomes[index] = outcome
+            failed = failed or outcome.status is OutcomeStatus.FAILED
 
         self.assertEqual(len(outcomes), 50)
-        self.assertIs(outcomes[0].status, OutcomeStatus.FAILED)
-        self.assertIsInstance(outcomes[0].error, ValueError)
-        self.assertIn("boom", outcomes[0].traceback)
         unattempted = [i for i, outcome in outcomes.items() if outcome.status is OutcomeStatus.UNATTEMPTED]
         self.assertTrue(unattempted)
         self.assertFalse(set(unattempted) & set(started))
@@ -114,8 +132,8 @@ class RunParallelTest(SimpleTestCase):
         self.assertTrue(all(thread is threading.main_thread() for _, thread in seen))
         self.assertEqual(len(outcomes), 3)
 
-    def test_single_worker_stops_after_failure(self):
-        """I při postupném zpracování zastaví první chyba další položky."""
+    def test_single_worker_continues_after_failure(self):
+        """I při postupném zpracování chyba položky nezastaví další položky."""
 
         def task(item):
             if item == 1:
@@ -126,5 +144,5 @@ class RunParallelTest(SimpleTestCase):
 
         self.assertEqual(
             [outcomes[i].status for i in range(4)],
-            [OutcomeStatus.SUCCESS, OutcomeStatus.FAILED, OutcomeStatus.UNATTEMPTED, OutcomeStatus.UNATTEMPTED],
+            [OutcomeStatus.SUCCESS, OutcomeStatus.FAILED, OutcomeStatus.SUCCESS, OutcomeStatus.SUCCESS],
         )
