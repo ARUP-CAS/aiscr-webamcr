@@ -167,7 +167,7 @@ pandas==3.1.1
     #   tablib
 pdf2image==1.17.0
     # via -r requirements.in
-phonenumbers==9.0.43
+phonenumbers==9.0.44
     # via -r requirements.in
 piexif==1.1.3
     # via -r requirements.in
@@ -198,7 +198,7 @@ pyparsing==3.3.3
     # via
     #   pyrtf3
     #   rdflib
-pypdf==6.21.4
+pypdf==7.1.1
     # via -r requirements.in
 pyppmd==1.3.1
     # via py7zr
@@ -217,7 +217,7 @@ python-magic==0.4.27
     # via -r requirements.in
 pytz==2026.6
     # via -r requirements.in
-pyyaml==6.0.3
+pyyaml==6.0.4
     # via tablib
 rarfile==4.5
     # via -r requirements.in
