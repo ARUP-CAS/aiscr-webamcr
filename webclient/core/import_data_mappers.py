@@ -4695,6 +4695,50 @@ class KomponentaMapper(ImportModelMapper):
         return field_mapping
 
     @staticmethod
+    def _owner(komponenta_vazby: KomponentaVazby):
+        """
+        Vrátí vlastníka komponent podle typu objektu, na který vazba komponent patří.
+
+        :param komponenta_vazby: Vazba komponent (``KomponentaVazby``).
+        :return: Dokument části dokumentu, archeologický záznam dokumentační jednotky, jinak ``None``.
+        """
+        navazany_objekt = komponenta_vazby.navazany_objekt
+        if isinstance(navazany_objekt, DokumentCast):
+            return navazany_objekt.dokument
+        if isinstance(navazany_objekt, DokumentacniJednotka):
+            return navazany_objekt.archeologicky_zaznam
+        return None
+
+    @classmethod
+    def record_postprocessing(cls, record: Komponenta, performed_action, fedora_transaction):
+        """
+        Při UPDATE se změnou vazby uloží původního vlastníka komponenty do ``previous_owner``.
+
+        Vazba je v ``record`` už změněná, původní se proto načte z databáze před uložením.
+
+        :param record: Importovaný záznam ``Komponenta`` načtený z databáze a doplněný hodnotami z importu.
+        :param performed_action: Typ prováděné operace importu.
+        :param fedora_transaction: Transakce Fedory datové fáze (nepoužívá se).
+        :return: Záznam ``record``.
+        """
+        if performed_action == ImportDataAdminForm.PERFORMED_ACTION_UPDATE:
+            previous = Komponenta.objects.select_related("komponenta_vazby").get(pk=record.pk)
+            if previous.komponenta_vazby_id != record.komponenta_vazby_id:
+                record.previous_owner = cls._owner(previous.komponenta_vazby)
+        return record
+
+    @staticmethod
+    def get_related_update_targets(record: Komponenta) -> list:
+        """
+        Vrátí původního vlastníka přesunuté komponenty, jinak prázdný seznam.
+
+        :param record: Záznam ``Komponenta`` po ``record_postprocessing``.
+        :return: Seznam s původním vlastníkem, pokud se komponenta přesunula k jinému vlastníkovi.
+        """
+        previous_owner = getattr(record, "previous_owner", None)
+        return [previous_owner] if previous_owner is not None else []
+
+    @staticmethod
     def _get_updated_ident_cely_record_list(record: Komponenta) -> list:
         """
         Vrátí záznamy dotčené změnou komponenty podle typu navázaného objektu.
@@ -4702,13 +4746,8 @@ class KomponentaMapper(ImportModelMapper):
         :param record: Záznam ``Komponenta`` po importu.
         :return: Seznam s dokumentem části dokumentu, nebo s archeologickým záznamem dokumentační jednotky.
         """
-        record_list = []
-        navazany_objekt = record.komponenta_vazby.navazany_objekt
-        if isinstance(navazany_objekt, DokumentCast):
-            record_list.append(navazany_objekt.dokument)
-        elif isinstance(navazany_objekt, DokumentacniJednotka):
-            record_list.append(navazany_objekt.archeologicky_zaznam)
-        return record_list
+        owner = KomponentaMapper._owner(record.komponenta_vazby)
+        return [owner] if owner is not None else []
 
     @staticmethod
     def get_record_history(record: Komponenta):
@@ -4718,11 +4757,7 @@ class KomponentaMapper(ImportModelMapper):
         :param record: Záznam ``Komponenta`` po importu.
         :return: Dokument části dokumentu, nebo archeologický záznam dokumentační jednotky.
         """
-        navazany_objekt = record.komponenta_vazby.navazany_objekt
-        if isinstance(navazany_objekt, DokumentCast):
-            return navazany_objekt.dokument
-        elif isinstance(navazany_objekt, DokumentacniJednotka):
-            return navazany_objekt.archeologicky_zaznam
+        return KomponentaMapper._owner(record.komponenta_vazby)
 
 
 @ImportModelMapper.register("komponenty_aktivity")

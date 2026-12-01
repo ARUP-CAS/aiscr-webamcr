@@ -2277,6 +2277,31 @@ Třídy
 
       :return: Vrací proměnná ``field_mapping``.
 
+   .. py:method:: _owner()
+
+      Vrátí vlastníka komponent podle typu objektu, na který vazba komponent patří.
+
+      :param komponenta_vazby: Vazba komponent (``KomponentaVazby``).
+      :return: Dokument části dokumentu, archeologický záznam dokumentační jednotky, jinak ``None``.
+
+   .. py:method:: record_postprocessing()
+
+      Při UPDATE se změnou vazby uloží původního vlastníka komponenty do ``previous_owner``.
+
+      Vazba je v ``record`` už změněná, původní se proto načte z databáze před uložením.
+
+      :param record: Importovaný záznam ``Komponenta`` načtený z databáze a doplněný hodnotami z importu.
+      :param performed_action: Typ prováděné operace importu.
+      :param fedora_transaction: Transakce Fedory datové fáze (nepoužívá se).
+      :return: Záznam ``record``.
+
+   .. py:method:: get_related_update_targets()
+
+      Vrátí původního vlastníka přesunuté komponenty, jinak prázdný seznam.
+
+      :param record: Záznam ``Komponenta`` po ``record_postprocessing``.
+      :return: Seznam s původním vlastníkem, pokud se komponenta přesunula k jinému vlastníkovi.
+
    .. py:method:: _get_updated_ident_cely_record_list()
 
       Vrátí záznamy dotčené změnou komponenty podle typu navázaného objektu.

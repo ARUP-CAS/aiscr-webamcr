@@ -42,6 +42,23 @@ class RunDataImportKomponentaTest(RunDataImportMapperTestBase):
         self.assertEqual(KomponentaMapper.get_record_history(komponenta), self.dokument)
         self.assertEqual(KomponentaMapper.fedora_update_targets(komponenta), {(Dokument, self.dokument.pk)})
 
+    def test_update_moving_komponenta_refreshes_old_and_new_owner(self):
+        """UPDATE se změnou vazby zapíše původního i nového vlastníka komponenty do Fedory i historie (F35)."""
+        fake_redis, save_metadata_calls = self.run_import(
+            FILE_KEY,
+            {"ident_cely": self.komponenta.ident_cely, "vazba": self.dokument_cast.ident_cely},
+            ImportDataAdminForm.PERFORMED_ACTION_UPDATE,
+        )
+
+        self.assert_import_success(fake_redis)
+        self.komponenta.refresh_from_db()
+        self.assertEqual(self.komponenta.komponenta_vazby, self.dokument_cast.komponenty)
+        updated_idents = {getattr(record, "ident_cely", None) for record in save_metadata_calls}
+        self.assertTrue({self.az.ident_cely, self.dokument.ident_cely} <= updated_idents, updated_idents)
+        for owner in (self.az, self.dokument):
+            owner.refresh_from_db()
+            self.assertTrue(Historie.objects.filter(vazba=owner.historie).exists(), owner.ident_cely)
+
     def test_import_komponenta(self):
         """Ověřuje, že INSERT import vytvoří záznam komponenta."""
         fake_redis, _ = self.run_import(FILE_KEY, self._base_payload())
