@@ -105,8 +105,8 @@ by then the value is the user's choice, not a proposal.
   limited to museums, where the assumption usually holds, and marked by the
   notice (D3).
 - [`HES-001127` absent or remapped in an environment] → the prefill never
-  applies there and an error is logged (D2); tests create the heslář entry
-  explicitly.
+  applies there and an error is logged (D2); tests check the mapping with the
+  heslář lookup mocked and need no database.
 - [A museum's sub-unit with a different organisation type gets no prefill] →
   accepted: the rule is the project organisation's own type, as the issue
   states.
