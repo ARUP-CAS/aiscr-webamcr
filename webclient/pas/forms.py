@@ -80,6 +80,8 @@ class PresunNalezForm(forms.Form):
         :param user: Uživatel, pro kterého se sestavuje nabídka cílových projektů.
         :param nalez: Přesouvaný samostatný nález; jeho aktuální projekt se z nabídky vynechá.
         """
+        # Prefix zajistí unikátní id pole (``id_presun-projekt``): detail nálezu už prvek ``id_projekt`` obsahuje.
+        kwargs.setdefault("prefix", "presun")
         super().__init__(*args, **kwargs)
         projekt_qs = Projekt.get_pruzkum_projekty_pro_uzivatele(user)
         if nalez is not None:

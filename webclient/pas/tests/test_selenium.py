@@ -546,6 +546,7 @@ class AkceSamostatneNalezy(BaseSeleniumTestClass):
 
         TestData:
         M-202105907
+        M-202101534
         test.jpg
         test1.jpg
 
@@ -557,6 +558,8 @@ class AkceSamostatneNalezy(BaseSeleniumTestClass):
         - Smazání souboru
         - Editace záznamu Uložení
         - Smazání záznamu PAS
+        - Přesun záznamu PAS do jiného projektu (M-202301170)
+        - Přesun záznamu PAS zpět (M-202105907)
 
         Expected:
         - zápis dat do Fedory
@@ -630,6 +633,41 @@ class AkceSamostatneNalezy(BaseSeleniumTestClass):
         with WaitForPageLoad(self.driver):
             self.ElementClick(By.ID, "submit-btn")
         self.check_fedora_change(time, "pas/tests/resources/test_147/delete_PAS")
+
+        # Přesun záznamu PAS do jiného projektu
+        self.createFedoraRecord("M-202105907-N00891", "badatel1")
+        self.createFedoraRecord("M-202301170")
+        self.uploadFileToFedora(643237, "dokument/tests/resources/test.jpg")
+        self.goToAddress("/id/M-202105907-N00891")
+        time = self.getTime()
+        puvodni_ident = "M-202105907-N00891"
+        self.ElementClick(By.ID, "otherOptions")
+        self.ElementClick(By.ID, "pas-presunout")
+        self.select_dynamic_selectpicker_option("id_presun-projekt", "M-202301170")
+        with WaitForPageLoad(self.driver):
+            self.ElementClick(By.ID, "submit-btn")
+        ident = self.driver.current_url.split("/")[-1]
+        self.assertNotEqual(ident, puvodni_ident)
+        self.assertTrue(ident.startswith("M-202301170-N"))
+        self.assertFalse(SamostatnyNalez.objects.filter(ident_cely=puvodni_ident).exists())
+        self.assertEqual(SamostatnyNalez.objects.get(ident_cely=ident).projekt.ident_cely, "M-202301170")
+        self.check_fedora_change(time, "pas/tests/resources/test_147/move_PAS")
+
+        # Přesun záznamu PAS zpět
+        time = self.getTime()
+        puvodni_ident = ident
+        self.ElementClick(By.ID, "otherOptions")
+        self.ElementClick(By.ID, "pas-presunout")
+        self.select_dynamic_selectpicker_option("id_presun-projekt", "M-202105907")
+        with WaitForPageLoad(self.driver):
+            self.ElementClick(By.ID, "submit-btn")
+        ident = self.driver.current_url.split("/")[-1]
+        self.assertNotEqual(ident, puvodni_ident)
+        self.assertTrue(ident.startswith("M-202105907-N"))
+        self.assertFalse(SamostatnyNalez.objects.filter(ident_cely=puvodni_ident).exists())
+        self.assertEqual(SamostatnyNalez.objects.get(ident_cely=ident).projekt.ident_cely, "M-202105907")
+        self.check_fedora_change(time, "pas/tests/resources/test_147/move_PAS_1")
+        self.check_fedora_delete(["model/deleted/member/M-202105907-N00891"])
 
         logger.info("AkceSamostatneNalezy.test_147_test_Fedora_PAS_001.end")
 

@@ -7134,6 +7134,7 @@ Testovací data
 ^^^^^^^^^^^^^^
 
 M-202105907
+M-202101534
 test.jpg
 test1.jpg
 
@@ -7147,6 +7148,8 @@ Uživatelské kroky
 - Smazání souboru
 - Editace záznamu Uložení
 - Smazání záznamu PAS
+- Přesun záznamu PAS do jiného projektu (M-202301170)
+- Přesun záznamu PAS zpět (M-202105907)
 
 Očekávané výsledky
 ^^^^^^^^^^^^^^^^^^
