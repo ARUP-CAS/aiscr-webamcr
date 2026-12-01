@@ -102,6 +102,11 @@ Třídy
    konkrétní status message ``failed_lock_lost``.
 
 
+.. py:class:: _ProjectLockedError
+
+   Řádek projektu drží jiná transakce, takže ho cron v tomto běhu přeskočí.
+
+
 Funkce
 ------
 
@@ -169,17 +174,90 @@ Funkce
    :param task_func: Funkce periodické úlohy.
    :return: Obalená funkce.
 
+.. py:function:: _last_cancellation_date(projekt)
+
+   Vrátí datum posledního zrušení projektu z jeho historie.
+
+   :param projekt: Projekt, jehož historie se prohledává.
+   :return: Datum a čas nejnovější změny typu ``RUSENI_PROJ`` nebo ``RUSENI_STARE_PROJ``; ``None``, pokud projekt
+       nemá historii nebo v ní zrušení není.
+
+.. py:function:: _process_project_in_fedora_transaction(projekt_pk, is_pending, apply_changes, log_prefix)
+
+   Zpracuje jeden projekt jako jednu transakci DB a Fedory a při konfliktu Fedory ji zopakuje.
+
+   Změny v DB a požadavky na Fedoru (včetně uložení metadat projektu) probíhají uvnitř
+   ``transaction.atomic()``. Metadata se proto ukládají přímo, ne přes ``transaction.on_commit``:
+   chyba Fedory tak vrátí zpět i DB a projekt zůstane nezměněný a vybere se při dalším běhu.
+   Fedora transakce se uzavře až po commitu DB. Při chybě konektor Fedora transakci vrací zpět sám.
+
+   Projekt se načítá s ``select_for_update()`` až uvnitř atomic bloku a stav ověřuje ``is_pending``
+   pod zámkem řádku. Souběžná změna projektu (např. vrácení zrušeného projektu) tak buď proběhne
+   před ověřením, nebo počká na commit; mezi ověřením a zápisem se nemůže vklínit.
+   Zámek řádku se drží po dobu požadavků do Fedory (u souborů a metadat jsou limity až stovky sekund
+   na jedno volání). Je to záměrná cena za atomicitu: dávka zpracovává projekty jeden po druhém a zámek
+   se týká jen aktuálního projektu. Zámek se bere s ``nowait``: pokud řádek drží jiná transakce
+   (např. uživatel právě vrací projekt), projekt se v tomto běhu přeskočí s logem ``locked_skipped``
+   a vybere se při dalším běhu, takže cron ani požadavek uživatele na sebe nečekají do ``statement_timeout``.
+
+   Snapshot projektu v Redis se po commitu obnoví znovu, protože úloha zařazená signálem při
+   ``item.save()`` mohla číst ještě nepotvrzený stav.
+
+   Ztráta spojení s DB ukončí celý běh (výjimka se nechá propadnout): se spojením zaniká i advisory zámek
+   úlohy a pokračování bez zámku by umožnilo souběh dvou běhů.
+
+   Při HTTP 409 (záznam mění jiná transakce) se projekt načte znovu a zkusí se až
+   ``FEDORA_CONFLICT_MAX_ATTEMPTS`` krát. Každá jiná chyba se zaloguje a vrátí ``False``,
+   takže se nepřeruší zpracování dalších projektů.
+
+   :param projekt_pk: Primární klíč zpracovávaného projektu.
+   :param is_pending: Funkce ``is_pending(projekt) -> bool``, která na čerstvě načteném projektu ověří,
+       že ještě čeká na zpracování (jiný běh ho mohl mezitím zpracovat).
+   :param apply_changes: Funkce ``apply_changes(projekt)``, která provede změny dat projektu a jeho souborů.
+   :param log_prefix: Prefix logovacích zpráv úlohy.
+   :return: ``True``, pokud byl projekt zpracován; ``False``, pokud byl přeskočen nebo zpracování selhalo.
+
+.. py:function:: _refresh_projekt_redis_snapshot(projekt_pk, log_prefix)
+
+   Zařadí obnovu Redis snapshotu projektu po commitu DB transakce.
+
+   Úloha zařazená signálem při ``item.save()`` uvnitř atomic bloku mohla přečíst ještě nepotvrzený stav
+   a zapsat do Redis starou hodnotu. Chyba při zařazení se jen zaloguje, protože DB změna je už potvrzená.
+
+   :param projekt_pk: Primární klíč projektu, jehož snapshot se má obnovit.
+   :param log_prefix: Prefix logovacích zpráv úlohy.
+
+.. py:function:: _rollback_fedora_transaction_quietly(fedora_transaction)
+
+   Vrátí zpět Fedora transakci, pokud ještě běží, a případnou chybu jen zaloguje.
+
+   Konektor transakci při chybě požadavku vrací sám; opakované volání je neškodné, protože
+   ``rollback_transaction`` už zrušenou ani potvrzenou transakci neodesílá znovu.
+
+   :param fedora_transaction: Transakce k vrácení zpět nebo ``None``, když ještě nevznikla.
+
 .. py:function:: delete_personal_data_canceled_projects()
 
    Rok po zrušení projektu nahradit související údaje v tabulce oznamovatel řetězcem “RRRR-MM-DD: údaj odstraněn”,
 
    kromě pole projekt.oznamovatel + odstranit projektovou dokumentaci a vytvořit log (jako při archivaci projektu).
 
+   Pole ``Oznamovatel.oznamovatel`` (jméno nebo označení oznamovatele) se záměrně nepřepisuje: základní údaje
+   mají zůstat k dispozici i po anonymizaci ostatních osobních údajů.
+
+   Projekt, který byl po zrušení vrácen a znovu zrušen, se zpracuje až rok po posledním zrušení.
+
+   Úloha trvá hodiny, proto běží pod zámkem ``cron.zamek.cron_task_lock``; druhá instance se přeskočí.
+   Každý projekt se zpracovává samostatně v :func:`_process_project_in_fedora_transaction`.
+
 .. py:function:: delete_reporter_data_ten_years()
 
    Deset let po zápisu projektu smazat související záznam z tabulky oznamovatel + odstranit projektovou dokumentaci
 
    a vytvořit log (jako při archivaci projektu).
+
+   Úloha běží pod zámkem ``cron.zamek.cron_task_lock``; druhá instance se přeskočí.
+   Každý projekt se zpracovává samostatně v :func:`_process_project_in_fedora_transaction`.
 
 .. py:function:: change_document_accessibility()
 
@@ -192,12 +270,16 @@ Funkce
 
    Každý den smazat projekty ve stavu -1, které vznikly před více než 12 hodinami.
 
+   Běží pod zámkem ``cron.zamek.cron_task_lock``; souběžná druhá instance se přeskočí.
+
 .. py:function:: cancel_old_projects()
 
    Každý den převést na P8 projekty v P1 starší tří let, které mají plánované datum zahájení více než rok
 
    v minulosti. Do poznámky ke zrušení uvést “Automatické zrušení projektů starších tří let, u kterých již
    nelze očekávat zahájení.”
+
+   Běží pod zámkem ``cron.zamek.cron_task_lock``; souběžná druhá instance se přeskočí.
 
 .. py:function:: update_snapshot_fields()
 
@@ -490,7 +572,9 @@ Funkce
 
    * od :data:`RUIAN_NO_DOWNLOAD_ERROR_DAYS` dnů – ``dlouho_bez_dat``, tedy
      „něco je špatně, ověřte URL“; zameškané dny jsou pořád ke stažení,
-   * od :data:`RUIAN_RETENCE_ZDROJE_DNU` dnů – ``mimo_retenci_zdroje``:
+   * jakmile první zameškaný den vypadne z retence zdroje
+     (:func:`~heslar.ruian_sync.vfr_download.kotva_mimo_retenci`, stejné
+     pravidlo jako u ``--valid-to`` plného synchu) – ``mimo_retenci_zdroje``:
      soubory už ze serveru zmizely, denní sync mezeru nedožene a operátor
      musí spustit plný sync ``manage.py aktualizuj_ruian_shp``.
 
@@ -579,13 +663,18 @@ Funkce
 
    Načte a uloží novinkový kanál do cache.
 
-   Tato úloha je volána při startu aplikace a periodicky v intervalu
-   definovaném v settings (cache_ttl - 60 sekund).
+   Úloha se spouští při startu aplikace, po změně konfigurace a podle plánu
+   Celery Beat. Spravovaný interval vychází z cache_ttl - 60 sekund, vlastní
+   plán může mít přednost. Před načítáním se pokusí sladit plán; chyba sladění
+   nezabrání samotnému načítání.
 
+   HTTP přesměrování se nenásledují a odpovědi 3xx jsou považovány za chybu.
    Při chybě se opakují pouze jazyky, které se nepodařilo načíst.
 
    :param languages: Seznam jazykových kódů ke zpracování; pokud není zadán,
        použije se seznam z nastavení aplikace.
+   :return: ``True``, pokud zpracování skončilo bez vyžádání opakování úlohy;
+       výsledek nepotvrzuje zveřejnění dat vyřazených kvůli změně konfigurace.
 
 .. py:function:: run_news_feed_warmup()
 
