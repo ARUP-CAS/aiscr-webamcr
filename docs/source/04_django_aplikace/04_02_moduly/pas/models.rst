@@ -145,7 +145,8 @@ Třídy
 
       Vrací create org.
 
-      Zahrnuje organizaci projektu i cílovou organizaci nálezu (``predano_organizace``), pokud je nastavena.
+      Zahrnuje organizaci projektu i cílovou organizaci nálezu (``predano_organizace``), pokud je nastavena
+      a nejde o kontrolu oprávnění k přesunu nálezu (viz ``check_presun_permission``).
 
       :return: Vrací n-tici.
 
@@ -168,6 +169,22 @@ Třídy
 
       :param records: Instance modelu, pro které se snapshoty generují.
       :return: Slovník ``{redis_snapshot_id: data}`` pro záznamy nalezené v databázi.
+
+   .. py:method:: presun_do_projektu()
+
+      Přesune nález do jiného projektu.
+
+      Nález dostane nový ident podle cílového projektu, v databázi zůstává stejný záznam (tím se zachová historie
+      nálezu i jeho souborů). Kontejner a soubory ve Fedoře se přesunou přes ``record_ident_change`` s
+      ``delete_container=False`` (původní kontejner se označí jako smazaný a nový dostane ``dcterms:replaces``).
+      Již přidělené IGSN se smaže a vyprázdní, nové se přidělí při další archivaci. Údaj
+      ``původní ident -> nový ident`` se doplní do poznámky záznamu SN01 v historii. Fedora transakci uzavírá
+      až poslední ``save()`` (callback po commitu DB).
+
+      :param novy_projekt: Cílový projekt typu průzkum.
+      :param user: Uživatel provádějící přesun (zapíše se do historie, pokud chybí záznam SN01).
+      :param fedora_transaction: Aktivní Fedora transakce nálezu.
+      :raises MaximalIdentNumberError: Pokud cílový projekt již dosáhl maxima nálezů.
 
    .. py:method:: set_igsn()
 
@@ -331,3 +348,17 @@ Třídy
 
       :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``get()``, None.
 
+
+Funkce
+------
+
+.. py:function:: check_presun_permission(user, sn)
+
+   Ověří, zda může uživatel přesunout samostatný nález do jiného projektu.
+
+   Platí běžné oprávnění k editaci nálezu (``pas_edit``), ale vlastnictví odvozené z pole
+   ``predano_organizace`` se při kontrole ignoruje.
+
+   :param user: Uživatel, jehož oprávnění se ověřuje.
+   :param sn: Samostatný nález, který se má přesunout.
+   :return: ``True``, pokud uživatel nález smí přesunout, jinak ``False``.

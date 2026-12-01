@@ -68,6 +68,36 @@ class ProjectModelChoiceField(ModelChoiceField):
         return obj.popis_s_vedoucim()
 
 
+class PresunNalezForm(forms.Form):
+    """Formulář pro výběr cílového projektu při přesunu samostatného nálezu."""
+
+    def __init__(self, *args, user=None, nalez=None, **kwargs):
+        """
+        Inicializuje formulář a omezí nabídku projektů podle standardních pravidel.
+
+        Nabízejí se projekty, které smí uživatel vybírat při zápisu nálezu, bez projektu, do kterého nález už patří.
+
+        :param user: Uživatel, pro kterého se sestavuje nabídka cílových projektů.
+        :param nalez: Přesouvaný samostatný nález; jeho aktuální projekt se z nabídky vynechá.
+        """
+        super().__init__(*args, **kwargs)
+        projekt_qs = Projekt.get_pruzkum_projekty_pro_uzivatele(user)
+        if nalez is not None:
+            projekt_qs = projekt_qs.exclude(pk=nalez.projekt_id)
+        self.fields["projekt"] = ProjectModelChoiceField(
+            queryset=projekt_qs,
+            widget=forms.Select(
+                attrs={"class": "selectpicker", "data-multiple-separator": "; ", "data-live-search": "true"}
+            ),
+            help_text=_("pas.forms.presunNalezForm.projekt.tooltip"),
+            label=_("pas.forms.presunNalezForm.projekt.label"),
+        )
+        self.helper = FormHelper(self)
+        self.helper.form_tag = False
+        self.helper.include_media = False
+        self.helper.layout = Layout(Div(Div("projekt", css_class="col-sm-12"), css_class="row"))
+
+
 class PotvrditNalezForm(forms.ModelForm):
     """Hlavní formulář pro potvrzení nálezu lokality."""
 

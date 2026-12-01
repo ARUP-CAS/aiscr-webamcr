@@ -40,7 +40,9 @@ from core.message_constants import (
     SPOLUPRACI_NELZE_AKTIVOVAT,
     SPOLUPRACI_NELZE_DEAKTIVOVAT,
     ZADOST_O_SPOLUPRACI_VYTVORENA,
+    ZAZNAM_SE_NEPOVEDLO_EDITOVAT,
     ZAZNAM_SE_NEPOVEDLO_SMAZAT,
+    ZAZNAM_USPESNE_EDITOVAN,
     ZAZNAM_USPESNE_SMAZAN,
     ZAZNAM_USPESNE_VYTVOREN,
 )
@@ -80,8 +82,9 @@ from pas.forms import (
     DeaktivovatSpolupraciForm,
     EditSpolupraceProjektyForm,
     PotvrditNalezForm,
+    PresunNalezForm,
 )
-from pas.models import SamostatnyNalez, UzivatelSpoluprace
+from pas.models import SamostatnyNalez, UzivatelSpoluprace, check_presun_permission
 from pas.tables import SamostatnyNalezTable, UzivatelSpolupraceTable
 from pid.exceptions import DoiConnectionError, DoiWriteError
 from projekt.models import Projekt
@@ -967,6 +970,59 @@ class SamostatnyNalezListView(SearchListView, PasPermissionFilterMixin):
 
 @login_required
 @require_http_methods(["GET", "POST"])
+def presunout(request, ident_cely):
+    """
+    Funkce pohledu pro přesun samostatného nálezu do jiného projektu pomocí modalu.
+
+    Přístup má jen uživatel, který může nález editovat (bez ohledu na ``predano_organizace``). Nález dostane nový
+    ident podle cílového projektu, soubory a historie se zachovají, ve Fedoře vznikne nový kontejner
+    s ``dcterms:replaces`` a původní se označí jako smazaný (viz ``SamostatnyNalez.presun_do_projektu``).
+
+    :param request: Požadavek; používá se ``method``, ``POST`` a ``user``.
+    :param ident_cely: Ident přesouvaného samostatného nálezu.
+    :return: ``JsonResponse`` s adresou přesměrování po POST, jinak vykreslený modal s výběrem projektu.
+    :raises PermissionDenied: Pokud uživatel nemá oprávnění nález přesunout.
+    """
+    nalez: SamostatnyNalez = get_object_or_404(SamostatnyNalez, ident_cely=ident_cely)
+    if not check_presun_permission(request.user, nalez):
+        raise PermissionDenied()
+    detail_url = reverse("pas:detail", kwargs={"ident_cely": ident_cely})
+    if check_stav_changed(request, nalez):
+        return JsonResponse({"redirect": detail_url}, status=403)
+    if request.method == "POST":
+        form = PresunNalezForm(request.POST, user=request.user, nalez=nalez)
+        if form.is_valid():
+            novy_projekt = form.cleaned_data["projekt"]
+            fedora_transaction = nalez.create_transaction(request.user, ZAZNAM_USPESNE_EDITOVAN)
+            try:
+                # Savepoint: při chybě se změny v DB odrolují a nález zůstane v původním projektu.
+                with transaction.atomic():
+                    nalez.presun_do_projektu(novy_projekt, request.user, fedora_transaction)
+                return JsonResponse({"redirect": reverse("pas:detail", kwargs={"ident_cely": nalez.ident_cely})})
+            except MaximalIdentNumberError:
+                messages.error(request, MAXIMUM_IDENT_DOSAZEN)
+            except (DoiWriteError, FedoraError) as err:
+                logger.info("pas.views.presunout.error", extra={"error": err, "ident_cely": ident_cely})
+                messages.error(request, ZAZNAM_SE_NEPOVEDLO_EDITOVAT)
+                fedora_transaction.rollback_transaction()
+            return JsonResponse({"redirect": detail_url})
+        logger.info("pas.views.presunout.form_invalid", extra={"error": hodnota_pro_log(form.errors)})
+    else:
+        form = PresunNalezForm(user=request.user, nalez=nalez)
+    context = {
+        "object": nalez,
+        "object_identification": nalez.ident_cely,
+        "form": form,
+        "form_check": CheckStavNotChangedForm(initial={"old_stav": nalez.stav}),
+        "title": _("pas.views.presunout.title.text"),
+        "id_tag": "presunout-pas-form",
+        "button": _("pas.views.presunout.submitButton.text"),
+    }
+    return render(request, "core/transakce_modal.html", context)
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
 def smazat(request, ident_cely):
     """
     Funkce pohledu pro smazání samostatného nálezu pomocí modalu.
@@ -1596,6 +1652,7 @@ def get_detail_template_shows(sn, user):
         "editovat": check_permissions(p.actionChoices.pas_edit, user, sn.ident_cely),
         "arch_links": show_arch_links,
         "smazat": check_permissions(p.actionChoices.pas_smazat, user, sn.ident_cely),
+        "presunout": check_presun_permission(user, sn),
         "ulozeni_edit": check_permissions(p.actionChoices.pas_ulozeni_edit, user, sn.ident_cely),
         "soubor_stahnout": check_permissions(p.actionChoices.soubor_stahnout_pas, user, sn.ident_cely),
         "soubor_nahled": check_permissions(p.actionChoices.soubor_nahled_pas, user, sn.ident_cely),
