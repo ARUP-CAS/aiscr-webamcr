@@ -177,7 +177,9 @@ Třídy
       Nález dostane nový ident podle cílového projektu, v databázi zůstává stejný záznam (tím se zachová historie
       nálezu i jeho souborů). Kontejner a soubory ve Fedoře se přesunou přes ``record_ident_change`` s
       ``delete_container=False`` (původní kontejner se označí jako smazaný a nový dostane ``dcterms:replaces``).
-      Již přidělené IGSN se smaže a vyprázdní, nové se přidělí při další archivaci. Údaj
+      Již přidělené IGSN se v nálezu vyprázdní a nové se přidělí při další archivaci. Skrytí původního záznamu v DataCite
+      (nevratné) se provede až po commitu DB a Fedory (``on_commit``), takže při selhání nezůstane nález s mrtvým
+      IGSN. Řádek cílového projektu se před výpočtem identu zamkne. Údaj
       ``původní ident -> nový ident`` se doplní do poznámky záznamu SN01 v historii. Fedora transakci uzavírá
       až poslední ``save()`` (callback po commitu DB).
 
@@ -351,6 +353,15 @@ Třídy
 
 Funkce
 ------
+
+.. py:function:: _skryt_igsn_po_presunu(puvodni_nalez)
+
+   Skryje v DataCite IGSN nálezu před přesunem; volá se po commitu, kdy už nelze přesun odvolat.
+
+   Chyba se jen zaloguje: přesun je hotový a osiřelý záznam v DataCite nikoho neodkazuje (nové IGSN se přidělí
+   při další archivaci).
+
+   :param puvodni_nalez: Kopie nálezu s původním identem a IGSN.
 
 .. py:function:: check_presun_permission(user, sn)
 

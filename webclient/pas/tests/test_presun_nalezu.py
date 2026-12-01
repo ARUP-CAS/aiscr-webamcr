@@ -73,22 +73,56 @@ class PresunNalezuDoProjektuTest(SimpleTestCase):
         _set_cached(self.nalez, historie=self.historie)
         self.fedora_transaction = MagicMock()
 
-    def _presun(self):
+    def _presun(self, igsn_delete=None, record_ident_change=None, projekt_save=None):
         """Provede přesun s mocknutými zápisy a vrátí seznam mocků v pořadí, v jakém byly vytvořeny."""
+        igsn_delete_patch = (
+            patch.object(SamostatnyNalez, "igsn_delete", new=igsn_delete)
+            if igsn_delete
+            else patch.object(SamostatnyNalez, "igsn_delete")
+        )
         patches = (
             patch("core.ident_cely.get_sn_ident", return_value="C-202200002-N00005"),
             patch.object(SamostatnyNalez, "save"),
-            patch.object(SamostatnyNalez, "record_ident_change"),
-            patch.object(SamostatnyNalez, "igsn_delete"),
-            patch("pas.models.transaction.on_commit"),
+            patch.object(SamostatnyNalez, "record_ident_change", side_effect=record_ident_change),
+            igsn_delete_patch,
             patch.object(Projekt, "set_pristupnost"),
-            patch.object(Projekt, "save"),
+            patch.object(Projekt, "save", side_effect=projekt_save),
             patch.object(Projekt, "save_metadata"),
+            patch("pas.models.Projekt"),
         )
         mocks = [p.start() for p in patches]
         self.addCleanup(lambda: [p.stop() for p in patches])
         self.nalez.presun_do_projektu(self.new_projekt, MagicMock(), self.fedora_transaction)
         return mocks
+
+    def test_zamkne_radek_ciloveho_projektu_pred_vypoctem_identu(self):
+        """Před výpočtem identu se zamkne řádek cílového projektu (``select_for_update``)."""
+        projekt_model = self._presun()[7]
+        projekt_model.objects.select_for_update.assert_called_once_with()
+
+    def test_igsn_se_v_datacite_skryje_az_po_commitu_s_puvodnim_identem(self):
+        """Nevratné skrytí IGSN se jen zaregistruje do ``on_commit`` (po zavření Fedory) a použije původní ident."""
+        seen = []
+
+        def fake_delete(record, *args, **kwargs):
+            seen.append((record.ident_cely, record.igsn))
+
+        callbacks = []
+        with patch("pas.models.transaction.on_commit", side_effect=callbacks.append):
+            self._presun(igsn_delete=fake_delete)
+        self.assertEqual(seen, [])
+        self.assertEqual(len(callbacks), 1)
+        callbacks[0]()
+        self.assertEqual(seen, [("C-202100001-N00001", "10.1234/C-202100001-N00001")])
+        self.assertIsNone(self.nalez.igsn)
+
+    def test_chyba_skryti_igsn_po_commitu_se_jen_zaloguje(self):
+        """Selhání skrytí IGSN po commitu nevyvolá výjimku z ``on_commit`` callbacku."""
+        callbacks = []
+        with patch("pas.models.transaction.on_commit", side_effect=callbacks.append):
+            self._presun(igsn_delete=MagicMock(side_effect=RuntimeError("datacite")))
+        with self.assertLogs("pas.models", level="ERROR"):
+            callbacks[0]()
 
     def test_zmeni_projekt_a_ident(self):
         """Nález dostane cílový projekt a nový ident."""
@@ -135,13 +169,11 @@ class PresunNalezuDoProjektuTest(SimpleTestCase):
         self.assertTrue(self.nalez.close_active_transaction_when_finished)
 
     def test_aktualizuje_oba_projekty(self):
-        """Přepočte se přístupnost a uloží oba projekty a metadata starého projektu se zapíšou po commitu."""
+        """Přepočte se přístupnost a uloží oba projekty; metadata se zapisují jen přes ``save`` (signál)."""
         mocks = self._presun()
-        on_commit, set_pristupnost, projekt_save, save_metadata = mocks[4:8]
+        set_pristupnost, projekt_save, save_metadata = mocks[4:7]
         self.assertEqual(set_pristupnost.call_count, 2)
         self.assertEqual(projekt_save.call_count, 2)
         for projekt in (self.old_projekt, self.new_projekt):
             self.assertEqual(projekt.active_transaction, self.fedora_transaction)
-        on_commit.assert_called_once()
-        on_commit.call_args.args[0]()
-        save_metadata.assert_called_once_with(self.fedora_transaction)
+        save_metadata.assert_not_called()

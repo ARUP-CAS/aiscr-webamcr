@@ -48,7 +48,12 @@ from core.message_constants import (
 )
 from core.models import Permissions as p
 from core.models import Soubor, check_permissions, soubor_nazev_razeni_klic
-from core.repository_connector import FedoraError, FedoraRepositoryConnector, FedoraTransaction
+from core.repository_connector import (
+    FedoraError,
+    FedoraRepositoryConnector,
+    FedoraTransaction,
+    IdentChangeFedoraError,
+)
 from core.translation import format_message
 from core.utils import TwoQueryPaginator, get_cadastre_from_point, hodnota_pro_log
 from core.views import PermissionFilterMixin, SearchListView, check_stav_changed
@@ -57,7 +62,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.gis.geos import Point
 from django.core.exceptions import PermissionDenied
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -86,7 +91,7 @@ from pas.forms import (
 )
 from pas.models import SamostatnyNalez, UzivatelSpoluprace, check_presun_permission
 from pas.tables import SamostatnyNalezTable, UzivatelSpolupraceTable
-from pid.exceptions import DoiConnectionError, DoiWriteError
+from pid.exceptions import DoiConnectionError, DoiNoTransactionError, DoiWriteError
 from projekt.models import Projekt
 from services.mailer import Mailer
 from uzivatel.models import User
@@ -1000,11 +1005,16 @@ def presunout(request, ident_cely):
                     nalez.presun_do_projektu(novy_projekt, request.user, fedora_transaction)
                 return JsonResponse({"redirect": reverse("pas:detail", kwargs={"ident_cely": nalez.ident_cely})})
             except MaximalIdentNumberError:
+                # Chyba nastane před jakýmkoli zápisem, otevřenou Fedora transakci je ale nutné zrušit.
                 messages.error(request, MAXIMUM_IDENT_DOSAZEN)
-            except (DoiWriteError, FedoraError) as err:
+                fedora_transaction.rollback_transaction()
+            except (DoiWriteError, DoiNoTransactionError, FedoraError, IdentChangeFedoraError, IntegrityError) as err:
                 logger.info("pas.views.presunout.error", extra={"error": err, "ident_cely": ident_cely})
                 messages.error(request, ZAZNAM_SE_NEPOVEDLO_EDITOVAT)
                 fedora_transaction.rollback_transaction()
+            except Exception:
+                fedora_transaction.rollback_transaction()
+                raise
             return JsonResponse({"redirect": detail_url})
         logger.info("pas.views.presunout.form_invalid", extra={"error": hodnota_pro_log(form.errors)})
     else:

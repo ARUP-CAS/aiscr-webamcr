@@ -1,3 +1,5 @@
+import copy
+import logging
 from contextvars import ContextVar
 from functools import cached_property
 
@@ -41,9 +43,26 @@ from historie.models import Historie, HistorieVazby
 from projekt.models import Projekt
 from uzivatel.models import Organizace, Osoba, User
 
+logger = logging.getLogger(__name__)
+
 # Při kontrole oprávnění k přesunu nálezu do jiného projektu se nesmí přihlížet k organizaci ``predano_organizace``,
 # jinak by si cílové muzeum mohlo nálezy "krást" do svých projektů.
 _ignore_predano_organizace = ContextVar("pas_ignore_predano_organizace", default=False)
+
+
+def _skryt_igsn_po_presunu(puvodni_nalez):
+    """
+    Skryje v DataCite IGSN nálezu před přesunem; volá se po commitu, kdy už nelze přesun odvolat.
+
+    Chyba se jen zaloguje: přesun je hotový a osiřelý záznam v DataCite nikoho neodkazuje (nové IGSN se přidělí
+    při další archivaci).
+
+    :param puvodni_nalez: Kopie nálezu s původním identem a IGSN.
+    """
+    try:
+        puvodni_nalez.igsn_delete()
+    except Exception:
+        logger.exception("pas.models.presun.igsn_delete_failed", extra={"ident_cely": puvodni_nalez.ident_cely})
 
 
 def check_presun_permission(user, sn):
@@ -552,7 +571,9 @@ class SamostatnyNalez(ExportModelOperationsMixin("samostatny_nalez"), ModelWithM
         Nález dostane nový ident podle cílového projektu, v databázi zůstává stejný záznam (tím se zachová historie
         nálezu i jeho souborů). Kontejner a soubory ve Fedoře se přesunou přes ``record_ident_change`` s
         ``delete_container=False`` (původní kontejner se označí jako smazaný a nový dostane ``dcterms:replaces``).
-        Již přidělené IGSN se smaže a vyprázdní, nové se přidělí při další archivaci. Údaj
+        Již přidělené IGSN se v nálezu vyprázdní a nové se přidělí při další archivaci. Skrytí původního záznamu v DataCite
+        (nevratné) se provede až po commitu DB a Fedory (``on_commit``), takže při selhání nezůstane nález s mrtvým
+        IGSN. Řádek cílového projektu se před výpočtem identu zamkne. Údaj
         ``původní ident -> nový ident`` se doplní do poznámky záznamu SN01 v historii. Fedora transakci uzavírá
         až poslední ``save()`` (callback po commitu DB).
 
@@ -565,11 +586,14 @@ class SamostatnyNalez(ExportModelOperationsMixin("samostatny_nalez"), ModelWithM
 
         old_ident = self.ident_cely
         old_projekt = self.projekt
+        # Zámek řádku cílového projektu serializuje souběžné přesuny/zápisy nálezů do něj, aby si nevzaly stejný ident.
+        list(Projekt.objects.select_for_update().filter(pk=novy_projekt.pk).values_list("pk", flat=True))
         new_ident = get_sn_ident(novy_projekt)
         self.active_transaction = fedora_transaction
-        if self.igsn:
-            self.igsn_delete()
-            self.igsn = None
+        # Kopie s původním identem a IGSN: smazání v DataCite (nevratné) se provede až po commitu a musí adresovat
+        # původní záznam.
+        puvodni_nalez = copy.copy(self) if self.igsn else None
+        self.igsn = None
         self.projekt = novy_projekt
         self.ident_cely = new_ident
         self.save()
@@ -585,11 +609,13 @@ class SamostatnyNalez(ExportModelOperationsMixin("samostatny_nalez"), ModelWithM
             projekt.set_pristupnost()
             projekt.active_transaction = fedora_transaction
             projekt.save()
-        transaction.on_commit(lambda: old_projekt.save_metadata(fedora_transaction))
         # Zavření Fedora transakce se zaregistruje až jako poslední ``on_commit`` callback, jinak by se předchozí
         # zápisy (``dcterms:replaces``, metadata projektů) spouštěly na už uzavřené transakci.
         self.close_active_transaction_when_finished = True
         self.save()
+        if puvodni_nalez is not None:
+            # Registrováno až po callbacku zavírajícím Fedora transakci: když commit selže, DataCite se nedotkne.
+            transaction.on_commit(lambda: _skryt_igsn_po_presunu(puvodni_nalez))
 
     def set_igsn(self):
         """Nastaví igsn. v aplikaci."""
