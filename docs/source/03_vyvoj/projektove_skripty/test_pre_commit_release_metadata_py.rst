@@ -75,6 +75,15 @@ Třídy
       :param path: Repozitář s ``package.json`` a ``package-lock.json``.
       :return: Trojice verzí z ``package.json``, kořene a ``packages[""]`` zámku.
 
+   .. py:method:: write_root_versions()
+
+      Přepíše kořenová pole verze npm manifestů bez npm, aby test určil, co kontrola kroku uvidí.
+
+      Mění jen řádky kořenové verze a zachovává konce řádků LF, jak je zapisuje ``seed``.
+
+      :param path: Repozitář s ``package.json`` a ``package-lock.json``.
+      :param versions: Verze pro ``package.json``, kořen zámku a ``packages[""]`` zámku v tomto pořadí.
+
    .. py:method:: numstat()
 
       Vrátí počty změněných řádků npm manifestů.
@@ -90,6 +99,18 @@ Třídy
    .. py:method:: test_version_step_refuses_a_tag_npm_does_not_write_as_given()
 
       Tag, který npm přepíše nebo odmítne, krok ukončí chybou se jménem tagu.
+
+      Test nepředpokládá, jak npm runneru tag zpracuje: ať ho normalizuje, nebo odmítne, krok skončí nenulovým kódem
+      a výstup uvede tag. Zprávu kontroly hodnot nezávisle na npm ověřuje
+      ``test_value_check_names_each_root_version_field_left_behind``.
+
+   .. py:method:: test_value_check_names_each_root_version_field_left_behind()
+
+      Kontrola hodnot odmítne manifest s jedním nezapsaným kořenovým polem verze a pole i tag pojmenuje.
+
+      Místo npm runneru běží prázdný ``npm`` z testovacího ``PATH``, takže výsledek nezávisí na verzi npm. Všechna
+      tři pole mají verzi tagu kromě jednoho, které zůstane na ``1.0.0``; vypuštění kteréhokoli pole z kontroly hodnot
+      tak některý běh tohoto testu odhalí.
 
    .. py:method:: test_version_step_refuses_changes_beyond_the_version_lines()
 

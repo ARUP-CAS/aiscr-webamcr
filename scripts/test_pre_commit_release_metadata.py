@@ -207,6 +207,27 @@ class ReleaseStepExecutionTests(unittest.TestCase):
         lock = json.loads((path / "package-lock.json").read_text(encoding="utf-8"))
         return package["version"], lock["version"], lock["packages"][""]["version"]
 
+    def write_root_versions(self, path, versions):
+        """Přepíše kořenová pole verze npm manifestů bez npm, aby test určil, co kontrola kroku uvidí.
+
+        Mění jen řádky kořenové verze a zachovává konce řádků LF, jak je zapisuje ``seed``.
+
+        :param path: Repozitář s ``package.json`` a ``package-lock.json``.
+        :param versions: Verze pro ``package.json``, kořen zámku a ``packages[""]`` zámku v tomto pořadí.
+        """
+        current = self.manifest_versions(path)
+        package = path / "package.json"
+        text = package.read_text(encoding="utf-8")
+        package.write_text(
+            text.replace(f'"version": "{current[0]}"', f'"version": "{versions[0]}"', 1), encoding="utf-8", newline="\n"
+        )
+        lock = path / "package-lock.json"
+        root, separator, packages = lock.read_text(encoding="utf-8").partition('"packages"')
+        root = root.replace(f'"version": "{current[1]}"', f'"version": "{versions[1]}"', 1)
+        packages = packages.replace(f'"version": "{current[2]}"', f'"version": "{versions[2]}"', 1)
+        lock.write_text(root + separator + packages, encoding="utf-8", newline="\n")
+        self.assertEqual(self.manifest_versions(path), tuple(versions))
+
     def numstat(self, path, revision=None):
         """Vrátí počty změněných řádků npm manifestů.
 
@@ -232,16 +253,42 @@ class ReleaseStepExecutionTests(unittest.TestCase):
         self.assertEqual(self.git(work, "status", "--porcelain"), "")
 
     def test_version_step_refuses_a_tag_npm_does_not_write_as_given(self):
-        """Tag, který npm přepíše nebo odmítne, krok ukončí chybou se jménem tagu."""
-        for index, (tag, written) in enumerate((("v2.0.0-rc.01", "2.0.0-rc.1"), ("v2.0.0-rc..1", None))):
+        """Tag, který npm přepíše nebo odmítne, krok ukončí chybou se jménem tagu.
+
+        Test nepředpokládá, jak npm runneru tag zpracuje: ať ho normalizuje, nebo odmítne, krok skončí nenulovým kódem
+        a výstup uvede tag. Zprávu kontroly hodnot nezávisle na npm ověřuje
+        ``test_value_check_names_each_root_version_field_left_behind``.
+        """
+        for index, tag in enumerate(("v2.0.0-rc.01", "v2.0.0-rc..1")):
             with self.subTest(tag=tag):
                 work = self.seed(self.root / f"work-{index}")
                 result = self.run_step(step_run("Write package version"), work, NEW_TAG=tag)
                 output = result.stdout + result.stderr
                 self.assertNotEqual(result.returncode, 0, output)
-                if written:
-                    self.assertIn(tag, output)
-                    self.assertIn(written, output)
+                self.assertIn(tag, output)
+
+    def test_value_check_names_each_root_version_field_left_behind(self):
+        """Kontrola hodnot odmítne manifest s jedním nezapsaným kořenovým polem verze a pole i tag pojmenuje.
+
+        Místo npm runneru běží prázdný ``npm`` z testovacího ``PATH``, takže výsledek nezávisí na verzi npm. Všechna
+        tři pole mají verzi tagu kromě jednoho, které zůstane na ``1.0.0``; vypuštění kteréhokoli pole z kontroly hodnot
+        tak některý běh tohoto testu odhalí.
+        """
+        stub = self.bin / "npm"
+        stub.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8", newline="\n")
+        stub.chmod(0o755)
+        fields = ("package.json version", "package-lock.json version", 'package-lock.json packages[""].version')
+        for index, field in enumerate(fields):
+            with self.subTest(field=field):
+                work = self.seed(self.root / f"work-{index}")
+                versions = ["2.0.0-alpha.3"] * len(fields)
+                versions[index] = "1.0.0"
+                self.write_root_versions(work, versions)
+                result = self.run_step(step_run("Write package version"), work, NEW_TAG="v2.0.0-alpha.3")
+                output = result.stdout + result.stderr
+                self.assertNotEqual(result.returncode, 0, output)
+                self.assertIn("v2.0.0-alpha.3", output)
+                self.assertIn(f"{field}='1.0.0'", output)
 
     def test_version_step_refuses_changes_beyond_the_version_lines(self):
         """Kontrola rozdílu odmítne manifest, ve kterém se kromě kořenové verze změnil i jiný řádek."""

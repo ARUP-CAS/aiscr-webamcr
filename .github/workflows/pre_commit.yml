@@ -65,11 +65,11 @@ jobs:
             mode=none
             reason="Dependabot PRs are outside this CI."
           fi
-          # Zahrnuje release App: CITATION push probíhá uvnitř release, bez následného fix PR.
+          # Zahrnuje release App: push metadat vydání (CITATION.cff, package.json, package-lock.json) probíhá uvnitř release, bez následného fix PR.
           case "$ACTOR" in
             *'[bot]')
               mode=none
-              reason="Bot-triggered automation is excluded, including release citation pushes."
+              reason="Bot-triggered automation is excluded, including release metadata pushes."
               ;;
           esac
 

@@ -123,7 +123,10 @@ of a local bare repository. `HOME` and `GIT_CONFIG_GLOBAL` point into the
 temporary directory, because the steps run `git config --global`. The suite
 fails with a clear message when bash, git or npm is missing, as the SSH suite
 does for bash. Static assertions cover the removed input, the step order and
-that only the commit step pushes.
+that only the commit step pushes. The suite keeps its own `ROOT_VERSION_LINES`
+instead of reading the workflow's constant: it states the spec's expectation,
+exactly the three root version lines, and deriving it from the step under test
+would make the diff assertions compare the workflow with itself.
 
 ## Risks / Trade-offs
 
