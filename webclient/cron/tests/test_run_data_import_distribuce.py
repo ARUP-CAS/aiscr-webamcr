@@ -163,6 +163,28 @@ class RunDataImportDistribuceTest(RunDataImportDistributionTestBase):
         self.assert_no_connector_method_called("save_distribution", "delete_distribution")
         self.assert_history_created(soubor, UPDATE_DISTRIBUCE, "ocr")
 
+    def fedora_target_results(self, fake_redis):
+        """
+        Vrátí cíle listu Fedora v reportu.
+
+        :param fake_redis: Testovací Redis po importu.
+        :return: Seznam cílů listu Fedora.
+        """
+        return json.loads(fake_redis.get(f"import_fedora_target_results_tr_{JOB_ID}"))
+
+    def test_record_refreshed_by_distribution_is_listed_on_fedora_sheet(self):
+        """Záznam, jehož metadata přegenerovala fáze distribucí, je na listu Fedora i s řádkem a transakcí (O5)."""
+        soubor = self._create_existing_soubor()
+
+        fake_redis, _ = self._run_distribution_import([self._insert_payload(soubor)])
+
+        self.assert_import_success(fake_redis)
+        targets = [target for target in self.fedora_target_results(fake_redis) if target["record_ids"] == [0]]
+        self.assertEqual(len(targets), 1, self.fedora_target_results(fake_redis))
+        self.assertEqual(targets[0]["ident_cely"], self.dokument.ident_cely)
+        self.assertIsNotNone(targets[0]["transaction_uid"])
+        self.assertEqual(targets[0]["result"], "cron.tasks.run_data_import.fedora_target_success")
+
     def test_delete_calls_delete_distribution_and_writes_dist10_history(self):
         """DELETE volá ``delete_distribution``, nečte binární obsah a zapisuje historii DIST10."""
         soubor = self._create_existing_soubor()
@@ -365,6 +387,10 @@ class RunDataImportDistribuceTest(RunDataImportDistributionTestBase):
             "Po selhání zápisu do Fedory nesmí v historii zůstat záznam o nahrání distribuce.",
         )
         row_status = json.loads(self.progress_details(fake_redis)[0])
+        self.assertIn(
+            "cron.tasks.run_data_import.fedora_target_error",
+            [target["result"] for target in self.fedora_target_results(fake_redis)],
+        )
         self.assertIn("Simulované selhání zápisu distribuce.", row_status["params"]["message"])
 
     def test_history_save_failure_marks_import_as_failed(self):

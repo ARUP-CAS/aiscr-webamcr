@@ -2246,15 +2246,16 @@ def run_data_import(job_id, user_id, lock_token):
             redis_connector.lset(job_key("import_data_progress_details_tr"), index, result)
 
         def save_distribution_results():
-            """Zapíše do Redisu celé výsledky historie a Fedory, které čte živý přehled i report.
+            """Zapíše do Redisu celé výsledky historie a Fedory i cíle listu Fedora, které čte živý přehled i report.
 
-            Obě struktury pokrývají všechny řádky běhu a zapisují se vcelku, takže fáze distribucí
-            je ukládá jen po dávkách skupin; poslední stav uloží volající v ``finally``.
+            Struktury pokrývají celý běh a zapisují se vcelku, takže fáze distribucí je ukládá jen po
+            dávkách skupin; poslední stav uloží volající v ``finally``.
             """
             redis_connector.set(
                 job_key("import_data_history_record_result_tr"), json.dumps(import_history_record_result)
             )
             redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
+            redis_connector.set(job_key("import_fedora_target_results_tr"), json.dumps(fedora_target_results))
 
         def import_distributions_and_paradata():
             """Zapíše do Fedory alternativní distribuce a paradata nasbíraná v datové fázi.
@@ -2298,6 +2299,26 @@ def run_data_import(job_id, user_id, lock_token):
                     (navazany_objekt.__class__, navazany_objekt.pk), {"record": navazany_objekt, "items": []}
                 )
                 group["items"].append((is_paradata, soubor))
+
+            def add_fedora_target_result(group_ident_cely, group_rows, result_id):
+                """Přidá záznam skupiny distribucí a paradat na list Fedora v reportu.
+
+                Fáze přegeneruje metadata záznamu ve vlastní transakci, proto ho list Fedora musí uvést
+                stejně jako cíle fáze metadat.
+
+                :param group_ident_cely: Identifikátor záznamu, jehož metadata fáze přegenerovala.
+                :param group_rows: Řádky importu skupiny.
+                :param result_id: ID zprávy výsledku (``fedora_target_success`` nebo ``fedora_target_error``).
+                """
+                fedora_target_results.append(
+                    {
+                        "ident_cely": group_ident_cely,
+                        "transaction_uid": getattr(fedora_transaction, "uid", None),
+                        "record_ids": sorted(row["record_id"] for row in group_rows if row["record_id"] is not None),
+                        "result": translation_value(result_id),
+                    }
+                )
+
             # Overall file count for the status message: soubory already imported + this phase.
             total_files = len(import_files_list) + len(import_distributions_list) + len(import_paradata_list)
             processed_files = len(import_files_list)
@@ -2446,6 +2467,7 @@ def run_data_import(job_id, user_id, lock_token):
                         obj.save_metadata(fedora_transaction)
                         # Committed inside atomic(): a failed commit also discards the history rows.
                         fedora_transaction.mark_transaction_as_closed()
+                    add_fedora_target_result(ident_cely, rows, "cron.tasks.run_data_import.fedora_target_success")
                     for row in rows:
                         rid = row["record_id"]
                         distribution = row["distribution"]
@@ -2494,6 +2516,7 @@ def run_data_import(job_id, user_id, lock_token):
                             ),
                         )
                 except Exception as err:
+                    add_fedora_target_result(ident_cely, rows, "cron.tasks.run_data_import.fedora_target_error")
                     report_file_phase_error(err)
                     if stop_when_error:
                         break
