@@ -159,15 +159,17 @@ Mapping of the acceptance criteria of
 to requirements and tasks; the live evidence comes from the first release after
 the merge (tasks.md, Workflow follow-up).
 
-| # | Criterion (shortened) | Requirement | Tasks |
-| --- | --- | --- | --- |
-| 1 | Tagged commit carries the version in `package.json` and both lock fields | Release commits carry the released version | 2.1, 3.1 |
-| 2 | Release commit changes only the root version lines | Only the version changes in the npm manifests | 2.1, 3.1 |
-| 3 | No `citation_update` input; `CITATION.cff` carries the tag | Release commits carry the released version | 1.1, 3.1 |
-| 4 | A tag npm normalises fails before commit and tag | A tag that is not written as given is refused | 2.1, 3.2 |
-| 5 | A repeated run does not fail on the version step | A repeated release run completes | 2.1, 3.1 |
-| 6 | `npm ci` in the image build passes on the release commit | Only the version changes in the npm manifests | 2.2 |
-| 7 | Documentation describes the release commit with both manifests | none (documentation) | 4.1 |
+Test names refer to `scripts/test_pre_commit_release_metadata.py`.
+
+| # | Criterion (shortened) | Requirement | Tasks | Evidence in this pull request | Live follow-up |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Tagged commit carries the version in `package.json` and both lock fields | Release commits carry the released version | 2.1, 3.1 | `test_release_commit_carries_every_release_file_once` | First release: tagged commit |
+| 2 | Release commit changes only the root version lines | Only the version changes in the npm manifests | 2.1, 3.1 | `test_version_step_writes_only_the_root_version_lines`, `test_version_step_refuses_changes_beyond_the_version_lines` | First release: manifest diff |
+| 3 | No `citation_update` input; `CITATION.cff` carries the tag | Release commits carry the released version | 1.1, 3.1 | `test_release_form_has_no_citation_switch` (failed at `5424a86b0`) | None |
+| 4 | A tag npm normalises fails before commit and tag | A tag that is not written as given is refused | 2.1, 3.2 | `test_version_step_refuses_a_tag_npm_does_not_write_as_given`, `test_release_files_are_written_before_the_only_push`, `test_order_check_rejects_push_before_version` | None |
+| 5 | A repeated run does not fail on the version step | A repeated release run completes | 2.1, 3.1 | Repeated runs in `test_version_step_writes_only_the_root_version_lines` and `test_release_commit_carries_every_release_file_once` | None |
+| 6 | `npm ci` in the image build passes on the release commit | Only the version changes in the npm manifests | 2.2 | `npm ci --dry-run --ignore-scripts` on step-written manifests (usage entry) | First release: image build |
+| 7 | Documentation describes the release commit with both manifests | none (documentation) | 4.1 | `CONTRIBUTING.md`, `kodovaci_standardy.rst`, `github_actions.rst` | None |
 
 ## Open Questions
 
