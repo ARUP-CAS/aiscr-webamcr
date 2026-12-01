@@ -386,7 +386,11 @@ Funkce
    :param projekt: Projekt načtený dříve v požadavku; z něj se použije ``pk``, ``ident_cely`` a ``stav``.
    :param check_stav: Pokud je ``True``, ověří se, že stav projektu pod zámkem odpovídá stavu načtenému dříve.
    :return: Čerstvě načtený projekt zamčený do konce transakce požadavku.
-   :raises _ProjektNedostupnyError: Pokud řádek drží jiná transakce nebo se stav mezitím změnil.
+   Zamykací dotaz běží ve vlastním savepointu: při ``ATOMIC_REQUESTS`` by jeho selhání (``55P03``) jinak
+   nechalo transakci celého požadavku přerušenou a další přístup do DB by selhal.
+
+   :raises _ProjektNedostupnyError: Pokud řádek drží jiná transakce, projekt mezitím někdo smazal
+       nebo se jeho stav změnil.
 
 .. py:function:: _projekt_nedostupny_response(request, ident_cely)
 

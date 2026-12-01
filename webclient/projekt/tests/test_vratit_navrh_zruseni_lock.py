@@ -1,11 +1,13 @@
 """Testy zamykání projektu ve view pro vrácení návrhu na zrušení proti souběhu s cron úlohou."""
 
+import contextlib
 import inspect
 import json
 from unittest.mock import MagicMock, patch
 
 from core.message_constants import PROJEKT_NEKDO_ZMENIL_STAV
 from core.utils import PG_LOCK_NOT_AVAILABLE
+from django.core.exceptions import ObjectDoesNotExist
 from django.db import OperationalError
 from django.test import RequestFactory, SimpleTestCase
 from projekt import views
@@ -45,10 +47,13 @@ class VratitNavrhZruseniLockTest(SimpleTestCase):
             "messages": patch.object(views, "messages"),
             "mailer": patch.object(views, "Mailer"),
             "projekt_model": patch.object(views, "Projekt", self.projekt_model),
+            "transaction": patch.object(views, "transaction"),
         }
         self.mocks = {name: patcher.start() for name, patcher in patchers.items()}
         for patcher in patchers.values():
             self.addCleanup(patcher.stop)
+        # ``transaction.atomic()`` (savepoint zamykacího dotazu) se musí vytvořit nově pro každé použití.
+        self.mocks["transaction"].atomic.side_effect = lambda: contextlib.nullcontext()
         self.view = inspect.unwrap(views.vratit_navrh_zruseni)
 
     def _post(self):
@@ -93,6 +98,31 @@ class VratitNavrhZruseniLockTest(SimpleTestCase):
         self.locked.create_transaction.assert_not_called()
         self.mocks["mailer"].send_ep05.assert_not_called()
 
+    def test_lock_query_runs_in_its_own_savepoint(self):
+        """Zamykací dotaz běží uvnitř ``transaction.atomic()``, aby selhání ``55P03`` neukončilo transakci požadavku."""
+        order = []
+        atomic = MagicMock()
+        atomic.__enter__.side_effect = lambda *a: order.append("savepoint_enter")
+        atomic.__exit__.side_effect = lambda *a: order.append("savepoint_exit") or False
+        self.mocks["transaction"].atomic.side_effect = None
+        self.mocks["transaction"].atomic.return_value = atomic
+        manager = self.projekt_model.objects.select_for_update.return_value
+        manager.get.side_effect = lambda **kw: order.append("get") or self.locked
+
+        self._post()
+
+        self.assertEqual(order, ["savepoint_enter", "get", "savepoint_exit"])
+
+    def test_project_deleted_before_lock_returns_conflict_response(self):
+        """Projekt smazaný mezi načtením a zámkem vrátí 403 s hláškou místo chyby 500."""
+        self.projekt_model.objects.select_for_update.return_value.get.side_effect = ObjectDoesNotExist()
+
+        response = self._post()
+
+        self.assertEqual(response.status_code, 403)
+        self.locked.create_transaction.assert_not_called()
+        self.assertIs(self.mocks["messages"].add_message.call_args.args[2], PROJEKT_NEKDO_ZMENIL_STAV)
+
     def test_other_database_error_is_not_swallowed(self):
         """Jiná chyba DB (např. ztráta spojení) se nezamění za držený zámek a postoupí dál."""
         self.projekt_model.objects.select_for_update.return_value.get.side_effect = _operational_error("08006")
@@ -136,10 +166,13 @@ class OtherProjektViewsLockTest(SimpleTestCase):
             "form": patch.object(views, "VratitForm", return_value=form),
             "messages": patch.object(views, "messages"),
             "projekt_model": patch.object(views, "Projekt", self.projekt_model),
+            "transaction": patch.object(views, "transaction"),
         }
         self.mocks = {name: patcher.start() for name, patcher in patchers.items()}
         for patcher in patchers.values():
             self.addCleanup(patcher.stop)
+        # ``transaction.atomic()`` (savepoint zamykacího dotazu) se musí vytvořit nově pro každé použití.
+        self.mocks["transaction"].atomic.side_effect = lambda: contextlib.nullcontext()
 
     def _post(self, view):
         """Zavolá nezabalenou view s POST požadavkem."""

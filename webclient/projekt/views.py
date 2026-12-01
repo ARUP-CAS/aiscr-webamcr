@@ -97,7 +97,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.gis.geos import Point
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
 from django.db import OperationalError, transaction
 from django.db.models import Q
 from django.db.models.functions import Length
@@ -657,10 +657,18 @@ def _lock_projekt_nowait(projekt: Projekt, check_stav: bool = True) -> Projekt:
     :param projekt: Projekt načtený dříve v požadavku; z něj se použije ``pk``, ``ident_cely`` a ``stav``.
     :param check_stav: Pokud je ``True``, ověří se, že stav projektu pod zámkem odpovídá stavu načtenému dříve.
     :return: Čerstvě načtený projekt zamčený do konce transakce požadavku.
-    :raises _ProjektNedostupnyError: Pokud řádek drží jiná transakce nebo se stav mezitím změnil.
+    Zamykací dotaz běží ve vlastním savepointu: při ``ATOMIC_REQUESTS`` by jeho selhání (``55P03``) jinak
+    nechalo transakci celého požadavku přerušenou a další přístup do DB by selhal.
+
+    :raises _ProjektNedostupnyError: Pokud řádek drží jiná transakce, projekt mezitím někdo smazal
+        nebo se jeho stav změnil.
     """
     try:
-        locked = Projekt.objects.select_for_update(nowait=True).get(pk=projekt.pk)
+        with transaction.atomic():
+            locked = Projekt.objects.select_for_update(nowait=True).get(pk=projekt.pk)
+    except ObjectDoesNotExist as err:
+        logger.info("projekt.views.lock_projekt_nowait.deleted", extra={"ident_cely": projekt.ident_cely})
+        raise _ProjektNedostupnyError from err
     except OperationalError as err:
         if not is_lock_not_available(err):
             raise
