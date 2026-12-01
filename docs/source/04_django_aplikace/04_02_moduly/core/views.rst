@@ -125,7 +125,11 @@ Třídy
 
       Načte doménový záznam, ke kterému se budou soubory nahrávat.
 
+      Dokument musí svým typem odpovídat ``typ_vazby`` (``model3d`` jen 3D model, ``dokument`` jen
+      běžný dokument); neznámá hodnota ``typ_vazby`` se neinterpretuje jako projekt.
+
       :return: Vrací výsledek volání ``get_object_or_404()``.
+      :raises Http404: Záznam neexistuje, typ dokumentu neodpovídá ``typ_vazby`` nebo je ``typ_vazby`` neznámá.
 
    .. py:method:: get_context_data()
 
@@ -166,7 +170,8 @@ Třídy
    souboru potomkům přes handle_upload(). Potomci musí tuto metodu implementovat.
 
    :ivar http_method_names: Povolené HTTP metody — pouze POST.
-   :ivar source_url: URL zdroje souboru, pokud je specifikována.
+   :ivar source_url: Trasa uploadu odvozená z ``typ_vazby`` (``soubor/nahrat/<typ_vazby>/``); podle ní se volí
+   whitelist MIME typů. Hodnotu zaslanou klientem server nepoužívá.
    :ivar fedora_transaction: Instance transakce pro práci s Fedora repository.
    :ivar original_filename: Původní název nahrávaného souboru.
 
@@ -187,7 +192,7 @@ Třídy
           400: Validační chyba (chybějící soubor, šifrovaný, virus, neplatný MIME typ)
           500: Neznámá chyba při zpracování
 
-      :param request: Parametr ``request`` předává se do volání ``warning()``, ``handle_upload()``, pracuje se s atributy ``POST``, ``FILES``, vstupuje do návratové hodnoty.
+      :param request: Parametr ``request`` předává se do volání ``warning()``, ``handle_upload()``, pracuje se s atributem ``FILES``, vstupuje do návratové hodnoty.
       :param args: Parametr ``args`` se předává do volání ``handle_upload()``, vstupuje do návratové hodnoty.
       :param kwargs: Parametr ``kwargs`` se předává do volání ``handle_upload()``, vstupuje do návratové hodnoty.
 
@@ -1045,16 +1050,33 @@ Funkce
 
    :return: Vrací výsledek volání ``JsonResponse()``.
 
+.. py:function:: typ_vazby_odpovida_dokumentu(dokument, typ_vazby)
+
+   Zjistí, zda ``typ_vazby`` odpovídá skutečnému typu dokumentu.
+
+   Hodnoty ``model3d`` a ``dokument`` se k oprávněním i whitelistům MIME typů vážou odlišně, proto
+   smí ``model3d`` patřit jen 3D modelu a ``dokument`` jen běžnému dokumentu.
+
+   :param dokument: Dokument, ke kterému se soubor váže.
+   :param typ_vazby: Typ vazby z URL (``model3d`` nebo ``dokument``).
+   :return: ``True``, pokud typ vazby odpovídá typu dokumentu.
+
 .. py:function:: check_soubor_vazba(typ_vazby, ident, id_zaznamu)
 
    Ověří soubor vazba.
 
-   :param typ_vazby: Parametr ``typ_vazby`` ovlivňuje větvení podmínek.
-   :param ident: Identifikátor ``ident`` používaný pro dohledání cílového záznamu.
-   :param id_zaznamu: Parametr ``id_zaznamu`` předává se do volání ``filter()``.
+   Hodnoty ``model3d`` a ``dokument`` se k oprávněním vážou odlišnými řádky matice, proto musí
+   ``typ_vazby`` odpovídat skutečnému typu dokumentu (3D model vs. běžný dokument); jinak by šlo
+   omezení přístupnosti obejít záměnou segmentu v URL.
 
-   :return: Vrací ``True`` nebo ``False`` podle vyhodnocení podmínek.
-   :raises ZaznamSouborNotmatching: Vyvolá se při splnění podmínky ``soubor.count() > 0``.
+   :param typ_vazby: Typ vazby z URL (``model3d``, ``dokument``, ``pas`` nebo ``projekt``).
+   :param ident: Identifikátor ``ident`` používaný pro dohledání cílového záznamu.
+   :param id_zaznamu: Primární klíč souboru, který musí patřit k záznamu.
+
+   :return: ``True``, pokud soubor patří k záznamu odpovídajícího typu.
+   :raises ZaznamSouborNotmatching: Soubor nepatří k záznamu nebo typ dokumentu neodpovídá ``typ_vazby``.
+   :raises Http404: ``typ_vazby`` je neznámá hodnota (nebo záznam neexistuje); volající ji nezachytává,
+       takže se vrací HTTP 404 místo chybové hlášky o vazbě.
 
 .. py:function:: _check_import_ownership(request, job_id, redis_connector)
 

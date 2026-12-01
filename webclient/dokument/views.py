@@ -3240,9 +3240,7 @@ class DokumentyAzTableView(LoginRequiredMixin, View):
                 .prefetch_related("soubory__soubory")
             ).order_by("ident_cely")
             zaznam = get_object_or_404(Projekt, ident_cely=ident_cely)
-            dokument_odpojit = (
-                check_permissions(p.actionChoices.projekt_dok_odpojit, request.user, zaznam.ident_cely),
-            )
+            dokument_odpojit = check_permissions(p.actionChoices.projekt_dok_odpojit, request.user, zaznam.ident_cely)
         context = {
             "dokumenty": qs,
             "show": {"dokument_odpojit": dokument_odpojit},
