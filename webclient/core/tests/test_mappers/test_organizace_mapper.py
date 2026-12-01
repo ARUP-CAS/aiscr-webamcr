@@ -189,13 +189,13 @@ class OrganizaceMapperInsertValidTest(TestCase):
         self.assertEqual(result["zverejneni_pristupnost"], HESLAR_PRISTUPNOST_IDENT)
         self.assertEqual(result["licence"], HESLAR_LICENCE_IDENT)
 
-    def test_map_nan_text_field_treated_as_none(self):
-        """map() převede 'nan' v textovém poli na None."""
+    def test_map_nan_text_field_kept_as_text(self):
+        """map() nechá text 'nan' v textovém poli beze změny; prázdné hodnoty určuje až načtení CSV."""
         row = VALID_ROW.copy()
         row["nazev_en"] = "nan"
         mapper = OrganizaceMapper(row)
         result = mapper.map(INSERT, serialize=True, include_primary_key=True)
-        self.assertIsNone(result["nazev_en"])
+        self.assertEqual(result["nazev_en"], "nan")
 
     def test_map_includes_all_expected_keys(self):
         """map() vrátí přesně klíče definované v fields plus FK pole z get_mapping()."""

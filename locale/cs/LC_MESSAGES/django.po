@@ -2835,6 +2835,15 @@ msgstr "Operace"
 msgid "core.forms.ImportDataAdminForm.continue_on_error.label"
 msgstr "Pokračovat v importu i po chybě"
 
+msgid "core.forms.ImportDataAdminForm.null_values.label"
+msgstr "Hodnoty pro prázdnou buňku"
+
+msgid "core.forms.ImportDataAdminForm.null_values.help_text"
+msgstr "Texty oddělené čárkou, které se ve všech sloupcích načtou jako prázdná hodnota (např. NA, null). Bez vyplnění je prázdná jen prázdná buňka."
+
+msgid "core.templates.admin.import_data.null_values_empty_cell"
+msgstr "jen prázdná buňka"
+
 #: core/import_data_mappers.py:170
 msgid "core_admin.ImportDataIncorrectStructureError.message"
 msgstr "Chybný formát CSV souboru s daty."

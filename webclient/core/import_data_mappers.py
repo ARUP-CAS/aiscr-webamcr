@@ -782,12 +782,13 @@ class BaseImportField:
     @value.setter
     def value(self, value):
         """
-        Provádí operaci value.
+        Uloží hodnotu převedenou přes ``_process_value``.
 
-        :param value: Parametr ``value`` předává se do volání ``str()``, ``_process_value()``, pracuje se s atributy ``setter``, ovlivňuje větvení podmínek.
+        Žádný text (ani ``nan``) se tu nepřevádí na prázdnou hodnotu; prázdné hodnoty určuje načtení CSV
+        (prázdná buňka a hodnota zvolená ve formuláři importu se načtou jako ``None``).
+
+        :param value: Hodnota z CSV, případně ``None`` pro prázdnou buňku.
         """
-        if str(value).lower() == "nan":
-            value = None
         self._value = self._process_value(value)
 
     @property
@@ -797,7 +798,7 @@ class BaseImportField:
 
         :return: Vrací ``True`` nebo ``False`` podle vyhodnocení podmínek.
         """
-        return self._value is None or str(self._value).lower() == "nan"
+        return self._value is None
 
     @property
     def instance_value(self):

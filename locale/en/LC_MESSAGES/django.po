@@ -2833,6 +2833,15 @@ msgstr "Operation"
 msgid "core.forms.ImportDataAdminForm.continue_on_error.label"
 msgstr "Continue the import after an error"
 
+msgid "core.forms.ImportDataAdminForm.null_values.label"
+msgstr "Null values"
+
+msgid "core.forms.ImportDataAdminForm.null_values.help_text"
+msgstr "Comma-separated texts imported as an empty value in all columns (e.g. NA, null). When left blank, only an empty cell is empty."
+
+msgid "core.templates.admin.import_data.null_values_empty_cell"
+msgstr "empty cell only"
+
 #: core/import_data_mappers.py:170
 msgid "core_admin.ImportDataIncorrectStructureError.message"
 msgstr "Incorrect CSV data file format."

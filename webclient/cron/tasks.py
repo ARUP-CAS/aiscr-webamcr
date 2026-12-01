@@ -178,6 +178,7 @@ IMPORT_DATA_JOB_KEY_SUFFIXES = (
     f"import_data_status_message{TRANSLATABLE_KEY_SUFFIX}",
     "import_performed_action",
     "import_stop_when_error",
+    "import_null_values",
     "import_data_user",
     "import_data_lock_token",
     "import_data_stop",
@@ -1337,6 +1338,10 @@ def run_data_import_validation(job_id, user_id, lock_token, performed_action):
     Samotný import neprovádí — po úspěšné validaci nechává lock držený a přechází do fáze
     ``awaiting_approval``; při chybě nebo zastavení lock uvolní.
 
+    CSV se čtou bez výchozích prázdných hodnot pandas (``NA``, ``null``, ``nan`` … zůstanou textem).
+    Jako prázdná hodnota (``None``) se načte prázdná buňka a buňka rovná některé z hodnot v Redis klíči
+    ``import_null_values_{job_id}`` (JSON seznam zvolený adminem ve formuláři importu); použité hodnoty se logují.
+
     Kontrakt read-only: ``create_records`` se během validace volá pouze pro serializaci a musí
     zůstat read-only — nesmí volat ``save()``/``delete()`` ani jinak měnit databázi.
 
@@ -1521,14 +1526,23 @@ def run_data_import_validation(job_id, user_id, lock_token, performed_action):
                     job_key("import_data_validation_total"), total_rows, ex=IMPORT_DATA_RUNNING_TTL_SECONDS
                 )
 
+                # Pandas would otherwise silently read texts like NA, null or nan as empty values. Only
+                # an empty cell is empty, plus the values the admin chose for this run (e.g. NA, null).
+                null_values_raw = redis_connector.get(job_key("import_null_values"))
+                null_values = json.loads(null_values_raw) if null_values_raw else []
+                na_values = [""] + null_values
+                logger.info(
+                    "cron.tasks.run_data_import_validation.null_values", extra={"job_id": job_id, "value": null_values}
+                )
                 for file_name in file_names:
                     with zf.open(file_name) as file:
                         try:
-                            sheet = pd.read_csv(file, dtype=str)
+                            sheet = pd.read_csv(file, dtype=str, keep_default_na=False, na_values=na_values)
                         except UnicodeDecodeError as err:
                             raise ImportDataInvalidCsvError.encoding(file_name) from err
                         except (pd.errors.EmptyDataError, pd.errors.ParserError) as err:
                             raise ImportDataInvalidCsvError.parse(file_name, str(err)) from err
+                    sheet = sheet.astype(object).where(sheet.notna(), None)
                     file_name = _normalize_import_file_name(file_name)
                     mapper_class = ImportModelMapper.get_import_data_mapper(file_name)
                     seen_in_batch = seen_in_batch_by_mapper.setdefault(file_name, set())

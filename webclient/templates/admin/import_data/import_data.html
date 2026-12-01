@@ -91,6 +91,10 @@
           <b>{% trans "core.forms.ImportDataAdminForm.continue_on_error.label" %}:</b>
           <span id="continueOnError">{% if continue_on_error %}{% trans "Yes" %}{% else %}{% trans "No" %}{% endif %}</span>
         </p>
+        <p style="width: 100%;">
+          <b>{% trans "core.forms.ImportDataAdminForm.null_values.label" %}:</b>
+          <span id="nullValues">{% for value in null_values %}{% if not forloop.first %}, {% endif %}<code>{{ value }}</code>{% empty %}{% trans "core.templates.admin.import_data.null_values_empty_cell" %}{% endfor %}</span>
+        </p>
         <p id="reportSavedNotice" style="display: none; width: 100%;">
           <b>{% trans "core.templates.admin.import_data.report_saved_label" %}:</b>
           <span id="reportSavedPath"></span>
@@ -205,6 +209,13 @@
                 {{ form.data_file.label }}
               </label>
               <input type="file" id="id_data_file" name="data_file" required accept=".zip">
+            </div>
+            <div class="form-group">
+              <label for="id_null_values" class="form-label">
+                {{ form.null_values.label }}
+              </label>
+              {{ form.null_values }}
+              <div class="help">{{ form.null_values.help_text }}</div>
             </div>
             <div class="form-group">
               <label for="id_continue_on_error" class="form-label">

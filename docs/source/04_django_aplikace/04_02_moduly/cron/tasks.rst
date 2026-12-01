@@ -388,6 +388,10 @@ Funkce
    Samotný import neprovádí — po úspěšné validaci nechává lock držený a přechází do fáze
    ``awaiting_approval``; při chybě nebo zastavení lock uvolní.
 
+   CSV se čtou bez výchozích prázdných hodnot pandas (``NA``, ``null``, ``nan`` … zůstanou textem).
+   Jako prázdná hodnota (``None``) se načte prázdná buňka a buňka rovná některé z hodnot v Redis klíči
+   ``import_null_values_{job_id}`` (JSON seznam zvolený adminem ve formuláři importu); použité hodnoty se logují.
+
    Kontrakt read-only: ``create_records`` se během validace volá pouze pro serializaci a musí
    zůstat read-only — nesmí volat ``save()``/``delete()`` ani jinak měnit databázi.
 

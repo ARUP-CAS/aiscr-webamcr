@@ -483,9 +483,12 @@ Třídy
 
    .. py:method:: value()
 
-      Provádí operaci value.
+      Uloží hodnotu převedenou přes ``_process_value``.
 
-      :param value: Parametr ``value`` předává se do volání ``str()``, ``_process_value()``, pracuje se s atributy ``setter``, ovlivňuje větvení podmínek.
+      Žádný text (ani ``nan``) se tu nepřevádí na prázdnou hodnotu; prázdné hodnoty určuje načtení CSV
+      (prázdná buňka a hodnota zvolená ve formuláři importu se načtou jako ``None``).
+
+      :param value: Hodnota z CSV, případně ``None`` pro prázdnou buňku.
 
    .. py:method:: is_null()
 

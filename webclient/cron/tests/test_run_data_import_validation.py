@@ -369,6 +369,44 @@ class RunDataImportValidationTest(TestCase):
         self.assertIsNotNone(progress_raw)
         self.assertEqual(int(progress_raw.decode("utf-8")), 1)
 
+    def _validate_single_row(self, row: dict, null_values: list[str] | None = None) -> dict:
+        """
+        Zvaliduje jeden řádek ``uzivatele.csv`` a vrátí jeho záznam připravený pro import.
+
+        :param row: Řádek CSV.
+        :param null_values: Hodnoty pro prázdnou buňku zvolené ve formuláři importu; ``None`` = nevyplněné.
+        :return: Záznam uložený pro importní fázi.
+        """
+        fake_redis = self._build_redis(blob=_build_zip([row]))
+        if null_values is not None:
+            fake_redis.set(f"import_null_values_{JOB_ID}", json.dumps(null_values))
+
+        self._run_validation(fake_redis)
+
+        self._assert_phase(fake_redis, cron_tasks.IMPORT_PHASE_AWAITING_APPROVAL)
+        return json.loads(fake_redis.get(f"import_data_{JOB_ID}_record_0"))
+
+    def test_text_na_is_kept_without_null_values(self):
+        """Bez zvolených hodnot pro prázdnou buňku se text NA uloží jako text, ne jako prázdná hodnota."""
+        record = self._validate_single_row({**_uzivatel_row(), "last_name": "NA"})
+
+        self.assertEqual(record["last_name"], "NA")
+        self.assertIsNone(record["telefon"])
+
+    def test_each_chosen_null_value_is_read_as_empty_value(self):
+        """Buňka rovná kterékoli ze zvolených hodnot pro prázdnou buňku se načte jako prázdná hodnota."""
+        record = self._validate_single_row({**_uzivatel_row(), "osoba": "NA", "telefon": "-"}, null_values=["NA", "-"])
+
+        self.assertIsNone(record["osoba"])
+        self.assertIsNone(record["telefon"])
+
+    def test_null_values_field_splits_comma_separated_text(self):
+        """Pole formuláře rozdělí text podle čárek, ořeže mezery a vynechá prázdné položky."""
+        form = ImportDataAdminForm(data={"null_values": " NA, null,, -"})
+        form.is_valid()
+
+        self.assertEqual(form.cleaned_data["null_values"], ["NA", "null", "-"])
+
     def test_reset_during_finalization_cannot_publish_awaiting_approval(self):
         """Reset těsně před finalizací zabrání přechodu validace do ``awaiting_approval``."""
         fake_redis = self._build_redis(blob=_build_zip([_uzivatel_row()]))
