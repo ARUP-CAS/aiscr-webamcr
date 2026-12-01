@@ -1,0 +1,146 @@
+"""Testy paralelní fáze souborů ``cron.tasks.run_data_import`` (soubory jednoho vlastníka v jedné úloze).
+
+Jako v ``test_run_data_import_parallel_fedora`` se ``ThreadPoolExecutor`` v ``core.fedora_parallel`` nahradí
+synchronním: úlohy projdou paralelní větví ``run_parallel``, ale běží v hlavním vlákně, kde vidí data
+nepotvrzené testovací transakce.
+"""
+
+from unittest.mock import patch
+
+from core.connectors import RedisConnector
+from core.constants import IMPORT
+from cron.tests import test_run_data_import_soubor as soubor_tests
+from cron.tests._run_data_import_mapper_base import JOB_ID, RunDataImportMapperTestBase
+from cron.tests.test_run_data_import_parallel_fedora import _SynchronousExecutor
+from django.test import override_settings
+from historie.models import Historie
+
+CONTINUE_ON_ERROR = {f"import_stop_when_error_{JOB_ID}": "0"}
+UPLOADED = "cron.tasks.run_data_import.file_mime_type"
+
+
+@override_settings(FEDORA_IMPORT_FILE_WORKERS=2)
+class RunDataImportParallelFilesTest(RunDataImportMapperTestBase):
+    """Soubory se nahrávají po vlastnících; chyby, zastavení i obnova metadat vlastníků fungují jako dřív."""
+
+    _soubor_phase_patches = soubor_tests.RunDataImportSouborTest._soubor_phase_patches
+    _run_soubor_import = soubor_tests.RunDataImportSouborTest._run_soubor_import
+    _file_import_results = soubor_tests.RunDataImportSouborTest._file_import_results
+
+    def run_parallel_soubor_import(self, payloads, **kwargs):
+        """
+        Spustí import souborů přes paralelní větev ``run_parallel``.
+
+        Do exekutoru se najednou odešlou nejvýš dva vlastníci (``workers=2``, jedna úloha ve frontě na
+        vlákno), takže po chybě nebo zastavení zbývají nespuštění vlastníci.
+
+        :param payloads: Řádky ``soubory.csv``.
+        :param kwargs: Parametry předané ``run_import_records``.
+        :return: Testovací Redis po importu.
+        """
+        extra_patches = [
+            patch("core.fedora_parallel.ThreadPoolExecutor", _SynchronousExecutor),
+            patch("core.fedora_parallel.connections"),
+            patch("core.fedora_parallel._QUEUED_PER_WORKER", 1),
+            *kwargs.pop("extra_patches", []),
+        ]
+        fake_redis, _ = self._run_soubor_import(payloads, extra_patches=extra_patches, **kwargs)
+        return fake_redis
+
+    def uploaded_files(self, fake_redis):
+        """
+        Vrátí názvy souborů, které import nahrál do Fedory.
+
+        :param fake_redis: Testovací Redis po importu.
+        :return: Seznam názvů nahraných souborů v pořadí reportu.
+        """
+        return [
+            entry["file_name"]
+            for entry in self._file_import_results(fake_redis)
+            if UPLOADED in str(entry["additional_info_tr"])
+        ]
+
+    def uploading_owners(self):
+        """
+        Vrátí vlastníky souborů v pořadí, v jakém import otevíral spojení pro nahrání.
+
+        :return: Seznam ``ident_cely`` vlastníků.
+        """
+        return [connector.init_args[0].ident_cely for connector in self.connector_instances]
+
+    def test_files_of_each_owner_are_uploaded_together(self):
+        """Soubory vlastníka se nahrají v jedné úloze a v pořadí importu; vlastníci dostanou historii (PERF6)."""
+        fake_redis = self.run_parallel_soubor_import(
+            [
+                {"vazba": self.dokument.ident_cely, "nazev": "a1.txt"},
+                {"vazba": self.projekt.ident_cely, "nazev": "b1.txt"},
+                {"vazba": self.dokument.ident_cely, "nazev": "a2.txt"},
+                {"vazba": self.projekt.ident_cely, "nazev": "b2.txt"},
+            ]
+        )
+
+        self.assert_import_success(fake_redis)
+        self.assertEqual(self.uploaded_files(fake_redis), ["a1.txt", "a2.txt", "b1.txt", "b2.txt"])
+        dokument, projekt = self.dokument.ident_cely, self.projekt.ident_cely
+        self.assertEqual(self.uploading_owners(), [dokument, dokument, projekt, projekt])
+        self.assertEqual(int(fake_redis.get(f"import_data_files_progress_{JOB_ID}")), 4)
+        for owner in (self.dokument, self.projekt):
+            self.assertTrue(Historie.objects.filter(vazba=owner.historie, typ_zmeny=IMPORT).exists(), owner)
+
+    def test_failed_file_with_continue_after_error_uploads_the_rest(self):
+        """S volbou „pokračovat po chybě“ se po chybě souboru nahrají ostatní soubory všech vlastníků."""
+        fake_redis = self.run_parallel_soubor_import(
+            [
+                {"vazba": self.dokument.ident_cely, "nazev": "a1.pdf"},
+                {"vazba": self.dokument.ident_cely, "nazev": "a2.txt"},
+                {"vazba": self.projekt.ident_cely, "nazev": "b1.txt"},
+            ],
+            pre_redis_keys=CONTINUE_ON_ERROR,
+        )
+
+        self.assertEqual(self.uploaded_files(fake_redis), ["a2.txt", "b1.txt"])
+        status_message = fake_redis.get(f"import_data_status_message_tr_{JOB_ID}").decode("utf-8")
+        self.assertIn("cron.tasks.run_data_import.finished_with_errors", status_message)
+
+    def test_failed_file_with_stop_after_error_stops_owner_and_new_owners(self):
+        """S volbou „zastavit po chybě“ se další soubory vlastníka ani nespuštění vlastníci nenahrají."""
+        druhy_dokument = self._create_dokument("C-FD-991000002")
+
+        fake_redis = self.run_parallel_soubor_import(
+            [
+                {"vazba": self.dokument.ident_cely, "nazev": "a1.pdf"},
+                {"vazba": self.dokument.ident_cely, "nazev": "a2.txt"},
+                {"vazba": self.projekt.ident_cely, "nazev": "b1.txt"},
+                {"vazba": druhy_dokument.ident_cely, "nazev": "c1.txt"},
+            ]
+        )
+
+        self.assert_import_failed(fake_redis)
+        uploaded = self.uploaded_files(fake_redis)
+        self.assertNotIn("a2.txt", uploaded)
+        self.assertNotIn("c1.txt", uploaded)
+
+    def test_user_stop_during_file_phase_stops_before_next_file(self):
+        """Zastavení uživatelem během fáze souborů ukončí rozběhnuté vlastníky před dalším souborem a nespustí další.
+
+        Zastavení se nastaví při nahrávání prvního souboru. Druhý vlastník běží ve stejné dávce, a proto ho
+        zastaví kontrola před souborem; třetí vlastník se už nespustí.
+        """
+
+        def get_mime_types_and_stop(bio):
+            RedisConnector.get_connection().set(f"import_data_stop_{JOB_ID}", "1")
+            return "text/plain"
+
+        druhy_dokument = self._create_dokument("C-FD-991000003")
+        fake_redis = self.run_parallel_soubor_import(
+            [
+                {"vazba": self.dokument.ident_cely, "nazev": "a1.txt"},
+                {"vazba": self.dokument.ident_cely, "nazev": "a2.txt"},
+                {"vazba": self.projekt.ident_cely, "nazev": "b1.txt"},
+                {"vazba": druhy_dokument.ident_cely, "nazev": "c1.txt"},
+            ],
+            extra_patches=[patch("core.models.Soubor.get_mime_types", side_effect=get_mime_types_and_stop)],
+        )
+
+        self.assertEqual(self.uploaded_files(fake_redis), ["a1.txt"])
+        self.assertIn("stopped_by_user", fake_redis.get(f"import_data_status_message_tr_{JOB_ID}").decode("utf-8"))

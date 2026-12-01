@@ -732,6 +732,12 @@ FEDORA_CONTENT_READ_TIMEOUT = float(get_secret("FEDORA_CONTENT_READ_TIMEOUT", 60
 FEDORA_IMPORT_WORKERS = int(get_secret("FEDORA_IMPORT_WORKERS", 20))
 if "test" in sys.argv:
     FEDORA_IMPORT_WORKERS = 1
+# Počet vláken, která v importu dat souběžně nahrávají soubory do Fedory (vlákno zpracuje všechny soubory
+# jednoho vlastníka) a pak obnovují metadata dotčených záznamů. Každé vlákno drží celý nahrávaný soubor
+# v paměti a vlastní spojení do PostgreSQL. Hodnota 1 nahrává soubory postupně v hlavním vlákně jako dřív.
+FEDORA_IMPORT_FILE_WORKERS = int(get_secret("FEDORA_IMPORT_FILE_WORKERS", 4))
+if "test" in sys.argv:
+    FEDORA_IMPORT_FILE_WORKERS = 1
 
 DATACITE_URL = get_secret("DATACITE_URL", "")
 DOI_USER = get_secret("DOI_USER", "")
