@@ -2389,8 +2389,9 @@ def check_soubor_vazba(typ_vazby, ident, id_zaznamu):
     :param id_zaznamu: Primární klíč souboru, který musí patřit k záznamu.
 
     :return: ``True``, pokud soubor patří k záznamu odpovídajícího typu.
-    :raises ZaznamSouborNotmatching: Soubor nepatří k záznamu, typ dokumentu neodpovídá ``typ_vazby``
-        nebo je ``typ_vazby`` neznámá.
+    :raises ZaznamSouborNotmatching: Soubor nepatří k záznamu nebo typ dokumentu neodpovídá ``typ_vazby``.
+    :raises Http404: ``typ_vazby`` je neznámá hodnota (nebo záznam neexistuje); volající ji nezachytává,
+        takže se vrací HTTP 404 místo chybové hlášky o vazbě.
     """
     if typ_vazby == "model3d" or typ_vazby == "dokument":
         dokument = get_object_or_404(Dokument, ident_cely=ident)
@@ -2402,7 +2403,7 @@ def check_soubor_vazba(typ_vazby, ident, id_zaznamu):
     elif typ_vazby == "projekt":
         soubor = get_object_or_404(Projekt, ident_cely=ident).soubory.soubory.filter(pk=id_zaznamu)
     else:
-        raise ZaznamSouborNotmatching
+        raise Http404
     if soubor.count() > 0:
         return True
     else:

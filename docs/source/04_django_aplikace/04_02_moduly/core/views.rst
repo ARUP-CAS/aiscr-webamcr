@@ -1074,8 +1074,9 @@ Funkce
    :param id_zaznamu: Primární klíč souboru, který musí patřit k záznamu.
 
    :return: ``True``, pokud soubor patří k záznamu odpovídajícího typu.
-   :raises ZaznamSouborNotmatching: Soubor nepatří k záznamu, typ dokumentu neodpovídá ``typ_vazby``
-       nebo je ``typ_vazby`` neznámá.
+   :raises ZaznamSouborNotmatching: Soubor nepatří k záznamu nebo typ dokumentu neodpovídá ``typ_vazby``.
+   :raises Http404: ``typ_vazby`` je neznámá hodnota (nebo záznam neexistuje); volající ji nezachytává,
+       takže se vrací HTTP 404 místo chybové hlášky o vazbě.
 
 .. py:function:: _check_import_ownership(request, job_id, redis_connector)
 

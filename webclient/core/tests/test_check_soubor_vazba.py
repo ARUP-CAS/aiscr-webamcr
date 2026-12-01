@@ -7,8 +7,9 @@ Testy nepotřebují databázi; vyhledání dokumentu a souborů je nahrazeno moc
 from unittest import mock
 
 from core.exceptions import ZaznamSouborNotmatching
-from core.views import check_soubor_vazba
-from django.test import SimpleTestCase
+from core.views import DownloadFile, check_soubor_vazba
+from django.http import Http404
+from django.test import RequestFactory, SimpleTestCase
 from heslar.hesla_dynamicka import MODEL_3D_DOKUMENT_TYPES
 
 TYP_3D = MODEL_3D_DOKUMENT_TYPES[0]
@@ -56,6 +57,17 @@ class CheckSouborVazbaTest(SimpleTestCase):
             self._check("dokument", _dokument(TYP_JINY, pocet_souboru=0))
 
     def test_neznama_hodnota_typ_vazby(self):
-        """Neznámý ``typ_vazby`` vyvolá chybu vazby místo ``UnboundLocalError``."""
-        with self.assertRaises(ZaznamSouborNotmatching):
+        """Neznámý ``typ_vazby`` vyvolá ``Http404`` místo ``UnboundLocalError``."""
+        with self.assertRaises(Http404):
             check_soubor_vazba("neexistuje", "X-C-1", 1)
+
+
+class NeznamyTypVazbyNaTrasachTest(SimpleTestCase):
+    """Ověřuje, že neznámý ``typ_vazby`` na trasách souborů vede na 404, ne na redirect nebo 500."""
+
+    def test_stahnout_soubor(self):
+        """``DownloadFile.get`` nechá ``Http404`` projít, nepřevede ho na redirect s hláškou."""
+        request = RequestFactory().get("/")
+        request.user = mock.Mock(is_authenticated=True)
+        with self.assertRaises(Http404):
+            DownloadFile().get(request, "neexistuje", "X-C-1", 1)
