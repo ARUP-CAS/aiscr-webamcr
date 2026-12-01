@@ -756,7 +756,11 @@ class UploadFileView(LoginRequiredMixin, TemplateView):
         """
         Načte doménový záznam, ke kterému se budou soubory nahrávat.
 
+        Dokument musí svým typem odpovídat ``typ_vazby`` (``model3d`` jen 3D model, ``dokument`` jen
+        běžný dokument); neznámá hodnota ``typ_vazby`` se neinterpretuje jako projekt.
+
         :return: Vrací výsledek volání ``get_object_or_404()``.
+        :raises Http404: Záznam neexistuje, typ dokumentu neodpovídá ``typ_vazby`` nebo je ``typ_vazby`` neznámá.
         """
         self.typ_vazby = self.kwargs.get("typ_vazby")
         self.ident = self.kwargs.get("ident_cely")
@@ -776,9 +780,10 @@ class UploadFileView(LoginRequiredMixin, TemplateView):
             if not typ_vazby_odpovida_dokumentu(dokument, self.typ_vazby):
                 raise Http404
             return dokument
-        else:
+        elif self.typ_vazby == "projekt":
             self.info_tooltip = _("core.upload_file_projekt.tooltip")
             return get_object_or_404(Projekt, ident_cely=self.ident)
+        raise Http404
 
     def get_context_data(self, **kwargs):
         """
@@ -847,7 +852,8 @@ class BasePostUploadView(View):
     souboru potomkům přes handle_upload(). Potomci musí tuto metodu implementovat.
 
     :ivar http_method_names: Povolené HTTP metody — pouze POST.
-    :ivar source_url: URL zdroje souboru, pokud je specifikována.
+    :ivar source_url: Trasa uploadu odvozená z ``typ_vazby`` (``soubor/nahrat/<typ_vazby>/``); podle ní se volí
+        whitelist MIME typů. Hodnotu zaslanou klientem server nepoužívá.
     :ivar fedora_transaction: Instance transakce pro práci s Fedora repository.
     :ivar original_filename: Původní název nahrávaného souboru.
     """
@@ -869,7 +875,7 @@ class BasePostUploadView(View):
             400: Validační chyba (chybějící soubor, šifrovaný, virus, neplatný MIME typ)
             500: Neznámá chyba při zpracování
 
-        :param request: Parametr ``request`` předává se do volání ``warning()``, ``handle_upload()``, pracuje se s atributy ``POST``, ``FILES``, vstupuje do návratové hodnoty.
+        :param request: Parametr ``request`` předává se do volání ``warning()``, ``handle_upload()``, pracuje se s atributem ``FILES``, vstupuje do návratové hodnoty.
         :param args: Parametr ``args`` se předává do volání ``handle_upload()``, vstupuje do návratové hodnoty.
         :param kwargs: Parametr ``kwargs`` se předává do volání ``handle_upload()``, vstupuje do návratové hodnoty.
 

@@ -57,6 +57,16 @@ class UploadFileViewGetZaznamTest(SimpleTestCase):
         with self.assertRaises(Http404):
             self._get_zaznam("dokument", _dokument(True))
 
+    def test_projekt(self):
+        """Typ vazby ``projekt`` vrací projekt."""
+        projekt = SimpleNamespace(ident_cely="P-1")
+        self.assertIs(self._get_zaznam("projekt", projekt), projekt)
+
+    def test_neznamy_typ_vazby_neni_projekt(self):
+        """Neznámý ``typ_vazby`` končí 404 a nevykreslí se stránka uploadu projektu."""
+        with self.assertRaises(Http404):
+            self._get_zaznam("neexistuje", SimpleNamespace(ident_cely="P-1"))
+
 
 class ResolveObjectAndNameTest(SimpleTestCase):
     """Ověřuje ``NewFileUploadView._resolve_object_and_name`` pro nesouhlasný ``typ_vazby``."""
