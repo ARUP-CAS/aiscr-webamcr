@@ -5962,6 +5962,9 @@ msgstr "Successfully imported"
 msgid "cron.tasks.run_data_import.file"
 msgstr "File imported"
 
+msgid "cron.tasks.run_data_import.file_removed"
+msgstr "Removed from Fedora"
+
 #: cron/tasks.py:232
 msgid "cron.tasks.run_data_import.rolled_back"
 msgstr "Import revoked"

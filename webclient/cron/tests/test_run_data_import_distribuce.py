@@ -1,5 +1,6 @@
 """Jednotkové testy pro ``cron.tasks.run_data_import`` — mapper ``DistribuceMapper``."""
 
+import json
 import uuid
 from unittest.mock import patch
 
@@ -177,6 +178,7 @@ class RunDataImportDistribuceTest(RunDataImportDistributionTestBase):
         self.assertEqual(calls[0].args[:2], (soubor.repository_uuid, "ocr"))
         self.assert_no_connector_method_called("save_distribution", "update_distribution")
         self.assert_history_created(soubor, SMAZANI_DISTRIBUCE, "ocr")
+        self.assertEqual(self.progress_details(fake_redis), ["cron.tasks.run_data_import.file_removed"])
 
     def test_delete_skips_paradata_already_removed_with_the_distribution(self):
         """DELETE paradat téže distribuce v jedné dávce se přeskočí — smazal je už ``delete_distribution``."""
@@ -343,6 +345,7 @@ class RunDataImportDistribuceTest(RunDataImportDistributionTestBase):
         self.assertEqual(file_results[0]["file_name"], "chybi.txt")
         self.assertIn("file_not_found_in_directory", file_results[0]["additional_info_tr"])
         self.assert_no_connector_method_called("save_distribution")
+        self.assertEqual(self.progress_details(fake_redis), ["cron.tasks.run_data_import.file_not_found_in_directory"])
 
     def test_fedora_write_failure_marks_import_as_failed(self):
         """Selhání ``save_distribution`` ve Fedoře musí import označit jako selhalý."""
@@ -361,6 +364,8 @@ class RunDataImportDistribuceTest(RunDataImportDistributionTestBase):
             Historie.objects.filter(vazba=soubor.historie, typ_zmeny=NAHRANI_DISTRIBUCE).exists(),
             "Po selhání zápisu do Fedory nesmí v historii zůstat záznam o nahrání distribuce.",
         )
+        row_status = json.loads(self.progress_details(fake_redis)[0])
+        self.assertIn("Simulované selhání zápisu distribuce.", row_status["params"]["message"])
 
     def test_history_save_failure_marks_import_as_failed(self):
         """Selhání zápisu historie distribuce musí import označit jako selhalý."""

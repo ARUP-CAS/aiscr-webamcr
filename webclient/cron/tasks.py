@@ -269,6 +269,7 @@ TRANSLATABLE_MESSAGE_IDS = (
     _("cron.tasks.run_data_import.committing_data"),
     _("cron.tasks.run_data_import.success"),
     _("cron.tasks.run_data_import.file"),
+    _("cron.tasks.run_data_import.file_removed"),
     _("cron.tasks.run_data_import.rolled_back"),
     _("cron.tasks.run_data_import.creating_history_records"),
     _("cron.tasks.run_data_import.creating_history_records_progress"),
@@ -2231,6 +2232,19 @@ def run_data_import(job_id, user_id, lock_token):
                 return "{}:{}".format(model_label, item_pk)
             return str(item)
 
+        def mark_row_failed(failed_record_id, result):
+            """Přepíše stav řádku importu na chybu, která nastala až v binární fázi.
+
+            Stav řádku zapisuje datová fáze ještě před zápisem do Fedory, proto ho chyba souboru,
+            distribuce nebo paradat musí přepsat stejně jako relabel na ``rolled_back``.
+
+            :param failed_record_id: Pořadí řádku importu.
+            :param result: Hodnota stavu řádku (ID zprávy nebo JSON obálka z ``translation_value``).
+            """
+            progress_ids = redis_connector.lrange(job_key("import_data_progress_ids"), 0, -1)
+            index = progress_ids.index(str(failed_record_id).encode("utf-8"))
+            redis_connector.lset(job_key("import_data_progress_details_tr"), index, result)
+
         def save_distribution_results():
             """Zapíše do Redisu celé výsledky historie a Fedory, které čte živý přehled i report.
 
@@ -2349,6 +2363,7 @@ def run_data_import(job_id, user_id, lock_token):
                                 }
                             ),
                         )
+                        mark_row_failed(record_id, "cron.tasks.run_data_import.file_not_found_in_directory")
                         missing_file = True
                         break
                     with open(file_path, "rb") as f:
@@ -2616,7 +2631,12 @@ def run_data_import(job_id, user_id, lock_token):
                                 import_files_record_ids.add(record_id)
                                 redis_connector.rpush(job_key("import_data_progress_ids"), record_id)
                                 redis_connector.rpush(
-                                    job_key("import_data_progress_details_tr"), "cron.tasks.run_data_import.file"
+                                    job_key("import_data_progress_details_tr"),
+                                    (
+                                        "cron.tasks.run_data_import.file_removed"
+                                        if performed_action == ImportDataAdminForm.PERFORMED_ACTION_DELETE
+                                        else "cron.tasks.run_data_import.file"
+                                    ),
                                 )
                                 continue
                             for record in records:
@@ -3436,6 +3456,7 @@ def run_data_import(job_id, user_id, lock_token):
                     logger.error("cron.tasks.run_data_import.{}".format(log_event), extra=log_extra)
                     if record_id is not None:
                         import_fedora_result[record_id] = [error_result]
+                        mark_row_failed(record_id, error_result)
                         redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
                     if stop_when_error:
                         redis_connector.set(job_key("import_data_stop"), 1)

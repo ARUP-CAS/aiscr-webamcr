@@ -5937,6 +5937,9 @@ msgstr "Úspěšně importován"
 msgid "cron.tasks.run_data_import.file"
 msgstr "Soubor importován"
 
+msgid "cron.tasks.run_data_import.file_removed"
+msgstr "Odstraněno z Fedory"
+
 #: cron/tasks.py:232
 msgid "cron.tasks.run_data_import.rolled_back"
 msgstr "Import revokován"

@@ -116,6 +116,7 @@ class RunDataImportParadataTest(RunDataImportDistributionTestBase):
         calls = self.connector_calls("delete_paradata")
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0].args[:2], (soubor.repository_uuid, "orig"))
+        self.assertEqual(self.progress_details(fake_redis), ["cron.tasks.run_data_import.file_removed"])
         self.assert_no_connector_method_called("save_paradata", "update_paradata")
 
     def test_paradata_import_writes_file_history_and_refreshes_owner_metadata(self):
