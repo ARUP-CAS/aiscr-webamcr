@@ -295,10 +295,10 @@ class SouborField(Field):
         """
         Vrací value. v aplikaci.
 
-        :param instance: Parametr ``instance`` předává se do volání ``getattr()``, ``reverse()``, pracuje se s atributy ``vazba``, ``id``, vstupuje do návratové hodnoty.
+        :param instance: Parametr ``instance`` předává se do volání ``getattr()``, ``thumbnail_url()``, pracuje se s atributy ``vazba``, ``id``, vstupuje do návratové hodnoty.
         :param user: Parametr ``user`` slouží jako vstup pro logiku funkce ``get_value``.
 
-            :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``reverse()``, None.
+            :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``thumbnail_url()``, None.
         """
         soubor = getattr(instance, self.accessor)
         if soubor:
