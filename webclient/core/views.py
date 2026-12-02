@@ -713,7 +713,11 @@ class UploadFileView(LoginRequiredMixin, TemplateView):
         """
         Načte doménový záznam, ke kterému se budou soubory nahrávat.
 
+        Dokument musí svým typem odpovídat ``typ_vazby`` (``model3d`` jen 3D model, ``dokument`` jen
+        běžný dokument); neznámá hodnota ``typ_vazby`` se neinterpretuje jako projekt.
+
         :return: Vrací výsledek volání ``get_object_or_404()``.
+        :raises Http404: Záznam neexistuje, typ dokumentu neodpovídá ``typ_vazby`` nebo je ``typ_vazby`` neznámá.
         """
         self.typ_vazby = self.kwargs.get("typ_vazby")
         self.ident = self.kwargs.get("ident_cely")
@@ -723,15 +727,20 @@ class UploadFileView(LoginRequiredMixin, TemplateView):
         if self.typ_vazby == "pas":
             self.info_tooltip = _("core.upload_file_PAS.tooltip")
             return get_object_or_404(SamostatnyNalez, ident_cely=self.ident)
-        elif self.typ_vazby == "dokument":
-            self.info_tooltip = _("core.upload_file_dokument.tooltip")
-            return get_object_or_404(Dokument, ident_cely=self.ident)
-        elif self.typ_vazby == "model3d":
-            self.info_tooltip = _("core.upload_file_model3d.tooltip")
-            return get_object_or_404(Dokument, ident_cely=self.ident)
-        else:
+        elif self.typ_vazby in ("dokument", "model3d"):
+            self.info_tooltip = (
+                _("core.upload_file_model3d.tooltip")
+                if self.typ_vazby == "model3d"
+                else _("core.upload_file_dokument.tooltip")
+            )
+            dokument = get_object_or_404(Dokument, ident_cely=self.ident)
+            if not typ_vazby_odpovida_dokumentu(dokument, self.typ_vazby):
+                raise Http404
+            return dokument
+        elif self.typ_vazby == "projekt":
             self.info_tooltip = _("core.upload_file_projekt.tooltip")
             return get_object_or_404(Projekt, ident_cely=self.ident)
+        raise Http404
 
     def get_context_data(self, **kwargs):
         """
@@ -800,7 +809,8 @@ class BasePostUploadView(View):
     souboru potomkům přes handle_upload(). Potomci musí tuto metodu implementovat.
 
     :ivar http_method_names: Povolené HTTP metody — pouze POST.
-    :ivar source_url: URL zdroje souboru, pokud je specifikována.
+    :ivar source_url: Trasa uploadu odvozená z ``typ_vazby`` (``soubor/nahrat/<typ_vazby>/``); podle ní se volí
+        whitelist MIME typů. Hodnotu zaslanou klientem server nepoužívá.
     :ivar fedora_transaction: Instance transakce pro práci s Fedora repository.
     :ivar original_filename: Původní název nahrávaného souboru.
     """
@@ -822,13 +832,14 @@ class BasePostUploadView(View):
             400: Validační chyba (chybějící soubor, šifrovaný, virus, neplatný MIME typ)
             500: Neznámá chyba při zpracování
 
-        :param request: Parametr ``request`` předává se do volání ``warning()``, ``handle_upload()``, pracuje se s atributy ``POST``, ``FILES``, vstupuje do návratové hodnoty.
+        :param request: Parametr ``request`` předává se do volání ``warning()``, ``handle_upload()``, pracuje se s atributem ``FILES``, vstupuje do návratové hodnoty.
         :param args: Parametr ``args`` se předává do volání ``handle_upload()``, vstupuje do návratové hodnoty.
         :param kwargs: Parametr ``kwargs`` se předává do volání ``handle_upload()``, vstupuje do návratové hodnoty.
 
             :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``_unknown_error_response()``, výsledek volání ``JsonResponse()``, výsledek volání ``handle_upload()``.
         """
-        self.source_url = request.POST.get("source-url", "")
+        # Whitelist MIME typů se volí podle trasy, ne podle hodnoty ``source-url`` zaslané klientem.
+        self.source_url = f"soubor/nahrat/{kwargs.get('typ_vazby', '')}/"
         self.fedora_transaction = FedoraTransaction()
         soubor: TemporaryUploadedFile = request.FILES.get("file")
         if not soubor:
@@ -1094,6 +1105,13 @@ class NewFileUploadView(BasePostUploadView):
                 new_name = get_projekt_soubor_name(objekt, filename)
         elif typ_vazby in ("dokument", "model3d"):
             dokument = Dokument.objects.filter(ident_cely=ident_cely).first()
+            if dokument and not typ_vazby_odpovida_dokumentu(dokument, typ_vazby):
+                self.fedora_transaction.rollback_transaction()
+                logger.warning(
+                    "core.views.post_upload.error.typ_vazby_type_mismatch",
+                    extra={"ident_cely": ident_cely, "typ_vazby": typ_vazby},
+                )
+                return JsonResponse({"error": str(SPATNY_ZAZNAM_SOUBOR_VAZBA)}, status=400)
             if dokument:
                 objekt = dokument
                 new_name = get_next_soubor_name(objekt, filename)
@@ -2344,23 +2362,48 @@ def post_ajax_get_list_map_data(request, layer):
     return JsonResponse({"heat": back, "algorithm": "heat", "count": len(back)}, status=200)
 
 
+def typ_vazby_odpovida_dokumentu(dokument, typ_vazby):
+    """
+    Zjistí, zda ``typ_vazby`` odpovídá skutečnému typu dokumentu.
+
+    Hodnoty ``model3d`` a ``dokument`` se k oprávněním i whitelistům MIME typů vážou odlišně, proto
+    smí ``model3d`` patřit jen 3D modelu a ``dokument`` jen běžnému dokumentu.
+
+    :param dokument: Dokument, ke kterému se soubor váže.
+    :param typ_vazby: Typ vazby z URL (``model3d`` nebo ``dokument``).
+    :return: ``True``, pokud typ vazby odpovídá typu dokumentu.
+    """
+    return dokument.je_model_3d == (typ_vazby == "model3d")
+
+
 def check_soubor_vazba(typ_vazby, ident, id_zaznamu):
     """
     Ověří soubor vazba.
 
-    :param typ_vazby: Parametr ``typ_vazby`` ovlivňuje větvení podmínek.
-    :param ident: Identifikátor ``ident`` používaný pro dohledání cílového záznamu.
-    :param id_zaznamu: Parametr ``id_zaznamu`` předává se do volání ``filter()``.
+    Hodnoty ``model3d`` a ``dokument`` se k oprávněním vážou odlišnými řádky matice, proto musí
+    ``typ_vazby`` odpovídat skutečnému typu dokumentu (3D model vs. běžný dokument); jinak by šlo
+    omezení přístupnosti obejít záměnou segmentu v URL.
 
-        :return: Vrací ``True`` nebo ``False`` podle vyhodnocení podmínek.
-        :raises ZaznamSouborNotmatching: Vyvolá se při splnění podmínky ``soubor.count() > 0``.
+    :param typ_vazby: Typ vazby z URL (``model3d``, ``dokument``, ``pas`` nebo ``projekt``).
+    :param ident: Identifikátor ``ident`` používaný pro dohledání cílového záznamu.
+    :param id_zaznamu: Primární klíč souboru, který musí patřit k záznamu.
+
+    :return: ``True``, pokud soubor patří k záznamu odpovídajícího typu.
+    :raises ZaznamSouborNotmatching: Soubor nepatří k záznamu nebo typ dokumentu neodpovídá ``typ_vazby``.
+    :raises Http404: ``typ_vazby`` je neznámá hodnota (nebo záznam neexistuje); volající ji nezachytává,
+        takže se vrací HTTP 404 místo chybové hlášky o vazbě.
     """
     if typ_vazby == "model3d" or typ_vazby == "dokument":
-        soubor = get_object_or_404(Dokument, ident_cely=ident).soubory.soubory.filter(pk=id_zaznamu)
+        dokument = get_object_or_404(Dokument, ident_cely=ident)
+        if not typ_vazby_odpovida_dokumentu(dokument, typ_vazby):
+            raise ZaznamSouborNotmatching
+        soubor = dokument.soubory.soubory.filter(pk=id_zaznamu)
     elif typ_vazby == "pas":
         soubor = get_object_or_404(SamostatnyNalez, ident_cely=ident).soubory.soubory.filter(pk=id_zaznamu)
     elif typ_vazby == "projekt":
         soubor = get_object_or_404(Projekt, ident_cely=ident).soubory.soubory.filter(pk=id_zaznamu)
+    else:
+        raise Http404
     if soubor.count() > 0:
         return True
     else:
