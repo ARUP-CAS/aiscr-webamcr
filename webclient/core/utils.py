@@ -30,7 +30,6 @@ from django.core.cache import caches
 from django.core.paginator import Paginator
 from django.db import OperationalError, connection, connections
 from django.db.models import QuerySet
-from django.urls import reverse
 from django.utils import timezone
 from django.utils.functional import cached_property
 from django.utils.html import format_html
@@ -1379,7 +1378,7 @@ class SearchTable(ColumnShiftTableBootstrap4):
         Metoda pro správně zobrazení náhledu souboru.
 
         :param value: Parametr ``value`` slouží jako vstup pro logiku funkce ``render_nahled``.
-        :param record: Parametr ``record`` předává se do volání ``reverse()``, pracuje se s atributy ``soubory``, ``ident_cely``, ovlivňuje větvení podmínek.
+        :param record: Parametr ``record`` pracuje se s atributy ``soubory``, ``ident_cely``, ovlivňuje větvení podmínek.
 
             :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``format_html()``, str.
         """
@@ -1392,14 +1391,7 @@ class SearchTable(ColumnShiftTableBootstrap4):
             from core.models import Soubor
 
             soubor: Soubor
-            soubor_url = reverse(
-                "core:download_thumbnail",
-                args=(
-                    "pas",
-                    record.ident_cely,
-                    soubor.id,
-                ),
-            )
+            soubor_url = soubor.thumbnail_url("pas", record.ident_cely)
             return format_html(
                 '<img src="{}" class="image-nahled" data-bs-toggle="modal" data-bs-target="#soubor-modal" '
                 'style="opacity:0" onload="this.style.opacity=100">',
