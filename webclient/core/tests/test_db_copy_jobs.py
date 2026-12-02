@@ -6,6 +6,7 @@ Sestavení schématu je nahrazené, takže testy nepotřebují cílový server; 
 """
 
 import json
+import logging
 import time
 from unittest import mock
 
@@ -220,6 +221,109 @@ class CopyStatusTest(SimpleTestCase):
             with self.subTest(lock=lock):
                 initial = {jobs.STATUS_RUNNING_KEY: running, **({LOCK_KEY: lock} if lock else {})}
                 self.assertIsNone(jobs.status(FakeRedis(initial=initial, decode_responses=True))["running"])
+
+
+class FailureLoggingTest(SimpleTestCase):
+    """Log selhání úlohy nese příčinu bez hodnot řádků z chyby PostgreSQL."""
+
+    def test_cause_is_logged_without_detail(self):
+        """Příčina selhání se zaloguje typem a první větou chyby; řádek ``DETAIL`` s hodnotami se vynechá."""
+        cause = psycopg2.errors.ForeignKeyViolation(
+            'insert or update on table "zaznamy" violates foreign key constraint "zaznamy_typ_fkey"\n'
+            'DETAIL:  Key (typ)=(TAJNA-HODNOTA) is not present in table "heslar".\n'
+        )
+        error = pipeline.CopyJobError("core.db_copy.failure.constraint", {"table": "zaznamy"})
+        error.__cause__ = cause
+        with self.assertLogs("core.db_copy.jobs", level="ERROR") as logs:
+            reason = jobs._failure_reason(jobs.JOB_REFRESH, error)
+        self.assertEqual(reason["id"], "core.db_copy.failure.constraint")
+        logged = logs.records[0].cause
+        self.assertEqual(logged["type"], "ForeignKeyViolation")
+        self.assertEqual(
+            logged["message"], 'insert or update on table "zaznamy" violates foreign key constraint "zaznamy_typ_fkey"'
+        )
+        self.assertNotIn("TAJNA-HODNOTA", json.dumps(logged))
+
+    def fail(self, error):
+        """
+        Zpracuje výjimku jako selhání úlohy uvnitř obsluhy výjimky, jako to dělá průběh úlohy.
+
+        :param error: Vyvolaná výjimka.
+        :return: Dvojice (důvod pro administraci, zalogovaný záznam).
+        """
+        with self.assertLogs("core.db_copy.jobs", level="ERROR") as logs:
+            try:
+                raise error
+            except Exception as caught:  # noqa: BLE001 - test napodobuje obsluhu v průběhu úlohy
+                reason = jobs._failure_reason(jobs.JOB_REFRESH, caught)
+        return reason, logs.records[0]
+
+    def assert_no_row_values(self, record):
+        """
+        Ověří, že ani formátovaný záznam logu, ani jeho příčina neobsahují hodnotu řádku.
+
+        :param record: Zalogovaný záznam.
+        """
+        self.assertNotIn("TAJNA-HODNOTA", logging.Formatter().format(record))
+        self.assertNotIn("TAJNA-HODNOTA", json.dumps(getattr(record, "cause", None)))
+
+    def test_unexpected_database_error_is_logged_without_traceback(self):
+        """Neočekávaná chyba PostgreSQL se zaloguje souhrnem bez tracebacku a bez řádku ``CONTEXT``."""
+        reason, record = self.fail(
+            psycopg2.errors.InvalidTextRepresentation(
+                'invalid input syntax for type integer: "x"\n'
+                'CONTEXT:  COPY zaznamy, line 3, column cislo: "TAJNA-HODNOTA"\n'
+            )
+        )
+        self.assertEqual(
+            reason, {"id": "core.db_copy.failure.unexpected", "params": {"error": "InvalidTextRepresentation"}}
+        )
+        self.assertIsNone(record.exc_info)
+        self.assertEqual(record.cause["message"], 'invalid input syntax for type integer: "x"')
+        self.assert_no_row_values(record)
+
+    def test_error_chained_to_database_error_is_logged_without_traceback(self):
+        """Chyba vzniklá při obsluze chyby PostgreSQL se také zaloguje bez tracebacku, který by tu chybu vypsal."""
+        try:
+            raise psycopg2.errors.UniqueViolation("duplicate key\nDETAIL:  Key (ident_cely)=(TAJNA-HODNOTA) exists.\n")
+        except psycopg2.Error:
+            try:
+                raise RuntimeError("cleanup failed")
+            except RuntimeError as chained:
+                error = chained
+        _, record = self.fail(error)
+        self.assertIsNone(record.exc_info)
+        self.assertEqual(record.cause["type"], "RuntimeError")
+        self.assert_no_row_values(record)
+
+    def test_unexpected_other_error_keeps_traceback(self):
+        """Neočekávaná chyba mimo databázi se zaloguje i s tracebackem."""
+        reason, record = self.fail(ValueError("unexpected"))
+        self.assertEqual(reason["params"], {"error": "ValueError"})
+        self.assertIsNotNone(record.exc_info)
+
+    def test_insufficient_resources_logged_without_context(self):
+        """Nedostatek místa se zaloguje kódem a první větou chyby bez řádku ``CONTEXT``."""
+
+        class DiskFull(psycopg2.OperationalError):
+            """Chyba PostgreSQL ``53100 disk_full``."""
+
+            pgcode = "53100"
+
+        reason, record = self.fail(
+            DiskFull(
+                'could not extend file: No space left on device\nCONTEXT:  COPY zaznamy, line 9: "TAJNA-HODNOTA"\n'
+            )
+        )
+        self.assertEqual(reason["id"], "core.db_copy.failure.insufficient_resources")
+        self.assertEqual(record.cause["pgcode"], "53100")
+        self.assert_no_row_values(record)
+
+    def test_no_cause_is_logged_as_none(self):
+        """Selhání bez příčiny zaloguje ``cause`` jako ``None``."""
+        with self.assertLogs("core.db_copy.jobs", level="ERROR") as logs:
+            jobs._failure_reason(jobs.JOB_REFRESH, pipeline.CopyJobError("core.db_copy.failure.lock_lost"))
+        self.assertIsNone(logs.records[0].cause)
 
 
 class ReaderAccessFailureTest(SimpleTestCase):

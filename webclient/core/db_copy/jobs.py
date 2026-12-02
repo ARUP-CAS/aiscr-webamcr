@@ -185,30 +185,59 @@ def _record_success(redis, warnings: list[dict]) -> None:
     redis.set(STATUS_WARNINGS_KEY, json.dumps(warnings), ex=STATUS_TTL_SECONDS)
 
 
+def _error_summary(error: BaseException | None) -> dict | None:
+    """
+    Popíše chybu pro log bez řádků ``DETAIL`` a ``CONTEXT``, které u chyb PostgreSQL nesou hodnoty řádků.
+
+    :param error: Zachycená výjimka, nebo ``None``.
+    :return: ``{"type": ..., "pgcode": ..., "message": ...}`` s první větou chyby, nebo ``None``.
+    """
+    if error is None:
+        return None
+    diag = getattr(error, "diag", None)
+    message = getattr(diag, "message_primary", None) or next(iter(str(error).splitlines()), "")
+    return {"type": type(error).__name__, "pgcode": getattr(error, "pgcode", None), "message": message}
+
+
+def _database_error_in_chain(error: BaseException | None) -> bool:
+    """Zjistí, zda výjimka nebo některá z jejích příčin či kontextů je chyba PostgreSQL."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        if isinstance(error, psycopg2.Error):
+            return True
+        seen.add(id(error))
+        error = error.__cause__ or error.__context__
+    return False
+
+
 def _failure_reason(job: str, error: BaseException) -> dict:
-    """Převede výjimku na důvod pro administraci a zaloguje ji na úrovni error."""
+    """
+    Převede výjimku na důvod pro administraci a zaloguje ji na úrovni error.
+
+    Chyby PostgreSQL se logují jen souhrnem z :func:`_error_summary` a bez tracebacku: jejich úplný text
+    (``DETAIL``, ``CONTEXT``) může nést hodnoty řádků produkce.
+    """
     if pipeline.is_insufficient_resources(error):
-        logger.error(
-            "core.db_copy.jobs.insufficient_resources",
-            extra={"job": job, "pgcode": getattr(error, "pgcode", None), "error": str(error)},
-        )
+        logger.error("core.db_copy.jobs.insufficient_resources", extra={"job": job, "cause": _error_summary(error)})
         return _reason("core.db_copy.failure.insufficient_resources")
     if isinstance(error, pipeline.CopyJobError):
-        cause = error.__cause__
         logger.error(
             "core.db_copy.jobs.failed",
             extra={
                 "job": job,
                 "reason": error.reason_id,
                 "params": error.params,
-                "cause": str(cause) if cause is not None else None,
+                "cause": _error_summary(error.__cause__),
             },
         )
         return _reason(error.reason_id, error.params)
     if isinstance(error, config.CopyConfigurationError):
         logger.error("core.db_copy.jobs.configuration_error", extra={"job": job, "error": str(error)})
         return _reason("core.db_copy.failure.configuration", {"detail": str(error)})
-    logger.exception("core.db_copy.jobs.unexpected_error", extra={"job": job})
+    if _database_error_in_chain(error):
+        logger.error("core.db_copy.jobs.unexpected_error", extra={"job": job, "cause": _error_summary(error)})
+    else:
+        logger.exception("core.db_copy.jobs.unexpected_error", extra={"job": job})
     return _reason("core.db_copy.failure.unexpected", {"error": type(error).__name__})
 
 
