@@ -302,14 +302,7 @@ class SouborField(Field):
         """
         soubor = getattr(instance, self.accessor)
         if soubor:
-            return reverse(
-                "core:download_thumbnail",
-                args=(
-                    self.key_name,
-                    instance.vazba.navazany_objekt.ident_cely,
-                    instance.id,
-                ),
-            )
+            return instance.thumbnail_url(self.key_name, instance.vazba.navazany_objekt.ident_cely)
         return None
 
 

@@ -974,6 +974,37 @@ class Soubor(ExportModelOperationsMixin("soubor"), models.Model):
         content.seek(0)
         return response
 
+    THUMBNAIL_VERSION_LENGTH = 8
+
+    @property
+    def thumbnail_version(self) -> str:
+        """
+        Vrátí token verze náhledu pro cache busting URL malého náhledu.
+
+        Token se bere z již načteného sloupce ``sha_512`` (bez dotazu do Fedory); ten se mění při nahrazení souboru.
+        Pro soubor bez hashe je stabilním náhradním tokenem ``pk``.
+
+        :return: Prvních ``THUMBNAIL_VERSION_LENGTH`` znaků ``sha_512``, jinak ``pk`` jako řetězec.
+        """
+        if self.sha_512:
+            return self.sha_512[: self.THUMBNAIL_VERSION_LENGTH]
+        return str(self.pk)
+
+    def thumbnail_url(self, typ_vazby: str, ident_cely: str, endpoint: str = "core:download_thumbnail") -> str:
+        """
+        Sestaví URL malého náhledu s verzovacím parametrem ``?v=``.
+
+        Po nahrazení souboru se změní ``sha_512``, tedy i URL, a prohlížeč tak nepoužije 12h cache staré verze.
+        Velký náhled se necachuje, proto se přes tuto metodu neskládá.
+
+        :param typ_vazby: Typ vazby souboru (např. ``pas``, ``dokument``, ``model3d``).
+        :param ident_cely: Identifikátor nadřazeného záznamu.
+        :param endpoint: Název URL endpointu malého náhledu (výchozí ``core:download_thumbnail``).
+        :return: URL náhledu včetně ``?v=<token>``.
+        """
+        url = reverse(endpoint, args=(typ_vazby, ident_cely, self.pk))
+        return f"{url}?v={self.thumbnail_version}"
+
     @cached_property
     def large_thumbnail(self) -> FileResponse | None:
         """
@@ -1207,7 +1238,13 @@ class Soubor(ExportModelOperationsMixin("soubor"), models.Model):
 
         :return: Slovník s daty souboru.
         """
-        return {"name": self.nazev, "size": float(self.size_mb * 1000000), "type": self.mimetype, "id": self.pk}
+        return {
+            "name": self.nazev,
+            "size": float(self.size_mb * 1000000),
+            "type": self.mimetype,
+            "id": self.pk,
+            "thumbnail_version": self.thumbnail_version,
+        }
 
     def get_historicke_verze(self):
         """

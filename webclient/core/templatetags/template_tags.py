@@ -219,3 +219,16 @@ def get_test_env():
     :return: Vrací atribut objektu.
     """
     return settings.TEST_ENV
+
+
+@register.simple_tag
+def soubor_nahled_url(soubor, typ_vazby, ident_cely):
+    """
+    Vrátí verzovanou URL malého náhledu souboru (viz ``Soubor.thumbnail_url``).
+
+    :param soubor: Instance ``Soubor``.
+    :param typ_vazby: Typ vazby souboru.
+    :param ident_cely: Identifikátor nadřazeného záznamu.
+    :return: URL náhledu s parametrem ``?v=``.
+    """
+    return soubor.thumbnail_url(typ_vazby, ident_cely)
