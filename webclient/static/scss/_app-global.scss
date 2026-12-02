@@ -559,6 +559,12 @@ a.dropdown-item {
   width: 100% !important;
 }
 
+// bootstrap-select si při měření rozměrů menu (sizeInfo) vloží do <body> pomocný klon s inline width: 0.
+// Pravidlo výše by ho roztáhlo na šířku okna a min-width menu by se pak nastavil na ~celou obrazovku.
+body > .bootstrap-select {
+  width: 0 !important;
+}
+
 .app-card-cast-dokumentu {
   @media (min-width: 576px) {
     padding-left: 0 !important;
