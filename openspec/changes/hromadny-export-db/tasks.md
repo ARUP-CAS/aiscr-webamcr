@@ -67,5 +67,4 @@ Review: [ARUP-CAS/aiscr-webamcr#4582](https://github.com/ARUP-CAS/aiscr-webamcr/
 ## Workflow follow-up
 
 - Operator-driven deployment and verification on TEST and in production — target server, accounts, network access, the `DB_COPY_PASS` secret, the `db_copy_settings` item, the first refresh, the PgAdmin and ODBC reader check, the snapshot check, the full test run in an environment with Fedora, and the refresh time — are tracked in the [follow-up comment on ARUP-CAS/aiscr-webamcr#4550](https://github.com/ARUP-CAS/aiscr-webamcr/issues/4550#issuecomment-7337528196), outside this change.
-- Extend the operator follow-up comment on [ARUP-CAS/aiscr-webamcr#4550](https://github.com/ARUP-CAS/aiscr-webamcr/issues/4550#issuecomment-7337528196) with the rollback order and the change of reader role from the design's Migration Plan.
 - Archive the change after the pull request is reviewed and merged into `test`.
