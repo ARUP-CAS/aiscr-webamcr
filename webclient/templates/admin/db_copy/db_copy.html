@@ -60,7 +60,7 @@
     <div class="db-copy-section">
       <h3>{% trans "core.templates.admin.db_copy.state" %}</h3>
       {% if running %}
-        <p class="db-copy-notice" id="db-copy-running">{% trans "core.templates.admin.db_copy.running" %}: {{ running.label }}{% if running.name %} ({{ running.name }}){% endif %}, {{ running.started_at }}</p>
+        <p class="db-copy-notice" id="db-copy-running">{% trans "core.templates.admin.db_copy.running" %}{% if running.label %}: {{ running.label }}{% if running.name %} ({{ running.name }}){% endif %}, {{ running.started_at }}{% endif %}</p>
       {% elif import_running %}
         <p class="db-copy-notice" id="db-copy-import-running">{% trans "core.templates.admin.db_copy.import_running" %}</p>
       {% endif %}

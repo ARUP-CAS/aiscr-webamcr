@@ -729,8 +729,8 @@ class AmcrCustomAdminSite(admin.AdminSite):
             db_copy_jobs.JOB_DELETE_SNAPSHOT: _("core.db_copy.job.delete_snapshot"),
         }
         running = state["running"]
-        if running:
-            running["label"] = job_labels.get(running.get("job"), running.get("job"))
+        if running and running.get("job"):
+            running["label"] = job_labels.get(running["job"], running["job"])
         failure = state["last_failure"]
         if failure:
             failure["label"] = job_labels.get(failure.get("job"), failure.get("job"))
@@ -779,7 +779,7 @@ class AmcrCustomAdminSite(admin.AdminSite):
                 db_copy_pipeline.validate_snapshot_name(name)
             except db_copy_pipeline.CopyJobError as error:
                 return {"id": error.reason_id, "params": error.params}, True
-            if name in {item["name"] for item in db_copy_jobs.list_snapshots_or_empty()}:
+            if db_copy_jobs.snapshot_name_taken(name):
                 return {"id": "core.db_copy.snapshot.name_taken", "params": {"name": name}}, True
             tasks.db_copy_snapshot.delay(name)
             return {"id": "core.templates.admin.db_copy.queued.snapshot", "params": {"name": name}}, False

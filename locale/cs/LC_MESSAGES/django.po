@@ -2573,8 +2573,24 @@ msgid "core.db_copy.snapshot.not_found"
 msgstr "Snapshot „{name}“ neexistuje."
 
 #: core/db_copy/messages.py
+msgid "core.db_copy.snapshot.not_owned"
+msgstr "Schéma „{name}“ nezaložila kopie DB, a proto ho tady nelze smazat."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.failure.reader_access"
+msgstr "Přístup čtecí role {role} (členství a práva na schémata) se nepodařilo sladit; úloha skončila před čtením produkce."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.failure.foreign_schema"
+msgstr "Schéma „{name}“ v databázi kopie nezaložila kopie DB; aplikace ho nepřejmenuje ani nesmaže."
+
+#: core/db_copy/messages.py
 msgid "core.db_copy.warning.missing_account"
 msgstr "Účet {account} na cílovém serveru neexistuje."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.warning.retired_cleanup"
+msgstr "Nahrazenou verzi kopie se nepodařilo smazat; smaže ji příští obnova nebo snapshot."
 
 #: core/db_copy/messages.py
 msgid "core.templates.admin.db_copy.queued.refresh"

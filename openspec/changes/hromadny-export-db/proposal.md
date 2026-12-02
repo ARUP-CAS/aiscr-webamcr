@@ -46,8 +46,10 @@ identifiers instead of internal IDs — without opening production to them.
 - A scheduled refresh at a time set in `CustomAdminSettings`. Keeping it away
   from deploys is left to that time; the jobs do not detect deploys.
 - Membership of a reader role in the copy kept in sync with an account list in
-  `CustomAdminSettings`; the role receives SELECT on every new copy schema and
-  snapshot.
+  `CustomAdminSettings` at the start of every refresh and snapshot; the role
+  named in the settings receives SELECT on every copy schema and snapshot.
+- Copy jobs act only on schemas they created, which carry a marker, and remove
+  what an interrupted job left behind.
 - The bulk import and the copy jobs exclude each other through the existing
   import lock.
 - A CI test that needs no database connection and fails when an export query no
@@ -57,6 +59,11 @@ Decided during promotion (2026-12-02), deviating from the issue: the issue's
 acceptance item that snapshots over a retention limit are removed is replaced
 by manual deletion only, with out-of-space failures logged; the issue's open
 question on deploys is settled as scheduling only.
+
+Decided after the implementation review (2026-12-02): every finding of the
+review of
+[ARUP-CAS/aiscr-webamcr#4582](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4582#pullrequestreview-6153033110)
+is fixed in this change; see `design.md` (Context).
 
 Out of scope:
 
@@ -70,6 +77,10 @@ Out of scope:
 - Running the export queries against a test database in CI.
 - Exports for `distribution` and `paradata`, which have no database model.
 - Automatic removal of snapshots, and any detection of deploys by the jobs.
+- Encrypted or authenticated connections to the target server, which sits on
+  the same trusted internal network as the Celery workers.
+- Revoking the privileges of a reader role that is no longer configured; IT
+  administrators do it when they retire the role.
 
 This change affects application behaviour only. It touches no governance
 surface, and no aiscr-management hub baseline or sync path supplies any file it

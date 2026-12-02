@@ -30,6 +30,8 @@ OPTIONAL_KEYS = {"PORT": int, "READER_ACCOUNTS": list, "REFRESH_TIME": str, "PAR
 _SECRET_LIKE_KEY = re.compile(r"PASS|PWD|SECRET|TOKEN", re.IGNORECASE)
 _ROLE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_.@-]{0,62}$")
 _REFRESH_TIME = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+#: Klíče ``OPTIONS`` Django spojení, které zpracuje jen Django a ``psycopg2.connect`` je nepřijme.
+_DJANGO_ONLY_OPTIONS = frozenset({"isolation_level", "server_side_binding", "pool", "assume_role"})
 
 
 class CopyConfigurationError(Exception):
@@ -185,15 +187,19 @@ def production_connection_kwargs() -> dict:
     """
     Sestaví parametry psycopg2 pro čtecí spojení do produkce.
 
-    Vychází z nastavení spojení ``default`` (v testech ukazuje na testovací databázi), ale bez volby
-    ``statement_timeout`` aplikačních spojení: exportní dotazy smějí běžet déle než 90 s.
+    Vychází z nastavení spojení ``default`` (v testech ukazuje na testovací databázi) včetně jeho
+    ``OPTIONS`` (např. ``sslmode``). Nahradí jen volbu ``options``, která u aplikačních spojení nastavuje
+    ``statement_timeout``: exportní dotazy smějí běžet déle než 90 s. Klíče ``OPTIONS``, které zpracovává
+    jen Django a nejsou parametry libpq, vynechá.
 
     :return: Parametry pro ``psycopg2.connect``.
     """
     from django.db import connections
 
     database = connections["default"].settings_dict
+    options = {key: value for key, value in (database.get("OPTIONS") or {}).items() if key not in _DJANGO_ONLY_OPTIONS}
     return {
+        **options,
         "dbname": database["NAME"],
         "user": database["USER"],
         "password": database["PASSWORD"],

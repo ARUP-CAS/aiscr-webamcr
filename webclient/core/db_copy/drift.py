@@ -207,7 +207,7 @@ def mapper_insert_columns(source: str) -> dict[str, MapperColumns]:
     """
     Odvodí staticky sloupce, které import vyžaduje při INSERT, pro každou registrovanou třídu.
 
-    Odpovídá množině z ``ImportModelMapper.insert_column_set``: klíče ``get_mapping`` (pole z ``fields``,
+    Odpovídá množině z ``ImportModelMapper.expected_column_set``: klíče ``get_mapping`` (pole z ``fields``,
     u víceúčelových mapperů druhý prvek dvojice, klíče ``lookup_fields_mapping`` a literálové klíče
     přiřazené v ``get_mapping`` včetně předků volaných přes ``super()``) sjednocené s primárním klíčem.
 

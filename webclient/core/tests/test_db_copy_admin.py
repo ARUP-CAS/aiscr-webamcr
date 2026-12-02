@@ -97,7 +97,7 @@ class DbCopyAdminPageTest(SimpleTestCase):
             patch.object(AmcrCustomAdminSite, "each_context", return_value={}),
             patch.object(AmcrCustomAdminSite, "redis_connector", self.redis),
             patch("core.db_copy.jobs.target_overview", return_value=OVERVIEW),
-            patch("core.db_copy.jobs.list_snapshots_or_empty", return_value=OVERVIEW["snapshots"]),
+            patch("core.db_copy.jobs.snapshot_name_taken", side_effect=lambda name: name == "pred_importem"),
         ):
             self.enterContext(patcher)
         self.settings_patch = self.enterContext(patch("core.db_copy.config.load_settings", return_value=SETTINGS))
@@ -190,6 +190,23 @@ class DbCopyAdminPageTest(SimpleTestCase):
         response = self.call("post", {"action": "snapshot", "name": "novy"})
         self.snapshot_task.assert_not_called()
         self.assertEqual(response.context_data["notice"], "core.db_copy.busy.copy")
+
+    def test_copy_lock_without_status_shows_running(self):
+        """Drží-li zámek úloha kopie bez uloženého stavu (vypršel), stránka ji ukáže jako běžící a akce vypne."""
+        self.redis.set(RedisConnector.IMPORT_DATA_LOCK_KEY, f"{jobs.LOCK_TOKEN_PREFIX}refresh:x")
+        response = self.call()
+        content = response.content.decode()
+        self.assertIn('id="db-copy-running"', content)
+        self.assertNotIn("None", content[content.index('id="db-copy-running"') :].split("</p>")[0])
+        self.assertIn('value="core.templates.admin.db_copy.refresh_now" disabled', content)
+        self.assertIn('value="core.templates.admin.db_copy.create_snapshot" disabled', content)
+
+    def test_stale_running_status_without_copy_lock_is_ignored(self):
+        """Uložený stav běžící úlohy bez zámku úlohy kopie se jako běžící úloha neukáže."""
+        self.redis.set(jobs.STATUS_RUNNING_KEY, '{"job": "refresh", "name": null, "started_at": "x", "token": "t"}')
+        response = self.call()
+        self.assertIsNone(response.context_data["running"])
+        self.assertNotIn('id="db-copy-running"', response.content.decode())
 
     def test_last_failure_and_warnings_are_translated(self):
         """Poslední selhání a upozornění se zobrazí přeložené přes ``translate_status_value``."""

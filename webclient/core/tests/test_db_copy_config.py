@@ -1,10 +1,12 @@
 """Testy nastavení kopie DB (``core.db_copy.config``): validace položky, heslo ze secretu a parametry spojení."""
 
 import json
+from unittest import mock
 
 from core.db_copy import config
 from core.setting_models import CustomAdminSettings
 from django.core.exceptions import ValidationError
+from django.db import connections
 from django.test import SimpleTestCase, TestCase, override_settings
 
 VALID = {
@@ -95,6 +97,15 @@ class ConnectionKwargsTest(SimpleTestCase):
         kwargs = config.production_connection_kwargs()
         self.assertNotIn("90000", kwargs["options"])
         self.assertIn("statement_timeout=0", kwargs["options"])
+
+    def test_production_connection_keeps_libpq_options(self):
+        """Volby libpq z ``OPTIONS`` (např. ``sslmode``) zůstanou, Django volby se vynechají a ``options`` se nahradí."""
+        extra = {"sslmode": "require", "options": "-c statement_timeout=90000", "isolation_level": 1}
+        with mock.patch.dict(connections["default"].settings_dict["OPTIONS"], extra):
+            kwargs = config.production_connection_kwargs()
+        self.assertEqual(kwargs["sslmode"], "require")
+        self.assertEqual(kwargs["options"], "-c statement_timeout=0")
+        self.assertNotIn("isolation_level", kwargs)
 
 
 class CustomAdminSettingsValidationTest(TestCase):

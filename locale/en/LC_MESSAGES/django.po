@@ -2594,8 +2594,24 @@ msgid "core.db_copy.snapshot.not_found"
 msgstr "Snapshot “{name}” does not exist."
 
 #: core/db_copy/messages.py
+msgid "core.db_copy.snapshot.not_owned"
+msgstr "Schema “{name}” was not created by the database copy and cannot be deleted here."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.failure.reader_access"
+msgstr "Access of the reader role {role} (memberships and schema privileges) could not be synchronized; the job stopped before reading production."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.failure.foreign_schema"
+msgstr "Schema “{name}” in the copy database was not created by the database copy; the application does not rename or delete it."
+
+#: core/db_copy/messages.py
 msgid "core.db_copy.warning.missing_account"
 msgstr "Account {account} does not exist on the target server."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.warning.retired_cleanup"
+msgstr "The replaced version of the copy could not be dropped; the next refresh or snapshot drops it."
 
 #: core/db_copy/messages.py
 msgid "core.templates.admin.db_copy.queued.refresh"

@@ -81,6 +81,13 @@ version of the rolling copy.
 - **THEN** readers see the new version
 - **AND** the copy page shows the time, duration and result of that refresh
 
+#### Scenario: Removing the replaced version fails
+
+- **GIVEN** a refresh has published its new version
+- **WHEN** dropping the replaced version fails
+- **THEN** the refresh is reported as completed, with a warning on the copy page
+- **AND** the next refresh or snapshot drops the replaced version
+
 ### Requirement: Superadmin starts a refresh by hand
 
 A superadmin SHALL be able to start a refresh of the rolling copy from the
@@ -92,6 +99,12 @@ SHALL be denied the page and its actions.
 - **GIVEN** the copy is configured and no copy job or bulk import is running
 - **WHEN** a superadmin chooses "Obnovit nyní" on the copy page
 - **THEN** a refresh of the rolling copy starts and the page shows it as running
+
+#### Scenario: Long refresh stays shown as running
+
+- **GIVEN** a refresh has been running for longer than 15 minutes
+- **WHEN** a superadmin opens the copy page
+- **THEN** the page shows the refresh as running and offers no refresh or snapshot action
 
 #### Scenario: Other users are denied
 
@@ -107,14 +120,23 @@ SHALL be denied the page and its actions.
 ### Requirement: Rolling copy is refreshed on schedule
 
 The system SHALL refresh the rolling copy automatically once a day at the time
-set in the copy settings, without user action, and SHALL retry later the same
-day when the refresh could not start at that time.
+set in the copy settings, without user action, SHALL retry later the same day
+when the refresh could not start at that time, and SHALL NOT start another
+scheduled refresh the same day after a scheduled refresh has started and failed.
 
 #### Scenario: Scheduled time passes
 
-- **GIVEN** the copy settings set the refresh time to 02:00 and no refresh has completed since the previous 02:00
+- **GIVEN** the copy settings set the refresh time to 02:00, no refresh has completed since the previous 02:00, and no scheduled refresh has started since then
 - **WHEN** the time passes 02:00
 - **THEN** a refresh of the rolling copy starts without user action
+
+#### Scenario: Scheduled refresh starts and fails
+
+- **GIVEN** the copy settings set the refresh time to 02:00
+- **AND** the scheduled refresh started after 02:00 today and failed
+- **WHEN** later checks run the same day
+- **THEN** no further scheduled refresh starts that day
+- **AND** a scheduled refresh starts again after 02:00 the next day
 
 #### Scenario: Scheduled refresh blocked by a running bulk import
 
@@ -166,6 +188,30 @@ the rolling copy and existing snapshots SHALL stay intact.
 - **THEN** the job fails, an error-level log entry records the lack of space, and the copy page shows the failure
 - **AND** the rolling copy and existing snapshots stay readable and unchanged
 
+### Requirement: Copy jobs change only the schemas they created
+
+Copy jobs and the copy page SHALL list, rename, grant on and delete only schemas
+of the copy database that a copy job created, and the next refresh or snapshot
+SHALL remove a partial schema that an interrupted job left behind.
+
+#### Scenario: Schema created outside the copy jobs
+
+- **GIVEN** the copy database holds a schema that no copy job created
+- **WHEN** a superadmin opens the copy page or requests deletion of a snapshot with that name, or a refresh completes
+- **THEN** the schema is not listed as a snapshot, the deletion is refused, and the schema is unchanged
+
+#### Scenario: Rolling copy name held by a foreign schema
+
+- **GIVEN** the copy database holds a schema with the rolling copy's name that no copy job created
+- **WHEN** a refresh is ready to publish
+- **THEN** the refresh fails with the reason and that schema is unchanged
+
+#### Scenario: Interrupted job left a partial copy
+
+- **GIVEN** a copy job was terminated while loading data and left its partial schema in the copy database
+- **WHEN** the next refresh or snapshot starts
+- **THEN** the partial schema is removed
+
 ### Requirement: Copy jobs and the bulk import exclude each other
 
 A refresh or snapshot SHALL NOT start while a bulk import or another copy job
@@ -190,12 +236,20 @@ administration SHALL state the reason in each case.
 - **WHEN** a superadmin requests another refresh or snapshot
 - **THEN** no second job starts and the copy page says a copy job is running
 
+#### Scenario: Recording the job status fails
+
+- **GIVEN** a copy job holds the import lock
+- **WHEN** recording or clearing the job's status fails
+- **THEN** the copy job releases the import lock when it ends
+- **AND** a bulk import requested afterwards starts
+
 ### Requirement: Listed accounts can only read the copy
 
 Accounts listed in the copy settings SHALL be able to read the rolling copy and
-every snapshot with any PostgreSQL client and SHALL NOT be able to change them;
-an account removed from the list SHALL lose this access at the latest with the
-next refresh or snapshot.
+every snapshot with any PostgreSQL client and SHALL NOT be able to change them,
+also after the reader role named in the copy settings changes; an account
+removed from the list SHALL lose this access at the latest when the next refresh
+or snapshot starts, whether or not that job then completes.
 
 #### Scenario: Listed account reads through PgAdmin or ODBC
 
@@ -211,8 +265,27 @@ next refresh or snapshot.
 #### Scenario: Account removed from the list
 
 - **GIVEN** an account had read access and is removed from the list in the copy settings
-- **WHEN** the next refresh or snapshot completes
+- **WHEN** the next refresh or snapshot starts
 - **THEN** the account can no longer read the rolling copy or any snapshot
+
+#### Scenario: Removal holds when the job fails
+
+- **GIVEN** an account had read access and is removed from the list in the copy settings
+- **WHEN** the next refresh fails while loading data
+- **THEN** the account can no longer read the rolling copy or any snapshot
+
+#### Scenario: Reader access cannot be synchronized
+
+- **GIVEN** the writer account cannot change the membership of the reader role
+- **WHEN** a refresh starts
+- **THEN** the refresh fails before reading production and the copy page shows the failure
+- **AND** readers keep seeing the previous version of the rolling copy
+
+#### Scenario: Reader role replaced in the settings
+
+- **GIVEN** snapshots exist and the copy settings now name a different reader role, which exists on the target server
+- **WHEN** the next refresh or snapshot starts
+- **THEN** listed accounts can read the rolling copy and every existing snapshot through the new role
 
 #### Scenario: Listed account missing on the server
 

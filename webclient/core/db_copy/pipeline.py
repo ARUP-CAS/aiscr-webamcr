@@ -3,14 +3,23 @@ Sestavení schématu kopie DB z jednoho snapshotu produkce a jeho zveřejnění.
 
 Postup:
 
-1. Vedoucí spojení do produkce otevře transakci ``REPEATABLE READ READ ONLY`` a exportuje snapshot.
-2. Pracovní spojení převezmou snapshot (``SET TRANSACTION SNAPSHOT``) a každou tabulku přenesou
+1. Smažou se označená pracovní a vyřazená schémata, která zanechaly přerušené běhy; běh drží zámek
+   importu, takže je žádný jiný běh nepoužívá.
+2. Vedoucí spojení do produkce otevře transakci ``REPEATABLE READ READ ONLY`` a exportuje snapshot.
+3. Pracovní spojení převezmou snapshot (``SET TRANSACTION SNAPSHOT``) a každou tabulku přenesou
    proudově z ``COPY (dotaz) TO STDOUT`` do ``COPY ... FROM STDIN`` v pracovním schématu cílové DB.
-3. Do pracovního schématu se doplní primární a cizí klíče, indexy cizích klíčů, pohledy rozšířené
+4. Do pracovního schématu se doplní primární a cizí klíče, indexy cizích klíčů, pohledy rozšířené
    varianty a metadata běhu.
-4. Zveřejnění je jedna transakce přejmenování schémat; čtenáři do té doby vidí předchozí verzi.
+5. Zveřejnění je jedna transakce přejmenování schémat; čtenáři do té doby vidí předchozí verzi.
+   Potvrzením této transakce je běh úspěšný; následné smazání vyřazeného schématu je jen úklid, jehož
+   selhání se ohlásí jako upozornění.
 
-Při jakékoli chybě se pracovní schéma odstraní a zveřejněná schémata zůstanou beze změny.
+Každé schéma, které běh založí, nese komentář :data:`OWNER_MARKER`. Úlohy kopie přejmenovávají,
+mažou, vypisují a zpřístupňují jen schémata s touto značkou; schémata, která v databázi kopie založil
+někdo jiný, nechávají beze změny.
+
+Při jakékoli chybě před zveřejněním se pracovní schéma odstraní a zveřejněná schémata zůstanou beze
+změny.
 """
 
 from __future__ import annotations
@@ -45,6 +54,14 @@ META_TABLE = "_kopie_info"
 TABLES_META_TABLE = "_kopie_tabulky"
 #: Přípona pohledů rozšířené varianty.
 VIEW_SUFFIX = "_rozsireny"
+#: Komentář, kterým úlohy kopie označují každé schéma, které samy založily.
+OWNER_MARKER = "amcr-db-copy"
+#: Stav schématu podle :func:`schema_state`: neexistuje.
+SCHEMA_MISSING = "missing"
+#: Stav schématu podle :func:`schema_state`: založily ho úlohy kopie.
+SCHEMA_OWNED = "owned"
+#: Stav schématu podle :func:`schema_state`: existuje, ale úlohy kopie ho nezaložily.
+SCHEMA_FOREIGN = "foreign"
 #: Časový limit zámku při mazání schématu, které může číst čtenář.
 DROP_LOCK_TIMEOUT = "5s"
 _COPY_CHUNK = 1 << 16
@@ -193,6 +210,46 @@ def is_insufficient_resources(error: BaseException | None) -> bool:
     return False
 
 
+def schema_state(cursor, name: str) -> str:
+    """
+    Zjistí, zda schéma existuje a zda ho založily úlohy kopie.
+
+    :param cursor: Kurzor spojení do databáze kopie.
+    :param name: Název schématu.
+    :return: :data:`SCHEMA_MISSING`, :data:`SCHEMA_OWNED` (schéma nese :data:`OWNER_MARKER`),
+        nebo :data:`SCHEMA_FOREIGN`.
+    """
+    cursor.execute("SELECT obj_description(oid, 'pg_namespace') FROM pg_namespace WHERE nspname = %s", (name,))
+    row = cursor.fetchone()
+    if row is None:
+        return SCHEMA_MISSING
+    return SCHEMA_OWNED if row[0] == OWNER_MARKER else SCHEMA_FOREIGN
+
+
+def owned_schemas(cursor) -> list[str]:
+    """
+    Vrátí názvy všech schémat, která nesou značku :data:`OWNER_MARKER`.
+
+    :param cursor: Kurzor spojení do databáze kopie.
+    :return: Seřazené názvy včetně pracovních a vyřazených schémat.
+    """
+    cursor.execute(
+        "SELECT nspname FROM pg_namespace WHERE obj_description(oid, 'pg_namespace') = %s ORDER BY nspname",
+        (OWNER_MARKER,),
+    )
+    return [row[0] for row in cursor.fetchall()]
+
+
+def published_schemas(cursor) -> list[str]:
+    """
+    Vrátí zveřejněná schémata kopie: průběžnou kopii a snapshoty se značkou :data:`OWNER_MARKER`.
+
+    :param cursor: Kurzor spojení do databáze kopie.
+    :return: Seřazené názvy bez pracovních a vyřazených schémat.
+    """
+    return [name for name in owned_schemas(cursor) if not name.startswith((STAGING_PREFIX, RETIRED_PREFIX))]
+
+
 def _identifier(name: str) -> sql.Identifier:
     return sql.Identifier(name)
 
@@ -212,6 +269,8 @@ class SchemaBuilder:
     :param should_abort: Volání vracející ``True``, pokud má běh skončit (ztráta zámku importu).
     :param hooks: Volitelná volání pro testy, klíče ``snapshot_exported``, ``tables_loaded``,
         ``before_publish``.
+    :ivar warnings: Upozornění posledního běhu ``{"id": ..., "params": ...}`` (např. nesmazané vyřazené
+        schéma po zveřejnění).
     """
 
     def __init__(self, source_kwargs, target_kwargs, tables, parallel=4, should_abort=None, hooks=None):
@@ -222,10 +281,14 @@ class SchemaBuilder:
         self.parallel = max(1, int(parallel))
         self.should_abort = should_abort or (lambda: False)
         self.hooks = hooks or {}
+        self.warnings: list[dict] = []
 
     def build(self, final_schema: str, replace_existing: bool, reader_role: str | None = None) -> BuildResult:
         """
         Sestaví pracovní schéma a zveřejní ho pod názvem ``final_schema``.
+
+        Před čtením produkce smaže označená pracovní a vyřazená schémata přerušených běhů. Po potvrzeném
+        zveřejnění už běh neselže: nesmazané vyřazené schéma jen přidá upozornění do :attr:`warnings`.
 
         :param final_schema: Název zveřejněného schématu (``aktualni`` nebo název snapshotu).
         :param replace_existing: ``True`` nahradí existující schéma (průběžná kopie); ``False`` selže,
@@ -236,18 +299,19 @@ class SchemaBuilder:
         """
         started = time.monotonic()
         staging = f"{STAGING_PREFIX}{final_schema}_{uuid.uuid4().hex[:8]}"
-        target = self._connect(self.target_kwargs)
-        target.autocommit = True
-        leader = self._connect(self.source_kwargs)
+        self.warnings = []
+        target = leader = None
         try:
-            self._drop_retired(target)
+            target = self._connect(self.target_kwargs)
+            target.autocommit = True
+            leader = self._connect(self.source_kwargs)
+            self._drop_leftovers(target, (STAGING_PREFIX, RETIRED_PREFIX))
             leader.set_session(isolation_level=extensions.ISOLATION_LEVEL_REPEATABLE_READ, readonly=True)
             with leader.cursor() as cursor:
                 cursor.execute("SELECT pg_export_snapshot(), now()")
                 snapshot_id, snapshot_at = cursor.fetchone()
             self._hook("snapshot_exported")
-            with target.cursor() as cursor:
-                cursor.execute(sql.SQL("CREATE SCHEMA {}").format(_identifier(staging)))
+            self._create_staging(target, staging)
             results = self._load_tables(snapshot_id, staging)
             leader.rollback()
             self._hook("tables_loaded")
@@ -258,16 +322,20 @@ class SchemaBuilder:
             self._hook("before_publish")
             self._check_abort()
             self._publish(target, staging, final_schema, replace_existing, reader_role)
+            self._drop_retired_after_publish(target)
             logger.info(
                 "core.db_copy.pipeline.build.published",
                 extra={"schema": final_schema, "seconds": round(time.monotonic() - started, 1)},
             )
             return BuildResult(final_schema, snapshot_at, time.monotonic() - started, results)
         except BaseException:
-            self._drop_schema_quietly(target, staging)
+            if target is not None:
+                self._drop_schema_quietly(target, staging)
             raise
         finally:
             for connection in (leader, target):
+                if connection is None:
+                    continue
                 try:
                     connection.close()
                 except psycopg2.Error:
@@ -283,6 +351,23 @@ class SchemaBuilder:
         callback = self.hooks.get(name)
         if callback is not None:
             callback()
+
+    @staticmethod
+    def _create_staging(target, staging: str) -> None:
+        """Založí pracovní schéma a v téže transakci ho označí značkou :data:`OWNER_MARKER`."""
+        target.autocommit = False
+        try:
+            with target.cursor() as cursor:
+                cursor.execute(sql.SQL("CREATE SCHEMA {}").format(_identifier(staging)))
+                cursor.execute(
+                    sql.SQL("COMMENT ON SCHEMA {} IS {}").format(_identifier(staging), sql.Literal(OWNER_MARKER))
+                )
+            target.commit()
+        except BaseException:
+            target.rollback()
+            raise
+        finally:
+            target.autocommit = True
 
     def _check_abort(self) -> None:
         if self.should_abort():
@@ -483,16 +568,22 @@ class SchemaBuilder:
                 )
 
     def _publish(self, target, staging: str, final_schema: str, replace_existing: bool, reader_role) -> None:
-        """Zveřejní pracovní schéma v jedné transakci přejmenováním a udělí čtecí roli přístup."""
+        """
+        Zveřejní pracovní schéma v jedné transakci přejmenováním a udělí čtecí roli přístup.
+
+        Schéma ``final_schema`` bez značky :data:`OWNER_MARKER` nepřejmenuje: u snapshotu je název obsazený,
+        u průběžné kopie běh selže s důvodem ``core.db_copy.failure.foreign_schema``.
+        """
         retired = f"{RETIRED_PREFIX}{uuid.uuid4().hex[:12]}"
         target.autocommit = False
         try:
             with target.cursor() as cursor:
-                cursor.execute("SELECT 1 FROM pg_namespace WHERE nspname = %s", (final_schema,))
-                exists = cursor.fetchone() is not None
-                if exists and not replace_existing:
+                state = schema_state(cursor, final_schema)
+                if state != SCHEMA_MISSING and not replace_existing:
                     raise CopyJobError("core.db_copy.snapshot.name_taken", {"name": final_schema})
-                if exists:
+                if state == SCHEMA_FOREIGN:
+                    raise CopyJobError("core.db_copy.failure.foreign_schema", {"name": final_schema})
+                if state == SCHEMA_OWNED:
                     cursor.execute(
                         sql.SQL("ALTER SCHEMA {} RENAME TO {}").format(_identifier(final_schema), _identifier(retired))
                     )
@@ -516,18 +607,22 @@ class SchemaBuilder:
             raise
         finally:
             target.autocommit = True
-        self._drop_retired(target)
 
     @staticmethod
-    def _drop_retired(target) -> None:
-        """Smaže vyřazená schémata; schéma, které ještě čte čtenář, nechá na příští běh."""
+    def _drop_leftovers(target, prefixes: tuple[str, ...]) -> None:
+        """Smaže označená schémata s danými předponami; schéma, které ještě čte čtenář, nechá na příští běh."""
         with target.cursor() as cursor:
-            cursor.execute(
-                "SELECT nspname FROM pg_namespace WHERE nspname LIKE %s", (RETIRED_PREFIX.replace("_", r"\_") + "%",)
-            )
-            names = [row[0] for row in cursor.fetchall()]
+            names = [name for name in owned_schemas(cursor) if name.startswith(prefixes)]
         for name in names:
             drop_schema(target, name, missing_ok=True, busy_ok=True)
+
+    def _drop_retired_after_publish(self, target) -> None:
+        """Po zveřejnění smaže vyřazená schémata; selhání jen zapíše jako upozornění a běh zůstane úspěšný."""
+        try:
+            self._drop_leftovers(target, (RETIRED_PREFIX,))
+        except (psycopg2.Error, CopyJobError) as error:
+            logger.warning("core.db_copy.pipeline.retired_cleanup_failed", extra={"error": str(error)})
+            self.warnings.append({"id": "core.db_copy.warning.retired_cleanup", "params": {}})
 
     @staticmethod
     def _drop_schema_quietly(target, name: str) -> None:
@@ -538,13 +633,13 @@ class SchemaBuilder:
                 target.rollback()
                 target.autocommit = True
             drop_schema(target, name, missing_ok=True, busy_ok=True)
-        except psycopg2.Error as error:
+        except (psycopg2.Error, CopyJobError) as error:
             logger.warning("core.db_copy.pipeline.staging_cleanup_failed", extra={"schema": name, "error": str(error)})
 
 
 def drop_schema(target, name: str, missing_ok: bool = False, busy_ok: bool = False) -> bool:
     """
-    Smaže schéma kopie se vším obsahem.
+    Smaže schéma kopie se vším obsahem; schéma bez značky :data:`OWNER_MARKER` nesmaže.
 
     :param target: Spojení do databáze kopie v režimu autocommit.
     :param name: Název schématu.
@@ -552,12 +647,21 @@ def drop_schema(target, name: str, missing_ok: bool = False, busy_ok: bool = Fal
     :param busy_ok: Pokud schéma drží jiné spojení a zámek nelze získat do ``DROP_LOCK_TIMEOUT``,
         vrátí ``False`` místo chyby.
     :return: ``True``, pokud bylo schéma smazáno (nebo neexistovalo a ``missing_ok``).
-    :raises CopyJobError: ``core.db_copy.snapshot.busy`` při obsazeném schématu bez ``busy_ok``.
+    :raises CopyJobError: ``core.db_copy.snapshot.not_found`` u chybějícího schématu bez ``missing_ok``,
+        ``core.db_copy.snapshot.not_owned`` u schématu, které úlohy kopie nezaložily,
+        ``core.db_copy.snapshot.busy`` při obsazeném schématu bez ``busy_ok``.
     """
     statement = sql.SQL("DROP SCHEMA {} {} CASCADE").format(
         sql.SQL("IF EXISTS") if missing_ok else sql.SQL(""), _identifier(name)
     )
     with target.cursor() as cursor:
+        state = schema_state(cursor, name)
+        if state == SCHEMA_MISSING:
+            if missing_ok:
+                return True
+            raise CopyJobError("core.db_copy.snapshot.not_found", {"name": name})
+        if state == SCHEMA_FOREIGN:
+            raise CopyJobError("core.db_copy.snapshot.not_owned", {"name": name})
         cursor.execute("SET lock_timeout = %s", (DROP_LOCK_TIMEOUT,))
         try:
             cursor.execute(statement)

@@ -1,10 +1,11 @@
 """Testy plánované obnovy kopie DB s pevně daným časem (``core.db_copy.jobs.schedule_due`` a ``schedule_tick``)."""
 
-from datetime import datetime
+from datetime import date, datetime
 from unittest import mock
 from zoneinfo import ZoneInfo
 
 from core.db_copy import config, jobs
+from core.tests.fake_redis import FakeRedis
 from django.conf import settings
 from django.test import SimpleTestCase
 
@@ -24,6 +25,8 @@ def at(day, hour, minute=0):
 
 
 SETTINGS = config.CopySettings(host="h", port=5432, name="d", user="u", reader_role="r", refresh_time=(2, 0))
+STARTED_FAILURE = jobs.JobOutcome(started=True, reason={"id": "core.db_copy.failure.constraint", "params": {}})
+BUSY = jobs.JobOutcome(started=False, reason={"id": "core.db_copy.busy.import", "params": {}})
 
 
 class ScheduleDueTest(SimpleTestCase):
@@ -46,54 +49,92 @@ class ScheduleDueTest(SimpleTestCase):
         """Po dnešní úspěšné obnově není další obnova téhož dne na řadě."""
         self.assertFalse(jobs.schedule_due(at(2, 23, 0), (2, 0), at(2, 2, 30)))
 
+    def test_not_due_after_todays_started_attempt(self):
+        """Začala-li dnes plánovaná obnova, další téhož dne na řadě není; další den ano."""
+        self.assertFalse(jobs.schedule_due(at(2, 9, 0), (2, 0), at(1, 2, 40), date(2026, 12, 2)))
+        self.assertTrue(jobs.schedule_due(at(3, 2, 0), (2, 0), at(1, 2, 40), date(2026, 12, 2)))
+
     def test_never_due_without_time(self):
         """Bez nastaveného času není obnova na řadě nikdy."""
         self.assertFalse(jobs.schedule_due(at(2, 23, 0), None, None))
 
 
 class ScheduleTickTest(SimpleTestCase):
-    """Tik plánovače spouští obnovu jen ve správnou chvíli a opakuje ji po zablokování importem."""
+    """Tik plánovače spouští obnovu jen ve správnou chvíli a opakuje ji jen tehdy, když nezačala."""
+
+    def setUp(self):
+        """Připraví sdílený ``FakeRedis``, ve kterém tik ukládá den začaté plánované obnovy."""
+        self.redis = FakeRedis(decode_responses=True)
+        self.enterContext(mock.patch.object(jobs, "_redis", return_value=self.redis))
+        self.overview = self.enterContext(mock.patch.object(jobs, "target_overview"))
 
     def tick(self, now, last_success_at, outcome=None, copy_settings=SETTINGS):
         """
-        Spustí tik plánovače s nahrazeným nastavením, stavem kopie a obnovou.
+        Spustí tik plánovače s nahrazeným nastavením, poslední úspěšnou obnovou a obnovou.
+
+        Nahrazená obnova se chová jako skutečná: začne-li (``outcome.started``), zavolá ``on_start``.
 
         :param now: Aktuální čas tiku.
         :param last_success_at: Konec poslední úspěšné obnovy, nebo ``None``.
-        :param outcome: Výsledek, který vrátí nahrazená obnova.
+        :param outcome: Výsledek, který vrátí nahrazená obnova; výchozí je úspěch.
         :param copy_settings: Nastavení kopie, které vrátí ``load_settings``.
         :return: Mock nahrazené ``run_refresh``.
         """
-        rolling = {"finished_at": last_success_at} if last_success_at else None
+        result = outcome or jobs.JobOutcome(started=True, succeeded=True)
+
+        def refresh(trigger, on_start=None):
+            if result.started and on_start is not None:
+                on_start()
+            return result
+
         with (
             mock.patch.object(jobs.config, "load_settings", return_value=copy_settings),
-            mock.patch.object(
-                jobs, "target_overview", return_value={"rolling": rolling, "snapshots": [], "error": None}
-            ),
-            mock.patch.object(
-                jobs, "run_refresh", return_value=outcome or jobs.JobOutcome(started=True, succeeded=True)
-            ) as run,
+            mock.patch.object(jobs, "rolling_finished_at", return_value=last_success_at),
+            mock.patch.object(jobs, "run_refresh", side_effect=refresh) as run,
         ):
             jobs.schedule_tick(now)
         return run
 
     def test_due_tick_runs_scheduled_refresh(self):
-        """Tik po nastaveném čase spustí obnovu s původem ``schedule``."""
+        """Tik po nastaveném čase spustí obnovu s původem ``schedule`` a zapíše den pokusu."""
         run = self.tick(at(2, 2, 10), at(1, 2, 30))
-        run.assert_called_once_with(trigger="schedule")
+        run.assert_called_once()
+        self.assertEqual(run.call_args.kwargs["trigger"], "schedule")
+        self.assertEqual(self.redis.get(jobs.SCHEDULE_ATTEMPT_KEY), "2026-12-02")
 
     def test_tick_after_todays_success_does_nothing(self):
         """Tik po dnešní úspěšné obnově nic nespustí."""
         self.tick(at(2, 9, 0), at(2, 2, 30)).assert_not_called()
 
+    def test_started_failure_is_not_retried_same_day(self):
+        """Plánovaná obnova, která začala a selhala, se téhož dne nezopakuje; další den je zase na řadě."""
+        self.tick(at(2, 2, 0), at(1, 2, 30), outcome=STARTED_FAILURE).assert_called_once()
+        for minute in (15, 30, 45):
+            with self.subTest(minute=minute):
+                self.tick(at(2, 2, minute), at(1, 2, 30), outcome=STARTED_FAILURE).assert_not_called()
+        self.tick(at(2, 23, 45), at(1, 2, 30), outcome=STARTED_FAILURE).assert_not_called()
+        self.tick(at(3, 2, 0), at(1, 2, 30), outcome=STARTED_FAILURE).assert_called_once()
+
     def test_blocked_tick_is_logged_and_later_tick_runs(self):
-        """Tik zablokovaný importem se zaloguje a pozdější tik téhož dne obnovu spustí."""
-        busy = jobs.JobOutcome(started=False, reason={"id": "core.db_copy.busy.import", "params": {}})
+        """Tik zablokovaný importem se zaloguje, pokus se nezapíše a pozdější tik téhož dne obnovu spustí."""
         with self.assertLogs("core.db_copy.jobs", level="INFO") as logs:
-            first = self.tick(at(2, 2, 0), at(1, 2, 30), outcome=busy)
+            first = self.tick(at(2, 2, 0), at(1, 2, 30), outcome=BUSY)
         first.assert_called_once()
         self.assertIn("core.db_copy.jobs.schedule_skipped", "\n".join(logs.output))
-        self.tick(at(2, 2, 15), at(1, 2, 30)).assert_called_once_with(trigger="schedule")
+        self.assertIsNone(self.redis.get(jobs.SCHEDULE_ATTEMPT_KEY))
+        self.tick(at(2, 2, 15), at(1, 2, 30)).assert_called_once()
+
+    def test_not_configured_refresh_is_retried(self):
+        """Obnova, která nezačala kvůli chybějícímu nastavení, se zkusí znovu při dalším tiku."""
+        not_configured = jobs.JobOutcome(started=False, reason={"id": "core.db_copy.not_configured", "params": {}})
+        self.tick(at(2, 2, 0), None, outcome=not_configured).assert_called_once()
+        self.tick(at(2, 2, 15), None).assert_called_once()
+
+    def test_tick_does_not_read_inventory(self):
+        """Tik nečte velikosti a metadata všech schémat, jen konec poslední obnovy."""
+        self.tick(at(2, 2, 10), at(1, 2, 30))
+        self.tick(at(2, 9, 0), at(2, 2, 30))
+        self.overview.assert_not_called()
 
     def test_no_time_no_refresh(self):
         """Bez času obnovy v nastavení tik nic nespustí."""
