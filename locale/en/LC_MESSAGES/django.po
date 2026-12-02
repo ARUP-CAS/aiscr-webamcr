@@ -11174,6 +11174,10 @@ msgstr "Identification number of the find within the organisation."
 msgid "pas.forms.potvrditNalezForm.predanoOrganizace.tooltip"
 msgstr "The organisation where the find will be permanently stored."
 
+#: pas/forms.py:151
+msgid "pas.forms.potvrditNalezForm.predanoOrganizace.prefillNotice"
+msgstr "Prefilled from the project's organisation."
+
 #: pas/forms.py:113
 msgid "pas.forms.potvrditNalezForm.pristupnost.tooltip"
 msgstr "Minimum user role for displaying the location of the find."

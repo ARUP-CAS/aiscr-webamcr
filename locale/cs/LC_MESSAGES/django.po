@@ -11126,6 +11126,10 @@ msgstr "Identifikační číslo nálezu v rámci organizace."
 msgid "pas.forms.potvrditNalezForm.predanoOrganizace.tooltip"
 msgstr "Organizace, kde bude nález trvale uložen."
 
+#: pas/forms.py:151
+msgid "pas.forms.potvrditNalezForm.predanoOrganizace.prefillNotice"
+msgstr "Předvyplněno podle organizace projektu."
+
 #: pas/forms.py:113
 msgid "pas.forms.potvrditNalezForm.pristupnost.tooltip"
 msgstr "Minimální uživatelská role pro zobrazení polohy nálezu."
