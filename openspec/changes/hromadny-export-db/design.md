@@ -85,11 +85,13 @@ A new module (working name `webclient/core/db_copy/`) holds:
 - `views/<key>.sql`: the `rozsireny` labels rewritten as views joining the
   basic tables of the same schema (the attachment's `zlicence_pom` typo becomes
   `licence_pom`).
-- A manifest declaring, per table, whether it is an import table or a reference
-  table, its primary key (taken from the mapper's `primary_key` for import
-  tables, declared for reference tables, none for the two logs), its foreign
-  keys, and any declared extra columns (`soubory`). It also declares the import
-  classes without a database model (`distribution`, `paradata`).
+- A manifest in TOML declaring, per table, whether it is an import table or a
+  reference table, its primary key (declared for every table, none for the two
+  logs; for import tables the hook requires it to equal the mapper's
+  `primary_key`, and the D10 test confirms that against runtime), its
+  foreign keys, and any declared extra columns (`soubory`). It also declares
+  the import classes without a database model (`distribution`, `paradata`). It
+  is plain data so that the drift hook (D10) reads it without Django.
 
 Alternatives considered:
 
@@ -144,9 +146,10 @@ streams `COPY (<query>) TO STDOUT` from production into
 `COPY <staging>.<table> FROM STDIN` on the target through a bounded in-memory
 pipe — no intermediate file and no full table in memory. When all tables are
 loaded, the job adds the manifest's primary keys and foreign keys, indexes the
-foreign-key columns, creates the views, and writes a metadata table
-(working name `_kopie_info`: snapshot time, source commit, duration, row counts
-per table).
+foreign-key columns, creates the views, and writes two metadata tables:
+`_kopie_info` (snapshot time, finish time, duration, application version) and
+`_kopie_tabulky` (rows and seconds per table; the next refresh orders tables by
+these seconds, longest first).
 
 Alternatives considered:
 
@@ -231,23 +234,43 @@ from every member that is no longer listed, and reports listed accounts that do
 not exist as a warning. The reader role holds no other privilege, so writes are
 refused by the database.
 
-### D10 — Drift check as a `SimpleTestCase`
+### D10 — Drift check as a pre-commit hook, cross-checked by a Django test
 
-A test class derived from `SimpleTestCase` (Django refuses database queries in
-it) parses each `sql/<key>.sql` with `sqlparse` — already installed as a Django
-dependency (`webclient/requirements.txt:244`) — to take the output column names
-of the outermost `SELECT`, including after a leading `WITH`. It compares them
-with the INSERT column set of the import class registered under the same key.
-That set is moved from `_check_column_structure` (`:1913-1915`) into a class
-method that both the import check and the test call, so the test reads the same
-definition the import enforces; the existing import tests guard that the move
-changes no import behaviour. Module-level heslář lookups that run when the
-mappers load degrade to a logged error without a database
+The only automated check on pull requests into `test` is the pre-commit workflow
+(`.github/workflows/pre_commit.yml`); Django unit tests run nowhere
+automatically — `webclient/run_tests.py:62-72` runs the Selenium suites only,
+and the pre-commit hooks are plain Python without Django
+(`.pre-commit-config.yaml`). The drift check is therefore a plain-Python script
+(working name `scripts/check_db_copy_drift.py`) registered as a pre-commit
+hook. It needs neither Django nor a database:
+
+- it parses each `sql/<key>.sql` with `sqlparse` (pinned as the hook's
+  dependency at the version of `webclient/requirements.txt:244`) and takes the
+  output column names of the outermost `SELECT`, including after a leading
+  `WITH`;
+- it derives each import class's INSERT column set statically from
+  `webclient/core/import_data_mappers.py` with `ast`: the registered key,
+  `fields` (including the multi-class `(model, field)` tuples), `primary_key`,
+  the keys `get_mapping` assigns, and inheritance within the module;
+- it compares the two using the manifest, which is plain data (TOML) so the hook
+  reads it without importing application code.
+
+A static derivation can drift from runtime behaviour, so a `SimpleTestCase`
+(Django refuses database queries in it) asserts for every registered class that
+the hook's derivation equals the INSERT column set the import enforces. That set
+is moved from `_check_column_structure` (`:1913-1915`) into a class method that
+both the import check and the test call; the existing import tests guard that
+the move changes no import behaviour. Module-level heslář lookups that run when
+the mappers load degrade to a logged error without a database
 (`webclient/heslar/hesla_dynamicka.py`, `get_id_from_database`) and do not
 affect column names.
 
 Alternatives considered:
 
+- *A `SimpleTestCase` only.* Rejected after promotion: it would run only when
+  someone runs unit tests by hand, not on pull requests.
+- *Run the Django tests in the pre-commit workflow.* Rejected: GDAL and the full
+  application environment in every pre-commit run, for one check.
 - *Regular-expression parsing.* Rejected: fragile for nested subqueries.
 - *Execute the queries against a test database in CI.* Declined by the
   maintainer as disproportionate; schema drift in reference tables is left to
@@ -261,8 +284,10 @@ the last result (success from `_kopie_info`, failure from a Redis key holding
 the time and translation-ID reason, following `translate_status_value`
 in `webclient/core/utils.py`), the list of snapshots, warnings from the last
 reader sync, and the actions "Obnovit nyní", create snapshot and delete
-snapshot. Actions enqueue Celery tasks; the page polls the status like the
-import page.
+snapshot. Refresh and snapshot creation enqueue Celery tasks; snapshot deletion
+runs within the request because it only drops a schema. Before any action the
+page checks the import lock and refuses with the reason. While a job runs, the
+page reloads itself every 15 seconds.
 
 ## Risks / Trade-offs
 
@@ -303,6 +328,16 @@ nothing needs to be reverted there.
 
 ## Open Questions
 
-- Duration of the write side (loading about 1 GB, building keys and indexes) is
-  not measured yet; it is measured on TEST during implementation and only
-  affects the recommended refresh time, not the design.
+- Duration of the write side on the TEST target server is measured during the
+  operator follow-up on
+  [ARUP-CAS/aiscr-webamcr#4550](https://github.com/ARUP-CAS/aiscr-webamcr/issues/4550)
+  (linked from `tasks.md`); it only affects the
+  recommended refresh time, not the design.
+  A local dry run on 2026-12-02 (full manifest, source TEST read-only over VPN,
+  target a local PostGIS 16, 4 connections) gives the shape: 8,100,283 rows,
+  load 368 s limited by the VPN link (about 2.7 MB/s; `historie` 300 s,
+  `ruian_katastr` 246 s for its WKT boundaries), keys and indexes 20 s, views and
+  metadata under 1 s, publication under 1 s, 1.9 GB per copy including indexes.
+  All 179 declared keys held on TEST data. On the internal network the read
+  side measured 19 s server-side, so a full refresh is expected to take a few
+  minutes (inferred).

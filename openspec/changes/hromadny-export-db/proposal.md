@@ -106,6 +106,9 @@ its side of the mutual exclusion is stated in `readable-db-copy`.
 - `webclient/core/import_data_mappers.py`: the expected-column computation of
   `_check_column_structure` (`:1903-1915`) becomes reusable by the drift test,
   without changing import behaviour.
+- `scripts/check_db_copy_drift.py` and its registration in
+  `.pre-commit-config.yaml`: the drift check runs on every pull request through
+  the pre-commit workflow, the only automated check on pull requests.
 - A new module with the export definitions, the table manifest and the loader;
   admin templates; `locale/cs/LC_MESSAGES/django.po` and
   `locale/en/LC_MESSAGES/django.po`; tests; generated module documentation

@@ -114,6 +114,7 @@ class AmcrCustomAdminSite(admin.AdminSite):
                     custom_link(
                         _("core.admin_site.AmcrCustomAdminSite.spravovat_doi_igsn"), reverse("admin:update_doi")
                     ),
+                    custom_link(_("core.admin_site.AmcrCustomAdminSite.kopie_db"), reverse("admin:db_copy")),
                 ],
             )
             if section:
@@ -480,11 +481,14 @@ class AmcrCustomAdminSite(admin.AdminSite):
         maintenance = is_maintenance_in_progress()
         # Missing Redis key returns None, so bool(get(...)) is False when no import lock is held.
         import_data_running = bool(self.redis_connector.get(RedisConnector.IMPORT_DATA_LOCK_KEY))
+        from core.db_copy.jobs import lock_holder as db_copy_lock_holder
 
         context = {
             "app_list": self.get_app_list(request),
             "maintenance": maintenance,
             "import_data_running": import_data_running,
+            # Zámek importu drží úloha kopie DB: stránka to řekne zvlášť.
+            "db_copy_running": db_copy_lock_holder(self.redis_connector) == "copy",
             **self.each_context(request),
         }
 
@@ -682,6 +686,110 @@ class AmcrCustomAdminSite(admin.AdminSite):
         context["entries"] = entries
         return TemplateResponse(request, "admin/import_data/import_reports.html", context)
 
+    def db_copy(self, request):
+        """
+        Stránka kopie DB: stav průběžné kopie, poslední selhání, snapshoty a akce.
+
+        Akce ``refresh`` a ``snapshot`` zařadí Celery úlohu, ``delete`` smaže snapshot hned. Žádná akce
+        nezačne, když zámek importu drží hromadný import nebo jiná úloha kopie; heslo zapisujícího účtu
+        se nikde nezobrazuje.
+
+        :param request: HTTP požadavek; ``POST`` s polem ``action`` provede akci.
+        :return: ``TemplateResponse`` stránky kopie DB.
+        :raises PermissionDenied: Pokud přihlášený uživatel není superuživatel.
+        """
+        if not request.user.is_superuser:
+            raise PermissionDenied
+        from core.db_copy import config as db_copy_config
+        from core.db_copy import jobs as db_copy_jobs
+        from core.utils import translate_status_value
+
+        def translate(reason):
+            return translate_status_value(json.dumps(reason)) if reason else None
+
+        copy_settings = db_copy_config.load_settings()
+        context = {
+            "app_list": self.get_app_list(request),
+            "page_name": _("core.admin_site.AmcrCustomAdminSite.kopie_db"),
+            "configured": copy_settings is not None,
+            **self.each_context(request),
+        }
+        if copy_settings is None:
+            return TemplateResponse(request, "admin/db_copy/db_copy.html", context)
+
+        if request.method == "POST":
+            notice, notice_is_error = self._db_copy_action(request, db_copy_jobs)
+            context.update(notice=translate(notice), notice_is_error=notice_is_error)
+
+        state = db_copy_jobs.status(self.redis_connector)
+        overview = db_copy_jobs.target_overview(copy_settings)
+        job_labels = {
+            db_copy_jobs.JOB_REFRESH: _("core.db_copy.job.refresh"),
+            db_copy_jobs.JOB_SNAPSHOT: _("core.db_copy.job.snapshot"),
+            db_copy_jobs.JOB_DELETE_SNAPSHOT: _("core.db_copy.job.delete_snapshot"),
+        }
+        running = state["running"]
+        if running:
+            running["label"] = job_labels.get(running.get("job"), running.get("job"))
+        failure = state["last_failure"]
+        if failure:
+            failure["label"] = job_labels.get(failure.get("job"), failure.get("job"))
+            failure["text"] = translate(failure.get("reason"))
+        for snapshot in overview["snapshots"]:
+            snapshot["size_mb"] = round(snapshot["size_bytes"] / 1_048_576, 1)
+        refresh_time = copy_settings.refresh_time
+        context.update(
+            target=copy_settings.public_summary(),
+            reader_role=copy_settings.reader_role,
+            refresh_time=f"{refresh_time[0]:02d}:{refresh_time[1]:02d}" if refresh_time else None,
+            parallel_connections=copy_settings.parallel_connections,
+            running=running,
+            import_running=state["lock_holder"] == "import",
+            last_failure=failure,
+            warnings=[translate(item) for item in state["warnings"]],
+            rolling=overview["rolling"],
+            snapshots=overview["snapshots"],
+            target_error=overview["error"],
+        )
+        return TemplateResponse(request, "admin/db_copy/db_copy.html", context)
+
+    def _db_copy_action(self, request, db_copy_jobs):
+        """
+        Provede akci stránky kopie DB.
+
+        :param request: ``POST`` požadavek s polem ``action`` (``refresh``, ``snapshot``, ``delete``)
+            a u snapshotu polem ``name``.
+        :param db_copy_jobs: Modul ``core.db_copy.jobs``.
+        :return: Dvojice ``(důvod {"id", "params"}, je_chyba)`` pro zprávu na stránce.
+        """
+        from core.db_copy import pipeline as db_copy_pipeline
+        from cron import tasks
+
+        holder = db_copy_jobs.lock_holder(self.redis_connector)
+        if holder is not None:
+            busy = "core.db_copy.busy.copy" if holder == "copy" else "core.db_copy.busy.import"
+            return {"id": busy, "params": {}}, True
+        action = request.POST.get("action")
+        name = (request.POST.get("name") or "").strip()
+        if action == "refresh":
+            tasks.db_copy_refresh.delay("manual")
+            return {"id": "core.templates.admin.db_copy.queued.refresh", "params": {}}, False
+        if action == "snapshot":
+            try:
+                db_copy_pipeline.validate_snapshot_name(name)
+            except db_copy_pipeline.CopyJobError as error:
+                return {"id": error.reason_id, "params": error.params}, True
+            if name in {item["name"] for item in db_copy_jobs.list_snapshots_or_empty()}:
+                return {"id": "core.db_copy.snapshot.name_taken", "params": {"name": name}}, True
+            tasks.db_copy_snapshot.delay(name)
+            return {"id": "core.templates.admin.db_copy.queued.snapshot", "params": {"name": name}}, False
+        if action == "delete":
+            outcome = db_copy_jobs.delete_snapshot(name)
+            if outcome.succeeded:
+                return {"id": "core.templates.admin.db_copy.deleted", "params": {"name": name}}, False
+            return outcome.reason, True
+        return {"id": "core.templates.admin.db_copy.unknown_action", "params": {}}, True
+
     def get_urls(
         self,
     ):
@@ -716,5 +824,10 @@ class AmcrCustomAdminSite(admin.AdminSite):
                 "import-data-reports/",
                 self.admin_view(self.import_reports),
                 name="import_reports",
+            ),
+            path(
+                "db-copy/",
+                self.admin_view(self.db_copy),
+                name="db_copy",
             ),
         ] + super().get_urls()

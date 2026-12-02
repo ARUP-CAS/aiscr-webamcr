@@ -1,0 +1,248 @@
+"""
+Testy stránky kopie DB v administraci a zprávy na stránce hromadného importu.
+
+Volají se přímo metody ``AmcrCustomAdminSite`` přes ``RequestFactory`` s odlehčeným uživatelem
+a ``FakeRedis`` (styl ``core.tests.test_admin_sites_import_data``); nastavení kopie, stav cílové DB
+a zařazení Celery úloh jsou nahrazené, takže testy nepotřebují cílový server.
+"""
+
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from core.admin_sites import AmcrCustomAdminSite
+from core.connectors import RedisConnector
+from core.db_copy import config, jobs
+from core.tests.fake_redis import FakeRedis
+from core.tests.stub_user import _StubUser
+from django.core.exceptions import PermissionDenied
+from django.test import RequestFactory, SimpleTestCase, override_settings
+
+
+class _RenderUser(_StubUser):
+    """Odlehčený uživatel s atributy, které čte vykreslení šablon administrace."""
+
+    is_anonymous = False
+    is_archiver_or_more = True
+    is_archeolog_or_more = True
+    hlavni_role = SimpleNamespace(id=0, __str__=lambda self: "")
+    organizace = ""
+    username = "spravce"
+    first_name = ""
+    last_name = ""
+    email = ""
+
+    def get_username(self):
+        """Vrátí uživatelské jméno pro hlavičku administrace."""
+        return self.username
+
+    def get_full_name(self):
+        """Vrátí celé jméno (prázdné)."""
+        return ""
+
+    def get_short_name(self):
+        """Vrátí krátké jméno pro hlavičku administrace."""
+        return self.username
+
+    def has_usable_password(self):
+        """Odkaz na změnu hesla se v hlavičce může zobrazit."""
+        return True
+
+    def has_perm(self, perm, obj=None):
+        """Superuživatelský stub má všechna oprávnění."""
+        return self.is_superuser
+
+    def has_perms(self, perms, obj=None):
+        """Superuživatelský stub má všechna oprávnění."""
+        return self.is_superuser
+
+    def has_module_perms(self, app_label):
+        """Superuživatelský stub má přístup ke všem aplikacím."""
+        return self.is_superuser
+
+
+SECRET = "TajneHesloZapisovatele-4550"
+SETTINGS = config.CopySettings(
+    host="copy.internal.example",
+    port=5432,
+    name="amcr_kopie",
+    user="amcr_kopie_writer",
+    reader_role="amcr_kopie_read",
+    refresh_time=(2, 30),
+)
+OVERVIEW = {
+    "rolling": None,
+    "snapshots": [
+        {
+            "name": "pred_importem",
+            "size_bytes": 3 * 1_048_576,
+            "snapshot_at": None,
+            "finished_at": None,
+            "duration_seconds": 1.0,
+        }
+    ],
+    "error": None,
+}
+
+
+@override_settings(DB_COPY_PASS=SECRET)
+class DbCopyAdminPageTest(SimpleTestCase):
+    """Stránka kopie DB: oprávnění, nenastavený stav, akce a skrytí hesla."""
+
+    def setUp(self):
+        """Připraví ``RequestFactory``, ``FakeRedis`` a náhrady admin menu, nastavení a stavu cílové DB."""
+        self.factory = RequestFactory()
+        self.redis = FakeRedis(decode_responses=True)
+        for patcher in (
+            patch.object(AmcrCustomAdminSite, "get_app_list", return_value=[]),
+            patch.object(AmcrCustomAdminSite, "each_context", return_value={}),
+            patch.object(AmcrCustomAdminSite, "redis_connector", self.redis),
+            patch("core.db_copy.jobs.target_overview", return_value=OVERVIEW),
+            patch("core.db_copy.jobs.list_snapshots_or_empty", return_value=OVERVIEW["snapshots"]),
+        ):
+            self.enterContext(patcher)
+        self.settings_patch = self.enterContext(patch("core.db_copy.config.load_settings", return_value=SETTINGS))
+        self.refresh_task = self.enterContext(patch("cron.tasks.db_copy_refresh.delay"))
+        self.snapshot_task = self.enterContext(patch("cron.tasks.db_copy_snapshot.delay"))
+
+    def call(self, method="get", data=None, superuser=True):
+        """
+        Zavolá stránku kopie DB a vrátí vykreslenou odpověď.
+
+        :param method: HTTP metoda požadavku (``get`` nebo ``post``).
+        :param data: Data formuláře požadavku.
+        :param superuser: Zda je přihlášený uživatel superuživatel.
+        :return: Vykreslená ``TemplateResponse``.
+        """
+        request = getattr(self.factory, method)("/admin/db-copy/", data or {})
+        request.user = _RenderUser(1, is_superuser=superuser)
+        request._dont_enforce_csrf_checks = True
+        response = AmcrCustomAdminSite().db_copy(request)
+        response.render()
+        return response
+
+    def test_non_superuser_denied(self):
+        """Uživatel, který není superadmin, nedostane stránku ani akci a nic se nespustí."""
+        for method, data in (("get", None), ("post", {"action": "refresh"})):
+            with self.subTest(method=method), self.assertRaises(PermissionDenied):
+                self.call(method, data, superuser=False)
+        self.refresh_task.assert_not_called()
+
+    def test_not_configured_shows_notice_without_actions(self):
+        """Bez nastavení stránka řekne, že kopie není nastavená, a nenabídne žádnou akci."""
+        self.settings_patch.return_value = None
+        content = self.call().content.decode()
+        self.assertIn('id="db-copy-not-configured"', content)
+        self.assertNotIn('name="action"', content)
+
+    def test_page_shows_target_and_snapshots_without_password(self):
+        """Stránka ukáže cíl, čas obnovy a snapshoty, ale nikdy heslo zapisujícího účtu."""
+        content = self.call().content.decode()
+        self.assertIn("copy.internal.example:5432 / amcr_kopie", content)
+        self.assertIn("amcr_kopie_writer", content)
+        self.assertIn("02:30", content)
+        self.assertIn("pred_importem", content)
+        self.assertNotIn(SECRET, content)
+
+    def test_refresh_now_enqueues_task(self):
+        """„Obnovit nyní“ zařadí úlohu obnovy."""
+        response = self.call("post", {"action": "refresh"})
+        self.refresh_task.assert_called_once_with("manual")
+        self.assertEqual(response.context_data["notice"], "core.templates.admin.db_copy.queued.refresh")
+        self.assertFalse(response.context_data["notice_is_error"])
+
+    def test_snapshot_enqueues_task_for_valid_name(self):
+        """Platný volný název zařadí vytvoření snapshotu."""
+        self.call("post", {"action": "snapshot", "name": "po_importu"})
+        self.snapshot_task.assert_called_once_with("po_importu")
+
+    def test_snapshot_rejects_invalid_and_taken_names(self):
+        """Neplatný nebo obsazený název je odmítnut s důvodem a nic se nezařadí."""
+        for name, reason in (
+            ("Spatne Jmeno", "core.db_copy.snapshot.invalid_name"),
+            ("pred_importem", "core.db_copy.snapshot.name_taken"),
+        ):
+            with self.subTest(name=name):
+                response = self.call("post", {"action": "snapshot", "name": name})
+                self.assertEqual(response.context_data["notice"], reason)
+                self.assertTrue(response.context_data["notice_is_error"])
+        self.snapshot_task.assert_not_called()
+
+    def test_delete_runs_and_reports(self):
+        """Smazání snapshotu proběhne hned a stránka ohlásí výsledek."""
+        with patch(
+            "core.db_copy.jobs.delete_snapshot", return_value=jobs.JobOutcome(started=True, succeeded=True)
+        ) as delete:
+            response = self.call("post", {"action": "delete", "name": "pred_importem"})
+        delete.assert_called_once_with("pred_importem")
+        self.assertEqual(response.context_data["notice"], "core.templates.admin.db_copy.deleted")
+
+    def test_busy_import_refuses_actions(self):
+        """Když běží hromadný import, akce nezačne a stránka uvede důvod."""
+        self.redis.set(RedisConnector.IMPORT_DATA_LOCK_KEY, "import-token")
+        response = self.call("post", {"action": "refresh"})
+        self.refresh_task.assert_not_called()
+        self.assertEqual(response.context_data["notice"], "core.db_copy.busy.import")
+        self.assertIn('id="db-copy-import-running"', response.content.decode())
+
+    def test_busy_copy_refuses_actions(self):
+        """Když běží jiná úloha kopie, akce nezačne a stránka uvede důvod."""
+        self.redis.set(RedisConnector.IMPORT_DATA_LOCK_KEY, f"{jobs.LOCK_TOKEN_PREFIX}refresh:x")
+        response = self.call("post", {"action": "snapshot", "name": "novy"})
+        self.snapshot_task.assert_not_called()
+        self.assertEqual(response.context_data["notice"], "core.db_copy.busy.copy")
+
+    def test_last_failure_and_warnings_are_translated(self):
+        """Poslední selhání a upozornění se zobrazí přeložené přes ``translate_status_value``."""
+        self.redis.set(
+            jobs.STATUS_FAILURE_KEY,
+            '{"job": "refresh", "name": null, "at": "2026-12-02T02:31:00", "reason": {"id": "core.db_copy.failure.insufficient_resources", "params": {}}}',
+        )
+        self.redis.set(
+            jobs.STATUS_WARNINGS_KEY, '[{"id": "core.db_copy.warning.missing_account", "params": {"account": "x"}}]'
+        )
+        response = self.call()
+        self.assertEqual(response.context_data["last_failure"]["text"], "core.db_copy.failure.insufficient_resources")
+        self.assertEqual(response.context_data["warnings"], ["core.db_copy.warning.missing_account"])
+        content = response.content.decode()
+        self.assertIn('id="db-copy-last-failure"', content)
+        self.assertIn('id="db-copy-warnings"', content)
+
+
+class ImportPageCopyLockTest(SimpleTestCase):
+    """Stránka hromadného importu rozliší zámek držený úlohou kopie DB."""
+
+    def render_import_page(self, lock_token):
+        """
+        Vykreslí GET stránky importu se zadaným tokenem zámku.
+
+        :param lock_token: Hodnota zámku importu v Redis.
+        :return: HTML obsah stránky.
+        """
+        fake = FakeRedis(initial={RedisConnector.IMPORT_DATA_LOCK_KEY: lock_token}, decode_responses=True)
+        request = RequestFactory().get("/admin/import-data/")
+        request.user = _RenderUser(1)
+        with (
+            patch.object(AmcrCustomAdminSite, "get_app_list", return_value=[]),
+            patch.object(AmcrCustomAdminSite, "each_context", return_value={}),
+            patch.object(AmcrCustomAdminSite, "redis_connector", fake),
+            patch("core.admin_sites.is_maintenance_in_progress", return_value=True),
+            patch(
+                "core.admin_sites.check_import_report_directory",
+                return_value=("/tmp/fake-import-dir", "/tmp/fake-import-dir/reports", None),
+            ),
+        ):
+            response = AmcrCustomAdminSite().import_data(request)
+            response.render()
+        return response.content.decode()
+
+    def test_copy_job_message(self):
+        """Drží-li zámek úloha kopie, stránka importu to řekne zvlášť."""
+        content = self.render_import_page(f"{jobs.LOCK_TOKEN_PREFIX}refresh:abc")
+        self.assertIn("core.templates.admin.import_data.db_copy_is_running", content)
+        self.assertNotIn("core.templates.admin.import_data.import_is_running", content)
+
+    def test_import_lock_keeps_import_message(self):
+        """Drží-li zámek import, zůstane původní zpráva."""
+        content = self.render_import_page("import-token")
+        self.assertIn("core.templates.admin.import_data.import_is_running", content)
+        self.assertNotIn("core.templates.admin.import_data.db_copy_is_running", content)

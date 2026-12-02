@@ -40,6 +40,14 @@ repos:
         pass_filenames: false
         files: ^(package\.json|webclient/static_vendor\.json|webclient/static/.*|webclient/.*\.html)$
         require_serial: true
+      - id: db-copy-drift
+        name: DB copy export queries vs bulk import
+        entry: python scripts/check_db_copy_drift.py
+        language: python
+        pass_filenames: false
+        files: ^(scripts/check_db_copy_drift\.py|webclient/core/db_copy/.*|webclient/core/import_data_mappers\.py)$
+        additional_dependencies:
+          - sqlparse==0.6.1
       - id: method-docstring-style-reminder
         name: Method docstring style reminder
         entry: python docs/check_method_docstrings.py

@@ -693,7 +693,16 @@ CELERY_BEAT_SCHEDULE = {
         # DatabaseScheduler (ModelEntry._unpack_options) bere jen klíč expire_seconds, expires zahodí.
         "options": {"expire_seconds": 120},
     },
+    # Plánovač kopie DB (core.db_copy): obnovu spustí, až uplyne čas z nastavení kopie.
+    "db_copy_schedule_tick": {
+        "task": "cron.tasks.db_copy_schedule_tick",
+        "schedule": 900.0,
+        "options": {"expire_seconds": 900},
+    },
 }
+
+#: Heslo zapisujícího účtu kopie DB (``core.db_copy``); ostatní parametry jsou v ``CustomAdminSettings``.
+DB_COPY_PASS = get_secret("DB_COPY_PASS", "")
 
 FEDORA_USER = get_secret("FEDORA_USER", "")
 FEDORA_USER_PASSWORD = get_secret("FEDORA_USER_PASSWORD", "")

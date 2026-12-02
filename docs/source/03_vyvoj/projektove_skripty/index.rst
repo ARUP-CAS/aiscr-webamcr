@@ -10,6 +10,7 @@ Tato sekce obsahuje automaticky generovanou dokumentaci souborů v adresáři ``
    build_prod_image_sh
    celery_exporter_entrypoint_sh
    check_container_image_reference_parity_py
+   check_db_copy_drift_py
    check_npm_vendor_package_names_py
    check_static_vendor_manifest_py
    compile_requirements_sh
@@ -29,6 +30,7 @@ Tato sekce obsahuje automaticky generovanou dokumentaci souborů v adresáři ``
    run_healthcheck_sh
    start_selenium_tests_sh
    test_check_container_image_reference_parity_py
+   test_check_db_copy_drift_py
    test_check_static_vendor_manifest_py
    test_deploy_sh
    test_generate_js_libraries_py

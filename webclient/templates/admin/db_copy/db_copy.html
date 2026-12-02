@@ -1,0 +1,134 @@
+{% extends 'admin/change_list.html' %}
+{% load i18n %}
+{% load static %}
+
+{% block extrahead %}
+{{ block.super }}
+{% if running %}<meta http-equiv="refresh" content="15">{% endif %}
+{% endblock %}
+
+{% block extrastyle %}
+{{ block.super }}
+  <link rel="stylesheet" href="{% static "admin/css/forms.css" %}">
+  <style>
+      .db-copy-section { margin-bottom: 2rem; }
+      .db-copy-notice { padding: .5rem 1rem; border-left: 4px solid #417690; background: #f4f8fb; }
+      .db-copy-notice.error { border-left-color: #ba2121; background: #fbeeee; }
+      .db-copy-table th { text-align: left; padding-right: 1.5rem; }
+      .db-copy-actions form { display: inline-block; margin-right: 1rem; }
+  </style>
+{% endblock %}
+
+{% block pagination %}{% endblock %}
+{% block filters %}{% endblock filters %}
+{% block object-tools %}{% endblock object-tools %}
+{% block search %}{% endblock %}
+
+{% block breadcrumbs %}
+  <div class="breadcrumbs">
+    <a href="{% url 'admin:index' %}">{% trans "core.templates.admin.fedora_management.home_link" %}</a>
+    {% if page_name %} &rsaquo; {{ page_name }}{% endif %}
+  </div>
+{% endblock %}
+
+{% block content %}
+<div id="content-main">
+  <h2>{% trans "core.templates.admin.db_copy.heading" %}</h2>
+  <p>{% trans "core.templates.admin.db_copy.description" %}</p>
+
+  {% if not configured %}
+    <p class="db-copy-notice error" id="db-copy-not-configured">{% trans "core.templates.admin.db_copy.not_configured" %}</p>
+  {% else %}
+    {% if notice %}
+      <p class="db-copy-notice{% if notice_is_error %} error{% endif %}" id="db-copy-notice">{{ notice }}</p>
+    {% endif %}
+
+    <div class="db-copy-section">
+      <table class="db-copy-table">
+        <tr><th>{% trans "core.templates.admin.db_copy.target" %}</th><td>{{ target.host }}:{{ target.port }} / {{ target.name }}</td></tr>
+        <tr><th>{% trans "core.templates.admin.db_copy.writer" %}</th><td>{{ target.user }}</td></tr>
+        <tr><th>{% trans "core.templates.admin.db_copy.reader_role" %}</th><td>{{ reader_role }}</td></tr>
+        <tr><th>{% trans "core.templates.admin.db_copy.refresh_time" %}</th><td>{% if refresh_time %}{{ refresh_time }}{% else %}{% trans "core.templates.admin.db_copy.refresh_time_none" %}{% endif %}</td></tr>
+        <tr><th>{% trans "core.templates.admin.db_copy.parallel_connections" %}</th><td>{{ parallel_connections }}</td></tr>
+      </table>
+    </div>
+
+    {% if target_error %}
+      <p class="db-copy-notice error" id="db-copy-target-error">{% trans "core.templates.admin.db_copy.target_unavailable" %} ({{ target_error }})</p>
+    {% endif %}
+
+    <div class="db-copy-section">
+      <h3>{% trans "core.templates.admin.db_copy.state" %}</h3>
+      {% if running %}
+        <p class="db-copy-notice" id="db-copy-running">{% trans "core.templates.admin.db_copy.running" %}: {{ running.label }}{% if running.name %} ({{ running.name }}){% endif %}, {{ running.started_at }}</p>
+      {% elif import_running %}
+        <p class="db-copy-notice" id="db-copy-import-running">{% trans "core.templates.admin.db_copy.import_running" %}</p>
+      {% endif %}
+      {% if rolling %}
+        <table class="db-copy-table" id="db-copy-last-refresh">
+          <tr><th>{% trans "core.templates.admin.db_copy.last_refresh" %}</th><td>{{ rolling.finished_at|date:"j. n. Y H:i:s" }}</td></tr>
+          <tr><th>{% trans "core.templates.admin.db_copy.snapshot_at" %}</th><td>{{ rolling.snapshot_at|date:"j. n. Y H:i:s" }}</td></tr>
+          <tr><th>{% trans "core.templates.admin.db_copy.duration" %}</th><td>{{ rolling.duration_seconds }}</td></tr>
+        </table>
+      {% else %}
+        <p>{% trans "core.templates.admin.db_copy.no_refresh" %}</p>
+      {% endif %}
+      {% if last_failure %}
+        <p class="db-copy-notice error" id="db-copy-last-failure">{% trans "core.templates.admin.db_copy.last_failure" %}: {{ last_failure.label }}{% if last_failure.name %} ({{ last_failure.name }}){% endif %}, {{ last_failure.at }} — {{ last_failure.text }}</p>
+      {% endif %}
+      {% if warnings %}
+        <div class="db-copy-notice" id="db-copy-warnings">
+          {% trans "core.templates.admin.db_copy.warnings" %}
+          <ul>{% for warning in warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
+        </div>
+      {% endif %}
+      <div class="db-copy-actions">
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="refresh">
+          <input type="submit" class="default" value="{% trans 'core.templates.admin.db_copy.refresh_now' %}" {% if running or import_running %}disabled{% endif %}>
+        </form>
+      </div>
+    </div>
+
+    <div class="db-copy-section">
+      <h3>{% trans "core.templates.admin.db_copy.snapshots" %}</h3>
+      {% if snapshots %}
+        <table class="db-copy-table" id="db-copy-snapshots">
+          <tr>
+            <th>{% trans "core.templates.admin.db_copy.snapshot_name" %}</th>
+            <th>{% trans "core.templates.admin.db_copy.snapshot_at" %}</th>
+            <th>{% trans "core.templates.admin.db_copy.size_mb" %}</th>
+            <th></th>
+          </tr>
+          {% for snapshot in snapshots %}
+            <tr>
+              <td>{{ snapshot.name }}</td>
+              <td>{{ snapshot.snapshot_at|date:"j. n. Y H:i:s" }}</td>
+              <td>{{ snapshot.size_mb }}</td>
+              <td>
+                <form method="post" onsubmit="return confirm('{% trans "core.templates.admin.db_copy.delete_confirm" %} {{ snapshot.name }}');">
+                  {% csrf_token %}
+                  <input type="hidden" name="action" value="delete">
+                  <input type="hidden" name="name" value="{{ snapshot.name }}">
+                  <input type="submit" value="{% trans 'core.templates.admin.db_copy.delete' %}" {% if running or import_running %}disabled{% endif %}>
+                </form>
+              </td>
+            </tr>
+          {% endfor %}
+        </table>
+      {% else %}
+        <p>{% trans "core.templates.admin.db_copy.no_snapshots" %}</p>
+      {% endif %}
+      <form method="post" class="db-copy-actions">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="snapshot">
+        <label for="db-copy-snapshot-name">{% trans "core.templates.admin.db_copy.snapshot_name" %}</label>
+        <input type="text" id="db-copy-snapshot-name" name="name" maxlength="40" pattern="[a-z][a-z0-9_]{0,39}" required>
+        <input type="submit" value="{% trans 'core.templates.admin.db_copy.create_snapshot' %}" {% if running or import_running %}disabled{% endif %}>
+        <p class="help">{% trans "core.templates.admin.db_copy.snapshot_name_help" %}</p>
+      </form>
+    </div>
+  {% endif %}
+</div>
+{% endblock content %}
