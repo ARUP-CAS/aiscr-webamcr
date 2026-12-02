@@ -11086,6 +11086,14 @@ msgstr "Uživatel s emailem {email} neexistuje, nebo nemůže být vedoucí."
 msgid "pas.forms.te_uzivatel_email.error.wrongGroup"
 msgstr "Uživatel s emailem {email} neexistuje, nebo nemůže být vedoucí."
 
+#: pas/forms.py:94
+msgid "pas.forms.presunNalezForm.projekt.tooltip"
+msgstr "Projekt, do kterého bude nález přesunut."
+
+#: pas/forms.py:95
+msgid "pas.forms.presunNalezForm.projekt.label"
+msgstr "Projekt"
+
 #: pas/forms.py:79
 msgid "pas.forms.potvrditNalezForm.prenado.choice.ano"
 msgstr "Ano"
@@ -11850,6 +11858,14 @@ msgstr "Naše záznamy"
 #: pas/views.py:862
 msgid "pas.views.samostatnyNalezListView.header.default"
 msgstr "Vybrat"
+
+#: pas/views.py:1027
+msgid "pas.views.presunout.title.text"
+msgstr "Přesunout samostatný nález"
+
+#: pas/views.py:1029
+msgid "pas.views.presunout.submitButton.text"
+msgstr "Přesunout"
 
 #: pas/views.py:1022
 msgid "pas.views.smazat.title.text"
@@ -15339,6 +15355,10 @@ msgstr "Historie"
 #: templates/toolbar_pas.html:59
 msgid "templates.toolbarPas.smazatNalez.label"
 msgstr "Smazat nález"
+
+#: templates/toolbar_pas.html:62
+msgid "templates.toolbarPas.presunoutNalez.label"
+msgstr "Přesunout nález"
 
 #: templates/toolbar_pas.html:62
 msgid "templates.toolbarPas.digiArchivLink.label"
