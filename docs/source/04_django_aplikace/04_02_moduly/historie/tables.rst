@@ -3,6 +3,8 @@ HISTORIE tables
 
 Modul tables.
 
+.. py:currentmodule:: historie.tables
+
 Třídy
 ------
 

@@ -3,6 +3,8 @@ CORE translation
 
 Modul translation.
 
+.. py:currentmodule:: core.translation
+
 Funkce
 ------
 

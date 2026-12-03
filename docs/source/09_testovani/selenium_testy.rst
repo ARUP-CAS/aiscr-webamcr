@@ -7294,13 +7294,13 @@ Uživatelské kroky
 1. Uživatel klikne na menu Projekty -> Vybrat projekty
 2. Uživatel kliká na záhlaví jednotlivých sloupců
 3. Uživatel skryje a znovu zobrazí jednotlivé sloupce pomocí výsuvného
-menu
+   menu
 
 Očekávané výsledky
 ^^^^^^^^^^^^^^^^^^
 
 1. Po kliknutí na název sloupce je do adresy stránky přidán řetězec
-``sort=sloupec``
+   ``sort=sloupec``
 2. Po skrytí sloupce zmizí název sloupce ze záhlaví
 3. Po zobrazení sloupce je sloupec v záhlaví tabulky
 
@@ -7337,23 +7337,33 @@ Testovací data
 | Field                 | Value                                       |
 +=======================+=============================================+
 | typ_projektu          | záchranný                                   |
++-----------------------+---------------------------------------------+
 | id_podnet             | test                                        |
++-----------------------+---------------------------------------------+
 | id_lokalizace         | test                                        |
++-----------------------+---------------------------------------------+
 | id_parcelni_cislo     | test                                        |
++-----------------------+---------------------------------------------+
 | id_planovane_zahajeni | dynamicky vložené datum (dnes + dva dny až  |
 |                       | dnes + pět dní)                             |
++-----------------------+---------------------------------------------+
 | id_oznamovatel        | test                                        |
++-----------------------+---------------------------------------------+
 | id_odpovedna_osoba    | test                                        |
++-----------------------+---------------------------------------------+
 | id_adresa             | test                                        |
++-----------------------+---------------------------------------------+
 | id_telefon            | +420123456789                               |
++-----------------------+---------------------------------------------+
 | id_email              | test@example.com                            |
++-----------------------+---------------------------------------------+
 
 Uživatelské kroky
 ^^^^^^^^^^^^^^^^^
 
 1. Uživatel klikne na menu Projekty -> Zapsat
 2. Uživatel vyplní data do formuláře a kliknutím na mapu vybere hlavní
-katastr
+   katastr
 3. Uživatel klikne na tlačítko Uložit
 
 Očekávané výsledky
@@ -7440,7 +7450,9 @@ Testovací data
 
 ================= =====================================
 Field ID          Value
+================= =====================================
 id_datum_zahajeni (date calculated: -5 days from today)
+================= =====================================
 
 Uživatelské kroky
 ^^^^^^^^^^^^^^^^^
@@ -7483,7 +7495,9 @@ Testovací data
 
 ================= =====================================
 Field ID          Value
+================= =====================================
 id_datum_ukonceni (date calculated: -1 days from today)
+================= =====================================
 
 Uživatelské kroky
 ^^^^^^^^^^^^^^^^^
@@ -7526,7 +7540,9 @@ Testovací data
 
 ================= =====================================
 Field ID          Value
+================= =====================================
 id_datum_ukonceni (date calculated: 90 days from today)
+================= =====================================
 
 Uživatelské kroky
 ^^^^^^^^^^^^^^^^^
@@ -7684,7 +7700,7 @@ Předpoklady
 
 -  Uživatel je přihlášen.
 -  Existuje projekt ve stavu A5, který má nearchivovanou projektovou
-akci.
+   akci.
 
 Testovací data
 ^^^^^^^^^^^^^^
@@ -7732,7 +7748,9 @@ Testovací data
 
 ========= =====
 Field ID  Value
+========= =====
 id_reason test
+========= =====
 
 Uživatelské kroky
 ^^^^^^^^^^^^^^^^^
@@ -7774,7 +7792,9 @@ Testovací data
 
 ========= =====
 Field ID  Value
+========= =====
 id_reason test
+========= =====
 
 Uživatelské kroky
 ^^^^^^^^^^^^^^^^^
@@ -7816,7 +7836,9 @@ Testovací data
 
 ========= =====
 Field ID  Value
+========= =====
 id_reason test
+========= =====
 
 Uživatelské kroky
 ^^^^^^^^^^^^^^^^^
@@ -7858,7 +7880,9 @@ Testovací data
 
 ========= =====
 Field ID  Value
+========= =====
 id_reason test
+========= =====
 
 Uživatelské kroky
 ^^^^^^^^^^^^^^^^^
@@ -7900,7 +7924,9 @@ Testovací data
 
 ========= =====
 Field ID  Value
+========= =====
 id_reason test
+========= =====
 
 Uživatelské kroky
 ^^^^^^^^^^^^^^^^^
@@ -7942,7 +7968,9 @@ Testovací data
 
 ======== ==========
 Field ID Value
+======== ==========
 reason   item no. 2
+======== ==========
 
 Uživatelské kroky
 ^^^^^^^^^^^^^^^^^
@@ -7984,8 +8012,10 @@ Testovací data
 
 ============= ==========
 Field ID      Value
+============= ==========
 reason        item no. 1
 id_projekt_id test
+============= ==========
 
 Uživatelské kroky
 ^^^^^^^^^^^^^^^^^
@@ -8027,7 +8057,9 @@ Testovací data
 
 ======== ==========
 Field ID Value
+======== ==========
 reason   item no. 2
+======== ==========
 
 Uživatelské kroky
 ^^^^^^^^^^^^^^^^^
@@ -8070,7 +8102,9 @@ Testovací data
 
 ============== =====
 Field ID       Value
+============== =====
 id_reason_text test
+============== =====
 
 Uživatelské kroky
 ^^^^^^^^^^^^^^^^^

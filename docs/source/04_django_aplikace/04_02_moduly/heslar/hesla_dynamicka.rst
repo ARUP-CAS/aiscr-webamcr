@@ -3,6 +3,8 @@ HESLAR hesla_dynamicka
 
 Modul hesla_dynamicka.
 
+.. py:currentmodule:: heslar.hesla_dynamicka
+
 Funkce
 ------
 

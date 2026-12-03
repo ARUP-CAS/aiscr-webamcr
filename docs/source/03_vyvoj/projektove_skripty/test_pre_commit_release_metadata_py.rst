@@ -3,6 +3,8 @@ Skript test_pre_commit_release_metadata.py
 
 Automaticky generovaná dokumentace skriptu ``scripts/test_pre_commit_release_metadata.py``.
 
+.. py:currentmodule:: scripts.test_pre_commit_release_metadata
+
 Přehled modulu
 --------------
 

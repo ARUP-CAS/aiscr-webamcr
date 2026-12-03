@@ -3,6 +3,8 @@ CORE views
 
 Definice views.
 
+.. py:currentmodule:: core.views
+
 Třídy
 ------
 
@@ -171,7 +173,7 @@ Třídy
 
    :ivar http_method_names: Povolené HTTP metody — pouze POST.
    :ivar source_url: Trasa uploadu odvozená z ``typ_vazby`` (``soubor/nahrat/<typ_vazby>/``); podle ní se volí
-   whitelist MIME typů. Hodnotu zaslanou klientem server nepoužívá.
+       whitelist MIME typů. Hodnotu zaslanou klientem server nepoužívá.
    :ivar fedora_transaction: Instance transakce pro práci s Fedora repository.
    :ivar original_filename: Původní název nahrávaného souboru.
 

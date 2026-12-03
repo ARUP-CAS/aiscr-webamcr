@@ -3,6 +3,8 @@ NOTIFIKACE_PROJEKTY views
 
 Definice views.
 
+.. py:currentmodule:: notifikace_projekty.views
+
 Třídy
 ------
 

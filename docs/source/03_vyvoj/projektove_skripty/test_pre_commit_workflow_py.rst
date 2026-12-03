@@ -3,6 +3,8 @@ Skript test_pre_commit_workflow.py
 
 Automaticky generovaná dokumentace skriptu ``scripts/test_pre_commit_workflow.py``.
 
+.. py:currentmodule:: scripts.test_pre_commit_workflow
+
 Přehled modulu
 --------------
 

@@ -3,6 +3,8 @@ CORE modely
 
 Definice modelů.
 
+.. py:currentmodule:: core.models
+
 Třídy
 ------
 

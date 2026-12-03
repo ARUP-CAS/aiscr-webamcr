@@ -3,6 +3,8 @@ EZ signály
 
 Definice signálů.
 
+.. py:currentmodule:: ez.signals
+
 Funkce
 ------
 

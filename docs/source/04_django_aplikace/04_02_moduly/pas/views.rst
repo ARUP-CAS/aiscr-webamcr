@@ -3,6 +3,8 @@ PAS views
 
 Definice views.
 
+.. py:currentmodule:: pas.views
+
 Třídy
 ------
 

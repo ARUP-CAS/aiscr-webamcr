@@ -3,6 +3,8 @@ OZNAMENI views
 
 Definice views.
 
+.. py:currentmodule:: oznameni.views
+
 Třídy
 ------
 

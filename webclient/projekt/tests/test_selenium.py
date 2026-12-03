@@ -94,11 +94,11 @@ class ProjektSeleniumTest(BaseSeleniumTestClass):
         1. Uživatel klikne na menu Projekty -> Vybrat projekty
         2. Uživatel kliká na záhlaví jednotlivých sloupců
         3. Uživatel skryje a znovu zobrazí jednotlivé sloupce pomocí výsuvného
-        menu
+           menu
 
         Expected:
         1. Po kliknutí na název sloupce je do adresy stránky přidán řetězec
-        ``sort=sloupec``
+           ``sort=sloupec``
         2. Po skrytí sloupce zmizí název sloupce ze záhlaví
         3. Po zobrazení sloupce je sloupec v záhlaví tabulky
         """
@@ -632,21 +632,31 @@ class ProjektZapsatSeleniumTest(BaseSeleniumTestClass):
         | Field                 | Value                                       |
         +=======================+=============================================+
         | typ_projektu          | záchranný                                   |
+        +-----------------------+---------------------------------------------+
         | id_podnet             | test                                        |
+        +-----------------------+---------------------------------------------+
         | id_lokalizace         | test                                        |
+        +-----------------------+---------------------------------------------+
         | id_parcelni_cislo     | test                                        |
+        +-----------------------+---------------------------------------------+
         | id_planovane_zahajeni | dynamicky vložené datum (dnes + dva dny až  |
         |                       | dnes + pět dní)                             |
+        +-----------------------+---------------------------------------------+
         | id_oznamovatel        | test                                        |
+        +-----------------------+---------------------------------------------+
         | id_odpovedna_osoba    | test                                        |
+        +-----------------------+---------------------------------------------+
         | id_adresa             | test                                        |
+        +-----------------------+---------------------------------------------+
         | id_telefon            | +420123456789                               |
+        +-----------------------+---------------------------------------------+
         | id_email              | test@example.com                            |
+        +-----------------------+---------------------------------------------+
 
         Steps:
         1. Uživatel klikne na menu Projekty -> Zapsat
         2. Uživatel vyplní data do formuláře a kliknutím na mapu vybere hlavní
-        katastr
+           katastr
         3. Uživatel klikne na tlačítko Uložit
 
         Expected:
@@ -734,7 +744,9 @@ class ProjektZahajitVyzkumSeleniumTest(BaseSeleniumTestClass):
         TestData:
         ================= =====================================
         Field ID          Value
+        ================= =====================================
         id_datum_zahajeni (date calculated: -5 days from today)
+        ================= =====================================
 
         Steps:
         Uživatel otevře projekt ve stavu A2.
@@ -793,7 +805,9 @@ class ProjektUkoncitVyzkumSeleniumTest(BaseSeleniumTestClass):
         TestData:
         ================= =====================================
         Field ID          Value
+        ================= =====================================
         id_datum_ukonceni (date calculated: -1 days from today)
+        ================= =====================================
 
         Steps:
         Uživatel otevře projekt ve stavu A3.
@@ -838,7 +852,9 @@ class ProjektUkoncitVyzkumSeleniumTest(BaseSeleniumTestClass):
         TestData:
         ================= =====================================
         Field ID          Value
+        ================= =====================================
         id_datum_ukonceni (date calculated: 90 days from today)
+        ================= =====================================
 
         Steps:
         Uživatel otevře projekt ve stavu A3.
@@ -1011,7 +1027,7 @@ class ProjektArchivovatSeleniumTest(BaseSeleniumTestClass):
         Preconditions:
         -  Uživatel je přihlášen.
         -  Existuje projekt ve stavu A5, který má nearchivovanou projektovou
-        akci.
+           akci.
 
         TestData:
         Stejná jako u ``test_projekt_zapsat_p_001``.
@@ -1067,7 +1083,9 @@ class ProjektVratitSeleniumTest(BaseSeleniumTestClass):
         TestData:
         ========= =====
         Field ID  Value
+        ========= =====
         id_reason test
+        ========= =====
 
         Steps:
         Uživatel otevře projekt ve stavu A6.
@@ -1113,7 +1131,9 @@ class ProjektVratitSeleniumTest(BaseSeleniumTestClass):
         TestData:
         ========= =====
         Field ID  Value
+        ========= =====
         id_reason test
+        ========= =====
 
         Steps:
         Uživatel otevře projekt ve stavu A5.
@@ -1150,7 +1170,9 @@ class ProjektVratitSeleniumTest(BaseSeleniumTestClass):
         TestData:
         ========= =====
         Field ID  Value
+        ========= =====
         id_reason test
+        ========= =====
 
         Steps:
         Uživatel otevře projekt ve stavu A4.
@@ -1187,7 +1209,9 @@ class ProjektVratitSeleniumTest(BaseSeleniumTestClass):
         TestData:
         ========= =====
         Field ID  Value
+        ========= =====
         id_reason test
+        ========= =====
 
         Steps:
         Uživatel otevře projekt ve stavu A3.
@@ -1224,7 +1248,9 @@ class ProjektVratitSeleniumTest(BaseSeleniumTestClass):
         TestData:
         ========= =====
         Field ID  Value
+        ========= =====
         id_reason test
+        ========= =====
 
         Steps:
         Uživatel otevře projekt ve stavu A2.
@@ -1268,7 +1294,9 @@ class ProjektNavrhnoutZrusitSeleniumTest(BaseSeleniumTestClass):
         TestData:
         ======== ==========
         Field ID Value
+        ======== ==========
         reason   item no. 2
+        ======== ==========
 
         Steps:
         Uživatel otevře projekt.
@@ -1307,8 +1335,10 @@ class ProjektNavrhnoutZrusitSeleniumTest(BaseSeleniumTestClass):
         TestData:
         ============= ==========
         Field ID      Value
+        ============= ==========
         reason        item no. 1
         id_projekt_id test
+        ============= ==========
 
         Steps:
         Uživatel otevře projekt.
@@ -1348,7 +1378,9 @@ class ProjektNavrhnoutZrusitSeleniumTest(BaseSeleniumTestClass):
         TestData:
         ======== ==========
         Field ID Value
+        ======== ==========
         reason   item no. 2
+        ======== ==========
 
         Steps:
         Uživatel otevře projekt s projektovými akcemi.
@@ -1397,7 +1429,9 @@ class ProjektZrusitSeleniumTest(BaseSeleniumTestClass):
         TestData:
         ============== =====
         Field ID       Value
+        ============== =====
         id_reason_text test
+        ============== =====
 
         Steps:
         Uživatel otevře projekt s projektovými akcemi.

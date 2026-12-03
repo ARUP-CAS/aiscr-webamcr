@@ -3,6 +3,8 @@ Skript generate_module_docs
 
 Dokumentace skriptu ``docs/generate_module_docs.py``.
 
+.. py:currentmodule:: docs.generate_module_docs
+
 Přehled modulu
 --------------
 
@@ -303,6 +305,16 @@ Funkce
    :param source_file: Cesta ke zdrojovému souboru.
    :return: tuple: (docstring modulu nebo None, třídy, funkce); třídy a funkce jsou seznamy slovníků.
 
+.. py:function:: _is_property_accessor(function)
+
+   Rozpozná setter nebo deleter vlastnosti, jejíž popis nese už getter.
+
+   Setter a deleter mají stejný název jako getter; kdyby se vypsaly jako další metody,
+   Sphinx by stejný objekt popsal dvakrát a ohlásil duplicitní popis.
+
+   :param function: Uzel definice metody třídy.
+   :return: True, pokud je metoda dekorovaná ``@<název>.setter`` nebo ``@<název>.deleter``.
+
 .. py:function:: _signature_parameters(arguments)
 
    Vrátí parametry funkce v pořadí signatury bez výchozích hodnot.
@@ -338,7 +350,8 @@ Funkce
    Vygeneruje soubor RST s explicitním obsahem docstringu.
 
    :param source_file: Cesta k zdrojovému souboru.
-   :param module_name: Plně kvalifikovaný název modulu.
+   :param module_name: Plně kvalifikovaný název modulu; třídy a funkce stránky se v Sphinxu zařadí do něj,
+       takže se stejnojmenné objekty z různých modulů nepřekrývají.
    :param module_title: Název souboru RST.
    :param module_description: Popis modulu.
    :return: Vygenerovaný obsah RST.

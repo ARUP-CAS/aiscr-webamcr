@@ -3,6 +3,8 @@ DOKUMENT filtry
 
 Definice filtrů.
 
+.. py:currentmodule:: dokument.filters
+
 Třídy
 ------
 

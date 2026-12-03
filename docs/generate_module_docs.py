@@ -262,10 +262,12 @@ def generate_url_routing_rst() -> bool:
 
         # Add URL patterns
         for url_info in url_patterns:
+            # Prázdný vzor (kořen aplikace) by jako ```` vytvořil neplatný inline literál.
+            pattern = url_info["pattern"] or '""'
             rst_lines.extend(
                 [
                     f"   * - ``{url_info['name']}``",
-                    f"     - ``{url_info['pattern']}``",
+                    f"     - ``{pattern}``",
                     f"     - ``{url_info['view']}``",
                 ]
             )
@@ -1215,7 +1217,7 @@ def extract_docstrings(source_file: Path) -> Tuple[Optional[str], List[Dict[str,
             methods = []
 
             for item in node.body:
-                if isinstance(item, ast.FunctionDef):
+                if isinstance(item, ast.FunctionDef) and not _is_property_accessor(item):
                     method_doc = ast.get_docstring(item) or ""
                     methods.append({"name": item.name, "docstring": method_doc, "lineno": item.lineno})
 
@@ -1234,6 +1236,24 @@ def extract_docstrings(source_file: Path) -> Tuple[Optional[str], List[Dict[str,
             )
 
     return module_doc, classes, functions
+
+
+def _is_property_accessor(function: ast.FunctionDef) -> bool:
+    """Rozpozná setter nebo deleter vlastnosti, jejíž popis nese už getter.
+
+    Setter a deleter mají stejný název jako getter; kdyby se vypsaly jako další metody,
+    Sphinx by stejný objekt popsal dvakrát a ohlásil duplicitní popis.
+
+    :param function: Uzel definice metody třídy.
+    :return: True, pokud je metoda dekorovaná ``@<název>.setter`` nebo ``@<název>.deleter``.
+    """
+    return any(
+        isinstance(decorator, ast.Attribute)
+        and decorator.attr in ("setter", "deleter")
+        and isinstance(decorator.value, ast.Name)
+        and decorator.value.id == function.name
+        for decorator in function.decorator_list
+    )
 
 
 def _signature_parameters(arguments: ast.arguments) -> List[str]:
@@ -1365,6 +1385,10 @@ def format_docstring_for_rst(docstring: str, indent: str = "") -> List[str]:
         """
         if not text.endswith(":"):
             return False
+        # Direktiva RST (``.. list-table::``) ani úvod doslovného bloku (``Příklad::``) nejsou nadpisy sekcí;
+        # jejich odsazený obsah se musí zachovat beze změny.
+        if text.startswith(".. ") or text.endswith("::"):
+            return False
         # Nesmí to být známá sekce.
         if text in all_section_keywords:
             return False
@@ -1384,10 +1408,33 @@ def format_docstring_for_rst(docstring: str, indent: str = "") -> List[str]:
         name_without_colon = section_name.rstrip(":")
         return section_translations.get(name_without_colon, name_without_colon)
 
+    # Odsazení řádku, který otevřel doslovný blok (``…::``) nebo direktivu (``.. …::``); dokud trvá,
+    # řádky se předávají beze změny a nehledají se v nich sekce (např. ukázkový docstring s ``Notes:``).
+    literal_indent: Optional[int] = None
+    # Počet znaků odsazení, o který se blok posune doleva (u sekcí, jejichž text se jinak zarovnává).
+    literal_shift = 0
+
     i = 0
     while i < len(lines):
         line = lines[i]
         stripped = line.strip()
+        line_indent = len(line) - len(line.lstrip())
+
+        if literal_indent is not None:
+            if not stripped or line_indent > literal_indent:
+                result.append(f"{indent}{line[literal_shift:].rstrip()}" if stripped else "")
+                i += 1
+                continue
+            literal_indent = None
+
+        opens_literal = stripped.endswith("::") or stripped.startswith(".. ")
+        in_field_section = in_args_section or in_returns_like or in_status_codes_section or in_process_section
+        if opens_literal and not in_field_section and not in_custom_section:
+            literal_indent = line_indent
+            literal_shift = line_indent if in_other_section else 0
+            result.append(f"{indent}{line[literal_shift:].rstrip()}")
+            i += 1
+            continue
 
         # Ověří, zda vstupujeme do nové sekce.
         if is_section_keyword(stripped):
@@ -1636,7 +1683,9 @@ def format_docstring_for_rst(docstring: str, indent: str = "") -> List[str]:
             and not in_process_section
             and not in_custom_section
         ):
-            result.append(f"{indent}{stripped}" if stripped else "")
+            # Běžný text si ponechá relativní odsazení, jinak by se rozpadly volby a obsah direktiv,
+            # pokračování položek seznamu i doslovné bloky.
+            result.append(f"{indent}{line.rstrip()}" if stripped else "")
 
         i += 1
 
@@ -1647,14 +1696,23 @@ def generate_rst_explicit(source_file: Path, module_name: str, module_title: str
     """Vygeneruje soubor RST s explicitním obsahem docstringu.
 
     :param source_file: Cesta k zdrojovému souboru.
-    :param module_name: Plně kvalifikovaný název modulu.
+    :param module_name: Plně kvalifikovaný název modulu; třídy a funkce stránky se v Sphinxu zařadí do něj,
+        takže se stejnojmenné objekty z různých modulů nepřekrývají.
     :param module_title: Název souboru RST.
     :param module_description: Popis modulu.
     :return: Vygenerovaný obsah RST.
     """
     module_doc, classes, functions = extract_docstrings(source_file)
 
-    rst_lines = [module_title, "=" * len(module_title), "", module_description, ""]
+    rst_lines = [
+        module_title,
+        "=" * len(module_title),
+        "",
+        module_description,
+        "",
+        f".. py:currentmodule:: {module_name}",
+        "",
+    ]
 
     if module_doc and module_doc.strip():
         overview = "Přehled modulu"
@@ -2745,7 +2803,8 @@ def generate_docker_images_rst() -> bool:
         "   nebo ``python docs/licenses/convert_to_rst.py``.",
         "",
     ]
-    new_content = "\n".join(banner_lines) + "Docker images\n=============\n\n" + "\n".join(content_lines) + "\n"
+    # Komentář banneru musí od nadpisu oddělovat prázdný řádek, jinak docutils ohlásí neukončený blok.
+    new_content = "\n".join(banner_lines) + "\nDocker images\n=============\n\n" + "\n".join(content_lines) + "\n"
 
     if check_content_changed(new_content, output_file):
         output_file.parent.mkdir(parents=True, exist_ok=True)

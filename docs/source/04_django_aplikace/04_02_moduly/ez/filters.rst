@@ -3,6 +3,8 @@ EZ filtry
 
 Definice filtrů.
 
+.. py:currentmodule:: ez.filters
+
 Třídy
 ------
 

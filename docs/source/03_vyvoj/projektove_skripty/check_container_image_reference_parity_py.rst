@@ -3,6 +3,8 @@ Skript check_container_image_reference_parity.py
 
 Automaticky generovaná dokumentace skriptu ``scripts/check_container_image_reference_parity.py``.
 
+.. py:currentmodule:: scripts.check_container_image_reference_parity
+
 Přehled modulu
 --------------
 
