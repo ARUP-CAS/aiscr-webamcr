@@ -36,7 +36,7 @@ from heslar.hesla import (
     HESLAR_PREDMET_SPECIFIKACE,
     HESLAR_PRISTUPNOST,
 )
-from heslar.hesla_dynamicka import TYP_PROJEKTU_PRUZKUM_ID
+from heslar.hesla_dynamicka import TYP_ORGANIZACE_MUZEUM_ID, TYP_PROJEKTU_PRUZKUM_ID
 from heslar.models import Heslar, RuianKatastr
 from historie.models import Historie, HistorieVazby
 from projekt.models import Projekt
@@ -514,6 +514,23 @@ class SamostatnyNalez(ExportModelOperationsMixin("samostatny_nalez"), ModelWithM
         if self.predano_organizace and self.predano_organizace != proj_org and not _ignore_predano_organizace.get():
             orgs.append(self.predano_organizace)
         return tuple(orgs)
+
+    def navrh_predano_organizace(self):
+        """
+        Vrátí organizaci projektu navrženou k předvyplnění pole „Předáno organizaci“.
+
+        Návrh vznikne jen tehdy, když nález nemá uloženou organizaci uložení (``predano_organizace``),
+        jeho projekt má organizaci a typ této organizace je muzeum (``TYP_ORGANIZACE_MUZEUM_ID``).
+        Metoda nic neukládá; zda návrh použít jako počáteční hodnotu formuláře, rozhoduje volající.
+
+        :return: Organizace projektu, nebo ``None``, pokud návrh nevznikne.
+        """
+        if self.predano_organizace_id is not None or self.projekt_id is None:
+            return None
+        organizace = self.projekt.organizace
+        if organizace is not None and organizace.typ_organizace_id == TYP_ORGANIZACE_MUZEUM_ID:
+            return organizace
+        return None
 
     @property
     def redis_snapshot_id(self):

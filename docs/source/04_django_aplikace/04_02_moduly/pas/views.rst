@@ -353,6 +353,9 @@ Funkce
    Funkce pohledu pro editaci uložení samostatného nálezu pomocí modalu.
 
    Pole ``predano_organizace`` je zobrazeno jako editovatelné; archeolog může zvolit cílovou organizaci (muzeum) nezávisle na organizaci projektu.
+   Při otevření modalu (GET) se prázdné pole předvyplní organizací projektu, pokud je tato organizace typu muzeum
+   (``SamostatnyNalez.navrh_predano_organizace()``), a pod polem se zobrazí upozornění. Předvyplnění nic
+   neukládá; uloží se až hodnota odeslaná formulářem (POST).
 
    :param request: Parametr ``request`` se předává do volání ``check_stav_changed()``, ``PotvrditNalezForm()``, pracuje se s atributy ``method``, ``POST``, ovlivňuje větvení podmínek, vstupuje do návratové hodnoty.
    :param ident_cely: Parametr ``ident_cely`` se předává do volání ``get_object_or_404()``, ``JsonResponse()``, vstupuje do návratové hodnoty.
@@ -381,7 +384,10 @@ Funkce
 
    Funkce pohledu pro potvrzení samostatného nálezu pomocí modalu.
 
-   Při potvrzení zobrazí formulář včetně pole ``predano_organizace``, které archeolog může vyplnit výběrem cílové organizace. Hodnota není odvozena od organizace projektu, ale uložena přímo z formuláře.
+   Při potvrzení zobrazí formulář včetně pole ``predano_organizace``, které archeolog může vyplnit výběrem cílové organizace.
+   Při otevření modalu (GET) se prázdné pole předvyplní organizací projektu, pokud je tato organizace typu muzeum
+   (``SamostatnyNalez.navrh_predano_organizace()``), a pod polem se zobrazí upozornění. Předvyplnění nic
+   neukládá; uloží se hodnota odeslaná formulářem (POST), kterou uživatel může před odesláním změnit.
 
    :param request: Parametr ``request`` se předává do volání ``add_message()``, ``check_stav_changed()``, pracuje se s atributy ``session``, ``method``, ovlivňuje větvení podmínek, vstupuje do návratové hodnoty.
    :param ident_cely: Parametr ``ident_cely`` se předává do volání ``get_object_or_404()``, ``JsonResponse()``, vstupuje do návratové hodnoty.

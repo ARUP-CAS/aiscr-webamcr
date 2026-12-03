@@ -12,12 +12,13 @@ from core.translation import format_message
 from core.widgets import AutocompleteModelSelect2, AutocompleteSelect2Multiple
 from crispy_forms.bootstrap import AppendedText
 from crispy_forms.helper import FormHelper
-from crispy_forms.layout import Div, Layout
+from crispy_forms.layout import HTML, Div, Layout
 from django import forms
 from django.contrib.auth.models import Group
 from django.contrib.gis.forms import ValidationError
 from django.db.models import Q
 from django.forms import ModelChoiceField
+from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import gettext_noop
@@ -145,7 +146,9 @@ class PotvrditNalezForm(forms.ModelForm):
             "pristupnost": _("pas.forms.potvrditNalezForm.pristupnost.tooltip"),
         }
 
-    def __init__(self, *args, readonly=False, predano_required=False, predano_hidden=False, **kwargs):
+    def __init__(
+        self, *args, readonly=False, predano_required=False, predano_hidden=False, predano_prefill=False, **kwargs
+    ):
         """
         Inicializuje instanci třídy.
 
@@ -153,18 +156,41 @@ class PotvrditNalezForm(forms.ModelForm):
         :param readonly: Parametr ``readonly`` slouží jako vstup pro logiku funkce ``__init__``.
         :param predano_required: Parametr ``predano_required`` slouží jako vstup pro logiku funkce ``__init__``.
         :param predano_hidden: Parametr ``predano_hidden`` ovlivňuje větvení podmínek; pokud je ``True``, pole ``predano_organizace`` se nezahrne do layoutu formuláře.
+        :param predano_prefill: Pokud je ``True`` a formulář nemá odeslaná data, předvyplní pole ``predano_organizace``
+            organizací navrženou metodou ``SamostatnyNalez.navrh_predano_organizace()``, nastaví atribut
+            ``predano_prefilled`` a pod pole přidá upozornění na předvyplnění. Nic se tím neukládá.
         :param kwargs: Parametr ``kwargs`` se předává do volání ``__init__()``.
         """
         super(PotvrditNalezForm, self).__init__(*args, **kwargs)
+        self.predano_prefilled = False
+        if predano_prefill and not self.is_bound:
+            navrh = self.instance.navrh_predano_organizace()
+            if navrh is not None:
+                self.initial["predano_organizace"] = navrh.pk
+                self.predano_prefilled = True
         self.fields["evidencni_cislo"].required = True
         self.fields["predano_organizace"].required = predano_required
         self.fields["predano"].required = predano_required
         self.fields["pristupnost"].required = True
         self.helper = FormHelper(self)
+        if self.predano_prefilled:
+            predano_organizace_layout = Div(
+                "predano_organizace",
+                HTML(
+                    format_html(
+                        '<div class="predano-organizace-prefill-notice alert alert-info small py-1 px-2" role="status">'
+                        "{}</div>",
+                        _("pas.forms.potvrditNalezForm.predanoOrganizace.prefillNotice"),
+                    )
+                ),
+                css_class="col-sm-6 col-lg-3",
+            )
+        else:
+            predano_organizace_layout = Div("predano_organizace", css_class="col-sm-6 col-lg-3")
         if not predano_hidden:
             self.helper.layout = Layout(
                 Div(
-                    Div("predano_organizace", css_class="col-sm-6 col-lg-3"),
+                    predano_organizace_layout,
                     Div("evidencni_cislo", css_class="col-sm-6 col-lg-3"),
                     Div("predano", css_class="col-sm-6 col-lg-3"),
                     Div("pristupnost", css_class="col-sm-6 col-lg-3"),

@@ -480,7 +480,7 @@ class DokumentListView(SearchListView):
             .prefetch_related(
                 Prefetch(
                     "soubory__soubory",
-                    queryset=Soubor.objects.only("id", "nazev", "vazba"),
+                    queryset=Soubor.objects.only("id", "nazev", "vazba", "sha_512"),
                     to_attr="soubory_nahled",
                 ),
                 Prefetch(

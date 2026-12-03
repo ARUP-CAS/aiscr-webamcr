@@ -51,6 +51,9 @@ Třídy
       :param readonly: Parametr ``readonly`` slouží jako vstup pro logiku funkce ``__init__``.
       :param predano_required: Parametr ``predano_required`` slouží jako vstup pro logiku funkce ``__init__``.
       :param predano_hidden: Parametr ``predano_hidden`` ovlivňuje větvení podmínek; pokud je ``True``, pole ``predano_organizace`` se nezahrne do layoutu formuláře.
+      :param predano_prefill: Pokud je ``True`` a formulář nemá odeslaná data, předvyplní pole ``predano_organizace``
+          organizací navrženou metodou ``SamostatnyNalez.navrh_predano_organizace()``, nastaví atribut
+          ``predano_prefilled`` a pod pole přidá upozornění na předvyplnění. Nic se tím neukládá.
       :param kwargs: Parametr ``kwargs`` se předává do volání ``__init__()``.
 
 
