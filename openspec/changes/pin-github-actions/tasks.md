@@ -101,7 +101,7 @@ delivery, delivered in [ARUP-CAS/aiscr-webamcr#4602](https://github.com/ARUP-CAS
 - [x] 8.2 Run the dependency-documentation step of `.github/workflows/pre_commit.yml` whenever the job runs: `convert_to_rst.py` in docs and refresh mode, the new flag in checks mode, accepting exit code 1. Verify in `scripts/test_pre_commit_workflow.py` by running the step's real block in each mode against stub scripts: exit code 1 passes, any other non-zero code fails, and the step stays before the hooks.
 - [x] 8.3 Align `CONTRIBUTING.md`, `docs/source/03_vyvoj/kodovaci_standardy.rst` and the authored text of `docs/source/12_zavislosti/github_actions.rst`, and regenerate the generated script pages with the existing generators.
 - [x] 8.4 In a scratch copy of the branch with one action pin changed and the inventory left stale, confirm that the hook entry exits 1 without the refresh, and exits 0 with the inventory updated after the step's checks-mode command.
-- [ ] 8.5 Repeat the 6.1 checks, with the pull request's pre-commit job as the Linux run of the `scripts` suites, and update the rolling usage entry.
+- [x] 8.5 Repeat the 6.1 checks, with the pull request's pre-commit job as the Linux run of the `scripts` suites, and update the rolling usage entry.
 
 ## Workflow follow-up
 
