@@ -227,7 +227,7 @@ packaging==26.3
     # via sphinx
 pandas==3.1.1
     # via -r requirements.txt
-pdf2image==1.17.0
+pdf2image==1.17.1
     # via -r requirements.txt
 phonenumbers==9.0.44
     # via -r requirements.txt
