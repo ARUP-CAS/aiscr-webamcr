@@ -2614,6 +2614,18 @@ msgid "core.db_copy.warning.retired_cleanup"
 msgstr "The replaced version of the copy could not be dropped; the next refresh or snapshot drops it."
 
 #: core/db_copy/messages.py
+msgid "core.db_copy.warning.schema_busy"
+msgstr "Schema “{schema}” is being read and could not be dropped; a later refresh or snapshot drops it, or an IT administrator can drop it manually."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.failure.publish_busy"
+msgstr "Publishing “{name}” did not obtain in time a lock held by another transaction in the copy database; the existing version was left unchanged. Try again later."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.failure.reader_not_revoked"
+msgstr "Accounts {accounts} can still read through the reader role {role} because their membership was granted by an account other than the writer, which the application cannot revoke; an IT administrator must remove it. The job stopped before reading production."
+
+#: core/db_copy/messages.py
 msgid "core.templates.admin.db_copy.queued.refresh"
 msgstr "The rolling copy refresh has been queued."
 

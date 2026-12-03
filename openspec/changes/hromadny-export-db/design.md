@@ -59,6 +59,18 @@ sync.
   The maintainer decided on 2026-12-02 to fix all of them in this change; D2,
   D5, D7, D8, D9 and D11 are revised, D12 is new, and the Migration Plan gains
   the rollback order and the change of reader role.
+- The second review of the implementation in
+  [ARUP-CAS/aiscr-webamcr#4582](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4582#pullrequestreview-6160284307)
+  (head `1dcfe2d06`) raised findings on publication after a lost lock,
+  revocation from members holding `ADMIN OPTION`, error text in logs, concurrent
+  scheduler checks, the snapshot deletion confirmation, test isolation,
+  duplicated grants, retired schemas held by readers, image rollback and the
+  missing module documentation, and asked for evidence on error messages and on
+  the permissions of the settings item. The maintainer decided on 2026-12-03 to
+  fix them in this change, except that a schema still held by a reader gets only
+  a warning and documented manual removal, and the permissions of the settings
+  item are accepted as implemented. D2, D5, D8, D9, D11 and D12 are revised, D13
+  and D14 are new, and the rollback gains the scheduler entry.
 
 ## Goals / Non-Goals
 
@@ -127,6 +139,16 @@ from the `OPTIONS` of `DATABASES["default"]` and overrides only `options`, so a
 connection option a deployer adds there (for example `sslmode`) carries over to
 the copy job.
 
+The item is edited through the generic `CustomAdminSettings` admin
+(`webclient/core/admin.py:232`), which applies Django's model permissions, not a
+superuser check. Members of the Administrátor group are staff
+(`webclient/uzivatel/admin.py:465-466`). On TEST (read-only check, 2026-12-02)
+that group holds only `view_customadminsettings` and no account holds a direct
+grant, so those staff can read the item — target host, port, database, writer
+account, reader role and reader accounts, never the password — but cannot change
+it. The maintainer accepted this on 2026-12-03: the item holds no secret, and who
+may change it follows the same group permissions as every other settings item.
+
 Alternatives considered:
 
 - *Password in the settings item.* Rejected by the maintainer: the value is
@@ -183,11 +205,20 @@ the rename because they reference tables by identity, not by name. On any
 failure before the commit the staging schema is dropped and `aktualni` is
 untouched.
 
+The publication transaction runs with a lock timeout of one minute, so a
+publication blocked by another session fails instead of waiting without bound,
+and it checks the import lock again immediately before the commit. A job that
+lost the lock while waiting rolls back, drops its staging schema and fails, so it
+never publishes while another job may already hold the lock.
+
 The commit of that transaction is the point at which the job has succeeded.
 Dropping the retired schema afterwards is best-effort: a failure is logged as a
 warning and shown among the job's warnings on the copy page, the job still
 counts as successful, and the next refresh or snapshot drops the schema (D12).
-A retired schema that a reader still holds is likewise dropped at the next run.
+A retired schema that a reader still holds cannot be dropped within the lock
+timeout of D6; the job then adds a warning naming that schema, every later job
+that still cannot drop it warns again (D12), and the operator documentation
+(D14) describes how to find the holding session and drop the schema by hand.
 
 Alternatives considered:
 
@@ -242,13 +273,15 @@ A `CELERY_BEAT_SCHEDULE` entry runs a tick task every 15 minutes. The tick
 reads the refresh time from the settings; a refresh is due when that time has
 passed today, the last successful refresh (from `_kopie_info` in `aktualni`) is
 older than today's scheduled moment, and no scheduled refresh has started today.
-Whenever a scheduled refresh actually starts, the tick records the day in Redis,
-whether the refresh then succeeds or fails; a refresh that fails every time (for
-example on a foreign key that no longer holds) therefore runs once a day instead
-of at every tick, and does not hold the import lock for the rest of the day. If
-Redis loses the record, at most one extra attempt follows. When the lock is busy
-or the settings are incomplete the refresh has not started: the tick logs the
-skip and a later tick retries. The tick reads only `_kopie_info` of `aktualni`,
+Before starting a due refresh the tick claims the day in Redis with an atomic
+write that only the first check of that day can make, so of two checks running
+at the same moment only one starts a refresh. The claim stays once the refresh
+has started, whether the refresh then succeeds or fails; a refresh that fails
+every time (for example on a foreign key that no longer holds) therefore runs
+once a day instead of at every tick, and does not hold the import lock for the
+rest of the day. If Redis loses the record, at most one extra attempt follows.
+When the lock is busy or the settings are incomplete the refresh has not
+started: the tick removes its claim, logs the skip, and a later tick retries. The tick reads only `_kopie_info` of `aktualni`,
 not the sizes and metadata of every schema that the copy page shows. No refresh
 time means no scheduled refresh. Deploys are not detected; the refresh time is
 expected to avoid deploy windows (maintainer decision).
@@ -266,10 +299,23 @@ IT administrators create the reader role (no login), the reader accounts with
 their passwords, and grant the writer account `ADMIN OPTION` on the reader role,
 which PostgreSQL 16 requires for granting and revoking its membership. At the
 start of every refresh and snapshot, before production is read, the job grants
-the role to every listed account that exists, revokes it from every member that
-is no longer listed, reports listed accounts that do not exist as a warning, and
-grants the role `USAGE` and `SELECT` on every schema carrying the marker of D12.
-Publication grants the same on the newly published schema (D5). Access runs
+the role to every listed account that exists, reports listed accounts that do
+not exist as a warning, and grants the role `USAGE` and `SELECT` on every schema
+carrying the marker of D12. One helper issues these grants for a schema, and
+publication calls the same helper for the newly published schema (D5).
+
+Every member that is not listed, except the writer account, whose membership
+lets it use the role's privileges (`INHERIT` or `SET`) loses that membership,
+whether or not it also holds `ADMIN OPTION`. PostgreSQL 16 lets the writer
+revoke only memberships it granted itself and leaves others in place with a
+warning, so the job reads the membership again after revoking: if an unlisted
+member can still use the role, the synchronization fails naming the account and
+the job stops before reading production. A membership that holds only
+`ADMIN OPTION`, without `INHERIT` or `SET`, is left in place because it cannot
+read the copy; PostgreSQL 16 creates such a membership for an administrator
+without superuser rights who creates the role with `CREATEROLE`. Reader accounts
+therefore receive the role only from the job; a membership granted by hand by
+another role fails the job once its account leaves the list. Access runs
 through role membership and does not depend on the new data, so a removed
 account loses access even when the rebuild then fails; if the synchronization
 itself fails, the job fails before reading production and readers keep the
@@ -291,6 +337,14 @@ Alternatives considered:
 - *Record the granted role in each schema's `_kopie_info` and move the grants on
   every run.* Rejected by the maintainer: more code for a role change that IT
   administrators perform anyway.
+- *Exempt every member holding `ADMIN OPTION`* (the first implementation).
+  Rejected: an unlisted member holding `ADMIN OPTION` together with `INHERIT` or
+  `SET` kept reading the copy.
+- *Revoke every unlisted membership, including one that only holds
+  `ADMIN OPTION`, and fail when one remains.* Rejected by the maintainer
+  (2026-12-03): the writer cannot revoke the membership PostgreSQL 16 gives the
+  administrator who created the role, which confers no read access, so every job
+  would fail.
 
 ### D10 — Drift check as a pre-commit hook, cross-checked by a Django test
 
@@ -345,7 +399,9 @@ job (reader sync, a replaced version that could not be dropped), and the actions
 snapshot. Refresh and snapshot creation enqueue Celery tasks; snapshot deletion
 runs within the request because it only drops a schema. Before any action the
 page checks the import lock and refuses with the reason. While a job runs, the
-page reloads itself every 15 seconds.
+page reloads itself every 15 seconds. The confirmation before deleting a
+snapshot takes the schema name from a data attribute of the form and inserts it
+as text; no schema name is written into inline JavaScript.
 
 ### D12 — Copy schemas carry an ownership marker
 
@@ -366,7 +422,8 @@ Every copy job holds the global import lock for its whole run (D7), so a marked
 staging schema present when a refresh or snapshot starts belongs to a job that
 no longer runs. At its start, before creating its own staging schema, the job
 drops every marked staging and retired schema with the lock timeout of D6; one
-that a reader still holds waits for the next run. A worker killed mid-load, for
+that a reader still holds waits for the next run, and the job adds a warning
+naming it (D5). A worker killed mid-load, for
 example by a deploy restarting Celery, leaves its partial copy only until the
 next refresh or snapshot.
 
@@ -381,6 +438,58 @@ Alternatives considered:
 - *Ownership by the schema's PostgreSQL owner.* Rejected: the writer account
   owns every schema created under it, including any created by hand, so
   ownership does not tell them apart.
+
+### D13 — Copy job logs carry no production data
+
+The copy holds personal data, and a PostgreSQL error raised while loading can
+quote the row it failed on: in `DETAIL` and `CONTEXT`, and for type-conversion
+errors such as `invalid input syntax for type integer: "…"` or
+`value "…" is out of range for type integer` in the primary message itself, for
+example when the column type of an export definition drifts from the data.
+Copy jobs therefore log a database error through one helper that records only
+the error type, the SQLSTATE code and the schema, table, column and constraint
+names that PostgreSQL reports in the error's diagnostic fields — never the
+message text, and without a traceback. The failure log of a job and the warnings
+of the staging and retired cleanup use the same helper. Errors outside the
+database keep their message and traceback.
+
+Alternatives considered:
+
+- *Log the primary message without `DETAIL` and `CONTEXT`* (the first fix).
+  Rejected: type-conversion errors carry the value in the primary message.
+- *Log a fixed text per SQLSTATE.* Rejected: it drops the object names an
+  administrator needs to locate the failure, which the diagnostic fields
+  provide without data.
+
+### D14 — Operator documentation and generated module pages
+
+A Czech page in the installation and deployment section of the documentation
+(`docs/source/02_instalace_nasazeni/`) is the durable home of the operator and
+setup procedures: the target server and its sizing, the writer account, the
+reader role and the reader accounts (membership only through the job, D9),
+network access, the secret key, the settings item and who can see it (D2), the
+first refresh and its checks, the schedule, snapshots, out-of-space failures and
+schemas held by readers, the change of reader role, rollback, and the drift
+check. The writer password key joins the `db_conf` table of `secrets.rst`. The
+page cites no change or task identifiers.
+
+`docs/generate_module_docs.py` documents only the top-level modules of each app,
+so the copy's package has no generated pages. The generator gains an explicit
+list of packages whose modules it documents, holding only the copy's package;
+their pages are generated into the owning app's directory and listed in its
+index like any other module.
+
+Alternatives considered:
+
+- *Document every subpackage.* Rejected: it would also import the modules of
+  `webclient/settings`, which configure the whole application when imported,
+  and document `core/templatetags` and `heslar/ruian_sync`, which are outside
+  this change.
+- *A hand-written module page under `04_02_moduly/core/`.* Rejected: the
+  generator rebuilds that directory's index from the pages it generates, so the
+  page would fall out of the table of contents.
+- *Keep the procedures in the issue comment.* Rejected: the comment is not
+  versioned with the code it describes.
 
 ## Risks / Trade-offs
 
@@ -407,13 +516,18 @@ Alternatives considered:
   TTL.
 - [A scheduled refresh fails every day] → it is attempted once a day (D8); the
   copy page shows the failure until it is fixed.
+- [A reader keeps a replaced or leftover copy open for a long time] → that
+  schema stays and uses disk space; every job warns with its name (D5, D12), and
+  the operator documentation describes the manual removal (D14).
+- [Staff without superuser rights read the settings item] → accepted by the
+  maintainer (D2); the item holds no secret.
 
 ## Migration Plan
 
 1. IT administrators prepare the target server: the copy database, the writer
    account (owner of the copy database, `ADMIN OPTION` on the reader role), the
-   reader role, and the reader accounts. Network access from the Celery workers
-   to the target server.
+   reader role, and the reader accounts, which receive the role only from the
+   job (D9). Network access from the Celery workers to the target server.
 2. Add the writer password under the new key in `/run/secrets/db_conf` on each
    environment.
 3. Deploy the application; create the settings item in the administration;
@@ -432,7 +546,14 @@ shows nothing once the settings item is gone); then delete the settings item, so
 that no manual job can start either, and, if wanted, drop the copy database. A
 job killed instead of awaited leaves at most a staging schema, which dropping
 the copy database removes. Production holds no new object, so nothing needs to
-be reverted there.
+be reverted there. Before reverting the application image to a version without
+the copy, delete the periodic task `db_copy_schedule_tick` in the
+administration: `DatabaseScheduler` keeps it as a database row and does not
+remove entries missing from `CELERY_BEAT_SCHEDULE`, so beat would keep sending a
+task that the older workers do not know every 15 minutes. Deploying a version
+with the copy again recreates the row from `CELERY_BEAT_SCHEDULE`.
+
+The operator documentation (D14) carries these procedures for administrators.
 
 ## Open Questions
 

@@ -3,9 +3,16 @@
 
 Účty a jejich hesla zakládají správci AMČR a IT admini; aplikace jen udržuje členství účtů ze seznamu
 v nastavení ve čtecí roli a roli uděluje ``USAGE`` a ``SELECT`` na zveřejněná schémata, která založily
-úlohy kopie. Zapisující účet a členové s ``ADMIN OPTION`` se nikdy neodebírají. Přístup se slaďuje na
-začátku každé obnovy a snapshotu, takže účet odebraný ze seznamu přijde o přístup, i když úloha potom
-selže.
+úlohy kopie. Přístup se slaďuje na začátku každé obnovy a snapshotu, takže účet odebraný ze seznamu
+přijde o přístup, i když úloha potom selže.
+
+Neuvedený člen role (kromě zapisujícího účtu), jehož členství mu dovoluje práva role používat
+(``INHERIT`` nebo ``SET``), o členství přijde, i když má ``ADMIN OPTION``. PostgreSQL 16 dovolí
+zapisujícímu účtu odebrat jen členství, která sám udělil; jiná ponechá s varováním. Proto se členství
+po odebrání načtou znovu, a může-li neuvedený člen roli dál používat, slaďování selže s jeho názvem
+a úloha skončí dřív, než čte produkci. Čtecí účty proto dostávají roli jen od úloh kopie. Členství jen
+s ``ADMIN OPTION`` (bez ``INHERIT`` a ``SET``) zůstává, protože kopii číst nedovolí; takové členství
+PostgreSQL 16 dává správci bez práv superuživatele, který roli založil s ``CREATEROLE``.
 
 Změna čtecí role: IT admini založí novou roli bez přihlášení (``NOLOGIN``) a zapisujícímu účtu ji
 udělí s ``ADMIN OPTION``; superadmin novou roli zapíše do nastavení kopie. Příští obnova nebo snapshot
@@ -24,9 +31,11 @@ from psycopg2 import sql
 
 logger = logging.getLogger(__name__)
 
+#: Členové role a zda jim některé jejich členství dovoluje používat práva role (``INHERIT`` nebo ``SET``).
 _MEMBERS = (
-    "SELECT r.rolname, m.admin_option FROM pg_auth_members m "
-    "JOIN pg_roles r ON r.oid = m.member JOIN pg_roles g ON g.oid = m.roleid WHERE g.rolname = %s"
+    "SELECT r.rolname, bool_or(m.inherit_option OR m.set_option) FROM pg_auth_members m "
+    "JOIN pg_roles r ON r.oid = m.member JOIN pg_roles g ON g.oid = m.roleid WHERE g.rolname = %s "
+    "GROUP BY r.rolname"
 )
 
 
@@ -49,15 +58,18 @@ def sync_reader_access(target_kwargs: dict, copy_settings) -> list[dict]:
     """
     Sladí členství ve čtecí roli se seznamem účtů v nastavení a udělí roli přístup ke schématům kopie.
 
-    Uvedeným existujícím účtům roli udělí, neuvedeným členům ji odebere; zapisující účet a členy
-    s ``ADMIN OPTION`` ponechá. Neexistující uvedené účty vrátí jako upozornění. Roli z nastavení udělí
-    ``USAGE`` a ``SELECT`` na každé zveřejněné schéma se značkou kopie, takže po změně role čtou účty
-    i dříve vytvořené snapshoty.
+    Uvedeným existujícím účtům roli udělí a neexistující uvedené účty vrátí jako upozornění. Neuvedeným
+    členům kromě zapisujícího účtu odebere členství, které jim dovoluje práva role používat, i když mají
+    ``ADMIN OPTION``; členství jen s ``ADMIN OPTION`` ponechá. Roli z nastavení udělí ``USAGE``
+    a ``SELECT`` na každé zveřejněné schéma se značkou kopie, takže po změně role čtou účty i dříve
+    vytvořené snapshoty.
 
     :param target_kwargs: Parametry ``psycopg2.connect`` zapisujícího spojení.
     :param copy_settings: Ověřené nastavení kopie DB (:class:`core.db_copy.config.CopySettings`).
     :return: Upozornění ve tvaru ``{"id": <překladové ID>, "params": {...}}``.
     :raises psycopg2.Error: Pokud zapisující účet nemůže členství nebo práva změnit.
+    :raises core.db_copy.pipeline.CopyJobError: ``core.db_copy.failure.reader_not_revoked`` s názvy účtů,
+        které po odebrání mohou roli dál používat (členství udělila jiná role než zapisující účet).
     """
     role = copy_settings.reader_role
     listed = list(copy_settings.reader_accounts)
@@ -69,26 +81,30 @@ def sync_reader_access(target_kwargs: dict, copy_settings) -> list[dict]:
             cursor.execute("SELECT rolname FROM pg_roles WHERE rolname = ANY(%s)", (listed,))
             existing = {row[0] for row in cursor.fetchall()}
             cursor.execute(_MEMBERS, (role,))
-            members = {name: admin for name, admin in cursor.fetchall()}
+            members = dict(cursor.fetchall())
             for name in listed:
                 if name not in existing:
                     warnings.append({"id": "core.db_copy.warning.missing_account", "params": {"account": name}})
                 elif name not in members:
                     cursor.execute(sql.SQL("GRANT {} TO {}").format(sql.Identifier(role), sql.Identifier(name)))
                     logger.info("core.db_copy.access.granted", extra={"account": name})
-            for name, admin in members.items():
-                if name not in listed and not admin and name != copy_settings.user:
-                    cursor.execute(sql.SQL("REVOKE {} FROM {}").format(sql.Identifier(role), sql.Identifier(name)))
-                    logger.info("core.db_copy.access.revoked", extra={"account": name})
+            for name in _unlisted_readers(members, listed, copy_settings.user):
+                cursor.execute(sql.SQL("REVOKE {} FROM {}").format(sql.Identifier(role), sql.Identifier(name)))
+                logger.info("core.db_copy.access.revoked", extra={"account": name})
+            cursor.execute(_MEMBERS, (role,))
+            remaining = _unlisted_readers(dict(cursor.fetchall()), listed, copy_settings.user)
+            if remaining:
+                logger.error("core.db_copy.access.not_revoked", extra={"role": role, "accounts": remaining})
+                raise pipeline.CopyJobError(
+                    "core.db_copy.failure.reader_not_revoked", {"role": role, "accounts": ", ".join(remaining)}
+                )
             for schema in pipeline.published_schemas(cursor):
-                cursor.execute(
-                    sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(sql.Identifier(schema), sql.Identifier(role))
-                )
-                cursor.execute(
-                    sql.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA {} TO {}").format(
-                        sql.Identifier(schema), sql.Identifier(role)
-                    )
-                )
+                pipeline.grant_reader_access(cursor, schema, role)
     finally:
         connection.close()
     return warnings
+
+
+def _unlisted_readers(members: dict[str, bool], listed: list[str], writer: str) -> list[str]:
+    """Seřazení neuvedení členové kromě zapisujícího účtu, kterým členství dovoluje práva role používat."""
+    return sorted(name for name, usable in members.items() if usable and name not in listed and name != writer)

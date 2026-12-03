@@ -88,6 +88,13 @@ version of the rolling copy.
 - **THEN** the refresh is reported as completed, with a warning on the copy page
 - **AND** the next refresh or snapshot drops the replaced version
 
+#### Scenario: Replaced version still in use
+
+- **GIVEN** a reader still holds the replaced version of the rolling copy when a refresh publishes
+- **WHEN** the refresh cannot drop the replaced version
+- **THEN** the refresh is reported as completed, with a warning on the copy page naming the schema left in place
+- **AND** every later refresh or snapshot that still cannot drop it shows the warning again, and the first one that can drops it
+
 ### Requirement: Superadmin starts a refresh by hand
 
 A superadmin SHALL be able to start a refresh of the rolling copy from the
@@ -122,7 +129,8 @@ SHALL be denied the page and its actions.
 The system SHALL refresh the rolling copy automatically once a day at the time
 set in the copy settings, without user action, SHALL retry later the same day
 when the refresh could not start at that time, and SHALL NOT start another
-scheduled refresh the same day after a scheduled refresh has started and failed.
+scheduled refresh the same day after a scheduled refresh has started and failed,
+nor start two scheduled refreshes from checks that run at the same time.
 
 #### Scenario: Scheduled time passes
 
@@ -144,6 +152,12 @@ scheduled refresh the same day after a scheduled refresh has started and failed.
 - **WHEN** the scheduled time passes
 - **THEN** the refresh does not start and the skip is logged
 - **AND** the refresh starts at a later check the same day once the bulk import has finished
+
+#### Scenario: Two checks run at the same time
+
+- **GIVEN** the scheduled time has passed today and no scheduled refresh has started since
+- **WHEN** two scheduler checks run at the same moment
+- **THEN** at most one of them starts a scheduled refresh
 
 ### Requirement: Superadmin manages named snapshots
 
@@ -216,7 +230,8 @@ SHALL remove a partial schema that an interrupted job left behind.
 
 A refresh or snapshot SHALL NOT start while a bulk import or another copy job
 is running, and a bulk import SHALL NOT start while a copy job is running; the
-administration SHALL state the reason in each case.
+administration SHALL state the reason in each case. A copy job that has lost the
+import lock SHALL NOT publish its result.
 
 #### Scenario: Refresh requested during a bulk import
 
@@ -242,6 +257,13 @@ administration SHALL state the reason in each case.
 - **WHEN** recording or clearing the job's status fails
 - **THEN** the copy job releases the import lock when it ends
 - **AND** a bulk import requested afterwards starts
+
+#### Scenario: Lock lost while publishing
+
+- **GIVEN** a refresh is publishing its result and waits for a lock in the copy database
+- **WHEN** the refresh loses the import lock before its publication is committed
+- **THEN** the refresh fails and readers keep seeing the previous version of the rolling copy
+- **AND** the refresh's staging schema is removed
 
 ### Requirement: Listed accounts can only read the copy
 
@@ -293,6 +315,32 @@ or snapshot starts, whether or not that job then completes.
 - **WHEN** a refresh runs
 - **THEN** the refresh completes and the copy page shows a warning naming the missing account
 
+### Requirement: Unlisted members cannot read through the reader role
+
+When a refresh or snapshot starts, every member of the reader role other than
+the listed accounts and the writer account SHALL lose the ability to use the
+role's privileges, including members that may administer the role; a job that
+cannot remove such access SHALL fail before reading production.
+
+#### Scenario: Unlisted member that administers the role
+
+- **GIVEN** an account that is not listed is a member of the reader role with the right to administer it and can read the copy through the role
+- **WHEN** the next refresh or snapshot starts
+- **THEN** the account can no longer read the rolling copy or any snapshot
+
+#### Scenario: Access the writer account cannot remove
+
+- **GIVEN** an account that is not listed can read the copy through a membership in the reader role that the writer account cannot revoke
+- **WHEN** a refresh starts
+- **THEN** the refresh fails before reading production and the copy page names the account
+- **AND** readers keep seeing the previous version of the rolling copy
+
+#### Scenario: Membership that only administers the role
+
+- **GIVEN** an account that is not listed holds a membership in the reader role that lets it administer the role but not use its privileges
+- **WHEN** a refresh runs
+- **THEN** the membership is left in place and the refresh does not fail because of it
+
 ### Requirement: Writer password stays in server secrets
 
 The password of the account that writes the copy SHALL come from server
@@ -314,6 +362,25 @@ in the administration.
 - **GIVEN** the server secrets hold no password for the writer account
 - **WHEN** a refresh runs
 - **THEN** it fails and the copy page names the missing secret key without revealing any secret value
+
+### Requirement: Job logs carry no production data
+
+Log entries written by copy jobs SHALL NOT contain values of production rows; a
+database error SHALL be logged by its type, its SQLSTATE code and the names of
+the database objects that PostgreSQL reports for it.
+
+#### Scenario: Load fails on a row value
+
+- **GIVEN** a production value does not fit the type that an export definition reads or stores it as
+- **WHEN** the refresh fails on that value
+- **THEN** an error-level log entry names the error type and the SQLSTATE code
+- **AND** no log entry of the job contains the value
+
+#### Scenario: Cleanup fails with a database error
+
+- **WHEN** dropping a staging or replaced schema fails with a database error
+- **THEN** a warning-level log entry names the error type, the SQLSTATE code and the schema
+- **AND** the entry contains no value from a production row
 
 ### Requirement: Export queries are not cut off by the application timeout
 

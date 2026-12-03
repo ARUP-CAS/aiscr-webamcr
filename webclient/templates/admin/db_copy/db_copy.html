@@ -107,7 +107,7 @@
               <td>{{ snapshot.snapshot_at|date:"j. n. Y H:i:s" }}</td>
               <td>{{ snapshot.size_mb }}</td>
               <td>
-                <form method="post" onsubmit="return confirm('{% trans "core.templates.admin.db_copy.delete_confirm" %} {{ snapshot.name }}');">
+                <form method="post" class="db-copy-delete" data-confirm="{% trans "core.templates.admin.db_copy.delete_confirm" %} {{ snapshot.name }}">
                   {% csrf_token %}
                   <input type="hidden" name="action" value="delete">
                   <input type="hidden" name="name" value="{{ snapshot.name }}">
@@ -129,6 +129,16 @@
         <p class="help">{% trans "core.templates.admin.db_copy.snapshot_name_help" %}</p>
       </form>
     </div>
+    <script>
+      // Potvrzení smazání čte text z atributu data-confirm; název schématu se tak nikdy nevkládá do JavaScriptu.
+      document.querySelectorAll("form.db-copy-delete").forEach(function (form) {
+        form.addEventListener("submit", function (event) {
+          if (!window.confirm(form.dataset.confirm)) {
+            event.preventDefault();
+          }
+        });
+      });
+    </script>
   {% endif %}
 </div>
 {% endblock content %}

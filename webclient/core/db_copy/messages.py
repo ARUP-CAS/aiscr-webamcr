@@ -15,10 +15,12 @@ REASONS = (
     gettext_noop("core.db_copy.busy.import"),
     gettext_noop("core.db_copy.busy.copy"),
     gettext_noop("core.db_copy.failure.lock_lost"),
+    gettext_noop("core.db_copy.failure.publish_busy"),
     gettext_noop("core.db_copy.failure.constraint"),
     gettext_noop("core.db_copy.failure.insufficient_resources"),
     gettext_noop("core.db_copy.failure.missing_reader_role"),
     gettext_noop("core.db_copy.failure.reader_access"),
+    gettext_noop("core.db_copy.failure.reader_not_revoked"),
     gettext_noop("core.db_copy.failure.foreign_schema"),
     gettext_noop("core.db_copy.failure.configuration"),
     gettext_noop("core.db_copy.failure.unexpected"),
@@ -30,6 +32,7 @@ REASONS = (
     gettext_noop("core.db_copy.snapshot.not_owned"),
     gettext_noop("core.db_copy.warning.missing_account"),
     gettext_noop("core.db_copy.warning.retired_cleanup"),
+    gettext_noop("core.db_copy.warning.schema_busy"),
 )
 
 #: Zprávy stránky kopie po provedené akci.

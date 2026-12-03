@@ -2593,6 +2593,18 @@ msgid "core.db_copy.warning.retired_cleanup"
 msgstr "Nahrazenou verzi kopie se nepodařilo smazat; smaže ji příští obnova nebo snapshot."
 
 #: core/db_copy/messages.py
+msgid "core.db_copy.warning.schema_busy"
+msgstr "Schéma „{schema}“ právě někdo čte, a proto ho nešlo smazat; smaže ho některá další obnova nebo snapshot, případně ho IT admin smaže ručně."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.failure.publish_busy"
+msgstr "Zveřejnění „{name}“ nedostalo včas zámek, který drží jiná transakce v databázi kopie; dosavadní verze zůstala beze změny. Zkuste to znovu později."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.failure.reader_not_revoked"
+msgstr "Účty {accounts} mohou dál číst přes čtecí roli {role}, protože jim členství udělil jiný účet než zapisující a aplikace ho nemůže odebrat; členství musí odebrat IT admin. Úloha skončila před čtením produkce."
+
+#: core/db_copy/messages.py
 msgid "core.templates.admin.db_copy.queued.refresh"
 msgstr "Obnova průběžné kopie byla zařazena do fronty."
 

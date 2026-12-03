@@ -344,7 +344,7 @@ Funkce
    :param filename: Název souboru Python (např. ``models.py``).
    :return: tuple: (title, description)
 
-.. py:function:: generate_rst_for_file(source_file, module_dir_name, output_dir, mode)
+.. py:function:: generate_rst_for_file(source_file, module_dir_name, output_dir, mode, package)
 
    Vygeneruje dokumentaci RST pro jeden soubor Python.
 
@@ -352,6 +352,8 @@ Funkce
    :param module_dir_name: Název adresáře modulu.
    :param output_dir: Výstupní adresář pro soubory RST.
    :param mode: Režim generování (``autodoc`` nebo ``explicit``).
+   :param package: Podbalíček aplikace se souborem (např. ``db_copy``); prázdný u modulů aplikace.
+       Stránka modulu podbalíčku se jmenuje ``<podbalíček>.<modul>.rst``.
    :return: True v případě úspěchu, False v opačném případě.
 
 .. py:function:: generate_index_rst(module_dir_name, generated_files, output_dir)

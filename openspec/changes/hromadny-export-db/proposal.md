@@ -54,6 +54,11 @@ identifiers instead of internal IDs — without opening production to them.
   import lock.
 - A CI test that needs no database connection and fails when an export query no
   longer matches the columns its import class expects.
+- Log entries of the copy jobs that name error types, SQLSTATE codes and
+  database objects, never values from production rows.
+- Czech operator and setup documentation for the copy in the installation and
+  deployment section of the documentation, and generated module documentation
+  for the copy's package.
 
 Decided during promotion (2026-12-02), deviating from the issue: the issue's
 acceptance item that snapshots over a retention limit are removed is replaced
@@ -64,6 +69,15 @@ Decided after the implementation review (2026-12-02): every finding of the
 review of
 [ARUP-CAS/aiscr-webamcr#4582](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4582#pullrequestreview-6153033110)
 is fixed in this change; see `design.md` (Context).
+
+Decided after the second implementation review (2026-12-03): the findings of the
+review of
+[ARUP-CAS/aiscr-webamcr#4582](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4582#pullrequestreview-6160284307)
+are fixed in this change, with two exceptions. A replaced or leftover copy that a
+reader still holds is reported as a warning of the job, and its manual removal is
+documented, without listing such schemas on the copy page. The permissions that
+the generic `CustomAdminSettings` admin applies to the copy settings item are
+accepted as implemented. See `design.md` (Context).
 
 Out of scope:
 
@@ -81,6 +95,10 @@ Out of scope:
   the same trusted internal network as the Celery workers.
 - Revoking the privileges of a reader role that is no longer configured; IT
   administrators do it when they retire the role.
+- Listing or deleting leftover staging and retired schemas on the copy page; a
+  warning of the job and documented manual removal cover them.
+- A superuser-only gate on the copy settings item beyond the model permissions
+  that `CustomAdminSettings` already applies.
 
 This change affects application behaviour only. It touches no governance
 surface, and no aiscr-management hub baseline or sync path supplies any file it
@@ -124,6 +142,12 @@ its side of the mutual exclusion is stated in `readable-db-copy`.
   admin templates; `locale/cs/LC_MESSAGES/django.po` and
   `locale/en/LC_MESSAGES/django.po`; tests; generated module documentation
   under `docs/source/04_django_aplikace/04_02_moduly/`.
+- `docs/generate_module_docs.py`: an explicit list of packages whose modules are
+  documented, holding the copy's package, whose pages are generated under
+  `docs/source/04_django_aplikace/04_02_moduly/core/`.
+- `docs/source/02_instalace_nasazeni/`: a new Czech operator and setup page for
+  the copy, its entry in `index.rst`, and the writer password key in the
+  `db_conf` table of `secrets.rst`.
 - Outside the repository: the target server, a writer account with the rights
   described in `design.md`, the reader role and reader accounts, and the
   password key in the server secret.

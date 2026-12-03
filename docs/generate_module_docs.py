@@ -59,6 +59,11 @@ SKIP_FILES = {"urls.py", "__init__.py", "apps.py"}
 # Adresáře k přeskočení (nejsou to Django aplikace).
 SKIP_DIRS = {"static", "templates", "locale", "__pycache__", "services"}
 
+# Podbalíčky aplikací, jejichž moduly se dokumentují spolu s moduly aplikace. Ostatní podbalíčky
+# generátor nedokumentuje; stránky modulů podbalíčku vzniknou v adresáři aplikace jako
+# ``<podbalíček>.<modul>.rst`` a jsou uvedené v jejím ``index.rst``.
+DOCUMENTED_PACKAGES: Dict[str, Tuple[str, ...]] = {"core": ("db_copy",)}
+
 # Sleduje, zda došlo ke změně souborů.
 changes_detected = False
 
@@ -1711,22 +1716,29 @@ def get_module_title_and_description(module_dir_name: str, filename: str) -> Tup
     return title, description
 
 
-def generate_rst_for_file(source_file: Path, module_dir_name: str, output_dir: Path, mode: str = "autodoc") -> bool:
+def generate_rst_for_file(
+    source_file: Path, module_dir_name: str, output_dir: Path, mode: str = "autodoc", package: str = ""
+) -> bool:
     """Vygeneruje dokumentaci RST pro jeden soubor Python.
 
     :param source_file: Cesta ke zdrojovému souboru Python.
     :param module_dir_name: Název adresáře modulu.
     :param output_dir: Výstupní adresář pro soubory RST.
     :param mode: Režim generování (``autodoc`` nebo ``explicit``).
+    :param package: Podbalíček aplikace se souborem (např. ``db_copy``); prázdný u modulů aplikace.
+        Stránka modulu podbalíčku se jmenuje ``<podbalíček>.<modul>.rst``.
     :return: True v případě úspěchu, False v opačném případě.
     """
     global changes_detected
     filename = source_file.name
-    module_name = f"{module_dir_name}.{source_file.stem}"
-    output_file = output_dir / f"{source_file.stem}.rst"
+    stem = f"{package}.{source_file.stem}" if package else source_file.stem
+    module_name = f"{module_dir_name}.{stem}"
+    output_file = output_dir / f"{stem}.rst"
 
     # Get module info
-    module_title, module_description = get_module_title_and_description(module_dir_name, filename)
+    module_title, module_description = get_module_title_and_description(
+        module_dir_name, f"{stem}.py" if package else filename
+    )
 
     try:
         if mode == "explicit":
@@ -1787,7 +1799,7 @@ def generate_index_rst(module_dir_name: str, generated_files: List[str], output_
             sorted_files.append(f)
 
     # Vytvoří položky toctree (bez přípony .py)
-    toctree_entries = [f.replace(".py", "") for f in sorted_files]
+    toctree_entries = [f.removesuffix(".py") for f in sorted_files]
 
     # Module display name
     module_display = module_dir_name.upper()
@@ -1868,6 +1880,15 @@ def process_module(module_dir_name: str, mode: str = "autodoc") -> bool:
         # Generate RST
         if generate_rst_for_file(source_file, module_dir_name, output_dir, mode):
             generated_files.append(filename)
+
+    # Moduly podbalíčků ze seznamu DOCUMENTED_PACKAGES se pojmenují ``<podbalíček>.<modul>``.
+    for package in DOCUMENTED_PACKAGES.get(module_dir_name, ()):
+        for source_file in sorted((source_dir / package).glob("*.py")):
+            if source_file.name in SKIP_FILES or not has_meaningful_code(source_file):
+                skipped_files.append(f"{package}/{source_file.name}")
+                continue
+            if generate_rst_for_file(source_file, module_dir_name, output_dir, mode, package=package):
+                generated_files.append(f"{package}.{source_file.name}")
 
     # Generate index.rst
     if generated_files:

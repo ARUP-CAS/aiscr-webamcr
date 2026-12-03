@@ -89,20 +89,19 @@ class CopyJobLifecycleTest(SimpleTestCase):
         self.enterContext(mock.patch.object(jobs, "_ImportLock", _RecordingLock))
         self.redis = FakeRedis(decode_responses=True)
 
-    def run_job(self, work, heartbeat_seconds=60, on_start=None):
+    def run_job(self, work, heartbeat_seconds=60):
         """
         Spustí obnovu s nahrazeným sestavením schématu.
 
         :param work: Volání ``(copy_settings, lock) -> (result, warnings)`` místo sestavení.
         :param heartbeat_seconds: Interval obnovy zámku.
-        :param on_start: Volání po získání zámku.
         :return: Výsledek úlohy.
         """
         with (
             mock.patch.object(jobs, "_redis", return_value=self.redis),
             mock.patch.object(jobs, "_build", side_effect=lambda copy_settings, lock, *args: work(copy_settings, lock)),
         ):
-            return jobs.run_refresh(heartbeat_seconds=heartbeat_seconds, on_start=on_start)
+            return jobs.run_refresh(heartbeat_seconds=heartbeat_seconds)
 
     def assert_lock_released(self):
         """Zámek importu není držený a vlákno obnovy zámku skončilo."""
@@ -187,21 +186,14 @@ class CopyJobLifecycleTest(SimpleTestCase):
         self.assertTrue(outcome.succeeded, outcome.reason)
         self.assert_lock_released()
 
-    def test_on_start_runs_only_after_lock(self):
-        """``on_start`` proběhne po získání zámku a před sestavením; při obsazeném zámku neproběhne."""
-        order = []
-
-        def work(copy_settings, lock):
-            order.append("work")
-            return None, []
-
-        self.run_job(work, on_start=lambda: order.append("start"))
-        self.assertEqual(order, ["start", "work"])
+    def test_busy_lock_does_not_start_the_job(self):
+        """Drží-li zámek import, úloha nezačne, sestavení neproběhne a zámek importu zůstane."""
         self.redis.set(LOCK_KEY, "import-token")
-        on_start = mock.Mock()
-        outcome = self.run_job(lambda copy_settings, lock: (None, []), on_start=on_start)
+        work = mock.Mock(return_value=(None, []))
+        outcome = self.run_job(work)
         self.assertEqual((outcome.started, outcome.reason["id"]), (False, "core.db_copy.busy.import"))
-        on_start.assert_not_called()
+        work.assert_not_called()
+        self.assertEqual(self.redis.get(LOCK_KEY), "import-token")
 
 
 class CopyStatusTest(SimpleTestCase):
@@ -227,9 +219,9 @@ class FailureLoggingTest(SimpleTestCase):
     """Log selhání úlohy nese příčinu bez hodnot řádků z chyby PostgreSQL."""
 
     def test_cause_is_logged_without_detail(self):
-        """Příčina selhání se zaloguje typem a první větou chyby; řádek ``DETAIL`` s hodnotami se vynechá."""
+        """Příčina selhání se zaloguje typem a kódem chyby; zpráva ani řádek ``DETAIL`` s hodnotami se nezalogují."""
         cause = psycopg2.errors.ForeignKeyViolation(
-            'insert or update on table "zaznamy" violates foreign key constraint "zaznamy_typ_fkey"\n'
+            'insert or update on table "zaznamy" violates foreign key constraint "TAJNA-HODNOTA"\n'
             'DETAIL:  Key (typ)=(TAJNA-HODNOTA) is not present in table "heslar".\n'
         )
         error = pipeline.CopyJobError("core.db_copy.failure.constraint", {"table": "zaznamy"})
@@ -239,9 +231,7 @@ class FailureLoggingTest(SimpleTestCase):
         self.assertEqual(reason["id"], "core.db_copy.failure.constraint")
         logged = logs.records[0].cause
         self.assertEqual(logged["type"], "ForeignKeyViolation")
-        self.assertEqual(
-            logged["message"], 'insert or update on table "zaznamy" violates foreign key constraint "zaznamy_typ_fkey"'
-        )
+        self.assertNotIn("message", logged)
         self.assertNotIn("TAJNA-HODNOTA", json.dumps(logged))
 
     def fail(self, error):
@@ -268,10 +258,10 @@ class FailureLoggingTest(SimpleTestCase):
         self.assertNotIn("TAJNA-HODNOTA", json.dumps(getattr(record, "cause", None)))
 
     def test_unexpected_database_error_is_logged_without_traceback(self):
-        """Neočekávaná chyba PostgreSQL se zaloguje souhrnem bez tracebacku a bez řádku ``CONTEXT``."""
+        """Neočekávaná chyba PostgreSQL se zaloguje souhrnem bez tracebacku, bez zprávy i bez řádku ``CONTEXT``."""
         reason, record = self.fail(
             psycopg2.errors.InvalidTextRepresentation(
-                'invalid input syntax for type integer: "x"\n'
+                'invalid input syntax for type integer: "TAJNA-HODNOTA"\n'
                 'CONTEXT:  COPY zaznamy, line 3, column cislo: "TAJNA-HODNOTA"\n'
             )
         )
@@ -279,7 +269,8 @@ class FailureLoggingTest(SimpleTestCase):
             reason, {"id": "core.db_copy.failure.unexpected", "params": {"error": "InvalidTextRepresentation"}}
         )
         self.assertIsNone(record.exc_info)
-        self.assertEqual(record.cause["message"], 'invalid input syntax for type integer: "x"')
+        self.assertEqual(record.cause["type"], "InvalidTextRepresentation")
+        self.assertNotIn("message", record.cause)
         self.assert_no_row_values(record)
 
     def test_error_chained_to_database_error_is_logged_without_traceback(self):

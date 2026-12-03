@@ -34,9 +34,9 @@ STATUS_RUNNING_KEY = "db_copy_status_running"
 STATUS_FAILURE_KEY = "db_copy_status_last_failure"
 STATUS_WARNINGS_KEY = "db_copy_status_last_warnings"
 STATUS_TTL_SECONDS = 60 * 60 * 24 * 60
-#: Den (ISO ``YYYY-MM-DD``), kdy naposledy začala plánovaná obnova, ať skončila jakkoli.
-SCHEDULE_ATTEMPT_KEY = "db_copy_schedule_attempted_on"
-SCHEDULE_ATTEMPT_TTL_SECONDS = 60 * 60 * 24 * 2
+#: Předpona klíče, kterým tik plánovače zabírá den plánované obnovy (``<předpona>:<YYYY-MM-DD>``).
+SCHEDULE_CLAIM_KEY_PREFIX = "db_copy_schedule_claim"
+SCHEDULE_CLAIM_TTL_SECONDS = 60 * 60 * 24 * 2
 TARGET_CONNECT_TIMEOUT = 10
 
 JOB_REFRESH = "refresh"
@@ -139,9 +139,7 @@ def _target_kwargs(copy_settings) -> dict:
     return {**config.target_connection_kwargs(copy_settings), "connect_timeout": TARGET_CONNECT_TIMEOUT}
 
 
-def _run(
-    job: str, work, name: str | None = None, heartbeat_seconds: float = HEARTBEAT_SECONDS, on_start=None
-) -> JobOutcome:
+def _run(job: str, work, name: str | None = None, heartbeat_seconds: float = HEARTBEAT_SECONDS) -> JobOutcome:
     """Společný průběh úlohy: nastavení, zámek, stav, zpracování chyb; zámek uvolní vždy."""
     copy_settings = config.load_settings()
     if copy_settings is None:
@@ -153,19 +151,17 @@ def _run(
         logger.info("core.db_copy.jobs.busy", extra={"job": job, "reason": busy})
         return JobOutcome(started=False, reason=_reason(busy))
     try:
-        return _run_locked(job, work, name, copy_settings, redis, lock, on_start)
+        return _run_locked(job, work, name, copy_settings, redis, lock)
     finally:
         lock.release()
 
 
-def _run_locked(job: str, work, name, copy_settings, redis, lock: _ImportLock, on_start) -> JobOutcome:
+def _run_locked(job: str, work, name, copy_settings, redis, lock: _ImportLock) -> JobOutcome:
     """Průběh úlohy s drženým zámkem; stav běžící úlohy nese token zámku a maže se jen s ním."""
     running = json.dumps({"job": job, "name": name, "started_at": timezone.now().isoformat(), "token": lock.token})
     _bookkeep("running", lambda: redis.set(STATUS_RUNNING_KEY, running, ex=LOCK_TTL_SECONDS))
     try:
         logger.info("core.db_copy.jobs.start", extra={"job": job, "snapshot": name})
-        if on_start is not None:
-            on_start()
         try:
             result, warnings = work(copy_settings, lock)
         except Exception as error:  # noqa: BLE001 - každé selhání se zaznamená pro administraci
@@ -185,20 +181,6 @@ def _record_success(redis, warnings: list[dict]) -> None:
     redis.set(STATUS_WARNINGS_KEY, json.dumps(warnings), ex=STATUS_TTL_SECONDS)
 
 
-def _error_summary(error: BaseException | None) -> dict | None:
-    """
-    Popíše chybu pro log bez řádků ``DETAIL`` a ``CONTEXT``, které u chyb PostgreSQL nesou hodnoty řádků.
-
-    :param error: Zachycená výjimka, nebo ``None``.
-    :return: ``{"type": ..., "pgcode": ..., "message": ...}`` s první větou chyby, nebo ``None``.
-    """
-    if error is None:
-        return None
-    diag = getattr(error, "diag", None)
-    message = getattr(diag, "message_primary", None) or next(iter(str(error).splitlines()), "")
-    return {"type": type(error).__name__, "pgcode": getattr(error, "pgcode", None), "message": message}
-
-
 def _database_error_in_chain(error: BaseException | None) -> bool:
     """Zjistí, zda výjimka nebo některá z jejích příčin či kontextů je chyba PostgreSQL."""
     seen = set()
@@ -214,11 +196,13 @@ def _failure_reason(job: str, error: BaseException) -> dict:
     """
     Převede výjimku na důvod pro administraci a zaloguje ji na úrovni error.
 
-    Chyby PostgreSQL se logují jen souhrnem z :func:`_error_summary` a bez tracebacku: jejich úplný text
-    (``DETAIL``, ``CONTEXT``) může nést hodnoty řádků produkce.
+    Chyby PostgreSQL se logují jen souhrnem z :func:`core.db_copy.pipeline.error_summary` a bez
+    tracebacku: jejich text, a u chyb převodu typu i hlavní zpráva, může nést hodnoty řádků produkce.
     """
     if pipeline.is_insufficient_resources(error):
-        logger.error("core.db_copy.jobs.insufficient_resources", extra={"job": job, "cause": _error_summary(error)})
+        logger.error(
+            "core.db_copy.jobs.insufficient_resources", extra={"job": job, "cause": pipeline.error_summary(error)}
+        )
         return _reason("core.db_copy.failure.insufficient_resources")
     if isinstance(error, pipeline.CopyJobError):
         logger.error(
@@ -227,7 +211,7 @@ def _failure_reason(job: str, error: BaseException) -> dict:
                 "job": job,
                 "reason": error.reason_id,
                 "params": error.params,
-                "cause": _error_summary(error.__cause__),
+                "cause": pipeline.error_summary(error.__cause__),
             },
         )
         return _reason(error.reason_id, error.params)
@@ -235,7 +219,7 @@ def _failure_reason(job: str, error: BaseException) -> dict:
         logger.error("core.db_copy.jobs.configuration_error", extra={"job": job, "error": str(error)})
         return _reason("core.db_copy.failure.configuration", {"detail": str(error)})
     if _database_error_in_chain(error):
-        logger.error("core.db_copy.jobs.unexpected_error", extra={"job": job, "cause": _error_summary(error)})
+        logger.error("core.db_copy.jobs.unexpected_error", extra={"job": job, "cause": pipeline.error_summary(error)})
     else:
         logger.exception("core.db_copy.jobs.unexpected_error", extra={"job": job})
     return _reason("core.db_copy.failure.unexpected", {"error": type(error).__name__})
@@ -292,7 +276,6 @@ def run_refresh(
     hooks=None,
     heartbeat_seconds: float = HEARTBEAT_SECONDS,
     tables=None,
-    on_start=None,
 ) -> JobOutcome:
     """
     Obnoví průběžnou kopii (schéma ``aktualni``).
@@ -301,7 +284,6 @@ def run_refresh(
     :param hooks: Volání pro testy předaná :class:`core.db_copy.pipeline.SchemaBuilder`.
     :param heartbeat_seconds: Interval obnovy zámku importu.
     :param tables: Tabulky místo definic z manifestu (pro testy).
-    :param on_start: Volání bez argumentů, které proběhne, jakmile úloha získá zámek a začne.
     :return: Výsledek úlohy.
     """
     logger.info("core.db_copy.jobs.refresh.requested", extra={"trigger": trigger})
@@ -309,7 +291,6 @@ def run_refresh(
         JOB_REFRESH,
         lambda copy_settings, lock: _build(copy_settings, lock, pipeline.ROLLING_SCHEMA, True, hooks, tables),
         heartbeat_seconds=heartbeat_seconds,
-        on_start=on_start,
     )
 
 
@@ -499,12 +480,12 @@ def schedule_due(
     Rozhodne, zda je plánovaná obnova na řadě.
 
     Obnova je na řadě, jakmile dnes uplynul nastavený čas, poslední úspěšná obnova skončila před ním
-    a dnes ještě žádná plánovaná obnova nezačala.
+    a dnes ještě žádný tik plánovanou obnovu nezabral.
 
     :param now: Aktuální čas (aware).
     :param refresh_time: Nastavený čas ``(hodina, minuta)``, nebo ``None`` bez plánu.
     :param last_success_at: Konec poslední úspěšné obnovy (aware), nebo ``None``.
-    :param attempted_on: Den, kdy naposledy začala plánovaná obnova, nebo ``None``.
+    :param attempted_on: Den, který tik naposledy zabral pro plánovanou obnovu, nebo ``None``.
     :return: ``True``, pokud se má obnova spustit.
     """
     if refresh_time is None:
@@ -516,45 +497,62 @@ def schedule_due(
     return last_success_at is None or last_success_at < scheduled
 
 
-def _attempted_on(redis) -> date | None:
-    """Den poslední začaté plánované obnovy z Redis; nečitelná nebo chybějící hodnota znamená žádný."""
+def schedule_claim_key(day: date) -> str:
+    """
+    Vrátí klíč Redis, kterým tik plánovače zabírá daný den plánované obnovy.
+
+    :param day: Den plánované obnovy v časové zóně aplikace.
+    :return: ``db_copy_schedule_claim:<YYYY-MM-DD>``.
+    """
+    return f"{SCHEDULE_CLAIM_KEY_PREFIX}:{day.isoformat()}"
+
+
+def _claimed(redis, day: date) -> bool:
+    """Zda je den plánované obnovy už zabraný; nečitelný Redis se bere jako nezabraný."""
     try:
-        raw = redis.get(SCHEDULE_ATTEMPT_KEY)
-        return date.fromisoformat(raw) if raw else None
-    except (RedisError, ValueError, TypeError):
-        return None
+        return redis.get(schedule_claim_key(day)) is not None
+    except RedisError:
+        return False
 
 
 def schedule_tick(now: datetime | None = None) -> JobOutcome | None:
     """
     Plánovač: spustí obnovu, pokud je na řadě; jinak nic nedělá.
 
-    Jakmile plánovaná obnova začne, zapíše se do Redis dnešní den; další tiky téhož dne pak obnovu
-    nespustí, ani když selhala. Obnova, která nezačala (zámek drží import, chybí nastavení), se zkusí
-    při dalším tiku.
+    Před spuštěním obnovy tik zabere dnešní den zápisem do Redis, který uspěje jen pro první tik dne
+    (``SET NX``); ze dvou souběžných tiků tak obnovu spustí nejvýš jeden. Zabraný den zůstane, jakmile
+    obnova začne, takže další tiky téhož dne obnovu nespustí, ani když selhala. Obnova, která nezačala
+    (zámek drží import, chybí nastavení), zábor uvolní a zkusí se při dalším tiku.
 
     :param now: Aktuální čas pro testy.
-    :return: Výsledek obnovy, nebo ``None``, pokud obnova nebyla na řadě.
+    :return: Výsledek obnovy, nebo ``None``, pokud obnova nebyla na řadě nebo den zabral jiný tik.
     """
     copy_settings = config.load_settings()
     if copy_settings is None or copy_settings.refresh_time is None:
         return None
     now = now or timezone.now()
+    day = timezone.localtime(now).date()
     redis = _redis()
-    attempted_on = _attempted_on(redis)
+    attempted_on = day if _claimed(redis, day) else None
     # Čas a dnešní pokus se ověří dřív, než se tik zeptá databáze kopie na poslední úspěšnou obnovu.
     if not schedule_due(now, copy_settings.refresh_time, None, attempted_on):
         return None
     if not schedule_due(now, copy_settings.refresh_time, rolling_finished_at(copy_settings), attempted_on):
         return None
-    day = timezone.localtime(now).date().isoformat()
-    outcome = run_refresh(
-        trigger="schedule",
-        on_start=lambda: _bookkeep(
-            "schedule_attempt", lambda: redis.set(SCHEDULE_ATTEMPT_KEY, day, ex=SCHEDULE_ATTEMPT_TTL_SECONDS)
-        ),
-    )
+    claim = uuid.uuid4().hex
+    try:
+        claimed = redis.set(schedule_claim_key(day), claim, nx=True, ex=SCHEDULE_CLAIM_TTL_SECONDS)
+    except RedisError as error:
+        logger.warning("core.db_copy.jobs.schedule_claim_failed", extra={"error": str(error)})
+        return None
+    if not claimed:
+        return None
+    outcome = run_refresh(trigger="schedule")
     if not outcome.started:
+        _bookkeep(
+            "schedule_release",
+            lambda: RedisConnector.delete_if_value_matches(redis, schedule_claim_key(day), claim),
+        )
         logger.info("core.db_copy.jobs.schedule_skipped", extra={"reason": (outcome.reason or {}).get("id")})
     return outcome
 
@@ -566,6 +564,7 @@ __all__ = [
     "rolling_finished_at",
     "run_refresh",
     "run_snapshot",
+    "schedule_claim_key",
     "schedule_due",
     "schedule_tick",
     "snapshot_name_taken",

@@ -3,13 +3,17 @@ Integrační testy kopie DB: sestavení schématu ze snapshotu, zveřejnění, z
 čtecí přístup, značka schémat kopie a snapshoty.
 
 Testy potřebují PostgreSQL účet, který smí zakládat databáze a role (lokální testovací server);
-jinak se přeskočí. Každá testovací třída si založí vlastní cílovou databázi a role s jedinečnou
-příponou a smaže jen to, co sama založila. Místo produkce slouží malé zdrojové tabulky v testovací
-databázi a místo definic z manifestu malá sada exportních tabulek, takže se nespouští skutečné
-exportní dotazy.
+jinak se přeskočí. Každá testovací třída si založí vlastní cílovou databázi, role a zdrojové schéma
+s jedinečnou příponou a smaže jen to, co sama založila. Místo produkce slouží malé zdrojové tabulky
+ve zdrojovém schématu třídy v testovací databázi (spojení do „produkce“ ho mají v ``search_path``)
+a místo definic z manifestu malá sada exportních tabulek, takže se nespouští skutečné exportní
+dotazy. Zámek importu a stav úloh drží ``FakeRedis`` každého testu, takže testy nesahají na zámek
+importu ve sdíleném Redis.
 """
 
 import json
+import logging
+import threading
 import time
 import uuid
 from unittest import mock
@@ -18,9 +22,11 @@ import psycopg2
 from core.connectors import RedisConnector
 from core.db_copy import access, config, jobs, pipeline
 from core.setting_models import CustomAdminSettings
+from core.tests.fake_redis import FakeRedis
 from django.db import connections
 from django.test import SimpleTestCase, TestCase, override_settings
 from psycopg2 import sql
+from redis.exceptions import RedisError
 
 ACCOUNT_PASSWORD = "dbcopy_test_only"
 #: Nejdelší identifikátor, který PostgreSQL uloží beze zkrácení.
@@ -80,8 +86,8 @@ class DbCopyFixtureMixin:
     """
     Cílová databáze, zdrojové tabulky, role a nastavení kopie pro integrační testy.
 
-    Názvy databáze a rolí nesou příponu jedinečnou pro třídu, takže souběžné běhy ani dvě třídy
-    v jednom běhu nesdílejí prostředky. Třída si pamatuje, co založila, a smaže jen to.
+    Názvy databáze, rolí a zdrojového schématu nesou příponu jedinečnou pro třídu, takže souběžné
+    běhy ani dvě třídy v jednom běhu nesdílejí prostředky. Třída si pamatuje, co založila, a smaže jen to.
     """
 
     @classmethod
@@ -93,11 +99,13 @@ class DbCopyFixtureMixin:
 
     @classmethod
     def name_fixture(cls):
-        """Odvodí názvy cílové databáze a rolí z přípony jedinečné pro třídu."""
+        """Odvodí názvy cílové databáze, rolí a zdrojového schématu z přípony jedinečné pro třídu."""
         suffix = uuid.uuid4().hex[:12]
         cls.target_db = f"amcr_dbcopy_test_{suffix}"
+        cls.source_schema = f"dbcopy_src_{suffix}"
         cls.reader_role = f"dbcopy_test_read_{suffix}"
         cls.reader_role_2 = f"dbcopy_test_read2_{suffix}"
+        cls.grantor_role = f"dbcopy_test_admin_{suffix}"
         cls.account_a = f"dbcopy_test_a_{suffix}"
         cls.account_b = f"dbcopy_test_b_{suffix}"
         cls._created_database = False
@@ -127,11 +135,11 @@ class DbCopyFixtureMixin:
     @classmethod
     def create_roles(cls, cursor):
         """
-        Založí čtecí role a přihlašovací účty a každou založenou zapamatuje.
+        Založí čtecí role, roli správce členství a přihlašovací účty a každou založenou zapamatuje.
 
         :param cursor: Kurzor spojení do databáze ``postgres``.
         """
-        for role in (cls.reader_role, cls.reader_role_2):
+        for role in (cls.reader_role, cls.reader_role_2, cls.grantor_role):
             cursor.execute(sql.SQL("CREATE ROLE {} NOLOGIN").format(sql.Identifier(role)))
             cls._created_roles.append(role)
         for role in (cls.account_a, cls.account_b):
@@ -154,19 +162,45 @@ class DbCopyFixtureMixin:
                         sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(cls.target_db))
                     )
                     cls._created_database = False
+                cls.reset_memberships(cursor, [role for role in created_roles if role.startswith("dbcopy_test_read")])
                 while created_roles:
                     cursor.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(created_roles.pop())))
         finally:
             admin.close()
 
+    @classmethod
+    def reset_memberships(cls, cursor, roles):
+        """
+        Odebere všechna členství v daných rolích bez ohledu na to, kdo je udělil.
+
+        Odebírá s ``GRANTED BY`` původního udělitele a ``CASCADE``, takže zmizí i členství udělená
+        dál; role, která členství udělila, pak jde smazat.
+
+        :param cursor: Kurzor spojení superuživatele do libovolné databáze serveru.
+        :param roles: Názvy rolí, jejichž členství se odebírají.
+        """
+        cursor.execute(
+            "SELECT g.rolname, r.rolname, u.rolname FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid "
+            "JOIN pg_roles r ON r.oid = m.member JOIN pg_roles u ON u.oid = m.grantor "
+            "WHERE g.rolname = ANY(%s) ORDER BY m.admin_option",
+            (list(roles),),
+        )
+        for role, member, grantor in cursor.fetchall():
+            cursor.execute(
+                sql.SQL("REVOKE {} FROM {} GRANTED BY {} CASCADE").format(*map(sql.Identifier, (role, member, grantor)))
+            )
+
     def setUp(self):
-        """Naplní zdrojové tabulky, vyčistí cílovou DB a uloží nastavení kopie."""
+        """Naplní zdrojové tabulky, vyčistí cílovou DB, nahradí Redis a uloží nastavení kopie."""
         if self._privileges_missing:
             self.skipTest(f"database user cannot create databases and roles: {self._privileges_missing}")
         super().setUp()
         self.source = _source()
+        schema = sql.Identifier(self.source_schema)
         with self.source.cursor() as cursor:
-            cursor.execute("DROP TABLE IF EXISTS dbcopy_src_zaznam, dbcopy_src_heslo")
+            cursor.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(schema))
+            cursor.execute(sql.SQL("CREATE SCHEMA {}").format(schema))
+            cursor.execute(sql.SQL("SET search_path TO {}, public").format(schema))
             cursor.execute(
                 "CREATE TABLE dbcopy_src_heslo (id serial PRIMARY KEY, ident text UNIQUE NOT NULL, heslo text)"
             )
@@ -180,19 +214,20 @@ class DbCopyFixtureMixin:
                 "('Z-1', 1, ST_SetSRID(ST_MakePoint(14.4, 50.1), 4326)), ('Z-2', 2, NULL), ('Z-3', NULL, NULL)"
             )
         self.addCleanup(self._drop_source)
+        production_kwargs = config.production_connection_kwargs
+
+        def production_in_source_schema():
+            kwargs = production_kwargs()
+            return {**kwargs, "options": f"{kwargs['options']} -c search_path={self.source_schema},public"}
+
+        self.enterContext(mock.patch.object(config, "production_connection_kwargs", new=production_in_source_schema))
         self.target = _autocommit(self.target_db)
         self.addCleanup(self.target.close)
         self._clean_target()
         with self.target.cursor() as cursor:
-            for role in (self.reader_role, self.reader_role_2):
-                cursor.execute(
-                    sql.SQL("REVOKE {} FROM {}, {}").format(
-                        *map(sql.Identifier, (role, self.account_a, self.account_b))
-                    )
-                )
-        self.redis = RedisConnector.get_connection_decode()
-        self.addCleanup(self._clean_redis)
-        self._clean_redis()
+            self.reset_memberships(cursor, (self.reader_role, self.reader_role_2))
+        self.redis = FakeRedis(decode_responses=True)
+        self.enterContext(mock.patch.object(jobs, "_redis", return_value=self.redis))
         settings_dict = connections["default"].settings_dict
         self.copy_settings_value = {
             "HOST": settings_dict["HOST"],
@@ -212,7 +247,7 @@ class DbCopyFixtureMixin:
 
     def _drop_source(self):
         with self.source.cursor() as cursor:
-            cursor.execute("DROP TABLE IF EXISTS dbcopy_src_zaznam, dbcopy_src_heslo")
+            cursor.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(self.source_schema)))
         self.source.close()
 
     def _clean_target(self):
@@ -223,13 +258,6 @@ class DbCopyFixtureMixin:
             )
             for (name,) in cursor.fetchall():
                 cursor.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(name)))
-
-    def _clean_redis(self):
-        token = self.redis.get(RedisConnector.IMPORT_DATA_LOCK_KEY)
-        if token is not None:
-            self.redis.delete(RedisConnector.IMPORT_DATA_LOCK_KEY)
-        for key in (jobs.STATUS_RUNNING_KEY, jobs.STATUS_FAILURE_KEY, jobs.STATUS_WARNINGS_KEY):
-            self.redis.delete(key)
 
     def update_copy_settings(self, **changes):
         """
@@ -338,6 +366,61 @@ class DbCopyFixtureMixin:
         with self.connect_as(account).cursor() as cursor:
             cursor.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.SQL(table)))
             return cursor.fetchone()[0]
+
+    def memberships(self, role):
+        """
+        Vrátí členství v roli i s volbami, se kterými byla udělena.
+
+        :param role: Název role.
+        :return: Množina n-tic (člen, ``ADMIN``, ``INHERIT``, ``SET``).
+        """
+        return set(
+            self.query_target(
+                "SELECT r.rolname, m.admin_option, m.inherit_option, m.set_option FROM pg_auth_members m "
+                "JOIN pg_roles r ON r.oid = m.member JOIN pg_roles g ON g.oid = m.roleid WHERE g.rolname = %s",
+                (role,),
+            )
+        )
+
+    def hold_schema(self, name):
+        """
+        Otevře transakci, která změní práva schématu a nepotvrdí je; přejmenování schématu na ni čeká.
+
+        :param name: Název schématu v cílové DB.
+        :return: Spojení s otevřenou transakcí; ``rollback()`` schéma uvolní, po testu se spojení zavře.
+        """
+        holder = _autocommit(self.target_db)
+        self.addCleanup(holder.close)
+        holder.autocommit = False
+        with holder.cursor() as cursor:
+            cursor.execute(
+                sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(sql.Identifier(name), sql.Identifier(self.account_b))
+            )
+        return holder
+
+    def wait_until_blocked(self, holder, seconds=10):
+        """
+        Počká, až některé spojení do cílové DB čeká na zámek, který drží ``holder``.
+
+        :param holder: Spojení s otevřenou transakcí.
+        :param seconds: Nejdelší čekání.
+        :return: ``True``, pokud se čekající spojení objevilo včas.
+        """
+        monitor = _autocommit(self.target_db)
+        try:
+            deadline = time.monotonic() + seconds
+            while time.monotonic() < deadline:
+                with monitor.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT 1 FROM pg_stat_activity WHERE datname = %s AND %s = ANY(pg_blocking_pids(pid))",
+                        (self.target_db, holder.get_backend_pid()),
+                    )
+                    if cursor.fetchone():
+                        return True
+                time.sleep(0.05)
+            return False
+        finally:
+            monitor.close()
 
 
 class SchemaBuilderTest(DbCopyFixtureMixin, TestCase):
@@ -478,7 +561,15 @@ class FixtureIsolationTest(SimpleTestCase):
         first, second = self.probe(), self.probe()
         first.name_fixture()
         second.name_fixture()
-        names = ("target_db", "reader_role", "reader_role_2", "account_a", "account_b")
+        names = (
+            "target_db",
+            "source_schema",
+            "reader_role",
+            "reader_role_2",
+            "grantor_role",
+            "account_a",
+            "account_b",
+        )
         for name in names:
             with self.subTest(name=name):
                 self.assertNotEqual(getattr(first, name), getattr(second, name))
@@ -577,6 +668,111 @@ class CopyJobsTest(DbCopyFixtureMixin, TestCase):
                 cursor.execute("CREATE TABLE aktualni.cizi (id int)")
         with self.assertRaises(psycopg2.errors.InsufficientPrivilege):
             self.count_as(self.account_b, "aktualni.zaznamy")
+
+    def test_unlisted_member_with_admin_option_loses_access(self):
+        """Neuvedený člen s ``ADMIN OPTION``, kterému členství dovoluje roli používat, o členství přijde."""
+        with self.target.cursor() as cursor:
+            cursor.execute(
+                sql.SQL("GRANT {} TO {} WITH ADMIN OPTION").format(
+                    sql.Identifier(self.reader_role), sql.Identifier(self.account_b)
+                )
+            )
+        outcome = jobs.run_refresh(tables=TABLES)
+        self.assertTrue(outcome.succeeded, outcome.reason)
+        self.assertEqual({row[0] for row in self.memberships(self.reader_role)}, {self.account_a})
+        with self.assertRaises(psycopg2.errors.InsufficientPrivilege):
+            self.count_as(self.account_b, "aktualni.zaznamy")
+
+    def test_membership_the_writer_cannot_remove_fails_before_reading_production(self):
+        """Členství udělené jinou rolí než zapisujícím účtem obnovu zastaví dřív, než čte produkci, s názvem účtu."""
+        self.assertTrue(jobs.run_refresh(tables=TABLES).succeeded)
+        role, grantor = sql.Identifier(self.reader_role), sql.Identifier(self.grantor_role)
+        with self.target.cursor() as cursor:
+            cursor.execute(sql.SQL("GRANT {} TO {} WITH ADMIN TRUE, INHERIT FALSE, SET FALSE").format(role, grantor))
+            cursor.execute(sql.SQL("SET ROLE {}").format(grantor))
+            cursor.execute(sql.SQL("GRANT {} TO {}").format(role, sql.Identifier(self.account_b)))
+            cursor.execute("RESET ROLE")
+        with self.source.cursor() as cursor:
+            cursor.execute("INSERT INTO dbcopy_src_zaznam (ident, heslo_id) VALUES ('Z-7', 1)")
+        exported = mock.Mock()
+        with self.assertLogs("core.db_copy.access", level="ERROR") as logs:
+            outcome = jobs.run_refresh(tables=TABLES, hooks={"snapshot_exported": exported})
+        self.assertEqual(
+            outcome.reason,
+            {
+                "id": "core.db_copy.failure.reader_not_revoked",
+                "params": {"role": self.reader_role, "accounts": self.account_b},
+            },
+        )
+        self.assertIn("core.db_copy.access.not_revoked", "\n".join(logs.output))
+        exported.assert_not_called()
+        self.assertEqual(self.schemas(), {"aktualni"})
+        self.assertEqual(self.query_target("SELECT count(*) FROM aktualni.zaznamy")[0][0], 3)
+
+    def test_admin_only_membership_is_left_and_cannot_read(self):
+        """Členství jen s ``ADMIN OPTION`` (bez ``INHERIT`` a ``SET``) zůstane, obnova uspěje a účet kopii nečte."""
+        with self.target.cursor() as cursor:
+            cursor.execute(
+                sql.SQL("GRANT {} TO {} WITH ADMIN TRUE, INHERIT FALSE, SET FALSE").format(
+                    sql.Identifier(self.reader_role), sql.Identifier(self.account_b)
+                )
+            )
+        outcome = jobs.run_refresh(tables=TABLES)
+        self.assertTrue(outcome.succeeded, outcome.reason)
+        self.assertIn((self.account_b, True, False, False), self.memberships(self.reader_role))
+        with self.assertRaises(psycopg2.errors.InsufficientPrivilege):
+            self.count_as(self.account_b, "aktualni.zaznamy")
+
+    def test_reader_grants_use_one_helper(self):
+        """Práva čtecí role na zveřejněné schéma i na dříve vytvořený snapshot uděluje tatáž funkce."""
+        self.assertTrue(jobs.run_snapshot("stary", tables=TABLES).succeeded)
+        with mock.patch.object(pipeline, "grant_reader_access", wraps=pipeline.grant_reader_access) as grant:
+            self.assertTrue(jobs.run_refresh(tables=TABLES).succeeded)
+        self.assertEqual(
+            {call.args[1:] for call in grant.call_args_list},
+            {("stary", self.reader_role), (pipeline.ROLLING_SCHEMA, self.reader_role)},
+        )
+
+    def test_load_failure_logs_no_row_value(self):
+        """Hodnota z produkce, kterou nejde převést na typ exportu, se při selhání načtení nedostane do logu."""
+        sentinel = "TAJNA-HODNOTA-4550"
+        with self.source.cursor() as cursor:
+            cursor.execute("UPDATE dbcopy_src_heslo SET heslo = '1' WHERE ident = 'HES-1'")
+            cursor.execute("UPDATE dbcopy_src_heslo SET heslo = %s WHERE ident = 'HES-2'", (sentinel,))
+            with self.assertRaises(psycopg2.errors.InvalidTextRepresentation) as raw:
+                cursor.execute("SELECT heslo::int FROM dbcopy_src_heslo")
+        self.assertIn(sentinel, str(raw.exception))
+        table = pipeline.ExportTable(
+            key="heslar",
+            query="SELECT h.ident AS ident_cely, h.heslo::int AS heslo FROM dbcopy_src_heslo h",
+            primary_key=("ident_cely",),
+        )
+        with self.assertLogs("core.db_copy", level="DEBUG") as logs:
+            outcome = jobs.run_refresh(tables=[table])
+        self.assertEqual(
+            outcome.reason, {"id": "core.db_copy.failure.unexpected", "params": {"error": "InvalidTextRepresentation"}}
+        )
+        causes = [record.cause for record in logs.records if record.levelno >= logging.ERROR and record.cause]
+        self.assertIn("22P02", [cause.get("pgcode") for cause in causes])
+        for record in logs.records:
+            with self.subTest(event=record.getMessage()):
+                self.assertNotIn(sentinel, logging.Formatter().format(record))
+                self.assertNotIn(sentinel, json.dumps(vars(record), default=str))
+        self.assertNotIn(sentinel, json.dumps(jobs.status(), default=str))
+
+    def test_jobs_leave_the_shared_import_lock_alone(self):
+        """Úlohy v testech nepoužívají sdílený Redis: hodnota pod klíčem zámku importu se během obnovy nezmění."""
+        shared = RedisConnector.get_connection_decode()
+        token = f"dbcopy-test-{uuid.uuid4().hex}"
+        try:
+            held = shared.set(RedisConnector.IMPORT_DATA_LOCK_KEY, token, nx=True, ex=300)
+        except RedisError as error:
+            self.skipTest(f"shared Redis is not reachable: {error}")
+        if not held:
+            self.skipTest("the shared import lock is held by another process")
+        self.addCleanup(RedisConnector.delete_if_value_matches, shared, RedisConnector.IMPORT_DATA_LOCK_KEY, token)
+        self.assertTrue(jobs.run_refresh(tables=TABLES).succeeded)
+        self.assertEqual(shared.get(RedisConnector.IMPORT_DATA_LOCK_KEY), token)
 
     def test_removed_account_loses_access_when_load_fails(self):
         """Účet odebraný ze seznamu přijde o přístup i tehdy, když následující obnova selže."""
@@ -762,3 +958,152 @@ class SchemaOwnershipTest(DbCopyFixtureMixin, TestCase):
         self.assertEqual(len(retired), 1)
         self.assertTrue(jobs.run_refresh(tables=TABLES).succeeded)
         self.assertEqual(self.schemas(), {pipeline.ROLLING_SCHEMA})
+
+
+class HeldSchemaTest(DbCopyFixtureMixin, TestCase):
+    """Zveřejnění a úklid, když schéma kopie drží jiná transakce."""
+
+    def setUp(self):
+        """Obnoví průběžnou kopii a přidá do produkce řádek, který další obnova zveřejní."""
+        super().setUp()
+        self.assertTrue(jobs.run_refresh(tables=TABLES).succeeded)
+        with self.source.cursor() as cursor:
+            cursor.execute("INSERT INTO dbcopy_src_zaznam (ident, heslo_id) VALUES ('Z-4', 1)")
+
+    def assert_rolling_unchanged(self):
+        """Ověří, že zůstala jen předchozí průběžná kopie se třemi záznamy a pracovní schéma zmizelo."""
+        self.assertEqual(self.schemas(), {pipeline.ROLLING_SCHEMA})
+        self.assertEqual(self.query_target("SELECT count(*) FROM aktualni.zaznamy")[0][0], 3)
+
+    def test_lock_lost_while_publish_waits_publishes_nothing(self):
+        """Ztratí-li úloha zámek importu, zatímco zveřejnění čeká na zámek schématu, nic nezveřejní."""
+        blocked, watchers = [], []
+
+        def lose_lock_while_blocked(holder):
+            blocked.append(self.wait_until_blocked(holder))
+            self.redis.delete(RedisConnector.IMPORT_DATA_LOCK_KEY)
+            time.sleep(0.6)
+            holder.rollback()
+
+        def hold_and_watch():
+            watcher = threading.Thread(target=lose_lock_while_blocked, args=(self.hold_schema("aktualni"),))
+            watchers.append(watcher)
+            watcher.start()
+
+        outcome = jobs.run_refresh(tables=TABLES, hooks={"before_publish": hold_and_watch}, heartbeat_seconds=0.2)
+        for watcher in watchers:
+            watcher.join(timeout=15)
+        self.assertEqual(blocked, [True])
+        self.assertEqual(outcome.reason["id"], "core.db_copy.failure.lock_lost")
+        self.assert_rolling_unchanged()
+
+    def test_publish_blocked_beyond_timeout_fails_with_reason(self):
+        """Čeká-li zveřejnění na zámek schématu déle než časový limit, obnova selže s důvodem a nic nezmění."""
+        holders = []
+        with mock.patch.object(pipeline, "PUBLISH_LOCK_TIMEOUT", "1s"):
+            outcome = jobs.run_refresh(
+                tables=TABLES, hooks={"before_publish": lambda: holders.append(self.hold_schema("aktualni"))}
+            )
+        holders[0].rollback()
+        self.assertEqual(
+            outcome.reason, {"id": "core.db_copy.failure.publish_busy", "params": {"name": pipeline.ROLLING_SCHEMA}}
+        )
+        self.assert_rolling_unchanged()
+
+    def test_replaced_version_in_use_is_reported_until_dropped(self):
+        """Čtenou nahrazenou verzi obnova nechá s upozorněním s jejím názvem; smaže ji první obnova, která může."""
+        reader = _autocommit(self.target_db)
+        self.addCleanup(reader.close)
+        reader.autocommit = False
+        with reader.cursor() as cursor:
+            cursor.execute("SELECT count(*) FROM aktualni.zaznamy")
+        with mock.patch.object(pipeline, "DROP_LOCK_TIMEOUT", "1s"):
+            first = jobs.run_refresh(tables=TABLES)
+            retired = {name for name in self.schemas() if name.startswith(pipeline.RETIRED_PREFIX)}
+            second = jobs.run_refresh(tables=TABLES)
+        self.assertEqual(len(retired), 1)
+        warning = {"id": "core.db_copy.warning.schema_busy", "params": {"schema": retired.pop()}}
+        for outcome in (first, second):
+            with self.subTest(outcome=outcome):
+                self.assertTrue(outcome.succeeded, outcome.reason)
+                self.assertIn(warning, outcome.warnings)
+        self.assertIn(warning, jobs.status()["warnings"])
+        reader.rollback()
+        third = jobs.run_refresh(tables=TABLES)
+        self.assertTrue(third.succeeded, third.reason)
+        self.assertEqual(third.warnings, [])
+        self.assertEqual(self.schemas(), {pipeline.ROLLING_SCHEMA})
+
+
+class CleanupLoggingTest(TestCase):
+    """Úklid schémat loguje souhrn chyby PostgreSQL bez zprávy, ``DETAIL`` a ``CONTEXT``, které mohou nést hodnoty."""
+
+    SENTINEL = "tajna_hodnota"
+    SUMMARY = {
+        "type": "InvalidTextRepresentation",
+        "pgcode": "22P02",
+        "schema_name": f"{pipeline.RETIRED_PREFIX}test",
+        "table_name": "zaznamy",
+    }
+
+    def database_error(self):
+        """
+        Vyvolá na serveru chybu, která nese hodnotu v hlavní zprávě, v ``DETAIL`` i v ``CONTEXT``.
+
+        :return: Zachycená chyba psycopg2 s diagnostikou serveru.
+        """
+        connection = _source()
+        self.addCleanup(connection.close)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "CREATE FUNCTION pg_temp.tajna_hodnota() RETURNS void LANGUAGE plpgsql AS $$ BEGIN "
+                "RAISE EXCEPTION 'tajna_hodnota v hlavni zprave' USING ERRCODE = '22P02', "
+                f"DETAIL = 'tajna_hodnota v detailu', SCHEMA = '{pipeline.RETIRED_PREFIX}test', TABLE = 'zaznamy'; "
+                "END $$"
+            )
+            with self.assertRaises(psycopg2.Error) as raised:
+                cursor.execute("SELECT pg_temp.tajna_hodnota()")
+        diag = raised.exception.diag
+        for part in (diag.message_primary, diag.message_detail, diag.context):
+            self.assertIn(self.SENTINEL, part)
+        return raised.exception
+
+    def assert_summary_only(self, logs, event, schema):
+        """
+        Ověří, že událost úklidu nese souhrn chyby a název schématu, ale žádnou hodnotu z chyby.
+
+        :param logs: Výsledek ``assertLogs``.
+        :param event: Název zalogované události.
+        :param schema: Očekávaný název schématu v záznamu.
+        """
+        records = [record for record in logs.records if record.getMessage() == event]
+        self.assertEqual(len(records), 1, logs.output)
+        record = records[0]
+        self.assertEqual((record.schema, record.cause), (schema, self.SUMMARY))
+        self.assertNotIn(self.SENTINEL, logging.Formatter().format(record))
+        self.assertNotIn(self.SENTINEL, json.dumps(vars(record), default=str))
+
+    def test_retired_cleanup_failure_logs_summary(self):
+        """Nesmazané vyřazené schéma se zaloguje typem, kódem a schématem chyby a upozorní stránku."""
+        error = self.database_error()
+        retired = f"{pipeline.RETIRED_PREFIX}x"
+        builder = pipeline.SchemaBuilder({}, {}, TABLES)
+        with (
+            mock.patch.object(pipeline, "owned_schemas", return_value=[retired]),
+            mock.patch.object(pipeline, "drop_schema", side_effect=error),
+            self.assertLogs("core.db_copy.pipeline", level="WARNING") as logs,
+        ):
+            builder._drop_retired_after_publish(mock.MagicMock())
+        self.assert_summary_only(logs, "core.db_copy.pipeline.retired_cleanup_failed", retired)
+        self.assertEqual(builder.warnings, [{"id": "core.db_copy.warning.retired_cleanup", "params": {}}])
+
+    def test_staging_cleanup_failure_logs_summary(self):
+        """Nesmazané pracovní schéma se zaloguje typem, kódem a schématem chyby."""
+        error = self.database_error()
+        staging = f"{pipeline.STAGING_PREFIX}x"
+        with (
+            mock.patch.object(pipeline, "drop_schema", side_effect=error),
+            self.assertLogs("core.db_copy.pipeline", level="WARNING") as logs,
+        ):
+            pipeline.SchemaBuilder._drop_schema_quietly(mock.MagicMock(closed=False, autocommit=True), staging)
+        self.assert_summary_only(logs, "core.db_copy.pipeline.staging_cleanup_failed", staging)

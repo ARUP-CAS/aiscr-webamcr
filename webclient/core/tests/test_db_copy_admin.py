@@ -6,6 +6,7 @@ a ``FakeRedis`` (styl ``core.tests.test_admin_sites_import_data``); nastavení k
 a zařazení Celery úloh jsou nahrazené, takže testy nepotřebují cílový server.
 """
 
+import re
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -207,6 +208,21 @@ class DbCopyAdminPageTest(SimpleTestCase):
         response = self.call()
         self.assertIsNone(response.context_data["running"])
         self.assertNotIn('id="db-copy-running"', response.content.decode())
+
+    def test_snapshot_name_never_reaches_javascript(self):
+        """Název snapshotu s uvozovkami je v potvrzení smazání jen escapovaný v atributu ``data-confirm``."""
+        name = 'x\');alert("pwn");//'
+        overview = {**OVERVIEW, "snapshots": [{**OVERVIEW["snapshots"][0], "name": name}]}
+        with patch("core.db_copy.jobs.target_overview", return_value=overview):
+            content = self.call().content.decode()
+        escaped = "x&#x27;);alert(&quot;pwn&quot;);//"
+        self.assertIn(f'data-confirm="core.templates.admin.db_copy.delete_confirm {escaped}"', content)
+        self.assertNotIn(name, content)
+        self.assertNotIn("onsubmit", content)
+        handlers = re.findall(r"\son[a-z]+=\"[^\"]*\"", content)
+        self.assertFalse([handler for handler in handlers if "pwn" in handler], handlers)
+        script = content[content.index("<script>") : content.index("</script>")]
+        self.assertNotIn("pwn", script)
 
     def test_last_failure_and_warnings_are_translated(self):
         """Poslední selhání a upozornění se zobrazí přeložené přes ``translate_status_value``."""
