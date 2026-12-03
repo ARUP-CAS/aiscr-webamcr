@@ -23,9 +23,9 @@
     "leaflet-fullscreen": "1.0.2",
     "leaflet-spin": "1.1.2",
     "leaflet.featuregroup.subgroup": "1.0.2",
-    "leaflet.markercluster": "1.5.3",
+    "leaflet.markercluster": "2.0.0",
     "moment": "2.31.0",
-    "spin.js": "2.3.2",
+    "spin.js": "4.1.2",
     "vanilla-cookieconsent": "3.3.0"
   },
   "devDependencies": {
