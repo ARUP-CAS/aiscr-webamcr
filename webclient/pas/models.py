@@ -78,8 +78,8 @@ def check_presun_permission(user, sn):
     """
     Ověří, zda může uživatel přesunout samostatný nález do jiného projektu.
 
-    Platí běžné oprávnění k editaci nálezu (``pas_edit``), ale vlastnictví odvozené z pole
-    ``predano_organizace`` se při kontrole ignoruje.
+    Platí samostatné oprávnění ``pas_presunout`` (pravidla v ``uzivatelska_prava.csv``, ve výchozím stavu shodná s
+    ``pas_edit``), ale vlastnictví odvozené z pole ``predano_organizace`` se při kontrole ignoruje.
 
     :param user: Uživatel, jehož oprávnění se ověřuje.
     :param sn: Samostatný nález, který se má přesunout.
@@ -87,7 +87,7 @@ def check_presun_permission(user, sn):
     """
     token = _ignore_predano_organizace.set(True)
     try:
-        return check_permissions(Permissions.actionChoices.pas_edit, user, sn.ident_cely)
+        return check_permissions(Permissions.actionChoices.pas_presunout, user, sn.ident_cely)
     finally:
         _ignore_predano_organizace.reset(token)
 

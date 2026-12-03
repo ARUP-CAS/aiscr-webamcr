@@ -384,8 +384,8 @@ Funkce
 
    Ověří, zda může uživatel přesunout samostatný nález do jiného projektu.
 
-   Platí běžné oprávnění k editaci nálezu (``pas_edit``), ale vlastnictví odvozené z pole
-   ``predano_organizace`` se při kontrole ignoruje.
+   Platí samostatné oprávnění ``pas_presunout`` (pravidla v ``uzivatelska_prava.csv``, ve výchozím stavu shodná s
+   ``pas_edit``), ale vlastnictví odvozené z pole ``predano_organizace`` se při kontrole ignoruje.
 
    :param user: Uživatel, jehož oprávnění se ověřuje.
    :param sn: Samostatný nález, který se má přesunout.

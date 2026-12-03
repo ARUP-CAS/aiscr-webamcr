@@ -38,13 +38,13 @@ class PresunNalezuPermissionTest(SimpleTestCase):
         with patch("pas.models.check_permissions", side_effect=fake_check_permissions) as mocked:
             self.assertTrue(check_presun_permission(MagicMock(), nalez))
         self.assertEqual(seen["orgs"], ("org_projektu",))
-        self.assertEqual(mocked.call_args.args[0], "pas_edit")
+        self.assertEqual(mocked.call_args.args[0], "pas_presunout")
         # Po kontrole se příznak vrací do výchozího stavu.
         self.assertFalse(_ignore_predano_organizace.get())
         self.assertEqual(nalez.get_create_org(), ("org_projektu", "org_muzea"))
 
-    def test_check_presun_permission_vraci_vysledek_pas_edit(self):
-        """Výsledek kontroly přesunu odpovídá výsledku oprávnění ``pas_edit``."""
+    def test_check_presun_permission_vraci_vysledek_pas_presunout(self):
+        """Výsledek kontroly přesunu odpovídá výsledku oprávnění ``pas_presunout``."""
         with patch("pas.models.check_permissions", return_value=False):
             self.assertFalse(check_presun_permission(MagicMock(), self._nalez()))
 
