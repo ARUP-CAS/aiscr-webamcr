@@ -99,13 +99,13 @@ Zdrojem verze a commitu jsou workflow, nikoli ručně udržovaný seznam.
      - ``.github/workflows/docker_scout.yml:30``, ``.github/workflows/publish_images.yml:90``
    * - ``github/codeql-action/upload-sarif``
      - `github <https://github.com/github>`__
-     - `v4.39.4 <https://github.com/github/codeql-action/releases/tag/v4.39.4>`__
-     - `1bd86f2fdb4b86187fa4059f16f31a3202acc9ea <https://github.com/github/codeql-action/tree/1bd86f2fdb4b86187fa4059f16f31a3202acc9ea/upload-sarif>`__
+     - `v4.39.5 <https://github.com/github/codeql-action/releases/tag/v4.39.5>`__
+     - `915412ff23e8b7659517e607487dbeae018f2934 <https://github.com/github/codeql-action/tree/915412ff23e8b7659517e607487dbeae018f2934/upload-sarif>`__
      - ``.github/workflows/publish_images.yml:242``
    * - ``sigstore/cosign-installer``
      - `sigstore <https://github.com/sigstore>`__
-     - `v4.1.3 <https://github.com/sigstore/cosign-installer/releases/tag/v4.1.3>`__
-     - `756fe2d284c7292c4e9b62c8a28f1e5629c59532 <https://github.com/sigstore/cosign-installer/tree/756fe2d284c7292c4e9b62c8a28f1e5629c59532>`__
+     - `v4.1.4 <https://github.com/sigstore/cosign-installer/releases/tag/v4.1.4>`__
+     - `881c63bd87e38389154debd8331404ce7ca8a3ab <https://github.com/sigstore/cosign-installer/tree/881c63bd87e38389154debd8331404ce7ca8a3ab>`__
      - ``.github/workflows/publish_images.yml:173``
 
 .. END GENERATED GITHUB ACTIONS
