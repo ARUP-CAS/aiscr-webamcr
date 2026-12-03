@@ -16,6 +16,9 @@ Použití:
                        - explicit: Zapisuje docstringy přímo do RST
         --module MODULE Konkrétní modul ke zpracování (např. 'adb', 'core')
                        Pokud není zadáno, zpracuje všechny moduly
+        --dependency-docs-only
+                       Obnoví jen stránky závislostí v 12_zavislosti (Docker
+                       image, JavaScript knihovny, inventář GitHub Actions)
 
     Příklad s virtuálním prostředím:
         source .venv/bin/activate && python3 generate_module_docs.py --build
@@ -3628,6 +3631,21 @@ def generate_js_libraries_rst() -> bool:
     return True
 
 
+def generate_dependency_docs() -> None:
+    """Obnoví generované stránky závislostí v ``docs/source/12_zavislosti/``.
+
+    Postupně obnoví stránku Docker image, stránku JavaScript knihoven a inventář
+    GitHub Actions. Volá ji plný běh generátoru i volba ``--dependency-docs-only``,
+    kterou pre-commit CI spouští před hooky; změněný soubor nastaví
+    ``changes_detected``.
+
+    :raises ValueError: Při neplatném odkazu na externí akci ve workflow; inventář se nepřepíše.
+    """
+    generate_docker_images_rst()
+    generate_js_libraries_rst()
+    generate_github_actions_rst()
+
+
 def main() -> None:
     """Hlavní funkce pro spuštění generátoru dokumentace."""
     parser = argparse.ArgumentParser(description="Generate Sphinx documentation for Django modules in webclient/")
@@ -3641,9 +3659,12 @@ def main() -> None:
         help="Specific module to process (e.g., 'adb', 'core'). If not specified, processes all modules.",
     )
     parser.add_argument(
-        "--docker-images-only",
+        "--dependency-docs-only",
         action="store_true",
-        help="Only regenerate docs/source/12_zavislosti/docker_images.rst (compose + docker_images_meta.yaml).",
+        help=(
+            "Only regenerate the dependency pages in docs/source/12_zavislosti/ "
+            "(Docker images, JavaScript libraries, GitHub Actions inventory)."
+        ),
     )
     parser.add_argument(
         "--verbose",
@@ -3654,8 +3675,8 @@ def main() -> None:
     global VERBOSE
     VERBOSE = args.verbose
 
-    if args.docker_images_only:
-        generate_docker_images_rst()
+    if args.dependency_docs_only:
+        generate_dependency_docs()
         if changes_detected:
             print("\n⚠ Documentation changes detected!")
             print("The documentation files have been updated.")
@@ -3689,14 +3710,8 @@ def main() -> None:
     # Generate export structure documentation
     generate_export_structure_rst()
 
-    # Generate Docker images documentation
-    generate_docker_images_rst()
-
-    # Generate Node.js JavaScript libraries documentation
-    generate_js_libraries_rst()
-
-    # Generate the workflow dependency inventory through the same pre-commit hook.
-    generate_github_actions_rst()
+    # Docker image, JavaScript knihovny a inventář GitHub Actions obnoví i hook.
+    generate_dependency_docs()
 
     # Build documentation if requested
     if args.build:

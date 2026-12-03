@@ -10,7 +10,8 @@ Groups 1-4 summarize the work delivered in `0735cb560`..`f11aa5629`. The
 round-by-round history is in [design.md](design.md#review-history). Groups 5
 and 6 are the simplification revision. Group 7 covers the live DEV runs,
 review rounds nine to thirteen and a leaked test annotation in hosted
-pre-commit.
+pre-commit. Group 8 covers dependency-documentation drift found after
+delivery, delivered in [ARUP-CAS/aiscr-webamcr#4602](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4602).
 
 ## 1. Action pins and inventory
 
@@ -94,6 +95,14 @@ pre-commit.
 - [x] 7.15 In `CustomTextTestResult._exc_info_to_string` of `webclient/core/tests/runner.py`, read `progress_index` with a default and skip the test-number prefix when it is absent, so a class-level `setUpClass` error reported by unittest as an `_ErrorHolder` is recorded instead of aborting the run with `AttributeError` (round-twelve observation O19, fixed in round thirteen as a deliberate exception to the scope freeze). Add `CustomResultTests` to `scripts/test_pre_commit_selenium_lifecycle.py`: a class-setup failure keeps the result usable, and a normal numbered failure keeps its prefix. Verify both cases fail against the pre-fix method and pass after it, run the `scripts` suites, and regenerate the script page.
 - [x] 7.16 Narrow the "A failure has no workbook row" scenario in [specs/ci-test-results/spec.md](specs/ci-test-results/spec.md#requirement-every-failed-test-of-a-completed-run-has-a-workbook-row) to runs that execute test bodies, add a single-class setup scenario that ends with the missing-summary error, align the requirement's error wording with both scenarios, and update the rolling usage entry and this task list with the O19 guard and the two round-thirteen record findings.
 
+## 8. Inherited dependency-documentation drift
+
+- [x] 8.1 Replace `--docker-images-only` in `docs/generate_module_docs.py` with `--dependency-docs-only`, which refreshes the Docker image page, the JavaScript library page and the Actions inventory and exits 1 when a file changed, and call it from `docs/licenses/convert_to_rst.py`. Verify in `scripts/test_generate_github_actions.py` that the flag runs only those three generators and exits 1, then 0 once the pages are current.
+- [x] 8.2 Run the dependency-documentation step of `.github/workflows/pre_commit.yml` whenever the job runs: `convert_to_rst.py` in docs and refresh mode, the new flag in checks mode, accepting exit code 1. Verify in `scripts/test_pre_commit_workflow.py` by running the step's real block in each mode against stub scripts: exit code 1 passes, any other non-zero code fails, and the step stays before the hooks.
+- [x] 8.3 Align `CONTRIBUTING.md`, `docs/source/03_vyvoj/kodovaci_standardy.rst` and the authored text of `docs/source/12_zavislosti/github_actions.rst`, and regenerate the generated script pages with the existing generators.
+- [x] 8.4 In a scratch copy of the branch with one action pin changed and the inventory left stale, confirm that the hook entry exits 1 without the refresh, and exits 0 with the inventory updated after the step's checks-mode command.
+- [ ] 8.5 Repeat the 6.1 checks, with the pull request's pre-commit job as the Linux run of the `scripts` suites, and update the rolling usage entry.
+
 ## Workflow follow-up
 
 These steps are outside this change's completion and each needs its own approval.
@@ -106,7 +115,8 @@ These steps are outside this change's completion and each needs its own approval
 - Add round-ten finding F1 to [ARUP-CAS/aiscr-webamcr#4570](https://github.com/ARUP-CAS/aiscr-webamcr/issues/4570), which already covers the SSH and VPN steps of both workflows: extract the ssh-agent key-load block shared by `deployment.yml` and `run-tests.yml` into a helper loaded from the workflow revision, and apply the `~/.ssh` and `known_hosts` permissions in both. Revise the issue through its issue workflow; the write needs its own approval. Round eleven left F1 open until the issue mentions it.
 - After the round-eleven fixes are pushed, reply on the F1 thread with the revised #4570 and on the round-eleven Medium thread; posting needs its own approval. Round eleven confirmed O17 and O18.
 - Decide whether the two Fedora integration modules should get their own DEV step with separate reporting. Since task 7.8 they run only through the manual Docker command in the integration-test guide.
-- Observe a Dependabot PR that updates both a SHA and its release comment.
+- Observed in [ARUP-CAS/aiscr-webamcr#4589](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4589) and [ARUP-CAS/aiscr-webamcr#4590](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4590): Dependabot updated both a SHA and its release comment.
+- After [ARUP-CAS/aiscr-webamcr#4602](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4602) merges, confirm on the next Dependabot Actions update that the following pre-commit run proposes the refreshed inventory through its fix PR with a passing check.
 - Promote the pinned workflows to `main` and audit every other ref intended to run.
 - Enable only `sha_pinning_required`, read it back, and run the pinned and tag-pinned probes.
 - Reconcile this evidence with the issue's acceptance criteria before closing the issue.

@@ -21,6 +21,9 @@ reStructuredText dokumentaci pro každý adresář modulu.
 - explicit: Zapisuje docstringy přímo do RST
   --module MODULE Konkrétní modul ke zpracování (např. 'adb', 'core')
   Pokud není zadáno, zpracuje všechny moduly
+  --dependency-docs-only
+  Obnoví jen stránky závislostí v 12_zavislosti (Docker
+  image, JavaScript knihovny, inventář GitHub Actions)
 
 Třídy
 ------
@@ -864,6 +867,17 @@ Funkce
 
    :return: True v případě úspěchu, False v opačném případě.
    :rtype: bool
+
+.. py:function:: generate_dependency_docs()
+
+   Obnoví generované stránky závislostí v ``docs/source/12_zavislosti/``.
+
+   Postupně obnoví stránku Docker image, stránku JavaScript knihoven a inventář
+   GitHub Actions. Volá ji plný běh generátoru i volba ``--dependency-docs-only``,
+   kterou pre-commit CI spouští před hooky; změněný soubor nastaví
+   ``changes_detected``.
+
+   :raises ValueError: Při neplatném odkazu na externí akci ve workflow; inventář se nepřepíše.
 
 .. py:function:: main()
 

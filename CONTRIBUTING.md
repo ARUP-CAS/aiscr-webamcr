@@ -210,8 +210,10 @@ opravné PR míří do `test`, takže obnovené piny projdou běžným testovac�
 Ostatní PR do `main` (např. `hotfix/*`) a push do `main` běží v režimu `docs`:
 kompilují bez `--upgrade`, obnoví dokumentaci závislostí a provedou hooky, takže do
 nich nevstoupí nesouvisející upgrady pinů. Přímé autorské piny v `requirements*.in`
-se nemění. Běžné PR do `test` kompilují bez `--upgrade` a spouštějí kontroly bez
-obnovy dokumentace závislostí.
+se nemění. Běžné PR do `test` kompilují bez `--upgrade`. Z dokumentace závislostí
+v nich před hooky obnoví jen stránky Docker image, JavaScript knihoven a inventář
+GitHub Actions (`docs/generate_module_docs.py --dependency-docs-only`), tabulku
+Python knihoven ne.
 
 Běhy vyvolané účtem s příponou `[bot]`, PR autora Dependabot a zdrojové větve
 `dependabot/*`, `pre-commit-fixes/*` a `deps/python-pins-refresh` jsou úspěšné
@@ -225,7 +227,7 @@ Ruční spuštění používá jediný vstup `mode` místo původních `dependen
 
 | Režim | Kompilace a kontroly | Obnova pinů | Dokumentace závislostí |
 | --- | --- | --- | --- |
-| `checks` | Ano | Ne | Ne |
+| `checks` | Ano | Ne | Bez Python knihoven |
 | `docs` (výchozí) | Ano | Ne | Ano |
 | `refresh` | Ano | Ano | Ano |
 
@@ -259,6 +261,13 @@ zůstane červené, dokud se jeho opravné PR nesloučí do zdrojové větve a d
 neprojde. Po mergi tak nezůstávají zapomenuté opravné PR ani commity. Publikační
 selhání je označeno samostatně.
 
+Stránky závislostí (Docker image, JavaScript knihovny, inventář GitHub Actions) se
+ale obnoví už před hooky, a to v každém režimu. Drift, který v nich zanechal dřívější
+merge, typicky PR Dependabotu vyloučené z tohoto workflow, proto skončí v opravném
+PR, ale check sám neshodí. Chybu generátoru, například neplatný odkaz na akci nebo
+chybějící metadata Docker image, znovu ohlásí hook `generate-module-docs` a check
+selže.
+
 Konec logu hooků (`log_tail`, posledních 80 řádků) je dostupný ve sbalitelné sekci
 všech tří reportů. Každý diagnostický výpis má limit 6 000 bajtů UTF-8; při
 zkrácení konce logu zůstávají poslední řádky. Celkový rozpočet diagnostiky respektuje
@@ -281,9 +290,9 @@ Některé soubory jsou modifikovány automaticky skripty nebo hooky:
 
 | Skript | Co generuje |
 | --- | --- |
-| `docs/generate_module_docs.py` | Sphinx dokumentaci modulů, `docs/source/12_zavislosti/docker_images.rst` (tagy z `docker-compose*.yml` / `Dockerfile-DB` a metadata v `docs/docker_images_meta.yaml`) a další generované RST bloky |
+| `docs/generate_module_docs.py` | Sphinx dokumentaci modulů, `docs/source/12_zavislosti/docker_images.rst` (tagy z `docker-compose*.yml` / `Dockerfile-DB` a metadata v `docs/docker_images_meta.yaml`) a další generované RST bloky; volba `--dependency-docs-only` obnoví jen stránky závislostí `docker_images.rst`, `javascript_knihovny.rst` a `github_actions.rst` |
 | `docs/generate_selenium_test_docs.py` | Dokumentaci Selenium testů |
-| `docs/licenses/convert_to_rst.py` | `docs/source/12_zavislosti/python_knihovny.rst` z `pip-licenses`; navíc obnoví `docker_images.rst` voláním `generate_module_docs.py --docker-images-only` |
+| `docs/licenses/convert_to_rst.py` | `docs/source/12_zavislosti/python_knihovny.rst` z `pip-licenses`; navíc obnoví `docker_images.rst`, `javascript_knihovny.rst` a `github_actions.rst` voláním `generate_module_docs.py --dependency-docs-only` |
 
 Pravidla:
 
