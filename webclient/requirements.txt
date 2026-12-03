@@ -151,7 +151,7 @@ kombu==5.7.0
     # via celery
 libsass==0.23.0
     # via django-libsass
-lxml==6.1.3
+lxml==6.2.1
     # via -r requirements.in
 multivolumefile==0.2.3
     # via py7zr
