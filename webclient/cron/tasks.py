@@ -35,6 +35,7 @@ from core.constants import (
     UPDATE_DISTRIBUCE,
     ZAPSANI_PROJ,
 )
+from core.exceptions import PasImageRejectedError
 from core.forms import ImportDataAdminForm
 from core.ident_cely import get_record_from_ident
 from core.import_data_mappers import (
@@ -287,6 +288,8 @@ TRANSLATABLE_MESSAGE_IDS = (
     _("cron.tasks.run_data_import.failed_mime_unsupported"),
     _("cron.tasks.run_data_import.failed_mime_extension_mismatch"),
     _("cron.tasks.run_data_import.failed_mime_not_allowed"),
+    _("cron.tasks.run_data_import.failed_gps_removal"),
+    _("cron.tasks.run_data_import.failed_pas_image_too_large"),
     _("cron.tasks.run_data_import.finished"),
     _("cron.tasks.run_data_import.finished_with_skipped_files"),
     _("cron.tasks.run_data_import.cancelled"),
@@ -3341,10 +3344,10 @@ def run_data_import(job_id, user_id, lock_token):
                             raise SouborMimeExtensionMismatchError(filename, file_extension, mimetype)
                         if mimetype not in Soubor.allowed_mimes_for_record(soubor.vazba.navazany_objekt):
                             raise SouborMimeNotAllowedError(filename, mimetype, ident_cely)
-                        if mimetype in ["image/png", "image/jpeg", "image/tiff"] and isinstance(
+                        if mimetype in Soubor.PAS_ACCEPTED_MIMES and isinstance(
                             soubor.vazba.navazany_objekt, SamostatnyNalez
                         ):
-                            bio = Soubor.remove_gps_data(bio)
+                            bio = Soubor.process_pas_photo(bio)
                         if performed_action == ImportDataAdminForm.PERFORMED_ACTION_INSERT:
                             rep_bin_file = conn.save_binary_file(filename, mimetype, bio)
                         elif not soubor.repository_uuid:
@@ -3577,6 +3580,29 @@ def run_data_import(job_id, user_id, lock_token):
                     redis_connector.set(
                         job_key("import_data_status_message_tr"),
                         translation_value("cron.tasks.run_data_import.failed_mime_not_allowed"),
+                    )
+                    failed = True
+                except PasImageRejectedError as err:
+                    if fedora_transaction is not None:
+                        fedora_transaction.rollback_transaction()
+                    logger.error(
+                        "cron.tasks.run_data_import.files.pas_image_rejected",
+                        extra={
+                            "error": err,
+                            "job_id": job_id,
+                            "file": filename,
+                            **related_metadata_log_context,
+                        },
+                    )
+                    if record_id is not None:
+                        import_fedora_result[record_id] = [
+                            translation_value("cron.tasks.run_data_import.error.raw", raw=True, message=str(err))
+                        ]
+                        redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
+                    redis_connector.set(job_key("import_data_stop"), 1)
+                    redis_connector.set(
+                        job_key("import_data_status_message_tr"),
+                        translation_value(err.import_status_id),
                     )
                     failed = True
                 except FedoraError as err:

@@ -63,3 +63,28 @@ iterovatelný objekt, např. seznam nebo rozsah.
 
 .. code:: py
   FedoraRepositoryConnector.save_files_from_storage(range(646372, 646373), "/vol/data-migrace")
+
+
+.. _fotografie-pas-gps:
+
+Fotografie PAS: GPS metadata a velikost
+---------------------------------------
+
+Fotografie přiložené k samostatným nálezům (JPEG, PNG, TIFF, HEIC, HEIF) se před archivací zbavují GPS
+souřadnic. Úprava probíhá přímo v bajtech souboru (``core.gps_strip``) a obraz se **nedekóduje ani nepřekóduje**:
+pixely, komprese, barevný profil, rozlišení i ostatní metadata zůstanou shodná s originálem a délka souboru se
+nemění. Odstraňuje se ukazatel na GPS IFD včetně jeho hodnot a XMP, které obsahuje GPS. Soubor bez GPS se archivuje
+beze změny.
+
+Pokud soubor nelze spolehlivě rozebrat (poškozená struktura, nepodporovaná varianta jako BigTIFF) nebo po úpravě
+GPS obsahuje, vyvolá se ``GpsDataRemovalError`` a soubor se **neuloží**: webové rozhraní vrací HTTP 500, API ``500``
+a import dat zastaví s hlášením o selhání odstranění GPS.
+
+Fotografie PAS, u níž má některá strana více než 20 000 px, se odmítne (``PasImageTooLargeError``, HTTP 422).
+Rozměr se zjišťuje z hlavičky souboru (``core.image_dimensions``). Pro generování náhledů u všech nahrávaných obrázků platí
+samostatný práh 200 milionů pixelů (šířka krát výška, ``MAX_THUMBNAIL_PIXELS``): větší obrázek se nedekóduje a místo náhledu
+se rovnou použije ikona, jako při neúspěšném generování. Se stejnou hodnotou je sjednocený i limit dekompresní bomby
+Pillow (``Image.MAX_IMAGE_PIXELS``, nastavuje se při startu aplikace v ``core.apps.CoreConfig.ready``), takže se obrázky
+do 200 milionů pixelů dekódují bez varování a Pillow odmítne až obrázky nad dvojnásobkem. Podmínky nahrávání ostatních
+souborů se tím nemění.
+

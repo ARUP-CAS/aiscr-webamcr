@@ -19,6 +19,7 @@ from core.distribution_names import (
     is_reserved_distribution_name,
     normalize_distribution_name,
 )
+from core.image_dimensions import MAX_THUMBNAIL_PIXELS, exceeds_max_pixels
 from core.log_middleware import LogMiddleware
 from core.utils import get_mime_type
 from django.conf import settings
@@ -1535,6 +1536,20 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         """
         logger.debug("core_repository_connector.__generate_thumb.start", extra={"file": file_name, "large": large})
 
+        def __is_too_large_image(content: BytesIO) -> bool:
+            """
+            Zjistí z hlavičky souboru, zda má obrázek více pixelů než ``MAX_THUMBNAIL_PIXELS``.
+
+            :param content: Obsah souboru.
+            :return: ``True`` jen při prokázaném překročení limitu.
+            """
+            content.seek(0)
+            try:
+                with content.getbuffer() as view:
+                    return exceeds_max_pixels(view)
+            finally:
+                content.seek(0)
+
         def resize_image(image: BytesIO, large_inner=False):
             """
             Změní velikost obrázku na zadaný rozměr a vrátí jako PNG v BytesIO.
@@ -1596,6 +1611,17 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
                     )
                     return None
                 return resize_image(thumb_icon, large)
+
+        if not file_name.lower().endswith(".pdf") and __is_too_large_image(file_content):
+            # Příliš velký obrázek se nedekóduje (paměť, čas, ochrana Pillow); rovnou se použije ikona.
+            logger.info(
+                "core_repository_connector.__generate_thumb.too_large",
+                extra={"file": file_name, "large": large, "limit": MAX_THUMBNAIL_PIXELS},
+            )
+            from core.models import Soubor
+
+            thumb_icon, _mime_type = Soubor.get_thumb_icon(file_content)
+            return resize_image(thumb_icon, large) if thumb_icon is not None else None
 
         if file_name.lower().endswith(".pdf"):
             try:

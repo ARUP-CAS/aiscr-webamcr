@@ -1,0 +1,683 @@
+"""
+Testy bezeztrátového odstranění GPS metadat (``core.gps_strip``, issue #4229).
+
+Klíčová vlastnost: obrazová data, délka souboru ani ostatní metadata se nesmí změnit; mizí jen GPS.
+EXIF se v testech skládá ručně, aby šlo ověřit obě pořadí bajtů a odkazy mimo záznam.
+"""
+
+import io
+import struct
+import zlib
+
+import numpy as np
+from core.gps_strip import GpsStripError, read_gps_position, remove_gps_lossless
+from django.test import SimpleTestCase
+from PIL import ExifTags, Image, ImageCms
+from PIL.JpegImagePlugin import get_sampling
+
+
+def build_exif_block(endian="<", with_gps=True, make=b"TestCam\x00", thumbnail=None):
+    """Složí TIFF blok EXIF: IFD0 (Make, GPS ukazatel), GPS IFD a hodnoty mimo záznam.
+
+    :param endian: ``"<"`` nebo ``">"``.
+    :param with_gps: Zda IFD0 nese ukazatel na GPS IFD.
+    :param make: Hodnota tagu Make.
+    :param thumbnail: JPEG miniatura pro IFD1, nebo ``None``.
+    :return: Bajty TIFF bloku.
+    """
+    e = endian
+    header = (b"II*\x00" if e == "<" else b"MM\x00*") + struct.pack(e + "I", 8)
+    n0 = 2 if with_gps else 1
+    ifd0_size = 2 + 12 * n0 + 4
+    make_off = 8 + ifd0_size
+    gps_off = make_off + len(make)
+    gps_size = 2 + 12 * 2 + 4
+    lat_off = gps_off + gps_size
+    lat = struct.pack(e + "6I", 50, 1, 5, 1, 12, 1)
+    ifd1_off = lat_off + len(lat) if thumbnail else 0
+    ifd0 = struct.pack(e + "H", n0)
+    ifd0 += struct.pack(e + "HHII", 0x010F, 2, len(make), make_off)
+    if with_gps:
+        ifd0 += struct.pack(e + "HHII", 0x8825, 4, 1, gps_off)
+    ifd0 += struct.pack(e + "I", ifd1_off)
+    gps = struct.pack(e + "H", 2)
+    gps += struct.pack(e + "HHI", 1, 2, 2) + b"N\x00\x00\x00"
+    gps += struct.pack(e + "HHII", 2, 5, 3, lat_off)
+    gps += struct.pack(e + "I", 0)
+    block = header + ifd0 + make
+    if with_gps:
+        block += gps + lat
+    if thumbnail:
+        t_off = ifd1_off + 2 + 12 * 2 + 4
+        ifd1 = struct.pack(e + "H", 2)
+        ifd1 += struct.pack(e + "HHII", 0x0201, 4, 1, t_off)
+        ifd1 += struct.pack(e + "HHII", 0x0202, 4, 1, len(thumbnail))
+        ifd1 += struct.pack(e + "I", 0)
+        block += ifd1 + thumbnail
+    return block
+
+
+def plain_jpeg(size=(96, 64), quality=95):
+    """Vyrobí JPEG s ICC profilem a dpi, ale bez EXIF.
+
+    :param size: Rozměr obrazu.
+    :param quality: Kvalita JPEG.
+    :return: Bajty JPEG.
+    """
+    rng = np.random.default_rng(7)
+    image = Image.fromarray((rng.random((size[1], size[0], 3)) * 255).astype("uint8"))
+    icc = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    out = io.BytesIO()
+    image.save(out, "JPEG", quality=quality, subsampling=0, icc_profile=icc, dpi=(300, 300))
+    return out.getvalue()
+
+
+def app1(payload):
+    """Zabalí data do segmentu APP1.
+
+    :param payload: Data segmentu.
+    :return: Bajty segmentu včetně markeru a délky.
+    """
+    return b"\xff\xe1" + struct.pack(">H", len(payload) + 2) + payload
+
+
+def with_segments(jpeg, *segments):
+    """Vloží segmenty bezprostředně za SOI.
+
+    :param jpeg: Bajty JPEG.
+    :param segments: Hotové segmenty.
+    :return: Bajty JPEG s vloženými segmenty.
+    """
+    return jpeg[:2] + b"".join(segments) + jpeg[2:]
+
+
+def pixels(data):
+    """Dekóduje obraz do pole.
+
+    :param data: Bajty obrazu.
+    :return: Pole pixelů.
+    """
+    return np.asarray(Image.open(io.BytesIO(data)).convert("RGB"))
+
+
+class JpegGpsStripTests(SimpleTestCase):
+    """Bezeztrátové odstranění GPS z JPEG."""
+
+    def check_lossless(self, original, result):
+        """Ověří, že se pixely, ICC, dpi, podvzorkování a délka nezměnily a GPS zmizelo.
+
+        :param original: Bajty před úpravou.
+        :param result: Bajty po úpravě.
+        """
+        self.assertEqual(len(original), len(result))
+        np.testing.assert_array_equal(pixels(original), pixels(result))
+        before, after = Image.open(io.BytesIO(original)), Image.open(io.BytesIO(result))
+        self.assertEqual(before.info["icc_profile"], after.info["icc_profile"])
+        self.assertEqual(before.info["dpi"], after.info["dpi"])
+        self.assertEqual(get_sampling(before), get_sampling(after))
+        exif = after.getexif()
+        self.assertNotIn(ExifTags.IFD.GPSInfo, exif)
+        self.assertEqual(exif.get_ifd(ExifTags.IFD.GPSInfo), {})
+
+    def test_both_endians_strip_gps_and_keep_everything_else(self):
+        """GPS zmizí v obou endianitách a ostatní EXIF zůstane."""
+        for endian in ("<", ">"):
+            with self.subTest(endian=endian):
+                original = with_segments(plain_jpeg(), app1(b"Exif\x00\x00" + build_exif_block(endian)))
+                result, changed = remove_gps_lossless(original)
+                self.assertTrue(changed)
+                self.check_lossless(original, result)
+                exif = Image.open(io.BytesIO(result)).getexif()
+                self.assertEqual(exif[0x010F], "TestCam")
+                # Hodnoty GPS IFD (včetně těch uložených mimo záznam) jsou vynulované.
+                self.assertNotIn(struct.pack(endian + "6I", 50, 1, 5, 1, 12, 1), result)
+                # Vynulovaný je i samotný GPS IFD (záznam GPSLatitudeRef), nejen jeho hodnoty.
+                self.assertNotIn(struct.pack(endian + "HHI", 1, 2, 2) + b"N\x00\x00\x00", result)
+
+    def test_without_gps_returns_same_object(self):
+        """JPEG bez GPS se vrací jako tentýž objekt."""
+        original = with_segments(plain_jpeg(), app1(b"Exif\x00\x00" + build_exif_block(with_gps=False)))
+        result, changed = remove_gps_lossless(original)
+        self.assertFalse(changed)
+        self.assertIs(result, original)
+
+    def test_file_without_exif_is_unchanged(self):
+        """JPEG bez EXIF se nemění."""
+        original = plain_jpeg()
+        self.assertEqual(remove_gps_lossless(original), (original, False))
+
+    def test_entropy_data_is_byte_identical(self):
+        """Obrazová data za SOS zůstanou bajtově shodná."""
+        original = with_segments(plain_jpeg(), app1(b"Exif\x00\x00" + build_exif_block()))
+        result, _ = remove_gps_lossless(original)
+        sos = original.rindex(b"\xff\xda")
+        self.assertEqual(original[sos:], result[sos:])
+
+    def test_xmp_with_gps_is_neutralized_in_place(self):
+        """XMP s GPS se vynuluje beze změny délky souboru."""
+        xmp = b"http://ns.adobe.com/xap/1.0/\x00<x:xmpmeta><exif:GPSLatitude>50,5N</exif:GPSLatitude></x:xmpmeta>"
+        original = with_segments(plain_jpeg(), app1(xmp))
+        result, changed = remove_gps_lossless(original)
+        self.assertTrue(changed)
+        self.assertEqual(len(original), len(result))
+        self.assertNotIn(b"GPSLatitude", result)
+        np.testing.assert_array_equal(pixels(original), pixels(result))
+
+    def test_xmp_without_gps_is_kept(self):
+        """XMP bez GPS zůstane."""
+        xmp = b"http://ns.adobe.com/xap/1.0/\x00<x:xmpmeta><dc:title>Nalez</dc:title></x:xmpmeta>"
+        original = with_segments(plain_jpeg(), app1(xmp))
+        self.assertEqual(remove_gps_lossless(original), (original, False))
+
+    def test_gps_in_appended_second_image_is_removed(self):
+        """GPS v druhém obrazu připojeném za EOI se odstraní."""
+        first = with_segments(plain_jpeg(), app1(b"Exif\x00\x00" + build_exif_block()))
+        second = with_segments(plain_jpeg((32, 32)), app1(b"Exif\x00\x00" + build_exif_block(">")))
+        original = first + second
+        result, changed = remove_gps_lossless(original)
+        self.assertTrue(changed)
+        self.assertEqual(len(original), len(result))
+        self.assertNotIn(struct.pack("<6I", 50, 1, 5, 1, 12, 1), result)
+        self.assertNotIn(struct.pack(">6I", 50, 1, 5, 1, 12, 1), result)
+
+    def test_gps_in_exif_thumbnail_is_removed(self):
+        """GPS v miniatuře uvnitř EXIF se odstraní."""
+        thumb = with_segments(plain_jpeg((16, 16)), app1(b"Exif\x00\x00" + build_exif_block(">")))
+        original = with_segments(plain_jpeg(), app1(b"Exif\x00\x00" + build_exif_block("<", thumbnail=thumb)))
+        result, changed = remove_gps_lossless(original)
+        self.assertTrue(changed)
+        self.assertNotIn(struct.pack(">6I", 50, 1, 5, 1, 12, 1), result)
+        self.assertNotIn(struct.pack("<6I", 50, 1, 5, 1, 12, 1), result)
+
+    def test_trailing_non_jpeg_data_is_ignored(self):
+        """Neobrazová data za koncem souboru se přeskočí."""
+        original = with_segments(plain_jpeg(), app1(b"Exif\x00\x00" + build_exif_block())) + b"\xff\xd8\xff\x00junk"
+        result, changed = remove_gps_lossless(original)
+        self.assertTrue(changed)
+        self.assertEqual(len(original), len(result))
+
+    def test_exif_pointing_outside_block_fails_closed(self):
+        """Odkaz mimo blok EXIF skončí chybou."""
+        block = bytearray(build_exif_block())
+        struct.pack_into("<I", block, 8 + 2 + 12 + 8, 0x7FFFFFF0)  # GPS ukazatel mimo blok
+        original = with_segments(plain_jpeg(), app1(b"Exif\x00\x00" + bytes(block)))
+        with self.assertRaises(GpsStripError):
+            remove_gps_lossless(original)
+
+    def test_truncated_segment_fails_closed(self):
+        """Zkrácený segment skončí chybou."""
+        original = with_segments(plain_jpeg(), app1(b"Exif\x00\x00" + build_exif_block()))
+        with self.assertRaises(GpsStripError):
+            remove_gps_lossless(original[:40])
+
+    def test_unsupported_format_fails_closed(self):
+        """Nepodporovaný formát skončí chybou."""
+        with self.assertRaises(GpsStripError):
+            remove_gps_lossless(b"GIF89a....")
+
+    def test_real_pillow_exif_with_gps(self):
+        """EXIF zapsaný Pillow se zpracuje a GPS zmizí."""
+        image = Image.fromarray(np.zeros((40, 40, 3), "uint8"))
+        exif = Image.Exif()
+        exif[0x010F] = "Pillow"
+        exif.get_ifd(ExifTags.IFD.GPSInfo).update({1: "N", 2: (50.0, 5.0, 12.0), 3: "E", 4: (14.0, 25.0, 0.0)})
+        out = io.BytesIO()
+        image.save(out, "JPEG", quality=90, exif=exif)
+        original = out.getvalue()
+        self.assertTrue(Image.open(io.BytesIO(original)).getexif().get_ifd(ExifTags.IFD.GPSInfo))
+        result, changed = remove_gps_lossless(original)
+        self.assertTrue(changed)
+        after = Image.open(io.BytesIO(result)).getexif()
+        self.assertEqual(after[0x010F], "Pillow")
+        self.assertEqual(after.get_ifd(ExifTags.IFD.GPSInfo), {})
+        np.testing.assert_array_equal(pixels(original), pixels(result))
+
+
+class PngGpsStripTests(SimpleTestCase):
+    """Bezeztrátové odstranění GPS z PNG."""
+
+    def png_with_exif(self):
+        """Vytvoří PNG s EXIF včetně GPS."""
+        image = Image.fromarray((np.arange(48 * 48 * 3) % 251).astype("uint8").reshape(48, 48, 3))
+        exif = Image.Exif()
+        exif[0x010F] = "PngCam"
+        exif.get_ifd(ExifTags.IFD.GPSInfo).update({1: "N", 2: (50.0, 5.0, 12.0)})
+        out = io.BytesIO()
+        image.save(out, "PNG", exif=exif, dpi=(300, 300))
+        return out.getvalue()
+
+    def test_exif_chunk_gps_removed_crc_valid_pixels_equal(self):
+        """GPS v eXIf zmizí, CRC platí a pixely jsou shodné."""
+        original = self.png_with_exif()
+        self.assertTrue(Image.open(io.BytesIO(original)).getexif().get_ifd(ExifTags.IFD.GPSInfo))
+        result, changed = remove_gps_lossless(original)
+        self.assertTrue(changed)
+        self.assertEqual(len(original), len(result))
+        opened = Image.open(io.BytesIO(result))
+        opened.load()  # Pillow ověřuje CRC chunků
+        self.assertEqual(opened.getexif()[0x010F], "PngCam")
+        self.assertEqual(opened.getexif().get_ifd(ExifTags.IFD.GPSInfo), {})
+        self.assertEqual(opened.info["dpi"][0], Image.open(io.BytesIO(original)).info["dpi"][0])
+        np.testing.assert_array_equal(pixels(original), pixels(result))
+
+    def test_xmp_chunk_with_gps_neutralized(self):
+        """XMP chunk s GPS se neutralizuje."""
+        original = self.png_with_exif()
+        text = b"XML:com.adobe.xmp\x00\x00\x00\x00\x00<x><exif:GPSLatitude>1</exif:GPSLatitude></x>"
+        chunk = struct.pack(">I", len(text)) + b"iTXt" + text + struct.pack(">I", zlib.crc32(b"iTXt" + text))
+        iend = original.rindex(b"IEND") - 4
+        original = original[:iend] + chunk + original[iend:]
+        result, changed = remove_gps_lossless(original)
+        self.assertTrue(changed)
+        self.assertNotIn(b"GPSLatitude", result)
+        Image.open(io.BytesIO(result)).load()
+
+    def test_iptc_raw_profile_is_not_parsed_as_tiff(self):
+        """Profil IPTC se nečte jako TIFF."""
+        original = self.png_with_exif()
+        hex_profile = b"\n" + b"iptc\n       4\n" + b"1c0200001c"
+        text = b"Raw profile type iptc\x00\x00" + zlib.compress(hex_profile)
+        chunk = struct.pack(">I", len(text)) + b"zTXt" + text + struct.pack(">I", zlib.crc32(b"zTXt" + text))
+        iend = original.rindex(b"IEND") - 4
+        data = original[:iend] + chunk + original[iend:]
+        result, changed = remove_gps_lossless(data)
+        self.assertTrue(changed)  # GPS z eXIf se odstraní, profil IPTC chybu nevyvolá
+        Image.open(io.BytesIO(result)).load()
+
+    def test_png_without_gps_unchanged(self):
+        """PNG bez GPS se nemění."""
+        image = Image.fromarray(np.zeros((8, 8, 3), "uint8"))
+        out = io.BytesIO()
+        image.save(out, "PNG")
+        data = out.getvalue()
+        self.assertEqual(remove_gps_lossless(data), (data, False))
+
+
+def build_tiff(endian="<", width=4, height=3):
+    """Složí minimální nekomprimovaný RGB TIFF s GPS IFD (Pillow GPS do TIFF zapsat neumí).
+
+    :param endian: ``"<"`` nebo ``">"``.
+    :param width: Šířka obrazu.
+    :param height: Výška obrazu.
+    :return: Dvojice ``(bajty TIFF, pixelová data)``.
+    """
+    e = endian
+    pixel_data = bytes((i * 7) % 256 for i in range(width * height * 3))
+    n = 11
+    ifd_size = 2 + 12 * n + 4
+    bits_off = 8 + ifd_size
+    make = b"TiffCam\x00"
+    make_off = bits_off + 6
+    gps_off = make_off + len(make)
+    lat_off = gps_off + 2 + 24 + 4
+    pix_off = lat_off + 24
+
+    def entry(tag, type_id, count, value):
+        if type_id == 3 and count == 1:
+            return struct.pack(e + "HHI", tag, type_id, count) + struct.pack(e + "H", value) + b"\x00\x00"
+        return struct.pack(e + "HHII", tag, type_id, count, value)
+
+    ifd = struct.pack(e + "H", n)
+    ifd += entry(256, 4, 1, width) + entry(257, 4, 1, height) + entry(258, 3, 3, bits_off)
+    ifd += entry(259, 3, 1, 1) + entry(262, 3, 1, 2) + entry(0x010F, 2, len(make), make_off)
+    ifd += entry(273, 4, 1, pix_off) + entry(277, 3, 1, 3) + entry(278, 4, 1, height)
+    ifd += entry(279, 4, 1, len(pixel_data)) + entry(0x8825, 4, 1, gps_off)
+    ifd += struct.pack(e + "I", 0)
+    gps = struct.pack(e + "H", 2) + struct.pack(e + "HHI", 1, 2, 2) + b"N\x00\x00\x00"
+    gps += struct.pack(e + "HHII", 2, 5, 3, lat_off) + struct.pack(e + "I", 0)
+    data = (b"II*\x00" if e == "<" else b"MM\x00*") + struct.pack(e + "I", 8) + ifd
+    data += struct.pack(e + "3H", 8, 8, 8) + make + gps + struct.pack(e + "6I", 50, 1, 5, 1, 12, 1) + pixel_data
+    return data, pixel_data
+
+
+class TiffGpsStripTests(SimpleTestCase):
+    """Bezeztrátové odstranění GPS z TIFF."""
+
+    def test_both_endians_pixels_and_length_unchanged(self):
+        """GPS zmizí v obou endianitách; pixely i délka zůstanou."""
+        for endian in ("<", ">"):
+            with self.subTest(endian=endian):
+                original, pixel_data = build_tiff(endian)
+                result, changed = remove_gps_lossless(original)
+                self.assertTrue(changed)
+                self.assertEqual(len(original), len(result))
+                self.assertTrue(result.endswith(pixel_data))
+                opened = Image.open(io.BytesIO(result))
+                self.assertNotIn(ExifTags.IFD.GPSInfo, opened.tag_v2)
+                self.assertEqual(opened.getexif()[0x010F], "TiffCam")
+                self.assertEqual(opened.tobytes(), pixel_data)
+                self.assertNotIn(struct.pack(endian + "6I", 50, 1, 5, 1, 12, 1), result)
+
+    def test_tiff_without_gps_unchanged(self):
+        """TIFF bez GPS se nemění."""
+        original, _ = build_tiff()
+        index = original.index(struct.pack("<HHI", 0x8825, 4, 1))
+        # Tag GPS přepíšeme na nepoužitý tag, takže soubor GPS nenese.
+        patched = original[:index] + struct.pack("<H", 0xC000) + original[index + 2 :]
+        self.assertEqual(remove_gps_lossless(patched), (patched, False))
+
+    def test_nonsense_next_ifd_link_is_treated_as_end_of_chain(self):
+        """Nesmyslný odkaz na další IFD se bere jako konec řetězu."""
+        original, pixel_data = build_tiff("<")
+        link = 8 + 2 + 12 * 11  # pozice odkazu na další IFD v prvním IFD
+        patched = original[:link] + struct.pack("<I", len(original) + 100) + original[link + 4 :]
+        result, changed = remove_gps_lossless(patched)
+        self.assertTrue(changed)
+        self.assertTrue(result.endswith(pixel_data))
+
+    def test_unsupported_tiff_variant_fails_closed(self):
+        """Nepodporovaná varianta TIFF skončí chybou."""
+        with self.assertRaises(GpsStripError):
+            remove_gps_lossless(b"II+\x00" + b"\x00" * 16)
+
+
+def box(box_type, payload):
+    """Složí box ISO BMFF.
+
+    :param box_type: Čtyřznakový typ boxu.
+    :param payload: Obsah boxu.
+    :return: Bajty boxu.
+    """
+    return struct.pack(">I", 8 + len(payload)) + box_type + payload
+
+
+def build_heif(with_gps=True, xmp=None, exif=None):
+    """Složí minimální HEIF s položkou Exif (a volitelně XMP) uloženou v ``mdat``.
+
+    :param with_gps: Zda EXIF nese GPS.
+    :param xmp: Obsah XMP, nebo ``None``.
+    :param exif: Hotový TIFF blok EXIF, který nahradí výchozí (``with_gps`` se pak ignoruje).
+    :return: Dvojice ``(bajty souboru, fiktivní obrazová data)``.
+    """
+    image = bytes(range(200))
+    exif = struct.pack(">I", 0) + (exif if exif is not None else build_exif_block("<", with_gps))
+    items = [(1, b"Exif", exif, b"")]
+    if xmp is not None:
+        items.append((2, b"mime", xmp, b"application/rdf+xml\x00"))
+    infes = b"".join(
+        box(b"infe", struct.pack(">BBBBHH", 2, 0, 0, 0, item_id, 0) + item_type + b"x\x00" + ctype)
+        for item_id, item_type, _data, ctype in items
+    )
+    iinf = box(b"iinf", struct.pack(">BBBBH", 0, 0, 0, 0, len(items)) + infes)
+    ftyp = box(b"ftyp", b"heic\x00\x00\x00\x00mif1heic")
+
+    def iloc(base):
+        body = struct.pack(">BBBBBBH", 1, 0, 0, 0, 0x44, 0x00, len(items))
+        position = base
+        for item_id, _type, data, _ctype in items:
+            body += struct.pack(">HHHHII", item_id, 0, 0, 1, position, len(data))
+            position += len(data)
+        return box(b"iloc", body)
+
+    meta_size = 8 + 4 + len(iinf) + len(iloc(0))
+    data_start = len(ftyp) + meta_size + 8
+    meta = box(b"meta", b"\x00\x00\x00\x00" + iinf + iloc(data_start))
+    payload = b"".join(data for _i, _t, data, _c in items) + image
+    return ftyp + meta + box(b"mdat", payload), image
+
+
+class HeifGpsStripTests(SimpleTestCase):
+    """Bezeztrátové odstranění GPS z HEIF."""
+
+    def test_exif_item_gps_removed_length_and_image_unchanged(self):
+        """GPS v položce Exif zmizí; délka i obraz zůstanou."""
+        original, image = build_heif()
+        result, changed = remove_gps_lossless(original)
+        self.assertTrue(changed)
+        self.assertEqual(len(original), len(result))
+        self.assertTrue(result.endswith(image))
+        self.assertNotIn(struct.pack("<6I", 50, 1, 5, 1, 12, 1), result)
+        self.assertIn(b"TestCam", result)
+
+    def test_xmp_item_with_gps_neutralized(self):
+        """Položka XMP s GPS se neutralizuje."""
+        xmp = b"<x><exif:GPSLatitude>1</exif:GPSLatitude></x>"
+        original, _ = build_heif(with_gps=False, xmp=xmp)
+        result, changed = remove_gps_lossless(original)
+        self.assertTrue(changed)
+        self.assertNotIn(b"GPSLatitude", result)
+        self.assertEqual(len(original), len(result))
+
+    def test_heif_without_gps_unchanged(self):
+        """HEIF bez GPS se nemění."""
+        original, _ = build_heif(with_gps=False)
+        self.assertEqual(remove_gps_lossless(original), (original, False))
+
+    def test_exif_location_outside_file_fails_closed(self):
+        """Umístění EXIF mimo soubor skončí chybou."""
+        original, _ = build_heif()
+        with self.assertRaises(GpsStripError):
+            remove_gps_lossless(original[:-300])
+
+    def test_non_image_isobmff_is_unsupported(self):
+        """Jiný soubor ISO BMFF než obrázek se nepřijme."""
+        with self.assertRaises(GpsStripError):
+            remove_gps_lossless(box(b"ftyp", b"isom\x00\x00\x00\x00isomiso2") + b"\x00" * 16)
+
+
+def gps_ifd_exif(endian="<", entries=()):
+    """Složí TIFF blok EXIF, jehož GPS IFD nese zadané záznamy.
+
+    :param endian: ``"<"`` nebo ``">"``.
+    :param entries: Seznam ``(tag, typ pole, počet, bajty hodnoty)``; hodnoty delší než 4 bajty se uloží mimo záznam.
+    :return: Bajty TIFF bloku.
+    """
+    e = endian
+    header = (b"II*\x00" if e == "<" else b"MM\x00*") + struct.pack(e + "I", 8)
+    ifd0_size = 2 + 12 + 4
+    gps_off = 8 + ifd0_size
+    gps_size = 2 + 12 * len(entries) + 4
+    data_off = gps_off + gps_size
+    ifd0 = struct.pack(e + "H", 1) + struct.pack(e + "HHII", 0x8825, 4, 1, gps_off) + struct.pack(e + "I", 0)
+    gps = struct.pack(e + "H", len(entries))
+    extra = b""
+    for tag, type_id, count, raw in entries:
+        if len(raw) <= 4:
+            gps += struct.pack(e + "HHI", tag, type_id, count) + raw.ljust(4, b"\x00")
+        else:
+            gps += struct.pack(e + "HHII", tag, type_id, count, data_off + len(extra))
+            extra += raw
+    gps += struct.pack(e + "I", 0)
+    return header + ifd0 + gps + extra
+
+
+def gps_entries(
+    e, lat=(50, 5, 12), lat_ref=b"N", lon=(14, 25, 30), lon_ref=b"E", alt=None, alt_ref=0, status=None, datum=None
+):
+    """Připraví záznamy GPS IFD pro :func:`gps_ifd_exif`.
+
+    :param e: Pořadí bajtů.
+    :param lat: Stupně, minuty, vteřiny šířky.
+    :param lat_ref: Světová strana šířky.
+    :param lon: Stupně, minuty, vteřiny délky.
+    :param lon_ref: Světová strana délky.
+    :param alt: Dvojice ``(čitatel, jmenovatel)`` nadmořské výšky, nebo ``None``.
+    :param alt_ref: ``0`` nad, ``1`` pod hladinou moře.
+    :param status: Hodnota ``GPSStatus`` (``b"A"``/``b"V"``), nebo ``None``.
+    :param datum: Hodnota ``GPSMapDatum``, nebo ``None``.
+    :return: Seznam záznamů.
+    """
+
+    def dms(values):
+        return b"".join(struct.pack(e + "II", int(v * 100), 100) for v in values)
+
+    entries = [
+        (1, 2, 2, lat_ref + b"\x00"),
+        (2, 5, 3, dms(lat)),
+        (3, 2, 2, lon_ref + b"\x00"),
+        (4, 5, 3, dms(lon)),
+    ]
+    if alt is not None:
+        entries += [(5, 1, 1, bytes([alt_ref])), (6, 5, 1, struct.pack(e + "II", *alt))]
+    if status is not None:
+        entries.append((9, 2, 2, status + b"\x00"))
+    if datum is not None:
+        entries.append((18, 2, len(datum) + 1, datum + b"\x00"))
+    return sorted(entries)
+
+
+class GpsPositionTests(SimpleTestCase):
+    """Čtení polohy z GPS metadat."""
+
+    def jpeg_with(self, exif_block):
+        """Vloží blok EXIF do JPEG.
+
+        :param exif_block: Bajty TIFF bloku EXIF.
+        :return: Bajty JPEG.
+        """
+        return with_segments(plain_jpeg(), app1(b"Exif\x00\x00" + exif_block))
+
+    def test_position_read_from_both_endians(self):
+        """Poloha ve stupních, minutách a vteřinách se převede na desetinné stupně."""
+        for endian in ("<", ">"):
+            with self.subTest(endian=endian):
+                block = gps_ifd_exif(endian, gps_entries(endian, alt=(2305, 10), datum=b"WGS-84"))
+                position = read_gps_position(self.jpeg_with(block))
+                self.assertAlmostEqual(position.latitude, 50 + 5 / 60 + 12 / 3600)
+                self.assertAlmostEqual(position.longitude, 14 + 25 / 60 + 30 / 3600)
+                self.assertAlmostEqual(position.altitude, 230.5)
+                self.assertEqual(position.datum, "WGS-84")
+
+    def test_south_west_and_below_sea_level_are_negative(self):
+        """Jižní šířka, západní délka a výška pod mořem mají záporné znaménko."""
+        block = gps_ifd_exif("<", gps_entries("<", lat_ref=b"S", lon_ref=b"W", alt=(30, 1), alt_ref=1))
+        position = read_gps_position(self.jpeg_with(block))
+        self.assertLess(position.latitude, 0)
+        self.assertLess(position.longitude, 0)
+        self.assertEqual(position.altitude, -30)
+
+    def test_unusable_positions_return_none(self):
+        """Neplatné měření, poloha 0/0, mimo rozsah, bez světové strany i bez délky se nevrací."""
+        cases = {
+            "status V": gps_entries("<", status=b"V"),
+            "null island": gps_entries("<", lat=(0, 0, 0), lon=(0, 0, 0)),
+            "latitude out of range": gps_entries("<", lat=(91, 0, 0)),
+            "bad reference": gps_entries("<", lat_ref=b"X"),
+            "longitude missing": [entry for entry in gps_entries("<") if entry[0] not in (3, 4)],
+        }
+        for label, entries in cases.items():
+            with self.subTest(label):
+                self.assertIsNone(read_gps_position(self.jpeg_with(gps_ifd_exif("<", entries))))
+
+    def test_zero_denominator_returns_none(self):
+        """Nulový jmenovatel nevyrobí NaN, ale ``None``."""
+        entries = gps_entries("<")
+        entries[1] = (2, 5, 3, struct.pack("<6I", 50, 0, 5, 1, 12, 1))
+        self.assertIsNone(read_gps_position(self.jpeg_with(gps_ifd_exif("<", entries))))
+
+    def test_signed_rationals_from_nonstandard_cameras(self):
+        """SRATIONAL (typ 10), jak ho zapisují některé telefony, se přečte stejně."""
+        entries = [
+            (1, 2, 2, b"N\x00"),
+            (2, 10, 3, struct.pack("<6i", 60, 1, 8, 1, 4814, 100)),
+            (3, 2, 2, b"E\x00"),
+            (4, 10, 3, struct.pack("<6i", 24, 1, 54, 1, 2438, 100)),
+        ]
+        position = read_gps_position(self.jpeg_with(gps_ifd_exif("<", entries)))
+        self.assertAlmostEqual(position.latitude, 60 + 8 / 60 + 48.14 / 3600)
+
+    def test_reading_does_not_modify_data_and_strip_removes_position(self):
+        """Čtení polohy nic nemění; po odstranění GPS už poloha v souboru není."""
+        jpeg = self.jpeg_with(gps_ifd_exif("<", gps_entries("<")))
+        snapshot = bytes(jpeg)
+        self.assertIsNotNone(read_gps_position(jpeg))
+        self.assertEqual(jpeg, snapshot)
+        stripped, changed = remove_gps_lossless(jpeg)
+        self.assertTrue(changed)
+        self.assertIsNone(read_gps_position(stripped))
+
+    def test_real_pillow_exif_in_jpeg_and_png(self):
+        """Poloha zapsaná Pillow se přečte z JPEG i PNG."""
+        exif = Image.Exif()
+        exif[0x010F] = "PillowCam"  # PNG s prázdným IFD0 Pillow nezapíše
+        exif.get_ifd(ExifTags.IFD.GPSInfo).update({1: "N", 2: (50.0, 5.0, 12.0), 3: "E", 4: (14.0, 25.0, 30.0)})
+        image = Image.fromarray(np.zeros((8, 8, 3), "uint8"))
+        for fmt in ("JPEG", "PNG"):
+            with self.subTest(fmt=fmt):
+                out = io.BytesIO()
+                image.save(out, fmt, exif=exif)
+                position = read_gps_position(out.getvalue())
+                self.assertAlmostEqual(position.latitude, 50 + 5 / 60 + 12 / 3600)
+                self.assertAlmostEqual(position.longitude, 14 + 25 / 60 + 30 / 3600)
+
+    def test_heif_and_tiff_positions(self):
+        """Poloha se čte i z položky Exif v HEIF a z TIFF."""
+        block = gps_ifd_exif("<", gps_entries("<"))
+        heif, _ = build_heif(exif=block)
+        self.assertAlmostEqual(read_gps_position(heif).latitude, 50 + 5 / 60 + 12 / 3600)
+        tiff = bytearray(gps_ifd_exif(">", gps_entries(">")))
+        self.assertAlmostEqual(read_gps_position(bytes(tiff)).longitude, 14 + 25 / 60 + 30 / 3600)
+
+    def test_unsupported_or_broken_data_returns_none_without_raising(self):
+        """Čtení polohy je best-effort: nepodporovaný nebo poškozený soubor vrátí ``None``."""
+        self.assertIsNone(read_gps_position(b"not an image"))
+        self.assertIsNone(read_gps_position(b"II+\x00" + b"\x00" * 16))
+        self.assertIsNone(read_gps_position(self.jpeg_with(gps_ifd_exif("<", gps_entries("<")))[:40]))
+        self.assertIsNone(read_gps_position(plain_jpeg()))
+
+
+def nested_gps_exif(endian="<", interop=False):
+    """Složí TIFF blok EXIF, v němž je GPS IFD uložen uvnitř Exif IFD (IFD0 → Exif IFD → GPS IFD).
+
+    :param endian: ``"<"`` nebo ``">"``.
+    :param interop: Zda se GPS IFD ukryje ještě o úroveň hlouběji, do Interoperability IFD uvnitř Exif IFD.
+    :return: Bajty TIFF bloku.
+    """
+    e = endian
+    header = (b"II*\x00" if e == "<" else b"MM\x00*") + struct.pack(e + "I", 8)
+    ifd0_off, exif_off = 8, 8 + 2 + 12 + 4
+    exif_size = 2 + 12 + 4
+    inner_off = exif_off + exif_size
+    gps_off = inner_off + (2 + 12 + 4 if interop else 0)
+    lat = struct.pack(e + "6I", 50, 1, 5, 1, 12, 1)
+    lon = struct.pack(e + "6I", 14, 1, 25, 1, 30, 1)
+    lat_off = gps_off + 2 + 12 * 4 + 4
+    ifd0 = struct.pack(e + "H", 1) + struct.pack(e + "HHII", 0x8769, 4, 1, exif_off) + struct.pack(e + "I", 0)
+    exif_tag = 0xA005 if interop else 0x8825
+    exif_target = inner_off if interop else gps_off
+    exif = struct.pack(e + "H", 1) + struct.pack(e + "HHII", exif_tag, 4, 1, exif_target) + struct.pack(e + "I", 0)
+    inner = b""
+    if interop:
+        inner = struct.pack(e + "H", 1) + struct.pack(e + "HHII", 0x8825, 4, 1, gps_off) + struct.pack(e + "I", 0)
+    gps = struct.pack(e + "H", 4)
+    gps += struct.pack(e + "HHI", 1, 2, 2) + b"N\x00\x00\x00"
+    gps += struct.pack(e + "HHII", 2, 5, 3, lat_off)
+    gps += struct.pack(e + "HHI", 3, 2, 2) + b"E\x00\x00\x00"
+    gps += struct.pack(e + "HHII", 4, 5, 3, lat_off + len(lat))
+    gps += struct.pack(e + "I", 0)
+    assert ifd0_off == 8
+    return header + ifd0 + exif + inner + gps + lat + lon
+
+
+class NestedGpsTests(SimpleTestCase):
+    """GPS IFD uložený uvnitř Exif IFD nebo Interoperability IFD se odstraní i přečte."""
+
+    def jpeg_with(self, exif_block):
+        """Vloží blok EXIF do JPEG.
+
+        :param exif_block: Bajty TIFF bloku EXIF.
+        :return: Bajty JPEG.
+        """
+        return with_segments(plain_jpeg(), app1(b"Exif\x00\x00" + exif_block))
+
+    def test_nested_gps_is_removed_and_position_read_before(self):
+        """GPS vnořený pod Exif IFD (i pod Interop IFD) zmizí a před tím jde přečíst."""
+        for endian in ("<", ">"):
+            for interop in (False, True):
+                with self.subTest(endian=endian, interop=interop):
+                    jpeg = self.jpeg_with(nested_gps_exif(endian, interop))
+                    self.assertAlmostEqual(read_gps_position(jpeg).latitude, 50 + 5 / 60 + 12 / 3600)
+                    result, changed = remove_gps_lossless(jpeg)
+                    self.assertTrue(changed)
+                    self.assertEqual(len(result), len(jpeg))
+                    self.assertNotIn(struct.pack(endian + "6I", 50, 1, 5, 1, 12, 1), result)
+                    self.assertIsNone(read_gps_position(result))
+
+    def test_exif_ifd_link_outside_block_is_ignored(self):
+        """Nesmyslný odkaz na Exif IFD se bere jako neexistující, soubor se nezamítne."""
+        block = bytearray(build_exif_block("<", with_gps=False))
+        patched = (
+            bytes(block[:8]) + struct.pack("<H", 1) + struct.pack("<HHII", 0x8769, 4, 1, 99999) + struct.pack("<I", 0)
+        )
+        data = self.jpeg_with(patched)
+        self.assertEqual(remove_gps_lossless(data), (data, False))

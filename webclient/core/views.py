@@ -23,8 +23,10 @@ from core.constants import (
     SAMOSTATNY_NALEZ_RELATION_TYPE,
 )
 from core.distribution_names import ORIGINAL_DISTRIBUTION_NAME
+from core.exceptions import PasImageRejectedError
 from core.forms import CheckStavNotChangedForm, RenameSouborForm, TranslationImportForm
 from core.ident_cely import get_record_from_ident
+from core.image_dimensions import PAS_MAX_IMAGE_SIDE_PX
 from core.message_constants import (
     APPLICATION_RESTART_ERROR,
     APPLICATION_RESTART_SUCCESS,
@@ -686,6 +688,7 @@ class UpdateFileView(LoginRequiredMixin, TemplateView):
         context["typ_vazby"] = self.kwargs.get("typ_vazby")
         context["info_tooltip"] = _("core.upload_file_replace.tooltip")
         context["seznam_mock"] = json_mock
+        context["max_image_side_px"] = PAS_MAX_IMAGE_SIDE_PX
         return context
 
     def dispatch(self, request, *args, **kwargs):
@@ -762,6 +765,7 @@ class UploadFileView(LoginRequiredMixin, TemplateView):
             "typ_vazby": self.typ_vazby,
             "info_tooltip": self.info_tooltip,
             "seznam_mock": json_mock,
+            "max_image_side_px": PAS_MAX_IMAGE_SIDE_PX,
         }
         logger.debug(
             "core.views.UploadFileView.get_context_data.start",
@@ -873,7 +877,13 @@ class BasePostUploadView(View):
             help_translation = _("core.views.post_upload.antivirus_check.check_failed")
             return JsonResponse({"error": help_translation}, status=400)
         soubor.seek(0)
-        return self.handle_upload(request, soubor, soubor_data, *args, **kwargs)
+        try:
+            return self.handle_upload(request, soubor, soubor_data, *args, **kwargs)
+        except PasImageRejectedError as err:
+            logger.exception("core.views.post_upload.pas_image_rejected", extra={"error_type": type(err).__name__})
+            if self.fedora_transaction.status == FedoraTransactionStatus.ACTIVE:
+                self.fedora_transaction.rollback_transaction()
+            return JsonResponse({"error": _(err.message_id)}, status=err.http_status)
 
     def handle_upload(self, request, soubor, soubor_data, *args, **kwargs):
         """
@@ -1015,8 +1025,8 @@ class NewFileUploadView(BasePostUploadView):
                 "core.views.post_upload.check_mime_for_url.rename",
                 extra={"mime_type": mimetype, "old": old_name, "new": new_name},
             )
-        if mimetype in ["image/png", "image/jpeg", "image/tiff"] and isinstance(objekt, SamostatnyNalez):
-            soubor_data = Soubor.remove_gps_data(soubor_data)
+        if mimetype in Soubor.PAS_ACCEPTED_MIMES and isinstance(objekt, SamostatnyNalez):
+            soubor_data = Soubor.process_pas_photo(soubor_data)
         try:
             rep_bin_file = conn.save_binary_file(new_name, mimetype, soubor_data)
         except FedoraUpdatedByAnotherTransactionError as err:
@@ -1249,11 +1259,8 @@ class UpdateExistingFileUploadView(LoginRequiredMixin, BasePostUploadView):
                 "core.views.post_upload.check_mime_for_url.rename",
                 extra={"mime_type": mimetype, "old": original_name, "new": new_name},
             )
-        if (
-            mimetype in ["image/png", "image/jpeg", "image/tiff"]
-            and soubor_instance.vazba.typ_vazby == SAMOSTATNY_NALEZ_RELATION_TYPE
-        ):
-            soubor_data = Soubor.remove_gps_data(soubor_data)
+        if mimetype in Soubor.PAS_ACCEPTED_MIMES and soubor_instance.vazba.typ_vazby == SAMOSTATNY_NALEZ_RELATION_TYPE:
+            soubor_data = Soubor.process_pas_photo(soubor_data)
         rep_bin_file = None
         if soubor_instance.repository_uuid is not None:
             try:

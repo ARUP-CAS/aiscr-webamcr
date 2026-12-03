@@ -112,6 +112,192 @@ const show_pending_messages = () => {
     pending.forEach((m) => show_action_result_message({ name: m.name }, m.result, m.message, m.action));
 };
 
+// Klientská kontrola rozměru fotografií PAS (limit musí odpovídat core.image_dimensions.PAS_MAX_IMAGE_SIDE_PX; server ho
+// kontroluje vždy znovu). Rozměr se čte přímo z hlavičky souboru, obraz se v prohlížeči nedekóduje, takže kontrola
+// nezatěžuje paměť ani u velmi velkých fotografií. Při nerozpoznaném formátu nebo chybě čtení se soubor nechá projít
+// a rozhodne server.
+const readFileBytes = (file, start, length) => new Promise((resolve, reject) => {
+    const end = Math.min(file.size, start + length);
+    if (start >= end) {
+        resolve(new DataView(new ArrayBuffer(0)));
+        return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => resolve(new DataView(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsArrayBuffer(file.slice(start, end));
+});
+
+const fourCC = (view, offset) => String.fromCharCode(
+    view.getUint8(offset), view.getUint8(offset + 1), view.getUint8(offset + 2), view.getUint8(offset + 3));
+
+const jpegImageSize = async (file) => {
+    let pos = 2;
+    for (let i = 0; i < 500; i++) {
+        const head = await readFileBytes(file, pos, 10);
+        if (head.byteLength < 4 || head.getUint8(0) !== 0xFF) {
+            return null;
+        }
+        const marker = head.getUint8(1);
+        if (marker === 0xFF) {
+            pos += 1;
+        } else if (marker === 0x01 || marker === 0xD8 || (marker >= 0xD0 && marker <= 0xD7)) {
+            pos += 2;
+        } else if (marker >= 0xC0 && marker <= 0xCF && marker !== 0xC4 && marker !== 0xC8 && marker !== 0xCC) {
+            return head.byteLength >= 9 ? [head.getUint16(7), head.getUint16(5)] : null;
+        } else if (marker === 0xDA) {
+            return null;
+        } else {
+            pos += 2 + head.getUint16(2);
+        }
+    }
+    return null;
+};
+
+const pngImageSize = async (file) => {
+    const head = await readFileBytes(file, 0, 24);
+    return head.byteLength >= 24 && fourCC(head, 12) === "IHDR" ? [head.getUint32(16), head.getUint32(20)] : null;
+};
+
+const tiffImageSize = async (file) => {
+    const header = await readFileBytes(file, 0, 8);
+    if (header.byteLength < 8) {
+        return null;
+    }
+    const little = header.getUint8(0) === 0x49;
+    let offset = header.getUint32(4, little);
+    let width = 0;
+    let height = 0;
+    const seen = new Set();
+    while (offset && !seen.has(offset) && seen.size < 1000) {
+        seen.add(offset);
+        const countView = await readFileBytes(file, offset, 2);
+        if (countView.byteLength < 2) {
+            break;
+        }
+        const count = countView.getUint16(0, little);
+        const ifd = await readFileBytes(file, offset + 2, 12 * count + 4);
+        if (ifd.byteLength < 12 * count + 4) {
+            break;
+        }
+        for (let i = 0; i < count; i++) {
+            const entry = 12 * i;
+            const tag = ifd.getUint16(entry, little);
+            const type = ifd.getUint16(entry + 2, little);
+            if ((tag !== 256 && tag !== 257) || ifd.getUint32(entry + 4, little) !== 1 || (type !== 3 && type !== 4)) {
+                continue;
+            }
+            const value = type === 3 ? ifd.getUint16(entry + 8, little) : ifd.getUint32(entry + 8, little);
+            if (tag === 256) {
+                width = Math.max(width, value);
+            } else {
+                height = Math.max(height, value);
+            }
+        }
+        offset = ifd.getUint32(12 * count, little);
+    }
+    return width && height ? [width, height] : null;
+};
+
+// Projde boxy ISO BMFF v rozsahu <start, end) a vrátí je jako {type, begin, end}.
+const isoBoxes = (view, start, end) => {
+    const boxes = [];
+    let pos = start;
+    while (pos + 8 <= end) {
+        let size = view.getUint32(pos);
+        let header = 8;
+        if (size === 1) {
+            if (pos + 16 > end) {
+                break;
+            }
+            size = view.getUint32(pos + 8) * 4294967296 + view.getUint32(pos + 12);
+            header = 16;
+        } else if (size === 0) {
+            size = end - pos;
+        }
+        if (size < header || pos + size > end) {
+            break;
+        }
+        boxes.push({type: fourCC(view, pos + 4), begin: pos + header, end: pos + size});
+        pos += size;
+    }
+    return boxes;
+};
+
+const heifImageSize = async (file) => {
+    let pos = 0;
+    for (let i = 0; i < 64 && pos < file.size; i++) {
+        const head = await readFileBytes(file, pos, 16);
+        if (head.byteLength < 8) {
+            return null;
+        }
+        let size = head.getUint32(0);
+        const type = fourCC(head, 4);
+        if (size === 1 && head.byteLength >= 16) {
+            size = head.getUint32(8) * 4294967296 + head.getUint32(12);
+        } else if (size === 0) {
+            size = file.size - pos;
+        }
+        if (size < 8) {
+            return null;
+        }
+        if (type === "meta") {
+            if (size > 16 * 1024 * 1024) {
+                return null;
+            }
+            const meta = await readFileBytes(file, pos, size);
+            let width = 0;
+            let height = 0;
+            for (const iprp of isoBoxes(meta, 12, meta.byteLength).filter(b => b.type === "iprp")) {
+                for (const ipco of isoBoxes(meta, iprp.begin, iprp.end).filter(b => b.type === "ipco")) {
+                    for (const ispe of isoBoxes(meta, ipco.begin, ipco.end).filter(b => b.type === "ispe")) {
+                        if (ispe.end - ispe.begin >= 12) {
+                            width = Math.max(width, meta.getUint32(ispe.begin + 4));
+                            height = Math.max(height, meta.getUint32(ispe.begin + 8));
+                        }
+                    }
+                }
+            }
+            return width && height ? [width, height] : null;
+        }
+        pos += size;
+    }
+    return null;
+};
+
+// Vrátí [šířka, výška] podle hlavičky souboru, nebo null, pokud formát nelze rozpoznat.
+const imageSizeFromHeader = async (file) => {
+    const head = await readFileBytes(file, 0, 12);
+    if (head.byteLength < 12) {
+        return null;
+    }
+    if (head.getUint8(0) === 0xFF && head.getUint8(1) === 0xD8) {
+        return jpegImageSize(file);
+    }
+    if (head.getUint32(0) === 0x89504E47) {
+        return pngImageSize(file);
+    }
+    const magic = fourCC(head, 0);
+    if (magic === "II*\u0000" || magic === "MM\u0000*") {
+        return tiffImageSize(file);
+    }
+    if (fourCC(head, 4) === "ftyp") {
+        return heifImageSize(file);
+    }
+    return null;
+};
+
+// Callback ``accept`` Dropzone pro PAS: soubor s některou stranou delší než limit se odmítne ještě před odesláním.
+const pasImageSizeAccept = (file, done) => {
+    imageSizeFromHeader(file).then((size) => {
+        if (size && Math.max(size[0], size[1]) > max_image_side_px) {
+            done(dz_trans["imageTooLarge"].replace("{max}", max_image_side_px));
+        } else {
+            done();
+        }
+    }).catch(() => done());
+};
+
 window.onload = function () {
     // Nejprve obnov hlášky (zejména chyby), které vznikly před reloadem po předchozím uploadu.
     show_pending_messages();
@@ -199,6 +385,7 @@ window.onload = function () {
             ".7z "
         RejectedFileMessage = reject_dict["rejected_all"]
     }
+    const isPas = currentLocation.includes("soubor/nahrat/pas/");
     const dropzoneOptions= {
         dictDefaultMessage: get_description(),
         acceptedFiles: acceptFile,
@@ -366,6 +553,10 @@ window.onload = function () {
         },
         params: get_params(),
     };
+    if (isPas) {
+        // Jen PAS: příliš velkou fotografii odmítnout ještě před odesláním na server.
+        dropzoneOptions.accept = pasImageSizeAccept;
+    }
     const uploader = document.querySelector('#my-awesome-dropzone');
     newDropzone = new Dropzone(uploader, dropzoneOptions);
     //vloží do dropzone soubory, které už byly nahrány dříve
