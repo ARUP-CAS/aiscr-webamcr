@@ -6,6 +6,11 @@ Definice modelů.
 Třídy
 ------
 
+.. py:class:: PresunNalezuNeniMozny
+
+   Nález už není ve výchozím projektu (souběžný nebo opakovaný přesun), proto se nepřesouvá znovu.
+
+
 .. py:class:: SamostatnyNalez
 
    Databázový model samostatného nálezu.
@@ -194,9 +199,10 @@ Třídy
       do poznámky záznamu SN01 v historii. Fedora transakci uzavírá až poslední ``save()`` (callback po commitu DB).
 
       :param novy_projekt: Cílový projekt typu průzkum.
-      :param user: Uživatel provádějící přesun (zapíše se do historie, pokud chybí záznam SN01).
+      :param user: Uživatel provádějící přesun (nepoužívá se; historie přesunu se doplňuje do existujícího záznamu SN01).
       :param fedora_transaction: Aktivní Fedora transakce nálezu.
       :raises MaximalIdentNumberError: Pokud cílový projekt již dosáhl maxima nálezů.
+      :raises PresunNalezuNeniMozny: Pokud už nález není ve výchozím projektu.
 
    .. py:method:: set_igsn()
 

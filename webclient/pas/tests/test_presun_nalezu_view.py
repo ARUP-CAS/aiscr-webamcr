@@ -12,6 +12,7 @@ from django.db import IntegrityError
 from django.test import RequestFactory, SimpleTestCase
 from pas import views
 from pas.forms import PresunNalezForm
+from pas.models import PresunNalezuNeniMozny
 from pid.exceptions import DoiNoTransactionError, DoiWriteError
 
 IDENT = "C-202100001-N00001"
@@ -86,6 +87,14 @@ class PresunoutViewTest(SimpleTestCase):
                 self.nalez.igsn_update.assert_not_called()
                 self.nalez.igsn_delete.assert_not_called()
                 self.fedora_transaction.rollback_transaction.assert_called_once_with()
+
+    def test_uz_presunuty_nalez_otevre_aktualni_detail(self):
+        """Opakované odeslání: nález už je přesunutý, zruší se transakce a otevře se jeho aktuální detail."""
+        self.nalez.presun_do_projektu.side_effect = _chyba(PresunNalezuNeniMozny)
+        self.nalez.ident_cely = "M-1-N00001"
+        response = self._post()
+        self.assertEqual(json.loads(response.content)["redirect"], "/pas/detail/M-1-N00001")
+        self.fedora_transaction.rollback_transaction.assert_called_once_with()
 
     def test_necekana_vyjimka_zrusi_transakci_a_propaguje_se(self):
         """Neočekávaná výjimka zruší Fedora transakci a pohled ji znovu vyvolá."""

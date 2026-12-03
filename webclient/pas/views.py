@@ -89,7 +89,7 @@ from pas.forms import (
     PotvrditNalezForm,
     PresunNalezForm,
 )
-from pas.models import SamostatnyNalez, UzivatelSpoluprace, check_presun_permission
+from pas.models import PresunNalezuNeniMozny, SamostatnyNalez, UzivatelSpoluprace, check_presun_permission
 from pas.tables import SamostatnyNalezTable, UzivatelSpolupraceTable
 from pid.exceptions import DoiConnectionError, DoiNoTransactionError, DoiWriteError
 from projekt.models import Projekt
@@ -1016,6 +1016,11 @@ def presunout(request, ident_cely):
                 # Chyba nastane před jakýmkoli zápisem, otevřenou Fedora transakci je ale nutné zrušit.
                 messages.error(request, MAXIMUM_IDENT_DOSAZEN)
                 fedora_transaction.rollback_transaction()
+            except PresunNalezuNeniMozny:
+                # Nález už byl přesunut (souběh, dvojí odeslání): otevře se jeho aktuální detail.
+                messages.error(request, ZAZNAM_SE_NEPOVEDLO_EDITOVAT)
+                fedora_transaction.rollback_transaction()
+                return JsonResponse({"redirect": reverse("pas:detail", kwargs={"ident_cely": nalez.ident_cely})})
             except (DoiWriteError, DoiNoTransactionError, FedoraError, IdentChangeFedoraError, IntegrityError) as err:
                 logger.info("pas.views.presunout.error", extra={"error": err, "ident_cely": ident_cely})
                 messages.error(request, ZAZNAM_SE_NEPOVEDLO_EDITOVAT)

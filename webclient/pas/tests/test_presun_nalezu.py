@@ -2,7 +2,7 @@ from unittest.mock import MagicMock, patch
 
 from core.constants import ZAPSANI_SN
 from django.test import SimpleTestCase
-from pas.models import SamostatnyNalez, _ignore_predano_organizace, check_presun_permission
+from pas.models import PresunNalezuNeniMozny, SamostatnyNalez, _ignore_predano_organizace, check_presun_permission
 from projekt.models import Projekt
 
 
@@ -61,8 +61,8 @@ class PresunNalezuDoProjektuTest(SimpleTestCase):
 
     def setUp(self):
         """Připraví nález ve starém projektu s IGSN, historií a mocknutou Fedora transakcí."""
-        self.old_projekt = Projekt()
-        self.new_projekt = Projekt()
+        self.old_projekt = Projekt(pk=1)
+        self.new_projekt = Projekt(pk=2)
         self.nalez = SamostatnyNalez()
         self.nalez.ident_cely = "C-202100001-N00001"
         self.nalez.projekt = self.old_projekt
@@ -73,7 +73,9 @@ class PresunNalezuDoProjektuTest(SimpleTestCase):
         _set_cached(self.nalez, historie=self.historie)
         self.fedora_transaction = MagicMock()
 
-    def _presun(self, igsn_delete=None, record_ident_change=None, projekt_save=None):
+    def _presun(
+        self, igsn_delete=None, record_ident_change=None, projekt_save=None, nalez_refresh=None, nalez_save=None
+    ):
         """Provede přesun s mocknutými zápisy a vrátí seznam mocků v pořadí, v jakém byly vytvořeny."""
         igsn_delete_patch = (
             patch.object(SamostatnyNalez, "igsn_delete", new=igsn_delete)
@@ -82,15 +84,16 @@ class PresunNalezuDoProjektuTest(SimpleTestCase):
         )
         patches = (
             patch("core.ident_cely.get_sn_ident", return_value="C-202200002-N00005"),
-            patch.object(SamostatnyNalez, "save"),
+            patch.object(SamostatnyNalez, "save", side_effect=nalez_save),
             patch.object(SamostatnyNalez, "record_ident_change", side_effect=record_ident_change),
             igsn_delete_patch,
             patch.object(Projekt, "set_pristupnost"),
             patch.object(Projekt, "save", side_effect=projekt_save),
             patch.object(Projekt, "save_metadata"),
             patch("pas.models.Projekt"),
-            patch.object(SamostatnyNalez, "refresh_from_db"),
+            patch.object(SamostatnyNalez, "refresh_from_db", side_effect=nalez_refresh),
             patch.object(SamostatnyNalez, "objects"),
+            patch.object(Projekt, "refresh_from_db"),
         )
         mocks = [p.start() for p in patches]
         self.addCleanup(lambda: [p.stop() for p in patches])
@@ -101,7 +104,7 @@ class PresunNalezuDoProjektuTest(SimpleTestCase):
         """Oba projekty se zamknou jedním dotazem seřazeným podle pk (ochrana proti deadlocku tam a zpět)."""
         projekt_model = self._presun()[7]
         qs = projekt_model.objects.select_for_update.return_value
-        qs.filter.assert_called_once_with(pk__in={self.old_projekt.pk, self.new_projekt.pk})
+        qs.filter.assert_called_once_with(pk__in={1, 2})
         qs.filter.return_value.order_by.assert_called_once_with("pk")
 
     def test_zamkne_a_znovu_nacte_presouvany_nalez(self):
@@ -142,6 +145,32 @@ class PresunNalezuDoProjektuTest(SimpleTestCase):
         igsn_delete = self._presun()[3]
         self.assertIsNone(self.nalez.igsn)
         igsn_delete.assert_not_called()
+
+    def test_nalez_uz_v_ciliovem_projektu_se_neprecisluje_podruhe(self):
+        """Souběžný nebo opakovaný přesun: nález už je v jiném projektu, výjimka a žádné zápisy."""
+        record_ident_change = MagicMock()
+
+        def refresh():
+            """Simuluje souběžný přesun, který změnil projekt nálezu."""
+            self.nalez.projekt_id = 2
+
+        with self.assertRaises(PresunNalezuNeniMozny):
+            self._presun(nalez_refresh=lambda *a, **k: refresh(), record_ident_change=record_ident_change)
+        record_ident_change.assert_not_called()
+
+    def test_chybejici_sn01_nevytvari_novy_zaznam_s_presouvajicim_uzivatelem(self):
+        """Bez záznamu SN01 se nevytváří nový (jeho uživatel určuje vlastníka nálezu)."""
+        self.historie.historie_set.filter.return_value.order_by.return_value.first.return_value = None
+        with patch("pas.models.Historie") as historie:
+            self._presun()
+        historie.assert_not_called()
+
+    def test_skryti_igsn_se_zaregistruje_pred_zavrenim_fedora_transakce(self):
+        """``on_commit`` pro skrytí IGSN se registruje před posledním ``save()``, který zavírá Fedora transakci."""
+        order = []
+        with patch("pas.models.transaction.on_commit", side_effect=lambda cb: order.append("on_commit")):
+            self._presun(nalez_save=lambda *a, **k: order.append("save"))
+        self.assertEqual(order, ["save", "on_commit", "save"])
 
     def test_zmeni_projekt_a_ident(self):
         """Nález dostane cílový projekt a nový ident."""
