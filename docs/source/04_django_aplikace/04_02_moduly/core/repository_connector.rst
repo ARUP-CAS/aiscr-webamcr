@@ -302,10 +302,6 @@ Třídy
 
       Obnoví smazaný záznam změnou metadata v Fedoře z 'deleted' na 'restored'.
 
-      Chybějící záznam v ``/model/deleted/member/`` (404 u ``CONNECT_DELETED_RECORD_3``) se toleruje u všech obnov:
-      takový kontejner vzniká po změně identu s ``delete_container=False`` (přesun nálezu), kdy je označen jen
-      ``dcterms:type "deleted"``. Požadavek se loguje (``deleted_marker_missing``), jiné chyby zůstávají chybou.
-
       :return: Textová reprezentace UID transakce.
 
    .. py:method:: link_exists()

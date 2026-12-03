@@ -1032,15 +1032,7 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
                 raise FedoraNoResponseError(url, str(exc), None, fedora_transaction=self.transaction)
         extra["status_code"] = response.status_code
 
-        if request_type == FedoraRequestType.CONNECT_DELETED_RECORD_3 and response.status_code == 404:
-            # Obnovovaný kontejner nemusí mít záznam v ``/model/deleted/member/``: po změně identu
-            # (``record_ident_change`` s ``delete_container=False``) je označen jen ``dcterms:type "deleted"``.
-            # Chybějící značku není co mazat, obnova kontejneru pokračuje.
-            logger.warning(
-                "core_repository_connector._send_request.deleted_marker_missing",
-                extra={"request_url": url, "transaction": self.transaction_uid},
-            )
-        elif request_type in (
+        if request_type in (
             FedoraRequestType.CONNECT_DELETED_RECORD_4,
             FedoraRequestType.CHANGE_IDENT_CONNECT_RECORDS_5,
         ):
@@ -1202,10 +1194,6 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
     def _connect_deleted_container(self):
         """
         Obnoví smazaný záznam změnou metadata v Fedoře z 'deleted' na 'restored'.
-
-        Chybějící záznam v ``/model/deleted/member/`` (404 u ``CONNECT_DELETED_RECORD_3``) se toleruje u všech obnov:
-        takový kontejner vzniká po změně identu s ``delete_container=False`` (přesun nálezu), kdy je označen jen
-        ``dcterms:type "deleted"``. Požadavek se loguje (``deleted_marker_missing``), jiné chyby zůstávají chybou.
 
         :return: Textová reprezentace UID transakce.
         """

@@ -177,11 +177,11 @@ Třídy
       Nález dostane nový ident podle cílového projektu, v databázi zůstává stejný záznam (tím se zachová historie
       nálezu i jeho souborů). Kontejner a soubory ve Fedoře se přesunou přes ``record_ident_change`` s
       ``delete_container=False`` (původní kontejner se označí jako smazaný a nový dostane ``dcterms:replaces``).
-      Již přidělené IGSN se v nálezu vyprázdní a nové se přidělí při další archivaci. Skrytí původního záznamu v DataCite
-      (nevratné) se provede až po commitu DB a Fedory (``on_commit``), takže při selhání nezůstane nález s mrtvým
-      IGSN. Řádek cílového projektu se před výpočtem identu zamkne. Údaj
-      ``původní ident -> nový ident`` se doplní do poznámky záznamu SN01 v historii. Fedora transakci uzavírá
-      až poslední ``save()`` (callback po commitu DB).
+      Již přidělené IGSN se v nálezu vyprázdní a nové se přidělí při další archivaci. Skrytí původního záznamu
+      v DataCite (nevratné) se po commitu DB a Fedory zařadí jako Celery úloha s opakováním, takže při selhání
+      nezůstane nález s mrtvým IGSN. Před výpočtem identu se ve stálém pořadí zamknou oba projekty a přesouvaný
+      nález se znovu načte z DB, aby se neuložila zastaralá data. Údaj ``původní ident -> nový ident`` se doplní
+      do poznámky záznamu SN01 v historii. Fedora transakci uzavírá až poslední ``save()`` (callback po commitu DB).
 
       :param novy_projekt: Cílový projekt typu průzkum.
       :param user: Uživatel provádějící přesun (zapíše se do historie, pokud chybí záznam SN01).
@@ -354,14 +354,15 @@ Třídy
 Funkce
 ------
 
-.. py:function:: _skryt_igsn_po_presunu(puvodni_nalez)
+.. py:function:: _zaradit_skryti_igsn(novy_ident, puvodni_ident, puvodni_igsn)
 
-   Skryje v DataCite IGSN nálezu před přesunem; volá se po commitu, kdy už nelze přesun odvolat.
+   Zařadí po commitu přesunu úlohu, která skryje původní IGSN v DataCite (s opakováním při chybě).
 
-   Chyba se jen zaloguje: přesun je hotový a osiřelý záznam v DataCite nikoho neodkazuje (nové IGSN se přidělí
-   při další archivaci).
+   Selhání zařazení (např. nedostupný broker) se zaloguje jako chyba s původním identem a IGSN; přesun je už hotový.
 
-   :param puvodni_nalez: Kopie nálezu s původním identem a IGSN.
+   :param novy_ident: Ident nálezu po přesunu.
+   :param puvodni_ident: Ident nálezu před přesunem.
+   :param puvodni_igsn: IGSN nálezu před přesunem.
 
 .. py:function:: check_presun_permission(user, sn)
 

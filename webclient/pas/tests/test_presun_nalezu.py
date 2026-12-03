@@ -89,58 +89,65 @@ class PresunNalezuDoProjektuTest(SimpleTestCase):
             patch.object(Projekt, "save", side_effect=projekt_save),
             patch.object(Projekt, "save_metadata"),
             patch("pas.models.Projekt"),
+            patch.object(SamostatnyNalez, "refresh_from_db"),
+            patch.object(SamostatnyNalez, "objects"),
         )
         mocks = [p.start() for p in patches]
         self.addCleanup(lambda: [p.stop() for p in patches])
         self.nalez.presun_do_projektu(self.new_projekt, MagicMock(), self.fedora_transaction)
         return mocks
 
-    def test_zamkne_radek_ciloveho_projektu_pred_vypoctem_identu(self):
-        """Před výpočtem identu se zamkne řádek cílového projektu (``select_for_update``)."""
+    def test_zamkne_oba_projekty_ve_stalem_poradi(self):
+        """Oba projekty se zamknou jedním dotazem seřazeným podle pk (ochrana proti deadlocku tam a zpět)."""
         projekt_model = self._presun()[7]
-        projekt_model.objects.select_for_update.assert_called_once_with()
+        qs = projekt_model.objects.select_for_update.return_value
+        qs.filter.assert_called_once_with(pk__in={self.old_projekt.pk, self.new_projekt.pk})
+        qs.filter.return_value.order_by.assert_called_once_with("pk")
 
-    def test_igsn_se_v_datacite_skryje_az_po_commitu_s_puvodnim_identem(self):
-        """Nevratné skrytí IGSN se jen zaregistruje do ``on_commit`` (po zavření Fedory) a použije původní ident."""
-        seen = []
+    def test_zamkne_a_znovu_nacte_presouvany_nalez(self):
+        """Přesouvaný nález se zamkne a znovu načte z DB před úpravou, aby se neuložila zastaralá data."""
+        mocks = self._presun()
+        mocks[9].select_for_update.assert_called_once_with()
+        mocks[8].assert_called_once_with()
 
-        def fake_delete(record, *args, **kwargs):
-            seen.append((record.ident_cely, record.igsn))
-
+    def test_skryti_igsn_se_po_commitu_zaradi_jako_uloha_s_puvodnim_identem(self):
+        """Skrytí IGSN se jen zaregistruje do ``on_commit`` a po commitu zařadí úlohu s původním identem a IGSN."""
         callbacks = []
         with patch("pas.models.transaction.on_commit", side_effect=callbacks.append):
-            self._presun(igsn_delete=fake_delete)
-        self.assertEqual(seen, [])
+            self._presun()
         self.assertEqual(len(callbacks), 1)
-        callbacks[0]()
-        self.assertEqual(seen, [("C-202100001-N00001", "10.1234/C-202100001-N00001")])
+        with patch("pas.tasks.skryt_igsn_po_presunu.delay") as delay:
+            callbacks[0]()
+        delay.assert_called_once_with("C-202200002-N00005", "C-202100001-N00001", "10.1234/C-202100001-N00001")
         self.assertIsNone(self.nalez.igsn)
 
-    def test_chyba_skryti_igsn_po_commitu_se_jen_zaloguje(self):
-        """Selhání skrytí IGSN po commitu nevyvolá výjimku z ``on_commit`` callbacku."""
+    def test_chyba_zarazeni_ulohy_se_jen_zaloguje(self):
+        """Selhání zařazení úlohy (broker) po commitu nevyvolá výjimku z ``on_commit`` callbacku."""
         callbacks = []
         with patch("pas.models.transaction.on_commit", side_effect=callbacks.append):
-            self._presun(igsn_delete=MagicMock(side_effect=RuntimeError("datacite")))
-        with self.assertLogs("pas.models", level="ERROR"):
-            callbacks[0]()
+            self._presun()
+        with patch("pas.tasks.skryt_igsn_po_presunu.delay", side_effect=RuntimeError("broker")):
+            with self.assertLogs("pas.models", level="ERROR"):
+                callbacks[0]()
+
+    def test_bez_igsn_se_zadna_uloha_nezarazuje(self):
+        """Nález bez IGSN nezařadí žádnou úlohu."""
+        self.nalez.igsn = None
+        with patch("pas.models.transaction.on_commit") as on_commit:
+            self._presun()
+        on_commit.assert_not_called()
+
+    def test_vyprazdni_igsn_a_nemaze_ho_v_datacite_primo(self):
+        """IGSN v nálezu se vyprázdní a v DataCite se v rámci transakce nic nemění."""
+        igsn_delete = self._presun()[3]
+        self.assertIsNone(self.nalez.igsn)
+        igsn_delete.assert_not_called()
 
     def test_zmeni_projekt_a_ident(self):
         """Nález dostane cílový projekt a nový ident."""
         self._presun()
         self.assertEqual(self.nalez.projekt, self.new_projekt)
         self.assertEqual(self.nalez.ident_cely, "C-202200002-N00005")
-
-    def test_smaze_a_vyprazdni_igsn(self):
-        """Přidělené IGSN se smaže a pole se vyprázdní."""
-        igsn_delete = self._presun()[3]
-        igsn_delete.assert_called_once()
-        self.assertIsNone(self.nalez.igsn)
-
-    def test_igsn_se_nemaze_kdyz_neexistuje(self):
-        """Bez přiděleného IGSN se mazání IGSN nevolá."""
-        self.nalez.igsn = None
-        igsn_delete = self._presun()[3]
-        igsn_delete.assert_not_called()
 
     def test_zachova_kontejner_jako_smazany_a_preda_puvodni_ident(self):
         """Změna identu ve Fedoře dostane původní ident a nemaže původní kontejner."""
