@@ -43,6 +43,10 @@ jobs:
     name: Run test on DEV server
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    # Testovací běh není záznam nasazení; secrets čte z prostředí DEV bez politiky větví.
+    environment:
+      name: DEV
+      deployment: false
 
     steps:
       - name: Validate test inputs
@@ -80,26 +84,42 @@ jobs:
           sudo apt-get --assume-yes --no-install-recommends install openvpn iputils-ping dnsutils          
 
       - name: Setup VPN config
+        shell: bash
+        env:
+          VPN_CA_CRT: ${{ secrets.VPN_CA_CRT }}
+          VPN_USER_CRT: ${{ secrets.VPN_USER_CRT }}
+          VPN_USER_KEY: ${{ secrets.VPN_USER_KEY }}
+          VPN_SECRET_USERNAME_PASSWORD: ${{ secrets.VPN_SECRET_USERNAME_PASSWORD }}
         run: |
-          echo "${{ secrets.VPN_CA_CRT }}" > .github/vpn/openvpn20_huldio_ci_ca.crt
-          echo "${{ secrets.VPN_USER_CRT }}" > .github/vpn/openvpn20_huldio_ci_user.crt
-          echo "${{ secrets.VPN_USER_KEY }}" > .github/vpn/openvpn20_huldio_ci_user.key
-          echo "${{ secrets.VPN_SECRET_USERNAME_PASSWORD }}" > secret.txt
+          set -euo pipefail
+          umask 077
+          vpn_dir="$RUNNER_TEMP/vpn"
+          mkdir -p "$vpn_dir"
+          printf '%s\n' "$VPN_CA_CRT" > "$vpn_dir/openvpn20_huldio_ci_ca.crt"
+          printf '%s\n' "$VPN_USER_CRT" > "$vpn_dir/openvpn20_huldio_ci_user.crt"
+          printf '%s\n' "$VPN_USER_KEY" > "$vpn_dir/openvpn20_huldio_ci_user.key"
+          printf '%s\n' "$VPN_SECRET_USERNAME_PASSWORD" > "$vpn_dir/askpass.txt"
 
       - name: Connect VPN
-        run: sudo openvpn --config ".github/vpn/openvpn20_huldio_ci.ovpn" --daemon --askpass secret.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          vpn_dir="$RUNNER_TEMP/vpn"
+          sudo openvpn --cd "$vpn_dir" --config "$GITHUB_WORKSPACE/.github/vpn/openvpn20_huldio_ci.ovpn" --daemon --askpass "$vpn_dir/askpass.txt"
 
       - name: Wait for VPN & DNS resolve
         shell: bash
         timeout-minutes: 2
+        env:
+          DEPLOYMENT_SERVER: ${{ secrets.DEPLOYMENT_SERVER }}
         run: |
           for i in {1..10}; do
-            if ping -c 1 ${{ secrets.DEPLOYMENT_SERVER_DEV }}; then
+            if ping -c 1 "$DEPLOYMENT_SERVER"; then
               break
             fi
             sleep 3
           done
-          if ! ping -c 1 ${{ secrets.DEPLOYMENT_SERVER_DEV }}; then
+          if ! ping -c 1 "$DEPLOYMENT_SERVER"; then
             echo "::error::VPN connection failed"
             exit 1
           fi
@@ -108,16 +128,14 @@ jobs:
         id: ssh-agent
         shell: bash
         env:
-          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY_SERVER_DEV }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY_SERVER }}
+          SSH_KNOWN_HOST: ${{ secrets.SSH_KNOWN_HOST }}
         run: |
           set -euo pipefail
-          agent_environment="$(ssh-agent -s)"
-          eval "$agent_environment" > /dev/null
+          source "$GITHUB_WORKSPACE/scripts/ssh_agent.sh"
           trap 'ssh-agent -k > /dev/null 2>&1 || true' EXIT
-          if ! printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' | ssh-add - > /dev/null 2>&1; then
-            echo "::error::Unable to load the DEV SSH key"
-            exit 1
-          fi
+          ssh_agent_load_key "Unable to load the DEV SSH key"
+          ssh_trust_host "$SSH_KNOWN_HOST"
           printf 'SSH_AUTH_SOCK=%s\nSSH_AGENT_PID=%s\n' "$SSH_AUTH_SOCK" "$SSH_AGENT_PID" >> "$GITHUB_ENV"
           trap - EXIT
 
@@ -133,14 +151,9 @@ jobs:
           DEP_SCRIPT: ${{ env.dep_script }}
           TEST_SCRIPT: ${{ env.test_script }}
           ATTEMPT_ID: ${{ env.test_attempt }}
-          DEPLOYMENT_SERVER: ${{ secrets.DEPLOYMENT_SERVER_DEV }}
-          SSH_KNOWN_HOST: ${{ secrets.SSH_KNOWN_HOST_DEV }}
+          DEPLOYMENT_SERVER: ${{ secrets.DEPLOYMENT_SERVER }}
         run: |
           set -euo pipefail
-          # Pre-fill known_hosts once
-          mkdir -p ~/.ssh
-          printf '%s\n' "$SSH_KNOWN_HOST" >> ~/.ssh/known_hosts
-          
           # Quote arguments for the remote login shell; keep the script itself static.
           source "$GITHUB_WORKSPACE/scripts/ssh_arguments.sh"
           remote_command="$(ssh_command "$NASADIT" "$TEST_MOD" "$TEST_CISLO" "$REF_NAME" "$REF_TYPE" "$SERVER_ROOT" "$DEP_SCRIPT" "$TEST_SCRIPT" "$ATTEMPT_ID")"
@@ -191,7 +204,7 @@ jobs:
           ATTEMPT_ID: ${{ env.test_attempt }}
           TEST_MOD: ${{ inputs.test_mod }}
           TEST_CISLO: ${{ inputs.test_cislo }}
-          DEPLOYMENT_SERVER: ${{ secrets.DEPLOYMENT_SERVER_DEV }}
+          DEPLOYMENT_SERVER: ${{ secrets.DEPLOYMENT_SERVER }}
         run: |
           set -euo pipefail
           [[ "$ATTEMPT_ID" =~ ^[0-9]+-[0-9]+$ ]] || exit 1

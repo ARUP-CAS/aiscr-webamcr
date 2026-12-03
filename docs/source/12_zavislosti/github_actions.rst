@@ -31,12 +31,12 @@ Zdrojem verze a commitu jsou workflow, nikoli ručně udržovaný seznam.
      - `actions <https://github.com/actions>`__
      - `v4.2.2 <https://github.com/actions/attest/releases/tag/v4.2.2>`__
      - `1e69f48acb82d1966a394da916b4c1698aa569d6 <https://github.com/actions/attest/tree/1e69f48acb82d1966a394da916b4c1698aa569d6>`__
-     - ``.github/workflows/publish_images.yml:205``, ``.github/workflows/publish_images.yml:216``
+     - ``.github/workflows/publish_images.yml:211``, ``.github/workflows/publish_images.yml:222``
    * - ``actions/attest-build-provenance``
      - `actions <https://github.com/actions>`__
      - `v4.2.2 <https://github.com/actions/attest-build-provenance/releases/tag/v4.2.2>`__
      - `4d101475d8b20a2381f78447822ac1eab6504dd8 <https://github.com/actions/attest-build-provenance/tree/4d101475d8b20a2381f78447822ac1eab6504dd8>`__
-     - ``.github/workflows/publish_images.yml:179``, ``.github/workflows/publish_images.yml:187``
+     - ``.github/workflows/publish_images.yml:185``, ``.github/workflows/publish_images.yml:193``
    * - ``actions/cache``
      - `actions <https://github.com/actions>`__
      - `v6.1.0 <https://github.com/actions/cache/releases/tag/v6.1.0>`__
@@ -46,17 +46,17 @@ Zdrojem verze a commitu jsou workflow, nikoli ručně udržovaný seznam.
      - `actions <https://github.com/actions>`__
      - `v7.0.1 <https://github.com/actions/checkout/releases/tag/v7.0.1>`__
      - `3d3c42e5aac5ba805825da76410c181273ba90b1 <https://github.com/actions/checkout/tree/3d3c42e5aac5ba805825da76410c181273ba90b1>`__
-     - ``.github/workflows/deployment.yml:66``, ``.github/workflows/deployment.yml:73``, ``.github/workflows/new-version.yml:211``, ``.github/workflows/new-version.yml:70``, ``.github/workflows/pre_commit.yml:111``, ``.github/workflows/publish_images.yml:68``, ``.github/workflows/run-tests.yml:75``
+     - ``.github/workflows/deployment.yml:69``, ``.github/workflows/deployment.yml:76``, ``.github/workflows/new-version.yml:218``, ``.github/workflows/new-version.yml:74``, ``.github/workflows/pre_commit.yml:111``, ``.github/workflows/publish_images.yml:74``, ``.github/workflows/run-tests.yml:79``
    * - ``actions/create-github-app-token``
      - `actions <https://github.com/actions>`__
      - `v3.4.0 <https://github.com/actions/create-github-app-token/releases/tag/v3.4.0>`__
      - `f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc <https://github.com/actions/create-github-app-token/tree/f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc>`__
-     - ``.github/workflows/new-version.yml:203``, ``.github/workflows/new-version.yml:62``, ``.github/workflows/pre_commit.yml:279``
+     - ``.github/workflows/new-version.yml:210``, ``.github/workflows/new-version.yml:66``, ``.github/workflows/pre_commit.yml:280``
    * - ``actions/github-script``
      - `actions <https://github.com/actions>`__
      - `v9.0.0 <https://github.com/actions/github-script/releases/tag/v9.0.0>`__
      - `3a2844b7e9c422d3c10d287c895573f7108da1b3 <https://github.com/actions/github-script/tree/3a2844b7e9c422d3c10d287c895573f7108da1b3>`__
-     - ``.github/workflows/pre_commit.yml:338``
+     - ``.github/workflows/pre_commit.yml:339``
    * - ``actions/setup-python``
      - `actions <https://github.com/actions>`__
      - `v7.1.0 <https://github.com/actions/setup-python/releases/tag/v7.1.0>`__
@@ -66,27 +66,27 @@ Zdrojem verze a commitu jsou workflow, nikoli ručně udržovaný seznam.
      - `actions <https://github.com/actions>`__
      - `v7.0.2 <https://github.com/actions/upload-artifact/releases/tag/v7.0.2>`__
      - `cf430e030ddbb5b0abf93d22962f4752f3646cd9 <https://github.com/actions/upload-artifact/tree/cf430e030ddbb5b0abf93d22962f4752f3646cd9>`__
-     - ``.github/workflows/run-tests.yml:215``
+     - ``.github/workflows/run-tests.yml:228``
    * - ``aquasecurity/trivy-action``
      - `aquasecurity <https://github.com/aquasecurity>`__
      - `v0.36.0 <https://github.com/aquasecurity/trivy-action/releases/tag/v0.36.0>`__
      - `ed142fd0673e97e23eac54620cfb913e5ce36c25 <https://github.com/aquasecurity/trivy-action/tree/ed142fd0673e97e23eac54620cfb913e5ce36c25>`__
-     - ``.github/workflows/publish_images.yml:196``, ``.github/workflows/publish_images.yml:227``
+     - ``.github/workflows/publish_images.yml:202``, ``.github/workflows/publish_images.yml:233``
    * - ``docker/build-push-action``
      - `docker <https://github.com/docker>`__
      - `v7.4.0 <https://github.com/docker/build-push-action/releases/tag/v7.4.0>`__
      - `c3c9e263c25d99ce0380d002d59b67737d91b0dc <https://github.com/docker/build-push-action/tree/c3c9e263c25d99ce0380d002d59b67737d91b0dc>`__
-     - ``.github/workflows/docker_scout.yml:57``, ``.github/workflows/publish_images.yml:121``
+     - ``.github/workflows/docker_scout.yml:57``, ``.github/workflows/publish_images.yml:127``
    * - ``docker/login-action``
      - `docker <https://github.com/docker>`__
      - `v4.8.0 <https://github.com/docker/login-action/releases/tag/v4.8.0>`__
      - `8aa5831fb8d48d8f76594c7ddde61ae58019f550 <https://github.com/docker/login-action/tree/8aa5831fb8d48d8f76594c7ddde61ae58019f550>`__
-     - ``.github/workflows/docker_scout.yml:34``, ``.github/workflows/publish_images.yml:87``, ``.github/workflows/publish_images.yml:94``
+     - ``.github/workflows/docker_scout.yml:34``, ``.github/workflows/publish_images.yml:100``, ``.github/workflows/publish_images.yml:93``
    * - ``docker/metadata-action``
      - `docker <https://github.com/docker>`__
      - `v6.2.0 <https://github.com/docker/metadata-action/releases/tag/v6.2.0>`__
      - `dc802804100637a589fabce1cb79ff13a1411302 <https://github.com/docker/metadata-action/tree/dc802804100637a589fabce1cb79ff13a1411302>`__
-     - ``.github/workflows/docker_scout.yml:43``, ``.github/workflows/publish_images.yml:101``
+     - ``.github/workflows/docker_scout.yml:43``, ``.github/workflows/publish_images.yml:107``
    * - ``docker/scout-action``
      - `docker <https://github.com/docker>`__
      - `v1.30.0 <https://github.com/docker/scout-action/releases/tag/v1.30.0>`__
@@ -96,17 +96,17 @@ Zdrojem verze a commitu jsou workflow, nikoli ručně udržovaný seznam.
      - `docker <https://github.com/docker>`__
      - `v4.4.1 <https://github.com/docker/setup-buildx-action/releases/tag/v4.4.1>`__
      - `f87e5991a6d7451dcb8d9637bfbc97413f497069 <https://github.com/docker/setup-buildx-action/tree/f87e5991a6d7451dcb8d9637bfbc97413f497069>`__
-     - ``.github/workflows/docker_scout.yml:30``, ``.github/workflows/publish_images.yml:84``
+     - ``.github/workflows/docker_scout.yml:30``, ``.github/workflows/publish_images.yml:90``
    * - ``github/codeql-action/upload-sarif``
      - `github <https://github.com/github>`__
-     - `v4.39.4 <https://github.com/github/codeql-action/releases/tag/v4.39.4>`__
-     - `1bd86f2fdb4b86187fa4059f16f31a3202acc9ea <https://github.com/github/codeql-action/tree/1bd86f2fdb4b86187fa4059f16f31a3202acc9ea/upload-sarif>`__
-     - ``.github/workflows/publish_images.yml:236``
+     - `v4.39.5 <https://github.com/github/codeql-action/releases/tag/v4.39.5>`__
+     - `915412ff23e8b7659517e607487dbeae018f2934 <https://github.com/github/codeql-action/tree/915412ff23e8b7659517e607487dbeae018f2934/upload-sarif>`__
+     - ``.github/workflows/publish_images.yml:242``
    * - ``sigstore/cosign-installer``
      - `sigstore <https://github.com/sigstore>`__
-     - `v4.1.3 <https://github.com/sigstore/cosign-installer/releases/tag/v4.1.3>`__
-     - `756fe2d284c7292c4e9b62c8a28f1e5629c59532 <https://github.com/sigstore/cosign-installer/tree/756fe2d284c7292c4e9b62c8a28f1e5629c59532>`__
-     - ``.github/workflows/publish_images.yml:167``
+     - `v4.1.4 <https://github.com/sigstore/cosign-installer/releases/tag/v4.1.4>`__
+     - `881c63bd87e38389154debd8331404ce7ca8a3ab <https://github.com/sigstore/cosign-installer/tree/881c63bd87e38389154debd8331404ce7ca8a3ab>`__
+     - ``.github/workflows/publish_images.yml:173``
 
 .. END GENERATED GITHUB ACTIONS
 
@@ -176,15 +176,19 @@ nesleduje libovolné verze nástrojů zadané přes ``with: version``.
 Nativní SSH agent pro testy na DEV
 --------------------------------------
 
-``Run tests`` spouští nativní ``ssh-agent`` a načítá existující
-``SSH_PRIVATE_KEY_SERVER_DEV`` pomocí ``ssh-add`` po odstranění CR znaků.
+``Run tests`` spouští nativní ``ssh-agent`` a načítá ``SSH_PRIVATE_KEY_SERVER``
+z prostředí ``DEV`` pomocí ``ssh-add`` po odstranění CR znaků.
+Agenta spouští, klíč načítá a hostitele zapisuje sdílený pomocník
+``scripts/ssh_agent.sh``, který používá i workflow nasazení.
 Klíč je předán proměnnou prostředí pouze inicializačnímu kroku, bez shellového
 trasování a bez zápisu do artefaktů. Mezi kroky se přes ``GITHUB_ENV`` přenášejí
 jen ``SSH_AUTH_SOCK`` a ``SSH_AGENT_PID``. Proto agent slouží pozdějšímu SSH
 i kroku pro získání výsledků aktuálního pokusu. Neúspěšná inicializace
 uklidí agenta ihned; krok s ``always()`` zajišťuje úklid po použití agenta
 i po chybě SSH/SCP. Po úklidu agenta se odpojí VPN.
-Ověření hostitele přes existující ``known_hosts`` a VPN se nemění.
+Záznam hostitele ze ``SSH_KNOWN_HOST`` prostředí ``DEV`` zapíše pomocník v inicializačním
+kroku do ``known_hosts`` s oprávněním 700 pro ``~/.ssh`` a 644 pro soubor.
+Připojení VPN popisuje oddíl o workflow nasazení níže.
 
 Stažený ``test_summary.env`` se čte pouze jako data: musí obsahovat právě
 jeden záznam ``PASSED`` a jeden ``FAILED`` s nezáporným celočíselným počtem.
@@ -209,7 +213,10 @@ smíšená schémata se jako nový výsledek nepřijímají.
 Workflow nasazení předává privátní klíč pouze svému kroku SSH. Agent se v něm
 načte, použije a ukončí pomocí EXIT trapu při úspěchu i chybě načtení klíče
 nebo vzdáleného příkazu. Jeho stav se nepřenáší do dalších kroků a úklid
-nezmění původní neúspěšný výsledek na úspěch.
+nezmění původní neúspěšný výsledek na úspěch. Krok načte oba pomocníky SSH
+dřív, než spustí agenta, takže chybějící soubor zastaví krok bez agenta.
+Životnost agenta, tedy EXIT trap a případné předání přes ``GITHUB_ENV``, si
+řídí každé workflow samo; sdílený pomocník ji nemění.
 
 Tag nasazení a vstupy testů se načítají z proměnných prostředí kroku.
 Před připojením VPN se ověří formát tagu, režim testů, boolean nasazení
@@ -218,16 +225,50 @@ vyžaduje. Vstupy i názvy referencí se předávají jako argumenty se samostat
 uvozením pro vzdálený shell. Tělo vzdáleného testovacího skriptu zůstává
 statické; lokální uvozovky samy neřeší další interpretaci příkazu přes SSH.
 Oba workflow používají společné sestavení argumentů v
-``scripts/ssh_arguments.sh``. Workflow nasazení čte tento soubor z odděleného
-checkoutu na ``github.workflow_sha``. Zvolený tag nadále určuje vlastní soubory
-nasazení a skript na serveru. Starší platný tag lze proto zvolit i při ručním
-návratu na předchozí verzi, přestože ještě neobsahuje pomocný skript SSH.
+``scripts/ssh_arguments.sh`` a přípravu SSH v ``scripts/ssh_agent.sh``.
+Workflow nasazení čte oba soubory i konfiguraci OpenVPN
+``.github/vpn/openvpn20_huldio_ci.ovpn`` z odděleného checkoutu na
+``github.workflow_sha``. Zvolený tag nadále určuje vlastní soubory nasazení
+a skript na serveru. Starší tag lze proto zvolit i při ručním návratu na
+předchozí verzi, přestože ještě neobsahuje pomocné skripty SSH, pokud projde
+kontrolou původu popsanou níže; nejstarší takové vydání je ``1.2.1-beta3``.
 Při návratu na starší tag se na serveru spustí nasazovací skript z tohoto
 tagu, včetně jeho původní kontroly připravenosti a návratových kódů. Některé
 starší skripty mohou skončit úspěšně a zapsat ``last_deployment_tag.txt``
 i po chybě nasazení nebo kontroly. Při schválené kontrole proto ověřte
 skutečně nasazenou verzi a připravenost cílového stacku nezávisle na stavu
 workflow a záznamu tagu.
+
+Krok ``Verify release provenance`` běží po obou checkoutech a před prvním
+použitím jakéhokoli secretu. Odmítne tag, jehož commit není předkem
+``origin/main``, a pro obrazy webu, proxy a redis ve zvoleném registru spustí
+``gh attestation verify`` s podepisujícím workflow ``publish_images.yml``,
+referencí ``refs/heads/main`` a zákazem self-hosted runnerů. Každý obraz musí
+vést na právě jeden digest; ten krok předá jako výstup. Žádný vstup kontrolu
+nevypne. Vydání sestavená před ``1.2.1-beta3`` mají atestaci z větve ``dev``
+a tag ``v0.4.68`` v historii ``main`` není, proto je workflow odmítne.
+
+Ověřené digesty jdou na server jako argumenty se samostatným uvozením.
+Statické vzdálené tělo je před použitím ověří proti tvaru
+``sha256:<64 hex>`` a předá je v ``AMCR_WEB_DIGEST``, ``AMCR_PROXY_DIGEST``
+a ``AMCR_REDIS_DIGEST``. ``scripts/prod_deploy.sh`` od této změny přijme jen
+všechny tři platné digesty a obrazy nasadí jako ``<obraz>:<tag>@<digest>``;
+bez nich zůstává nasazení podle tagu. Zbývající mezery: skripty podepsaných
+vydání před touto změnou digesty ignorují a stahují obrazy podle tagu, takže
+mezi ověřením na runneru a stažením na serveru zůstává krátké okno; atestace
+prokazuje původ obrazu, ne jeho verzi, takže starší podepsaný obraz pod
+novějším tagem by prošel a nasadil by starší revidované vydání; ruční
+produkční nasazení zatím původ obrazů neověřuje.
+
+Certifikáty, klíč a heslo VPN zapisují oba workflow z proměnných prostředí
+kroku do ``$RUNNER_TEMP/vpn`` s maskou 077, tedy mimo jakýkoli checkout
+repozitáře. OpenVPN se spouští s ``--cd`` na tuto složku, uvedeným před
+``--config``; konfigurace obsahuje jen názvy souborů, které se proto vyhodnotí
+ve složce aktuálního běhu. Workflow nasazení tak ze zvoleného tagu nečte
+konfiguraci VPN ani nezapisuje do jeho checkoutu. Kroky VPN dostávají secrets
+a adresu serveru jen přes proměnné prostředí a jejich shellový zdroj neobsahuje
+výrazy ``${{ }}``; obojí kontrolují regresní testy v
+``scripts/test_pre_commit_actions_trust.py``.
 
 Testy na DEV a nasazení na DEV sdílejí concurrency skupinu
 ``deploy-<repozitář>-DEV`` s ``cancel-in-progress: false``. Platí to i pro
@@ -341,6 +382,59 @@ bez nasazení výslovně změňte výchozí hodnotu ``true`` na ``false``, zvolt
 ``test_mod`` a předem dohodnutý test (v režimu ``konkretni`` také odpovídající
 ``test_cislo``). Uložte URL běhu, revizi workflow i nasazené verze, identitu
 pokusu a výsledek SSH i následného stažení výsledků SCP.
+
+Přihlašovací údaje vydání a nasazení
+----------------------------------------
+
+Secrets nasazení jsou v prostředích ``DEV`` a ``TEST`` pod stejnými názvy
+(``DEPLOYMENT_SERVER``, ``SSH_KNOWN_HOST``, ``SSH_PRIVATE_KEY_SERVER``
+a ``VPN_*``); na úrovni repozitáře žádný není. Workflow nasazení deklaruje
+prostředí podle vstupu ``environment``. ``Run tests`` deklaruje ``DEV``
+s ``deployment: false``, protože testovací běh není záznamem nasazení. ``TEST``
+připouští jen běhy z ``main`` a vyžaduje schválení určeným nasazujícím, který
+smí schválit i vlastní běh; běh pro TEST z jiné větve skončí dřív, než secrets
+dostane. ``DEV`` nemá politiku větví ani schvalovatele, aby šly testy spustit
+z libovolné větve. Regresní testy hlídají deklarace prostředí a to, že žádný
+job nečte secret s příponou ``_DEV`` nebo ``_TEST``.
+
+Přijatá zbytková rizika: klíč SSH pro DEV a identita VPN, kterou DEV a TEST
+sdílejí, jsou dostupné workflow spuštěnému z libovolné větve, a tím každému
+s právem zápisu. Administrátoři mohou ochranu prostředí i pravidla PR obejít.
+Větve založené před přesunem secrets do prostředí čtou dřívější názvy; pro
+``Run tests`` je rebasujte na ``test``.
+
+Přihlašovací údaje pro vydání jsou v prostředí ``release``, které připouští
+pouze běhy z větve ``main`` a nemá vlastní schvalovatele; vydání dál schvaluje
+krok ``release_gate`` v prostředí ``testing`` nebo ``production``. Prostředí
+deklarují s ``deployment: false`` jen joby ``update_files`` a ``new_version``
+v ``new-version.yml`` a job ``build_publish_images`` v ``publish_images.yml``.
+Reusable workflow ho musí deklarovat sám, protože ``secrets: inherit``
+nepředává secrets prostředí. V ``release`` je privátní klíč aplikace vydání
+``aiscr-amcr-actions`` (``AISCR_AMCR_ACTIONS_KEY``) a zapisovací token Docker
+Hub (``DOCKER_HUB_TOKEN``). Aplikace vydání má jako jediná výjimku v pravidlech
+větve ``main``, protože ``new-version.yml`` zapisuje commit s ``CITATION.cff``
+přímo do ``main``; v pravidlech větve ``test`` výjimku nemá.
+
+Opravné PR z pre-commit zakládá samostatná aplikace ``aiscr-pre-commit``
+s oprávněním zápisu ``contents`` a ``pull_requests``, bez výjimky v jakémkoli
+rulesetu. Její klíč ``AISCR_PRECOMMIT_KEY`` a proměnná
+``AISCR_PRECOMMIT_CLIENT_ID`` jsou na úrovni repozitáře, protože pre-commit
+běží i pro PR do ``main`` a ``test``. Workflow z libovolné větve tak s tímto
+klíčem získá jen oprávnění, která má sám přispěvatel s právem zápisu.
+
+Docker Scout se k Docker Hub přihlašuje samostatným tokenem jen pro čtení
+``DOCKER_SCOUT_TOKEN`` na úrovni repozitáře, protože běží pro PR do ``main``,
+které prostředí ``release`` nepřipouští. ``GITHUB_TOKEN`` nesmí vytvářet ani
+schvalovat pull requesty; obojí vypíná jediné nastavení oprávnění workflow
+v repozitáři. Opravné PR zakládá aplikace pre-commit, na jejíž token se toto
+nastavení nevztahuje. Zápis do GHCR
+přes ``GITHUB_TOKEN`` s ``packages: write`` omezit na ``main`` nelze; ochranou
+je ověření původu image při nasazení.
+
+Regresní testy v ``scripts/test_pre_commit_actions_trust.py`` hlídají, že
+``release`` deklarují a klíč vydání i zapisovací token Docker Hub čtou právě
+uvedené joby, že klíč aplikace pre-commit čte jen pre-commit a že Docker Scout
+nedeklaruje žádné prostředí.
 
 Zapnutí vynucení a obnova
 -----------------------------

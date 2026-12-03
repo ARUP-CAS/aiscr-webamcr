@@ -2574,14 +2574,15 @@ class DockerImageScanner:
 
     @staticmethod
     def _base_image(full_tag: str) -> str:
-        """Vrátí základní název image bez tagu.
+        """Vrátí základní název image bez tagu a bez případného digestu.
 
-        :param full_tag: Plný tag image (např. ``redis:8.4.0``).
+        :param full_tag: Plný tag image (např. ``redis:8.4.0`` nebo ``redis:8.4.0@sha256:…``).
         :type full_tag: str
         :return: Název image bez tagu (např. ``redis``).
         :rtype: str
         """
-        return full_tag.rsplit(":", 1)[0] if ":" in full_tag else full_tag
+        reference = _strip_digest(full_tag)
+        return reference.rsplit(":", 1)[0] if ":" in reference else reference
 
 
 def _parse_compose_versions(project_root: Path) -> Dict[str, str]:
@@ -2837,17 +2838,29 @@ def _build_image_block(
     return lines
 
 
-def _extract_version(full_tag: str) -> str:
-    """Extrahuje verzi tagu z plného tagu Docker image.
+def _strip_digest(full_tag: str) -> str:
+    """Odstraní z odkazu na image připnutý digest, aby tag zůstal čitelný.
 
-    :param full_tag: Plný tag image (např. ``redis:8.4.0``).
+    :param full_tag: Odkaz na image, případně ve tvaru ``název:tag@sha256:…``.
+    :type full_tag: str
+    :return: Odkaz bez části za ``@``.
+    :rtype: str
+    """
+    return full_tag.split("@", 1)[0]
+
+
+def _extract_version(full_tag: str) -> str:
+    """Extrahuje verzi tagu z plného tagu Docker image; připnutý digest ignoruje.
+
+    :param full_tag: Plný tag image (např. ``redis:8.4.0`` nebo ``redis:8.4.0@sha256:…``).
     :type full_tag: str
     :return: Verze tagu (např. ``8.4.0``), nebo ``latest`` pokud tag není přítomen.
     :rtype: str
     """
     if not full_tag:
         return ""
-    return full_tag.rsplit(":", 1)[-1] if ":" in full_tag else "latest"
+    reference = _strip_digest(full_tag)
+    return reference.rsplit(":", 1)[-1] if ":" in reference else "latest"
 
 
 BEGIN_MARKER = ".. BEGIN GENERATED NODEJS LIBRARIES"

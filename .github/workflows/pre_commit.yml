@@ -274,13 +274,14 @@ jobs:
         run: python scripts/pre_commit_report.py render --record "$RUNNER_TEMP/precommit-report.json" --output-dir "$RUNNER_TEMP/precommit-report"
 
       # App token spouští kontroly opravných PR; jejich vlastní pre-commit gate je no-op.
-      - name: Log-in as AMCR app
+      # Aplikace pre-commit nemá výjimku v žádném rulesetu, klíč vydání sem nepatří.
+      - name: Log-in as pre-commit app
         if: steps.capture.outputs.changed == 'true'
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: app-token
         with:
-          client-id: ${{ vars.AISCR_AMCR_ACTIONS_CLIENT_ID }}
-          private-key: ${{ secrets.AISCR_AMCR_ACTIONS_KEY }}
+          client-id: ${{ vars.AISCR_PRECOMMIT_CLIENT_ID }}
+          private-key: ${{ secrets.AISCR_PRECOMMIT_KEY }}
           permission-contents: write
           permission-pull-requests: write
 
