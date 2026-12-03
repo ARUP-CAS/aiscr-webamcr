@@ -223,7 +223,7 @@ odfpy==1.4.1
     # via -r requirements.txt
 openpyxl==3.1.5
     # via -r requirements.txt
-packaging==26.3
+packaging==26.4
     # via sphinx
 pandas==3.1.1
     # via -r requirements.txt
