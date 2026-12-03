@@ -1344,8 +1344,8 @@ def archivovat(request, ident_cely):
                 return JsonResponse({"redirect": reverse("projekt:detail", kwargs={"ident_cely": ident_cely})})
         except (DoiWriteError, FedoraError) as err:
             logger.info("projekt.views.archivovat.post_error", extra={"error": err, "ident_cely": projekt.ident_cely})
-            transaction.set_rollback(True)
             fedora_transaction.rollback_transaction()
+            # Kompenzace čtou z DB (``refresh_from_db``), proto musí proběhnout před ``set_rollback(True)``.
             for item in projekt_casti_dokumentu:
                 item: DokumentCast
                 if item.dokument.doi and item.dokument.stav == D_STAV_ARCHIVOVANY:
@@ -1354,6 +1354,7 @@ def archivovat(request, ident_cely):
                 item: SamostatnyNalez
                 if item.igsn and item.stav == SN_ARCHIVOVANY:
                     item.igsn_update(False, True)
+            transaction.set_rollback(True)
         return JsonResponse({"redirect": reverse("projekt:detail", kwargs={"ident_cely": ident_cely})})
     else:
         warnings = projekt.check_pred_archivaci()
