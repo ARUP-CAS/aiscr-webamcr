@@ -1,15 +1,28 @@
 """Nedestruktivní kontrola zdrojové matice uživatelských oprávnění."""
 
-import ast
 import re
 from dataclasses import dataclass
-from pathlib import Path
+from zipfile import ZipFile, is_zipfile
 
 import pandas as pd
-from core.constants import PERMISSIONS_IMPORT_SHEET
+from core.constants import (
+    PERMISSIONS_IMPORT_SHEET,
+    PERMISSIONS_SHEET_ACTION_NAME,
+    PERMISSIONS_SHEET_APP_NAME,
+    PERMISSIONS_SHEET_PRISTUPNOST_NAME,
+    PERMISSIONS_SHEET_STAV_NAME,
+    PERMISSIONS_SHEET_URL_NAME,
+    PERMISSIONS_SHEET_VLASTNICTVI_NAME,
+    PERMISSIONS_SHEET_ZAKLADNI_NAME,
+    ROLE_ADMIN_ID,
+    ROLE_ARCHEOLOG_ID,
+    ROLE_ARCHIVAR_ID,
+    ROLE_BADATEL_ID,
+)
 from core.models import Permissions
-from django.conf import settings
+from django.contrib import admin
 from django.urls import URLPattern, URLResolver, get_resolver
+from openpyxl import load_workbook
 
 POLICY_COLUMNS = [
     "app",
@@ -21,53 +34,20 @@ POLICY_COLUMNS = [
     *[f"Vlastnictví_{role}" for role in "BCDE"],
     *[f"Přístupnost_{role}" for role in "BCDE"],
 ]
-
-# Původní výjimky mají samostatnou ochranu Django adminem nebo debug toolbarem.
-INDEPENDENT_PREFIXES = ("admin/", "__debug__/")
+MATRIX_ROLE_IDS = (ROLE_BADATEL_ID, ROLE_ARCHEOLOG_ID, ROLE_ARCHIVAR_ID, ROLE_ADMIN_ID)
 
 
-@dataclass(frozen=True)
-class RouteException:
-    """Přesná výjimka routy s uvedením existující ochrany a staré adresy."""
-
-    reason: str
-    guard: str
-    legacy_address: str | None = None
-
-
-ROSETTA_ROUTE_EXCEPTIONS = {
-    r"^rosetta/$": RouteException(
-        "Přesměrování na seznam souborů AMČR.", "Matice a Rosetta na cílové stránce.", "rosetta/"
-    ),
-    r"^rosetta/files/$": RouteException(
-        "Přesměrování na seznam souborů AMČR.", "Matice a Rosetta na cílové stránce.", "rosetta/files/"
-    ),
-    r"^rosetta/files/(?P<po_filter>[\w-]+)/$": RouteException(
-        "Předchozí routa AMČR zachytí všechny odpovídající adresy.",
-        "Matice a Rosetta na routě AMČR.",
-        "rosetta/files/<po_filter>/",
-    ),
-    r"^rosetta/files/(?P<po_filter>[\w-]+)/(?P<lang_id>[\w\-_\.@]+)/(?P<idx>\d+)/$": RouteException(
-        "Routa balíčku je dosažitelná pro ne-ASCII číslice indexu.",
-        "RosettaBaseMixin kontroluje ROLE_UPRAVA_TEXTU.",
-        "rosetta/files/<po_filter>/<lang_id>/<idx>/",
-    ),
-    r"^rosetta/files/(?P<po_filter>[\w-]+)/(?P<lang_id>[\w\-_\.@]+)/(?P<idx>\d+)/download/$": RouteException(
-        "Routa balíčku je dosažitelná pro ne-ASCII číslice indexu.",
-        "RosettaBaseMixin kontroluje ROLE_UPRAVA_TEXTU.",
-        "rosetta/files/<po_filter>/<lang_id>/<idx>/download/",
-    ),
-    r"^rosetta/translate/$": RouteException(
-        "Překladový endpoint balíčku.", "Rosetta kontroluje ROLE_UPRAVA_TEXTU.", "rosetta/translate/"
-    ),
-}
-
-STATUS_PATTERN = re.compile(r"(?:<|>)?[A-Z]{1,2}\d|\D{1,2}\d-\D{1,2}\d")
+STATUS_PATTERN = re.compile(r"(?:<|>)?[A-Z]{1,2}\d|[A-Z]{1,2}\d-[A-Z]{1,2}\d")
+OWNERSHIP_PATTERN = re.compile(r"(?:AZ|D|EZ|P|PI|SN|U|US)\.(?:my|ours)")
+ACCESSIBILITY_PATTERN = re.compile(r"(?:AZ|D|P|PI|SN)\s*\((?:my|ours)\)")
 
 
 @dataclass(frozen=True)
 class PolicyIssue:
-    """Jedna chyba zdrojové matice nebo pokrytí routy."""
+    """Jedna chyba zdrojové matice nebo pokrytí routy.
+
+    Texty chyb se záměrně nepřekládají: matici importují jen čeští správci.
+    """
 
     message: str
     row: int | None = None
@@ -109,14 +89,18 @@ def _text(value):
 def load_permission_sheet(docfile):
     """Načte a normalizuje hlavičky CSV nebo listu XLSX bez změny databáze.
 
+    Soubor s příponou ``.csv`` se čte jako CSV, jiný soubor musí mít obsah XLSX. Starší formát XLS se odmítne,
+    protože jeho chybové buňky nelze odhalit a načetly by se jako prázdné.
+
     :param docfile: Otevřený soubor s atributem ``name``.
     :return: Dvojice normalizovaného DataFrame a čísla prvního datového řádku.
-    :raises PermissionPolicyError: Pokud soubor nebo jeho hlavička nejsou platné.
+    :raises PermissionPolicyError: Pokud formát, soubor nebo jeho hlavička nejsou platné.
     """
     name = getattr(docfile, "name", "") or ""
     try:
         if name.lower().endswith(".csv"):
-            sheet = pd.read_csv(docfile)
+            # Prázdné řádky zůstávají v tabulce, aby čísla řádků v chybách odpovídala souboru.
+            sheet = pd.read_csv(docfile, keep_default_na=False, skip_blank_lines=False)
             actual = [_text(column) for column in sheet.columns[: len(POLICY_COLUMNS)]]
             if actual != POLICY_COLUMNS:
                 raise PermissionPolicyError(
@@ -124,13 +108,57 @@ def load_permission_sheet(docfile):
                 )
             first_row = 2
         else:
-            sheet = pd.read_excel(docfile, PERMISSIONS_IMPORT_SHEET)
+            issues, formula_cells = [], []
+            is_xlsx = False
+            if is_zipfile(docfile):
+                with ZipFile(docfile) as archive:
+                    is_xlsx = "xl/workbook.xml" in archive.namelist()
+            if not is_xlsx:
+                raise PermissionPolicyError([PolicyIssue("Soubor musí být ve formátu CSV nebo XLSX.")])
+            docfile.seek(0)
+            workbook = load_workbook(docfile, read_only=True, data_only=False)
+            try:
+                for row_number, cells in enumerate(workbook[PERMISSIONS_IMPORT_SHEET].iter_rows(max_col=20), 1):
+                    for column_number, cell in enumerate(cells, 1):
+                        field = POLICY_COLUMNS[column_number - 1]
+                        if cell.data_type == "e":
+                            issues.append(PolicyIssue("Buňka XLSX obsahuje chybu.", row_number, field))
+                        elif cell.data_type == "f":
+                            formula_cells.append((row_number, column_number, field))
+            finally:
+                workbook.close()
+            docfile.seek(0)
+            sheet = pd.read_excel(docfile, PERMISSIONS_IMPORT_SHEET, keep_default_na=False)
+            for row_number, column_number, field in formula_cells:
+                if row_number == 1:
+                    value = sheet.columns[column_number - 1] if column_number <= len(sheet.columns) else ""
+                    missing = str(value).startswith("Unnamed:")
+                elif row_number - 2 < len(sheet) and column_number <= len(sheet.columns):
+                    missing = not _text(sheet.iloc[row_number - 2, column_number - 1])
+                else:
+                    missing = True
+                if missing:
+                    issues.append(PolicyIssue("Vzorec XLSX nemá uloženou hodnotu.", row_number, field))
+            if issues:
+                raise PermissionPolicyError(issues)
             if len(sheet.columns) < len(POLICY_COLUMNS) or sheet.empty:
                 raise PermissionPolicyError([PolicyIssue("List XLSX nemá úplnou dvouřádkovou hlavičku matice.")])
             categories = [_text(sheet.columns[index]) for index in (3, 8, 12, 16)]
             headings = [_text(value) for value in sheet.iloc[0, : len(POLICY_COLUMNS)]]
-            expected = ["app", "URL", "action", "A", *list("BCDE") * 4]
-            if categories != ["Základní", "Stav", "Vlastnictví", "Přístupnost"] or headings != expected:
+            expected = [
+                PERMISSIONS_SHEET_APP_NAME,
+                PERMISSIONS_SHEET_URL_NAME,
+                PERMISSIONS_SHEET_ACTION_NAME,
+                "A",
+                *list("BCDE") * 4,
+            ]
+            expected_categories = [
+                PERMISSIONS_SHEET_ZAKLADNI_NAME,
+                PERMISSIONS_SHEET_STAV_NAME,
+                PERMISSIONS_SHEET_VLASTNICTVI_NAME,
+                PERMISSIONS_SHEET_PRISTUPNOST_NAME,
+            ]
+            if categories != expected_categories or headings != expected:
                 raise PermissionPolicyError([PolicyIssue("List XLSX musí obsahovat očekávanou hlavičku matice.")])
             sheet = sheet.iloc[1:].reset_index(drop=True)
             first_row = 3
@@ -143,23 +171,59 @@ def load_permission_sheet(docfile):
         raise PermissionPolicyError([PolicyIssue(f"Soubor matice nelze načíst: {error}")]) from error
 
 
-def route_patterns(resolver=None):
-    """Vrátí klíče rout ve stejném tvaru jako ``resolver_match.route``.
+def _is_guarded_admin_view(view):
+    """Určí, zda pohled chrání hlavní admin site, nebo jde o jeho veřejné přihlášení.
 
-    :param resolver: Volitelný kořenový resolver pro izolované testy.
-    :return: Množina všech vzorů včetně rout adminu a debug toolbaru.
+    Django označuje své obálky atributem ``admin_site`` (``AdminSite.get_urls``) nebo ``model_admin``
+    (``ModelAdmin.get_urls``). Pohledy obalené přes ``admin_view`` označuje ``AmcrCustomAdminSite.admin_view``.
+
+    :param view: Pohled vzoru uvnitř administrační části URL.
+    :return: ``True``, pokud pohled nevyžaduje řádek matice oprávnění.
+    """
+    model_admin = getattr(view, "model_admin", None)
+    owner = getattr(view, "admin_site", None) or getattr(model_admin, "admin_site", None)
+    return owner == admin.site or view == admin.site.login
+
+
+def _route_details(resolver):
+    """Vrátí všechny vzory pod resolverem a informaci, zda vyžadují řádek matice.
+
+    :param resolver: Kořenový resolver URL.
+    :return: Dvojice ``(routa, nezávisle chráněná)``; routa má stejný tvar jako ``resolver_match.route``
+        a nezávisle chráněné jsou pohledy skutečného adminu a debug toolbaru.
     """
 
-    def visit(current, prefix=""):
+    def visit(current, prefix="", admin_tree=False, debug_tree=False):
         for pattern in current.url_patterns:
             part = str(pattern.pattern)
             route = prefix + part.removeprefix("^") if prefix else part
             if isinstance(pattern, URLResolver):
-                yield from visit(pattern, route)
+                is_admin = (
+                    not prefix
+                    and route == "admin/"
+                    and pattern.app_name == "admin"
+                    and pattern.namespace == admin.site.name
+                )
+                is_debug = (
+                    not prefix
+                    and route == "__debug__/"
+                    and getattr(pattern.urlconf_name, "__name__", "") == "debug_toolbar.urls"
+                )
+                yield from visit(pattern, route, admin_tree or is_admin, debug_tree or is_debug)
             elif isinstance(pattern, URLPattern):
-                yield route
+                is_admin_view = admin_tree and _is_guarded_admin_view(pattern.callback)
+                yield route, is_admin_view or debug_tree
 
-    return set(visit(resolver or get_resolver()))
+    return list(visit(resolver))
+
+
+def _is_blank(row):
+    """Určí, zda jsou všechny buňky řádku matice prázdné.
+
+    :param row: Řádek matice.
+    :return: ``True`` pro řádek, který v souboru zůstal jen z oddělovačů.
+    """
+    return not any(_text(value) for value in row)
 
 
 def _address(row):
@@ -194,7 +258,7 @@ def _parse_role(row, row_number, role, address, action):
     :return: Připravené záznamy a chyby zpracování dané role.
     """
     issues = []
-    role_id = "BCDE".index(role) + 1
+    role_id = MATRIX_ROLE_IDS["BCDE".index(role)]
     base = _text(row[f"Základní_{role}"])
     if base not in ("X", "*"):
         return [], [PolicyIssue("Očekává se X nebo *.", row_number, f"Základní_{role}")]
@@ -216,10 +280,10 @@ def _parse_role(row, row_number, role, address, action):
         if value != "*" and not STATUS_PATTERN.fullmatch(value):
             issues.append(PolicyIssue(f"Neplatná stavová podmínka {value!r}.", row_number, f"Stav_{role}"))
     for value in ownerships:
-        if value != "*" and not value.endswith((".my", ".ours")):
+        if value != "*" and not OWNERSHIP_PATTERN.fullmatch(value):
             issues.append(PolicyIssue(f"Neplatná podmínka vlastnictví {value!r}.", row_number, f"Vlastnictví_{role}"))
     for value in accessibilities:
-        if value != "*" and not value.endswith(("(my)", "(ours)")):
+        if value != "*" and not ACCESSIBILITY_PATTERN.fullmatch(value):
             issues.append(PolicyIssue(f"Neplatná podmínka přístupnosti {value!r}.", row_number, f"Přístupnost_{role}"))
     if issues:
         return [], issues
@@ -251,62 +315,26 @@ def _parse_role(row, row_number, role, address, action):
     return records, []
 
 
-def invalid_literal_actions(source_root, declared_actions):
-    """Najde neplatné literály v přímých voláních ``check_permissions``.
-
-    :param source_root: Kořenový adresář kontrolovaných Python zdrojů.
-    :param declared_actions: Množina povolených pojmenovaných akcí.
-    :return: Chyby obsahující neznámé literály a jejich umístění.
-    """
-    issues = []
-    for path in sorted(Path(source_root).rglob("*.py")):
-        if {"tests", "migrations", "__pycache__"}.intersection(path.parts):
-            continue
-        try:
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        except (OSError, UnicodeError, SyntaxError) as error:
-            issues.append(PolicyIssue(f"Zdroj {path} nelze analyzovat: {error}"))
-            continue
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call) or not isinstance(node.func, (ast.Name, ast.Attribute)):
-                continue
-            function_name = node.func.id if isinstance(node.func, ast.Name) else node.func.attr
-            if function_name != "check_permissions":
-                continue
-            arg = node.args[0] if node.args else next((kw.value for kw in node.keywords if kw.arg == "action"), None)
-            if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and arg.value not in declared_actions:
-                issues.append(PolicyIssue(f"Neznámá akce {arg.value!r} ve volání {path}:{node.lineno}."))
-    return issues
-
-
-def validate_permission_sheet(
-    sheet, first_row=2, routes=None, declared_actions=None, exceptions=None, source_root=None
-):
+def validate_permission_sheet(sheet, first_row=2, route_details=None, declared_actions=None):
     """Zkontroluje zdrojovou matici a připraví záznamy bez zápisu do databáze.
 
     :param sheet: DataFrame s normalizovanými sloupci ``POLICY_COLUMNS``.
     :param first_row: Číslo prvního datového řádku ve zdrojovém souboru.
-    :param routes: Volitelná množina rout pro izolované testy.
+    :param route_details: Volitelné dvojice ve tvaru ``_route_details``; výchozí jsou skutečné routy.
     :param declared_actions: Volitelná množina deklarovaných akcí.
-    :param exceptions: Volitelné přesné výjimky rout.
-    :param source_root: Kořen Python zdrojů pro kontrolu literálů volání.
     :return: Dvojice připravených záznamů a všech nalezených chyb.
     """
-    routes = route_patterns() if routes is None else set(routes)
+    routes, required_routes = set(), set()
+    for route, independent in _route_details(get_resolver()) if route_details is None else route_details:
+        routes.add(route)
+        if not independent:
+            required_routes.add(route)
     declared = set(Permissions.actionChoices.values if declared_actions is None else declared_actions)
-    exceptions = ROSETTA_ROUTE_EXCEPTIONS if exceptions is None else exceptions
     issues, records, valid_routes, valid_actions = [], [], set(), set()
-    reviewed = {}
-    for route, entry in exceptions.items():
-        if not entry.reason.strip() or not entry.guard.strip():
-            issues.append(PolicyIssue(f"Výjimka routy {route!r} musí uvádět důvod a existující ochranu."))
-        else:
-            reviewed[route] = entry
-    aliases = {
-        entry.legacy_address: route for route, entry in reviewed.items() if route in routes and entry.legacy_address
-    }
 
     for index, (_, row) in enumerate(sheet.iterrows(), start=first_row):
+        if _is_blank(row):
+            continue
         row_issues, row_records = [], []
         app, url, action = _text(row.iloc[0]), _text(row.iloc[1]), _text(row.iloc[2])
         address = _address(row)
@@ -319,7 +347,9 @@ def validate_permission_sheet(
             or (url.startswith("/") and url != "/")
         ):
             row_issues.append(PolicyIssue("Vyplňte app a URL bez úvodního lomítka; kořen se zapisuje /.", index, "URL"))
-        elif address not in routes and address not in aliases:
+        elif len(address) > Permissions._meta.get_field("address_in_app").max_length:
+            row_issues.append(PolicyIssue("Adresa překračuje maximální délku oprávnění.", index, "URL"))
+        elif address not in routes:
             row_issues.append(PolicyIssue(f"Adresa {address!r} neodpovídá žádné routě.", index, "URL"))
         if action and action not in declared:
             row_issues.append(PolicyIssue(f"Neznámá akce {action!r}.", index, "action"))
@@ -332,18 +362,14 @@ def validate_permission_sheet(
         issues.extend(row_issues)
         if not row_issues:
             records.extend(row_records)
-            if address in routes:
-                valid_routes.add(address)
+            valid_routes.add(address)
             if action:
                 valid_actions.add(action)
 
-    required_routes = {route for route in routes if not route.startswith(INDEPENDENT_PREFIXES)}
-    for route in sorted(required_routes - valid_routes - set(reviewed)):
-        issues.append(PolicyIssue(f"Routa {route!r} nemá platný řádek ani schválenou výjimku."))
+    for route in sorted(required_routes - valid_routes):
+        issues.append(PolicyIssue(f"Routa {route!r} nemá platný řádek matice."))
     for action in sorted(declared - valid_actions):
         issues.append(PolicyIssue(f"Deklarovaná akce {action!r} nemá platný řádek matice."))
-    if source_root is not None:
-        issues.extend(invalid_literal_actions(source_root, declared))
     return records, issues
 
 
@@ -351,11 +377,11 @@ def validate_permission_file(docfile):
     """Načte a zkontroluje soubor vůči skutečným routám a deklarovaným akcím.
 
     :param docfile: Otevřený CSV nebo XLSX soubor matice.
-    :return: Normalizovaná tabulka a připravené záznamy oprávnění.
+    :return: Normalizovaná tabulka bez prázdných řádků a připravené záznamy oprávnění.
     :raises PermissionPolicyError: Pokud soubor nebo jeho pravidla nejsou platné.
     """
     sheet, first_row = load_permission_sheet(docfile)
-    records, issues = validate_permission_sheet(sheet, first_row=first_row, source_root=settings.BASE_DIR)
+    records, issues = validate_permission_sheet(sheet, first_row=first_row)
     if issues:
         raise PermissionPolicyError(issues)
-    return sheet, records
+    return sheet.loc[[not _is_blank(row) for _, row in sheet.iterrows()]], records

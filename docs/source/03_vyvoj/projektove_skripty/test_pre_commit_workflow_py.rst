@@ -6,7 +6,7 @@ Automaticky generovaná dokumentace skriptu ``scripts/test_pre_commit_workflow.p
 Přehled modulu
 --------------
 
-Ověří rozhodování workflow a publikační skripty s neaktivními testovacími službami.
+Ověří rozhodování workflow, publikační skripty s neaktivními testovacími službami a umístění kontroly oprávnění.
 
 Třídy
 ------
@@ -60,9 +60,9 @@ Třídy
 
       Skutečný hook shell předá posledních osmdesát řádků i původní kód selhání.
 
-   .. py:method:: test_permission_check_has_native_libraries_before_hooks()
+   .. py:method:: test_permission_tests_run_and_clean_up_database()
 
-      CI připraví nativní knihovny před instalací závislostí a spuštěním všech hooků.
+      CI spustí regresní testy s dočasnou databází a uklidí ji i při selhání.
 
    .. py:method:: publication_fixture()
 
@@ -89,6 +89,29 @@ Třídy
    .. py:method:: test_sticky_comment_updates_existing_bot_comment_or_creates_one()
 
       Spustí skutečný github-script se stránkováním komentářů a neaktivními zápisy.
+
+
+.. py:class:: PermissionPolicyPlacementTests
+
+   Ověří, že kontrola oprávnění běží v CI pro každé PR, ale běžný commit ji nespouští.
+
+   **Metody:**
+
+   .. py:method:: test_hook_is_defined_once_and_only_in_the_manual_stage()
+
+      Hook je jediná definice kontroly; fáze ``manual`` ho vyřadí z běžného commitu bez nativních knihoven.
+
+   .. py:method:: test_ci_job_is_ungated_and_runs_the_manual_hook()
+
+      Job nemá rozhodovací krok, podmínku ani filtr cest, takže zachytí i PR automatizace.
+
+   .. py:method:: test_pre_commit_version_comes_from_the_compiled_development_requirements()
+
+      Workflow nainstaluje pre-commit ve verzi z ``requirements-dev.txt`` a ta musí být právě jedna.
+
+   .. py:method:: test_pre_commit_workflow_does_not_run_the_check_itself()
+
+      Kontrola se nespouští podruhé v jobu ``pre-commit``, jehož kroky se u automatizace přeskakují.
 
 
 Funkce

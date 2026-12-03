@@ -218,15 +218,6 @@ CORE
    * - ``rosetta-import-file``
      - ``rosetta/files/import/<str:po_filter>/<str:lang_id>/<int:idx>/``
      - ``views.TranslationImportView.as_view()``
-   * - ``rosetta-file-list``
-     - ``rosetta/files/<str:po_filter>/``
-     - ``views.TranslationFileListWithBackupView.as_view()``
-   * - ``rosetta-form``
-     - ``rosetta/files/<str:po_filter>/<str:lang_id>/<int:idx>/``
-     - ``views.TranslationFormWithBackupView.as_view()``
-   * - ``rosetta-download-file``
-     - ``rosetta/files/<str:po_filter>/<str:lang_id>/<int:idx>/download/``
-     - ``views.TranslationFileDownloadBackup.as_view()``
    * - ``rosetta-smazat-file``
      - ``rosetta/files/<str:po_filter>/<str:lang_id>/<int:idx>/smazat/``
      - ``views.TranslationFileSmazatBackup.as_view()``

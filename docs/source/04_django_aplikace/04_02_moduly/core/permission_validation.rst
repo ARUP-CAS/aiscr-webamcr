@@ -11,14 +11,11 @@ Nedestruktivní kontrola zdrojové matice uživatelských oprávnění.
 Třídy
 ------
 
-.. py:class:: RouteException
-
-   Přesná výjimka routy s uvedením existující ochrany a staré adresy.
-
-
 .. py:class:: PolicyIssue
 
    Jedna chyba zdrojové matice nebo pokrytí routy.
+
+   Texty chyb se záměrně nepřekládají: matici importují jen čeští správci.
 
    **Metody:**
 
@@ -54,16 +51,37 @@ Funkce
 
    Načte a normalizuje hlavičky CSV nebo listu XLSX bez změny databáze.
 
+   Soubor s příponou ``.csv`` se čte jako CSV, jiný soubor musí mít obsah XLSX. Starší formát XLS se odmítne,
+   protože jeho chybové buňky nelze odhalit a načetly by se jako prázdné.
+
    :param docfile: Otevřený soubor s atributem ``name``.
    :return: Dvojice normalizovaného DataFrame a čísla prvního datového řádku.
-   :raises PermissionPolicyError: Pokud soubor nebo jeho hlavička nejsou platné.
+   :raises PermissionPolicyError: Pokud formát, soubor nebo jeho hlavička nejsou platné.
 
-.. py:function:: route_patterns(resolver)
+.. py:function:: _is_guarded_admin_view(view)
 
-   Vrátí klíče rout ve stejném tvaru jako ``resolver_match.route``.
+   Určí, zda pohled chrání hlavní admin site, nebo jde o jeho veřejné přihlášení.
 
-   :param resolver: Volitelný kořenový resolver pro izolované testy.
-   :return: Množina všech vzorů včetně rout adminu a debug toolbaru.
+   Django označuje své obálky atributem ``admin_site`` (``AdminSite.get_urls``) nebo ``model_admin``
+   (``ModelAdmin.get_urls``). Pohledy obalené přes ``admin_view`` označuje ``AmcrCustomAdminSite.admin_view``.
+
+   :param view: Pohled vzoru uvnitř administrační části URL.
+   :return: ``True``, pokud pohled nevyžaduje řádek matice oprávnění.
+
+.. py:function:: _route_details(resolver)
+
+   Vrátí všechny vzory pod resolverem a informaci, zda vyžadují řádek matice.
+
+   :param resolver: Kořenový resolver URL.
+   :return: Dvojice ``(routa, nezávisle chráněná)``; routa má stejný tvar jako ``resolver_match.route``
+       a nezávisle chráněné jsou pohledy skutečného adminu a debug toolbaru.
+
+.. py:function:: _is_blank(row)
+
+   Určí, zda jsou všechny buňky řádku matice prázdné.
+
+   :param row: Řádek matice.
+   :return: ``True`` pro řádek, který v souboru zůstal jen z oddělovačů.
 
 .. py:function:: _address(row)
 
@@ -90,24 +108,14 @@ Funkce
    :param action: Pojmenovaná akce nebo ``None``.
    :return: Připravené záznamy a chyby zpracování dané role.
 
-.. py:function:: invalid_literal_actions(source_root, declared_actions)
-
-   Najde neplatné literály v přímých voláních ``check_permissions``.
-
-   :param source_root: Kořenový adresář kontrolovaných Python zdrojů.
-   :param declared_actions: Množina povolených pojmenovaných akcí.
-   :return: Chyby obsahující neznámé literály a jejich umístění.
-
-.. py:function:: validate_permission_sheet(sheet, first_row, routes, declared_actions, exceptions, source_root)
+.. py:function:: validate_permission_sheet(sheet, first_row, route_details, declared_actions)
 
    Zkontroluje zdrojovou matici a připraví záznamy bez zápisu do databáze.
 
    :param sheet: DataFrame s normalizovanými sloupci ``POLICY_COLUMNS``.
    :param first_row: Číslo prvního datového řádku ve zdrojovém souboru.
-   :param routes: Volitelná množina rout pro izolované testy.
+   :param route_details: Volitelné dvojice ve tvaru ``_route_details``; výchozí jsou skutečné routy.
    :param declared_actions: Volitelná množina deklarovaných akcí.
-   :param exceptions: Volitelné přesné výjimky rout.
-   :param source_root: Kořen Python zdrojů pro kontrolu literálů volání.
    :return: Dvojice připravených záznamů a všech nalezených chyb.
 
 .. py:function:: validate_permission_file(docfile)
@@ -115,5 +123,5 @@ Funkce
    Načte a zkontroluje soubor vůči skutečným routám a deklarovaným akcím.
 
    :param docfile: Otevřený CSV nebo XLSX soubor matice.
-   :return: Normalizovaná tabulka a připravené záznamy oprávnění.
+   :return: Normalizovaná tabulka bez prázdných řádků a připravené záznamy oprávnění.
    :raises PermissionPolicyError: Pokud soubor nebo jeho pravidla nejsou platné.

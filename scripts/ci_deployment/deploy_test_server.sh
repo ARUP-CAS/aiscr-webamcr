@@ -33,8 +33,7 @@ logpath="${deployment_root}/logs"
 scriptpath="${deployment_root}/scripts"
 logfile="deployment_${d_stamp}.log"
 logfilepath="${logpath}/${logfile}"
-path_last_tag="${logpath}/last_deployment_tag.txt"
-last_deployment_tag=$(cat ${path_last_tag})
+path_last_tag="${logpath}/last_test_deployment_tag.txt"
 
 find "$logpath" -name "$logfile" -type f -mtime +5 -exec rm -f {} \;
 
@@ -72,8 +71,8 @@ print_d1 "START DEPLOYMENT SCRIPT @${d_stamp}"
 
 #Docker deployement
 chmod +x ${scriptpath}/test_deploy.sh
-${scriptpath}/test_deploy.sh -x
-${scriptpath}/test_deploy.sh -q
+${scriptpath}/test_deploy.sh -x || exit 1
+${scriptpath}/test_deploy.sh -q || exit 1
 
 #Status check
 print_d1 "STATUS CHECK"
@@ -118,7 +117,11 @@ done
 
 #FINAL
 print_d1 "Cloning test database"
-docker exec -i $(docker ps -q -f name=swarm_webamcr_web) script -q -c "python3 /scripts/db/clone_test_db.py"
+# "script" bez -e vrací 0 i po selhání příkazu, který spouští.
+docker exec -i $(docker ps -q -f name=swarm_webamcr_web) script -q -e -c "python3 /scripts/db/clone_test_db.py" || {
+    print_d1 "ERROR: cloning the test database failed"
+    exit 1
+}
 
 # Kompakce paměti před testy. Build image a start stacku rozdrobí volnou paměť; bez souvislých
 # bloků pak kswapd při testech vyhazuje page cache i při několika GB volné RAM a testy se

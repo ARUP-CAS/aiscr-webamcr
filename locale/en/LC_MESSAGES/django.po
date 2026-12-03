@@ -2434,18 +2434,6 @@ msgstr "Convert current individual fieldwork event to project fieldwork event"
 msgid "arch_z.views.SamostatnaAkceChange.submitButton.text"
 msgstr "Convert"
 
-#: core/admin.py:304 core/admin.py:407
-msgid "core.admin.permissionAdmin.wrongCSVConfiguration.error"
-msgstr "The imported URLs sheet does not match the expected format."
-
-#: core/admin.py:312
-msgid "core.admin.permissionAdmin.wrongSheetConfiguration.error"
-msgstr "The imported URLs sheet does not match the expected format."
-
-#: core/admin.py:320
-msgid "core.admin.permissionAdmin.wrongSheet.error"
-msgstr "The imported file does not contain a URLs sheet."
-
 #: core/admin.py:332
 msgid "core.admin.permissionAdmin.title"
 msgstr "Import permission settings"
@@ -2457,6 +2445,13 @@ msgstr "AMCR - permission import overview"
 #: core/admin.py:380 core/admin.py:429
 msgid "core.admin.permissionAdmin.uploadSucces"
 msgstr "Permissions successfully imported"
+
+#: core/admin.py:306
+msgid "core.admin.permissionAdmin.invalidPolicy.truncated"
+msgstr ""
+"Showing the first %(shown)d of %(total)d errors. The full list is printed by "
+"the check_permission_policy command (use --file for an uploaded file) and is "
+"also in the application log."
 
 #: core/admin.py:509
 msgid "core.admin.permissionSkipAdmin.wrongDoc.error"
@@ -3518,10 +3513,6 @@ msgstr "Processing completed without errors."
 #: core/management/commands/import_permissions.py:33
 msgid "core.management.commands.import_permissions.Command.help"
 msgstr "Django management command to import user permissions from a CSV file."
-
-#: core/management/commands/import_permissions.py:56
-msgid "core.management.commands.import_permissions.finished_error"
-msgstr "Error importing permissions."
 
 #: core/management/commands/import_permissions.py:62
 msgid "core.management.commands.import_permissions.finished_success"
@@ -5424,16 +5415,6 @@ msgstr "Home"
 #: core/templates/core/permission_import_success.html:10
 msgid "core.admin.templates.permissionImportSuccess.add"
 msgstr "Add"
-
-#: core/templates/core/permission_import_success.html:44
-msgid "core.admin.templates.permissionImportSuccess.nepodchycene_URL"
-msgstr "URLs without set persmissions"
-
-#: core/templates/core/permission_import_success.html:46
-msgid "core.admin.templates.permissionImportSuccess.nepodchycene_URL_help"
-msgstr ""
-"A list of existing URL addresses to which no specific rules are applied "
-"during import."
 
 #: core/templates/core/permissions_changelist.html:10
 msgid "core.admin.templates.permissionsChangelist.add"

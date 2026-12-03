@@ -8,14 +8,23 @@ from core.constants import ROLE_UPRAVA_TEXTU
 from core.middleware import PermissionMiddleware
 from core.models import Permissions, check_permissions
 from core.services import PermissionService
-from django.contrib.auth.models import Group
+from core.views import (
+    TranslationFileDownloadBackup,
+    TranslationFileListWithBackupView,
+    TranslationFileSmazatBackup,
+    TranslationFormWithBackupView,
+    TranslationImportView,
+)
+from django.contrib.auth.models import AnonymousUser, Group
 from django.core.exceptions import PermissionDenied
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.http import HttpResponse
 from django.test import RequestFactory, SimpleTestCase, TestCase
-from django.urls import resolve
+from django.urls import Resolver404, resolve, reverse
+from django.views.generic import RedirectView
 from rosetta.access import can_translate, get_access_control_function
-from rosetta.views import RosettaBaseMixin, TranslationFileListView
+from rosetta.urls import urlpatterns as rosetta_package_urlpatterns
+from rosetta.views import TranslationFileListView, translate_text
 from uzivatel.models import User
 
 
@@ -138,22 +147,26 @@ class PermissionPolicyCharacterizationTest(TestCase):
                             response = match.func(request, **match.kwargs)
                         self.assertEqual(response.status_code, 200 if has_translation else 302)
 
-    def test_unicode_package_routes_keep_their_independent_translation_guard(self):
-        """Balíčkové routy s ne-ASCII indexem zachovávají dosavadní kontrolu skupiny."""
+    def test_translation_endpoint_and_redirects_are_limited_to_admin(self):
+        """Nižší role neprojde maticí ani se skupinou překladů; správce ji na endpointu potřebuje."""
         middleware = PermissionMiddleware(lambda request: HttpResponse())
-        for suffix in ("", "download/"):
-            path = f"/rosetta/files/all/cs/١/{suffix}"
+        for path in ("/rosetta/", "/rosetta/files/", "/rosetta/translate/"):
             match = resolve(path)
-            for has_translation in (False, True):
-                with self.subTest(suffix=suffix, has_translation=has_translation):
-                    groups = [self.roles[1]] + ([self.translation_group] if has_translation else [])
-                    request = RequestFactory().get(path)
-                    request.user = _User(groups)
-                    request.resolver_match = match
-                    self.assertIsNone(middleware.process_view(request, match.func, (), match.kwargs))
-                    with mock.patch.object(match.func.view_class, "get", return_value=HttpResponse("ok")):
-                        response = match.func(request, **match.kwargs)
-                    self.assertEqual(response.status_code, 200 if has_translation else 302)
+            for role_id, role in self.roles.items():
+                for has_translation in (False, True):
+                    with self.subTest(path=path, role=role_id, has_translation=has_translation):
+                        groups = [role] + ([self.translation_group] if has_translation else [])
+                        # Shodný zdrojový a cílový jazyk nevolá externí překladovou službu.
+                        request = RequestFactory().get(path, {"from": "cs", "to": "cs", "text": "test"})
+                        request.user = _User(groups)
+                        request.resolver_match = match
+                        if role_id != 4:
+                            with self.assertRaises(PermissionDenied):
+                                middleware.process_view(request, match.func, (), match.kwargs)
+                            continue
+                        self.assertIsNone(middleware.process_view(request, match.func, (), match.kwargs))
+                        if match.func is translate_text:
+                            self.assertEqual(match.func(request).status_code, 200 if has_translation else 302)
 
 
 class PermissionConditionCharacterizationTest(SimpleTestCase):
@@ -198,32 +211,45 @@ class PermissionConditionCharacterizationTest(SimpleTestCase):
             self.assertTrue(permission.check_concrete_permission(user, "TEST-1"))
 
 
-class RosettaRouteCharacterizationTest(SimpleTestCase):
-    """Zachytí pořadí URL a nezávislou kontrolu přístupu balíčku Rosetta."""
+class TranslationRouteTest(SimpleTestCase):
+    """Ověří adresy překladů deklarované aplikací a nezávislou kontrolu přístupu Rosetty."""
+
+    def test_each_url_reaches_its_view_and_its_name_reverses_to_it(self):
+        """Každá adresa vede na svůj pohled a odkazy podle jména se nemění."""
+        file_kwargs = {"po_filter": "all", "lang_id": "cs", "idx": 0}
+        file_url = "/rosetta/files/all/cs/0/"
+        cases = (
+            ("rosetta-old-home-redirect", {}, "/rosetta/", RedirectView),
+            ("rosetta-file-list-redirect", {}, "/rosetta/files/", RedirectView),
+            ("rosetta-file-list", {"po_filter": "all"}, "/rosetta/files/all/", TranslationFileListWithBackupView),
+            ("rosetta-form", file_kwargs, file_url, TranslationFormWithBackupView),
+            ("rosetta-download-file", file_kwargs, f"{file_url}download/", TranslationFileDownloadBackup),
+            ("core:rosetta-smazat-file", file_kwargs, f"{file_url}smazat/", TranslationFileSmazatBackup),
+            ("core:rosetta-import-file", file_kwargs, "/rosetta/files/import/all/cs/0/", TranslationImportView),
+            ("rosetta.translate_text", {}, "/rosetta/translate/", translate_text),
+        )
+        for name, kwargs, url, view in cases:
+            with self.subTest(name=name):
+                self.assertEqual(reverse(name, kwargs=kwargs), url)
+                match = resolve(url)
+                self.assertEqual(match.view_name, name)
+                self.assertIs(getattr(match.func, "view_class", match.func), view)
+        # Název přidaný novou verzí balíčku musí aplikace doplnit, jinak selžou jeho šablony.
+        self.assertLessEqual({pattern.name for pattern in rosetta_package_urlpatterns}, {case[0] for case in cases})
+
+    def test_non_ascii_index_is_not_found(self):
+        """Index s číslicí mimo ASCII neodpovídá žádné adrese."""
+        for suffix in ("", "download/"):
+            with self.subTest(suffix=suffix), self.assertRaises(Resolver404):
+                resolve(f"/rosetta/files/all/cs/١/{suffix}")
 
     def test_redirects_resolve_to_amcr_file_list(self):
-        """Staré vstupy přesměrují na seznam chráněný aplikací AMČR."""
+        """Přesměrování vedou na seznam chráněný aplikací AMČR."""
         for path in ("/rosetta/", "/rosetta/files/"):
             with self.subTest(path=path):
                 response = resolve(path).func(RequestFactory().get(path))
                 self.assertEqual(response.status_code, 302)
-                destination = resolve(response.url)
-                self.assertEqual(destination.view_name, "core:rosetta-file-list")
-
-    def test_ascii_and_unicode_indexes_can_resolve_to_different_views(self):
-        """Číslice mimo ASCII zpřístupní balíčkový pohled se samostatnou kontrolou Rosetty."""
-        for suffix, core_name, package_name in (
-            ("", "core:rosetta-form", "rosetta-form"),
-            ("download/", "core:rosetta-download-file", "rosetta-download-file"),
-        ):
-            with self.subTest(suffix=suffix):
-                self.assertEqual(resolve(f"/rosetta/files/all/cs/0/{suffix}").view_name, core_name)
-                package = resolve(f"/rosetta/files/all/cs/١/{suffix}")
-                self.assertEqual(package.view_name, package_name)
-                self.assertTrue(issubclass(package.func.view_class, RosettaBaseMixin))
-                request = RequestFactory().get(f"/rosetta/files/all/cs/١/{suffix}")
-                request.user = _User([])
-                self.assertEqual(package.func(request, **package.kwargs).status_code, 302)
+                self.assertEqual(resolve(response.url).view_name, "rosetta-file-list")
 
     def test_translation_endpoint_uses_configured_guard(self):
         """Balíčkový překladač používá nakonfigurovanou kontrolu skupiny."""
@@ -232,3 +258,15 @@ class RosettaRouteCharacterizationTest(SimpleTestCase):
         request = RequestFactory().get("/rosetta/translate/")
         request.user = _User([])
         self.assertEqual(match.func(request).status_code, 302)
+
+    def test_matrix_is_not_applied_to_visitors_who_are_not_logged_in(self):
+        """Nepřihlášeného návštěvníka matice neřeší a rozhodne vlastní kontrola adresy."""
+        middleware = PermissionMiddleware(lambda request: HttpResponse())
+        for path in ("/rosetta/translate/", "/rosetta/files/project/"):
+            with self.subTest(path=path):
+                match = resolve(path)
+                request = RequestFactory().get(path)
+                request.user = AnonymousUser()
+                request.resolver_match = match
+                self.assertIsNone(middleware.process_view(request, match.func, (), match.kwargs))
+                self.assertEqual(match.func(request, **match.kwargs).status_code, 302)

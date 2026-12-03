@@ -30,10 +30,10 @@ on:
 concurrency:
   group: deploy-${{ github.repository }}-${{ inputs.environment }}
   cancel-in-progress: false
+  queue: max
 
 env:
   server_deploy_root: /home/amcr/aiscr-webamcr
-  dep_script: scripts/ci_deployment/deploy_server.sh
 
 jobs:
   deployment:
@@ -48,23 +48,30 @@ jobs:
       - name: Normalize deployment tag
         id: normalize-tag
         shell: bash
+        env:
+          RAW_DEPLOYMENT_TAG: ${{ inputs.tag }}
+          RAW_IMAGE_SOURCE: ${{ inputs.source }}
         run: |
           set -euo pipefail
-          raw_tag="${{ inputs.tag }}"
+          raw_tag="${RAW_DEPLOYMENT_TAG}"
           if [[ ! "$raw_tag" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
             echo "::error::Invalid deployment tag '$raw_tag'. Expected 1.2.3 or v1.2.3."
             exit 1
           fi
 
           image_tag="${raw_tag#v}"
-          git_tag="v${image_tag}"
 
-          echo "git_tag=${git_tag}" >> "$GITHUB_OUTPUT"
+          case "$RAW_IMAGE_SOURCE" in
+            GitHub|DockerHub) image_source="$RAW_IMAGE_SOURCE" ;;
+            *) echo "::error::Invalid image source."; exit 1 ;;
+          esac
+
           echo "image_tag=${image_tag}" >> "$GITHUB_OUTPUT"
+          echo "image_source=${image_source}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v7
         with:
-          ref: refs/tags/${{ steps.normalize-tag.outputs.git_tag }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
     
       - name: Install OpenVPN
@@ -112,18 +119,14 @@ jobs:
             sleep 3
           done
           echo "date_stamp=$(date +%Y%m%dT%H%M%S)" >> "$GITHUB_ENV"
-          ssh amcr@${{ env.DEPLOYMENT_SERVER }} "sudo bash -s" << EOF
+          controller_bundle=$(tar -cf - scripts/ci_deployment/deploy_server.sh scripts/prod_deploy.sh scripts/deployment_images.sh | base64 | tr -d '\n')
+          ssh amcr@${{ env.DEPLOYMENT_SERVER }} "sudo bash -s -- '$controller_bundle' '${{ steps.normalize-tag.outputs.image_tag }}' '${{ env.server_deploy_root }}' '${{ steps.normalize-tag.outputs.image_source }}'" <<'EOF'
           set -euo pipefail
-          cd ${{ env.server_deploy_root }}          
-          git fetch --all --tags --force          
-          if ! git rev-parse "refs/tags/${{ steps.normalize-tag.outputs.git_tag }}" >/dev/null 2>&1; then
-            echo "ERROR: Tag ${{ steps.normalize-tag.outputs.git_tag }} does not exist"
-            git tag -l
-            exit 1
-          fi          
-          git checkout -f "refs/tags/${{ steps.normalize-tag.outputs.git_tag }}"          
-          chmod +x ${{ env.dep_script }}
-          ./${{ env.dep_script }} ${{ steps.normalize-tag.outputs.image_tag }} ${{ env.server_deploy_root }} ${{ inputs.source }}
+          controller_dir=$(mktemp -d)
+          trap 'rm -rf -- "$controller_dir"' EXIT
+          printf '%s' "$1" | base64 -d | tar -xf - -C "$controller_dir"
+          cd "$3"
+          bash "$controller_dir/scripts/ci_deployment/deploy_server.sh" "$2" "$3" "$4"
           EOF
 
       - name: Disconnect VPN

@@ -59,6 +59,10 @@ Třídy
 
       Selhání před stage nesmí nabídnout částečně zpracované soubory.
 
+   .. py:method:: test_native_setup_failure_is_named_in_the_report()
+
+      Selhání nativních knihoven zůstane viditelné ve všech reportech.
+
    .. py:method:: test_check_command_fails_for_processing_hooks_and_publication()
 
       Požadovaný check selže při každém sledovaném typu selhání.

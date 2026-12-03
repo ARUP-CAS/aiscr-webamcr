@@ -84,7 +84,8 @@ Kontrola v CI (workflow ``Pre-commit``)
 
 Kromě lokálního spuštění vynucuje pravidla i workflow GitHub Actions
 ``Pre-commit`` (``.github/workflows/pre_commit.yml``). Má jediný požadovaný job
-``pre-commit``. Spouští se při otevření, znovuotevření nebo aktualizaci PR do
+``pre-commit``; kontrola matice oprávnění je samostatný check popsaný v části
+Kontrola matice oprávnění níže. Spouští se při otevření, znovuotevření nebo aktualizaci PR do
 ``main`` či ``test``, při pushi do ``main`` a ručně (``workflow_dispatch``).
 Úplná pravidla včetně CLI/API příkladů jsou v
 `CONTRIBUTING.md <https://github.com/ARUP-CAS/aiscr-webamcr/blob/test/CONTRIBUTING.md#automatické-kontroly-a-opravy-ci>`_.
@@ -149,3 +150,25 @@ Selhání publikace je uvedeno samostatně.
        C -- "selhání" --> E["Report selhání; bez publikace; check selže"]
        I -- "selhání" --> E
        D -- "selhání" --> E
+
+Kontrola matice oprávnění (workflow ``Permission policy``)
+----------------------------------------------------------
+
+Druhý požadovaný check ``permission-policy`` patří samostatnému workflow
+``Permission policy`` (``.github/workflows/permission_policy.yml``). Spouští se při
+otevření, znovuotevření nebo aktualizaci PR do ``main`` či ``test``, při pushi do
+``main`` a ručně. Na rozdíl od ``pre-commit`` nemá rozhodovací krok ani filtr cest,
+takže běží i pro PR automatizace (Dependabot, obnova pinů, opravná PR). U PR
+ověřuje sloučený commit, nic neopravuje a nezakládá opravná PR.
+
+Job spouští hook ``permission-policy`` z ``.pre-commit-config.yaml``. Hook je ve
+fázi ``manual``: běžný commit ani ``pre-commit run --all-files`` ho nespouští,
+protože vyžaduje nativní knihovny GDAL, GEOS a libmagic a všechny závislosti z
+``webclient/requirements.txt``. Na Linuxu nebo ve WSL s těmito knihovnami ho
+spustíte ručně::
+
+    pre-commit run --hook-stage manual permission-policy --all-files
+
+V ochraně větví ``test`` a ``main`` musí být požadované checky ``pre-commit`` i
+``permission-policy``. Popis validace a výjimek je v
+:doc:`/10_bezpecnost/autorizace`.

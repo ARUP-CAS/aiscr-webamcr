@@ -48,19 +48,6 @@ Třídy
       :param message: Textová zpráva popisující důvod výjimky.
 
 
-.. py:class:: WrongSheetError
-
-   Implementuje komponentu ``WrongSheetError`` v rámci aplikace.
-
-   **Metody:**
-
-   .. py:method:: __init__()
-
-      Inicializuje výjimku pro případ, kdy importovaný Excel soubor nemá správné sloupce.
-
-      :param message: Textová zpráva popisující důvod výjimky.
-
-
 .. py:class:: NeznamaGeometrieError
 
    Implementuje komponentu ``NeznamaGeometrieError`` v rámci aplikace.

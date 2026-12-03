@@ -34,7 +34,7 @@ Varianty nasazení aplikace WebAMČR
 ===================================
 *Existuje pět různých módů nasazení aplikace WebAMČR*:
 
-#. Automatické nasazení v rámci Github Actions (použito pro nasazení do vývojového prostředí)
+#. Nasazení přes GitHub Actions do prostředí DEV nebo TEST
 #. Skriptované nasazení z docker-hubu (ostatní případě, včetně produkčního nasazení), `./scripts/prod_deploy.sh`
 #. Skriptované nasazení z lokálního repozitáře (použito pro specifické účely, např. hotfix ve zdrojovém kódu, nezávisle na prostředí), `./scripts/git_prod_deploy.sh`
 #. Skriptované nasazení pro vývojové účely (specifický deployment pro vývojové účely na lokálním vývojovém prostředí)
@@ -52,12 +52,12 @@ V takových případech může docházet k neočekávaným chybám a konfliktům
       - Port
       - Secrets
       - Použití
-    * - Automatické Github Actions
-      - worfklow `.github\workflows\deployment.yml`
-      - Docker-hub
+    * - Nasazení přes GitHub Actions
+      - ruční spuštění workflow ``.github/workflows/deployment.yml``
+      - GitHub Container Registry nebo Docker Hub
       - 8080
       - docker secrets
-      - Vývojová stanice ARUP
+      - Prostředí DEV a TEST
     * - Skriptované z Docker-hub
       - ``./scripts/prod_deploy.sh``
       - Docker-hub
@@ -84,31 +84,84 @@ V takových případech může docházet k neočekávaným chybám a konfliktům
       - Speciální případy
 
 
-===============================
+================================
 Automatické nasazení
 ================================
-Automatické nasazení probíhá při vytvoření tagu pojmenovaného dle formátu "v*" v repozitáři Github. Po vytvoření takového tagu nejprve proběhne proces vytvoření docker obrazů (popsaný výše) a poté dojde ke spuštění
-další Github workflow s názvem `.github\workflows\deployment.yml` v rámci které dojde ke provedení následujících kroků:
 
-* inicializace VPN spojení na DEPLOYMENT_SERVER_DEV
-* ověření stability spojení pomocí dotazů na lokalní DNS server
-* přihlášení přes ssh na cílovou stanici
-* v místě nasazení dojde k otevření adresáře obsahujícího deployment skripty a následnému stashování git repozitáře a jeho aktualizaci (tzv. pull).
-* spuštění deployment skriptu (`scripts/ci_deployment/deploy_server_dev.sh`), který poté vyvolá:
+Po publikování obrazů spusťte ručně workflow **Deployment to selected
+environment** (``.github/workflows/deployment.yml``). Vyberte prostředí ``DEV``
+nebo ``TEST`` a zdroj obrazů ``GitHub`` (GitHub Container Registry) nebo
+``DockerHub``. Verzi lze zadat jako ``1.2.3`` nebo ``v1.2.3``. Git používá tag
+``v1.2.3`` a obrazy používají tag ``1.2.3``.
 
- * spuštění vlastního nasazení WebAMČR přes skript `scripts/prod_deploy.sh`, tj. nasazení nejnovějších docker obrazů z docker-hubu pomocí swarm módu.
- * ověření správného spuštění docker kontejnerů ve swarm-mode.
+Workflow se připojí k VPN, ověří dostupnost cílového serveru a přes SSH na něm
+spustí ``scripts/ci_deployment/deploy_server.sh`` z revize samotného workflow.
+Skript odloží změny ve sledovaných souborech, přepne repozitář na zvolený tag
+a zavolá ``scripts/prod_deploy.sh`` ze stejné revize jako wrapper. Tento postup zachová kontrolu připravenosti i při
+nasazení staršího tagu. Nasazovací skripty se berou z větve, ze které workflow
+spustíte, proto jej nespouštějte ze starší větve bez kontroly připravenosti.
 
-Github Action worfklow `.github\workflows\deployment.yml` potřebuje ke správnému spuštění následující definice tzv. secrets v repozitáři Github, tyto je nutné definovat manuálně a jsou v gesci správce repozitáře:
+Správce repozitáře nastaví GitHub Actions secrets ``VPN_CA_CRT``,
+``VPN_USER_CRT``, ``VPN_USER_KEY`` a ``VPN_SECRET_USERNAME_PASSWORD`` pro
+připojení k VPN. Každé prostředí má vlastní ``DEPLOYMENT_SERVER_<prostředí>``,
+``SSH_KNOWN_HOST_<prostředí>`` a ``SSH_PRIVATE_KEY_SERVER_<prostředí>``. Přípona
+je ``DEV`` nebo ``TEST``.
 
-* VPN_CA_CRT - certifikát CA pro VPN
-* VPN_USER_CRT - certifikát uživatele pro VPN
-* VPN_USER_KEY - privátní klíč uživatele pro VPN
-* VPN_SECRET_USERNAME_PASSWORD - uživatelské heslo pro VPN
-* DEPLOYMENT_SERVER_DEV - IP adresa cílové stanice pro nasazení
-* DNS_RESOLVER - IP adresa DNS serveru pro ověření stability spojení
-* SSH_KNOWN_HOST_DEV - fingerprint cílové stanice SSH připojení
-* SSH_PRIVATE_KEY_SERVER_DEV - privátní klíč pro SSH připojení na cílovou stanici
+.. _deploy-web-readiness:
+
+Kontrola připravenosti webu
+---------------------------
+
+Po nasazení wrapper čeká, až ``docker service ps`` ukáže úlohu služby
+``swarm_webamcr_web`` ve stavu ``Running``. Obraz úlohy musí odpovídat zvolenému
+tagu a zdroji, případně včetně digestu. Úlohu s healthcheckem převede Swarm do
+stavu ``Running`` až po výsledku ``healthy``, a to na kterémkoli uzlu. Kontrola
+proto předpokládá, že služba ``web`` má healthcheck definovaný; bez něj by byla
+úloha ``Running`` hned po spuštění. Spoléhá také na to, že ``prod_deploy.sh -x``
+předem odebere stack, takže nezůstávají úlohy předchozího nasazení.
+Teprve poté wrapper atomicky nahradí ``logs/last_deployment_tag.txt`` novým tagem.
+Výsledek kontroly zapisuje do ``logs/deployment_<čas>.log``.
+
+Kontrola vyžaduje GNU ``timeout`` na cílovém serveru a ověřuje jej před odebráním
+stacku. Jeden příkaz Docker během kontroly smí trvat nejvýše 10 s a nikdy déle,
+než zbývá do konce čekání. Neukončenému příkazu odešle po dvou sekundách také
+``KILL``.
+
+Po neúspěšném čekání wrapper vypíše na výstup i do logu nasazení poslední chyby
+Dockeru z průběhu kontroly a všechny úlohy služby ``web`` včetně ukončených
+s jejich uzlem, stavem a chybou. Tento závěrečný dotaz má vlastní limit 10 s,
+takže skript může skončit o několik sekund po vypršení limitu čekání.
+
+Workflow GitHub Actions limity nepředává, při nasazení přes něj tedy platí
+výchozí hodnoty. Jiné hodnoty lze nastavit jen proměnnými prostředí při ručním
+spuštění ``scripts/ci_deployment/deploy_server.sh`` na serveru.
+
+.. list-table:: Výchozí limity kontroly připravenosti
+   :header-rows: 1
+
+   * - Proměnná
+     - Výchozí hodnota
+     - Význam
+   * - ``WEB_HEALTH_TIMEOUT_SECONDS``
+     - 900 s
+     - Celkový čas vyhrazený kontrole.
+   * - ``WEB_HEALTH_INTERVAL_SECONDS``
+     - 5 s
+     - Pauza mezi pokusy.
+
+Chyba přípravy či nasazení nebo vyčerpání limitu čekání ukončí skript nenulovým
+kódem. Zachovaný poslední úspěšný tag slouží jako podklad pro ruční obnovu
+schválenou operátorem. Předchozí stack již mohl být odstraněn.
+
+Nasazení a testovací workflow sdílejí pro prostředí DEV frontu souběhu. Testovací
+nasazení zapisuje svůj stav do ``logs/last_test_deployment_tag.txt``, zatímco
+``last_deployment_tag.txt`` uchovává poslední úspěšný release.
+
+Selže-li při testovacím nasazení odebrání stacku, sestavení některého obrazu
+(například kvůli neplatné matici oprávnění) nebo nasazení stacku, skript
+``scripts/test_deploy.sh`` skončí nenulovým kódem a dříve sestavený obraz se
+nenasadí. Po takové chybě i po neúspěšném klonování testovací databáze skončí
+workflow ``Run tests`` chybou a testy se nespustí.
 
 ===================================
 Skriptované nasazení z docker-hubu
@@ -133,6 +186,18 @@ Niže je přehled dostupných parametrů.
    - **Příklad**: `scripts/prod_deploy.sh -t my-custom-tag`
    - **Popis**: Tento parametr se používa pro nasazení specifické verze nebo konfigurace obrazu.
 * `-i`: Zobrazí aktuální dostupné verze k nasazení.
+
+Při selhání příkazu ``docker stack rm`` pro existující stack vrátí volba ``-x``
+kód ``1``. Volba ``-t`` vrátí stejný kód při chybě vytvoření overlay sítě,
+stažení obrazu proxy či aplikace nebo nasazení proxy či aplikace příkazem
+``docker stack deploy``. Skript hlásí vytvoření sítě až po úspěšném dokončení
+příkazu. Při volání z ``deploy_server.sh`` tento kód ukončí nasazení před
+kontrolou připravenosti webu a zápisem tagu.
+
+Volba ``-u`` vrátí kód ``1``, pokud stack neexistuje, nelze jej zjistit nebo
+selže aktualizace služby ``web`` či ``proxy``. Selže-li až aktualizace služby
+``proxy``, služba ``web`` už je aktualizovaná. Neznámá volba nebo chybějící tag
+u ``-t`` a ``-u`` končí rovněž kódem ``1``.
 
 .. important::
 

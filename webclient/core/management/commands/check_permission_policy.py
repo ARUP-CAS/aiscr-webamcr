@@ -26,7 +26,7 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
-        """Vypíše všechny chyby a při neplatné matici vrátí nenulový stav.
+        """Vypíše všechny chyby matice a při jakékoli chybě vrátí nenulový stav.
 
         :param args: Poziční argumenty příkazu předané Djangem.
         :param options: Pojmenované argumenty příkazu včetně cesty k matici.

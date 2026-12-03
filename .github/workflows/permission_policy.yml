@@ -1,0 +1,61 @@
+name: Permission policy
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+    branches:
+      - main
+      - test
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: permission-policy-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  permission-policy:
+    # Bez rozhodovacího kroku a bez filtru cest: kontrola běží pro každé PR do test a main,
+    # tedy i pro automatizaci (Dependabot, pin a opravná PR), kterou workflow Pre-commit vynechává.
+    # Kontrola je jediný hook ve fázi manual, takže ji běžný commit nespouští (potřebuje GDAL, GEOS a libmagic).
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      # U PR je výchozí ref sloučený commit, takže se ověří strom po sloučení do cílové větve.
+      - name: Checkout merge commit
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Cache uv
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/uv
+          key: uv-${{ runner.os }}-py313-${{ hashFiles('webclient/requirements.txt') }}
+          restore-keys: |
+            uv-${{ runner.os }}-py313-
+
+      - name: Install native libraries for permission validation
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgdal-dev libgeos-dev libmagic1
+
+      # Verze pre-commit se čte z jediného místa, ze zkompilovaných vývojových závislostí.
+      - name: Install pre-commit
+        run: |
+          spec=$(grep -E '^pre-commit==' webclient/requirements-dev.txt)
+          python -m pip install "$spec"
+
+      - name: Check permission policy
+        run: pre-commit run --hook-stage manual permission-policy --all-files

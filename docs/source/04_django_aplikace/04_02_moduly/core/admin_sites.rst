@@ -12,6 +12,18 @@ Třídy
 
    **Metody:**
 
+   .. py:method:: admin_view()
+
+      Zabalí pohled do kontroly přístupu administrace a označí ho atributem ``admin_site``.
+
+      Stejný atribut nastavuje Django na svých obálkách v ``AdminSite.get_urls``, ale ``admin_view`` ho nepřidává.
+      Čte ho ``core.permission_validation._is_guarded_admin_view``. Bez označení by kontrola matice oprávnění
+      požadovala řádek i pro takto chráněné pohledy, včetně akcí balíčku ``django-object-actions``.
+
+      :param view: Pohled, který má být chráněn administrací.
+      :param cacheable: Zda smí být odpověď ukládána do cache.
+      :return: Chráněný pohled s odkazem na tuto administraci.
+
    .. py:method:: get_app_list()
 
       Reorganizuje seznam aplikací v admin rozhraní do požadované struktury menu.

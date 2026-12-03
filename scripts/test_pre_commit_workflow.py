@@ -1,4 +1,4 @@
-"""Ověří rozhodování workflow a publikační skripty s neaktivními testovacími službami."""
+"""Ověří rozhodování workflow, publikační skripty s neaktivními testovacími službami a umístění kontroly oprávnění."""
 
 import json
 import os
@@ -14,6 +14,11 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = yaml.load((ROOT / ".github/workflows/pre_commit.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
 JOB = WORKFLOW["jobs"]["pre-commit"]
 STEPS = {step.get("id", step["name"]): step for step in JOB["steps"]}
+POLICY_WORKFLOW = yaml.load(
+    (ROOT / ".github/workflows/permission_policy.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader
+)
+POLICY_JOB = POLICY_WORKFLOW["jobs"]["permission-policy"]
+PRE_COMMIT_CONFIG = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
 
 
 def bash_executable():
@@ -188,14 +193,36 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(tail[1], "hook line 22")
         self.assertEqual(tail[-2], "Final hook failure")
 
-    def test_permission_check_has_native_libraries_before_hooks(self):
-        """CI připraví nativní knihovny před instalací závislostí a spuštěním všech hooků."""
-        steps = [step.get("id", step["name"]) for step in JOB["steps"]]
-        self.assertLess(steps.index("native-libraries"), steps.index("install"))
-        self.assertLess(steps.index("install"), steps.index("hooks"))
-        for package in ("libgdal-dev", "libgeos-dev", "libmagic1"):
-            self.assertIn(package, STEPS["native-libraries"]["run"])
-        self.assertIn("pre-commit run --all-files", STEPS["hooks"]["run"])
+    def test_permission_tests_run_and_clean_up_database(self):
+        """CI spustí regresní testy s dočasnou databází a uklidí ji i při selhání."""
+        (self.root / "webclient").mkdir()
+        log = self.root / "calls"
+        stubs = (
+            'docker() { case "$1" in '
+            'run) echo start >> "$CALL_LOG" ;; '
+            "port) echo 127.0.0.1:49123 ;; "
+            'rm) echo cleanup >> "$CALL_LOG" ;; esac; }\n'
+            'python() { if [ "$1" = manage.py ]; then '
+            'printf "%s\\n" "$*" >> "$CALL_LOG"; '
+            '[ "$PERMISSION_TEST_DB_PORT" = 49123 ] || return 1; '
+            'return "$FAIL_DJANGO"; fi; }\n'
+        )
+        for failure in ("0", "1"):
+            with self.subTest(failure=failure):
+                log.write_text("", encoding="utf-8")
+                result = self.run_shell(
+                    stubs + STEPS["tests"]["run"],
+                    CALL_LOG=str(log),
+                    GITHUB_RUN_ID="123",
+                    GITHUB_RUN_ATTEMPT="1",
+                    PERMISSION_TEST_DB_PASSWORD="test-only",
+                    FAIL_DJANGO=failure,
+                )
+                self.assertEqual(result.returncode, int(failure), result.stderr)
+                output = log.read_text(encoding="utf-8")
+                self.assertIn("core.tests.test_permission_import", output)
+                self.assertIn("core.tests.test_permission_characterization", output)
+                self.assertIn("cleanup", output)
 
     def publication_fixture(self, existing="", fail="0", base="test", is_pr="true"):
         """Shellové funkce zajistí, že publikace neprovede skutečný zápis do Gitu či GitHubu.
@@ -298,6 +325,56 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual([call[0] for call in calls], ["paginate", "update" if existing else "create"])
             self.assertEqual(calls[-1][1]["body"], comment_path.read_text(encoding="utf-8"))
             self.assertEqual(calls[-1][1].get("comment_id", calls[-1][1].get("issue_number")), 2 if existing else 4400)
+
+
+class PermissionPolicyPlacementTests(unittest.TestCase):
+    """Ověří, že kontrola oprávnění běží v CI pro každé PR, ale běžný commit ji nespouští."""
+
+    def test_hook_is_defined_once_and_only_in_the_manual_stage(self):
+        """Hook je jediná definice kontroly; fáze ``manual`` ho vyřadí z běžného commitu bez nativních knihoven."""
+        hooks = [
+            hook for repo in PRE_COMMIT_CONFIG["repos"] for hook in repo["hooks"] if hook["id"] == "permission-policy"
+        ]
+        self.assertEqual(len(hooks), 1)
+        hook = hooks[0]
+        self.assertEqual(hook.get("stages"), ["manual"])
+        self.assertIs(hook.get("always_run"), True)
+        self.assertIs(hook.get("pass_filenames"), False)
+        self.assertNotIn("files", hook)
+        self.assertIn("check_permission_policy", hook["entry"])
+
+    def test_ci_job_is_ungated_and_runs_the_manual_hook(self):
+        """Job nemá rozhodovací krok, podmínku ani filtr cest, takže zachytí i PR automatizace."""
+        self.assertEqual(set(POLICY_WORKFLOW["jobs"]), {"permission-policy"})
+        self.assertEqual(POLICY_WORKFLOW["permissions"], {"contents": "read"})
+        self.assertNotIn("needs", POLICY_JOB)
+        self.assertNotIn("if", POLICY_JOB)
+        steps = POLICY_JOB["steps"]
+        self.assertEqual([step["name"] for step in steps if "if" in step], [])
+        pull_request = POLICY_WORKFLOW["on"]["pull_request"]
+        self.assertEqual(set(pull_request), {"types", "branches"})
+        self.assertEqual(pull_request["types"], WORKFLOW["on"]["pull_request"]["types"])
+        self.assertEqual(pull_request["branches"], ["main", "test"])
+        self.assertEqual(POLICY_WORKFLOW["on"]["push"]["branches"], ["main"])
+        self.assertIn("workflow_dispatch", POLICY_WORKFLOW["on"])
+        checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout@"))
+        self.assertNotIn("ref", checkout.get("with", {}), "Výchozí ref PR je sloučený commit")
+        self.assertEqual(steps[-1]["run"], "pre-commit run --hook-stage manual permission-policy --all-files")
+        installation = " ".join(step["run"] for step in steps if "run" in step)
+        for package in ("libgdal-dev", "libgeos-dev", "libmagic1"):
+            self.assertIn(package, installation)
+
+    def test_pre_commit_version_comes_from_the_compiled_development_requirements(self):
+        """Workflow nainstaluje pre-commit ve verzi z ``requirements-dev.txt`` a ta musí být právě jedna."""
+        self.assertTrue(any("webclient/requirements-dev.txt" in step.get("run", "") for step in POLICY_JOB["steps"]))
+        lines = (ROOT / "webclient/requirements-dev.txt").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(sum(line.startswith("pre-commit==") for line in lines), 1)
+
+    def test_pre_commit_workflow_does_not_run_the_check_itself(self):
+        """Kontrola se nespouští podruhé v jobu ``pre-commit``, jehož kroky se u automatizace přeskakují."""
+        commands = "\n".join(step.get("run", "") for step in JOB["steps"])
+        self.assertNotIn("permission-policy", commands)
+        self.assertNotIn("--hook-stage", commands)
 
 
 if __name__ == "__main__":

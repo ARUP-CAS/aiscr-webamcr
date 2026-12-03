@@ -148,29 +148,44 @@ Třídy
 
       :return: Vrací hodnotu podle větve zpracování.
 
+   .. py:method:: _reject_invalid_policy()
+
+      Oznámí chyby neplatné matice oprávnění a vrátí přesměrování na seznam oprávnění.
+
+      Úplný výčet chyb se vždy zapíše přímo do textu logové zprávy, aby byl vidět i v konzolovém logu.
+      Administrátorovi se každá chyba zobrazí jako samostatná zpráva (texty chyb jsou jen české),
+      protože HTML sloučí zalomení řádků do jednoho nečitelného odstavce. Při větším počtu chyb se zobrazí jen
+      prvních ``PERMISSIONS_ADMIN_MAX_DISPLAYED_ISSUES`` a zbytek shrne zpráva s odkazem na kontrolní příkaz.
+
+      :param request: Požadavek, jehož zprávy se doplní o chyby matice.
+      :param err: Výjimka ``PermissionPolicyError`` se seznamem všech chyb v ``err.issues``.
+      :return: Přesměrování na seznam oprávnění.
+
    .. py:method:: import_file()
 
-      Metoda view pro zobrazení formuláře a samtotný import oprávnení z excelu.
+      Zobrazí formulář pro nahrání matice oprávnění a nahraný soubor CSV nebo XLSX naimportuje.
 
-      :param request: Parametr ``request`` se předává do volání ``message_user()``, ``each_context()``, pracuje se s atributy ``method``, ``FILES``, ovlivňuje větvení podmínek, vstupuje do návratové hodnoty.
-
-      :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``redirect()``, výsledek volání ``TemplateResponse()``.
+      :param request: HTTP požadavek; požadavek ``POST`` obsahuje soubor matice v poli ``file``.
+      :return: Formulář, po úspěšném importu přesměrování na přehled importu a po chybě matice
+          přesměrování na seznam oprávnění.
+      :raises PermissionDenied: Pokud uživatel nemá oprávnění měnit záznamy oprávnění.
 
    .. py:method:: import_success()
 
-      Metoda view pro zobrazení tabulky s výsledkom importu.
+      Zobrazí výsledek posledního importu matice oprávnění uložený v cache.
 
-      :param request: Parametr ``request`` se předává do volání ``each_context()``, ``message_user()``, vstupuje do návratové hodnoty.
-
-      :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``redirect()``, výsledek volání ``TemplateResponse()``.
+      :param request: HTTP požadavek od klienta.
+      :return: Tabulka naimportovaných řádků, nebo přesměrování na seznam oprávnění, pokud výsledek v cache není.
+      :raises PermissionDenied: Pokud uživatel nemá oprávnění měnit záznamy oprávnění.
 
    .. py:method:: reload_permissions()
 
-      Metoda view pro automatický import oprávnění z csv v gitu a zobrazení výsledků importu.
+      Naimportuje verzovanou matici ``core/resources/uzivatelska_prava.csv`` a zobrazí výsledek.
 
-      :param request: Parametr ``request`` se předává do volání ``message_user()``, ``each_context()``, vstupuje do návratové hodnoty.
-
-      :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``redirect()``, výsledek volání ``TemplateResponse()``.
+      :param request: HTTP požadavek; import proběhne jen metodou ``POST``.
+      :return: Tabulka naimportovaných řádků, po chybě matice přesměrování na seznam oprávnění
+          a pro jinou metodu než ``POST`` odpověď se stavem 405.
+      :raises PermissionDenied: Pokud uživatel nemá oprávnění měnit záznamy oprávnění.
 
 
 .. py:class:: PermissionSkipAdmin
@@ -205,11 +220,12 @@ Třídy
 
    .. py:method:: import_skip_file()
 
-      Metoda view pro zobrazení formuláře a samtotný import oprávnení z excelu.
+      Zobrazí formulář pro nahrání výjimek oprávnění a nahraným souborem CSV nahradí celý jejich seznam.
 
-      :param request: Parametr ``request`` se předává do volání ``message_user()``, ``each_context()``, pracuje se s atributy ``method``, ``FILES``, ovlivňuje větvení podmínek, vstupuje do návratové hodnoty.
-
-      :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``redirect()``, výsledek volání ``TemplateResponse()``.
+      :param request: HTTP požadavek; požadavek ``POST`` obsahuje soubor CSV v poli ``file``.
+      :return: Formulář, po nahrání přesměrování na přehled výsledků a po chybě souboru
+          přesměrování na seznam výjimek.
+      :raises PermissionDenied: Pokud uživatel nemá oprávnění měnit výjimky oprávnění.
 
    .. py:method:: check_save_row()
 
@@ -221,11 +237,11 @@ Třídy
 
    .. py:method:: import_skip_success()
 
-      Metoda view pro zobrazení tabulky s výsledkom importu.
+      Zobrazí výsledek posledního nahrání výjimek oprávnění uložený v cache.
 
-      :param request: Parametr ``request`` se předává do volání ``each_context()``, ``message_user()``, vstupuje do návratové hodnoty.
-
-      :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``redirect()``, výsledek volání ``TemplateResponse()``.
+      :param request: HTTP požadavek od klienta.
+      :return: Tabulka nahraných řádků, nebo přesměrování, pokud výsledek v cache není.
+      :raises PermissionDenied: Pokud uživatel nemá oprávnění měnit výjimky oprávnění.
 
    .. py:method:: export_as_csv()
 

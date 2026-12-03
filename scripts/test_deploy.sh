@@ -102,15 +102,12 @@ run_default ()
 
    #Update images
    echo_dec "create image"
-   er "${cmd_create_images}"
-   er "${cmd_create_images_proxy}"
-   er "${cmd_create_images_redis}"
-
-   
-    er "${cmd_deploy_base} ${compose_test} ${stack_name}" && \
-    echo_dec "$msg_success" || echo_dec "${msg_fail_build}"
-    
-
+   # Po neúspěšném sestavení se nenasazuje, jinak by se testoval dříve sestavený obraz.
+   er "${cmd_create_images}" && \
+   er "${cmd_create_images_proxy}" && \
+   er "${cmd_create_images_redis}" && \
+   er "${cmd_deploy_base} ${compose_test} ${stack_name}" || { echo_dec "${msg_fail_build}"; exit 1; }
+   echo_dec "$msg_success"
 }
 
 Help ()
@@ -218,8 +215,8 @@ while getopts "hxqbut:d" option; do
       x) echo "OPTION: -x" 
          echo_dec "Remove docker stack: ${stack_name}"
          if check_stack_exists; then
-            er "${cmd_stack_rm}" && \
-            echo_dec "Stack ${stack_name} removal successful" || echo_dec "Stack ${stack_name} removal FAILED"
+            er "${cmd_stack_rm}" || { echo_dec "Stack ${stack_name} removal FAILED"; exit 1; }
+            echo_dec "Stack ${stack_name} removal successful"
          else
              echo_dec "STACK ${stack_name} doesn't exist so can't be removed!!!"
         fi

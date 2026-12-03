@@ -10,11 +10,49 @@ se vybírá pouze z těchto skupin. Aktivní uživatel bez některé z nich pou�
 roli badatele. Ostatní členství jsou doplňková: nemění hlavní roli a mohou
 zpřístupňovat samostatně chráněné funkce, například úpravu překladů.
 
-Přístup k seznamu překladových souborů AMČR prochází dvěma kontrolami. Matice
-povoluje hlavní roli administrátora; Rosetta navíc vyžaduje skupinu
-``ROLE_UPRAVA_TEXTU`` (ID 6). Administrátor bez této skupiny proto neprojde
-kontrolou Rosetty. Badatel, archeolog ani archivář neprojdou kontrolou matice
-seznamu, ani když doplňkovou skupinu mají.
+Překladové adresy
+-----------------
+
+Adresy překladů deklaruje aplikace sama, balíčkový ``rosetta.urls`` se
+nepřipojuje. Import a mazání záložního souboru jsou v
+``webclient/core/urls.py``, ostatní adresy ve
+``webclient/webclient/urls.py``. Každá adresa má jediný vzor, a tím i jediný
+řádek matice.
+
+Přihlášenému uživateli verzovaná matice povoluje všechny překladové adresy jen
+s hlavní rolí administrátora. Vlastní kontrola adresy se vyhodnocuje navíc:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 60 40
+
+   * - Adresa
+     - Vlastní kontrola
+   * - ``rosetta/``, ``rosetta/files/``
+     - Žádná; přesměrují na chráněný seznam souborů.
+   * - ``rosetta/files/<str:po_filter>/``
+     - Skupina ``ROLE_UPRAVA_TEXTU`` (ID 6).
+   * - ``rosetta/files/<str:po_filter>/<str:lang_id>/<int:idx>/``
+     - Skupina ``ROLE_UPRAVA_TEXTU``.
+   * - ``rosetta/files/<str:po_filter>/<str:lang_id>/<int:idx>/download/``
+     - Skupina ``ROLE_UPRAVA_TEXTU``.
+   * - ``rosetta/files/<str:po_filter>/<str:lang_id>/<int:idx>/smazat/``
+     - Skupina ``ROLE_UPRAVA_TEXTU``.
+   * - ``rosetta/files/import/<str:po_filter>/<str:lang_id>/<int:idx>/``
+     - Skupina se ověří až při čtení jazyka; bez ní pohled vrací chybu 404.
+   * - ``rosetta/translate/``
+     - Skupina ``ROLE_UPRAVA_TEXTU``.
+
+Administrátor bez skupiny pro překlady proto neprojde kontrolou Rosetty.
+Badatel, archeolog ani archivář neprojdou kontrolou matice, ani když doplňkovou
+skupinu mají. Adresa formuláře nebo stažení s indexem zapsaným jinými než
+ASCII číslicemi neexistuje.
+
+Při aktualizaci balíčku ``django-rosetta`` porovnejte jeho ``urls.py`` s
+aplikací. Adresa, kterou aplikace nedeklaruje, se neobsluhuje a šablona balíčku
+s odkazem na ni se nevykreslí. Novou adresu doplňte do
+``webclient/webclient/urls.py`` i do matice. Chybějící název odhalí test
+``TranslationRouteTest``.
 
 Vyhodnocení matice
 ------------------
@@ -23,6 +61,10 @@ Matice v ``webclient/core/resources/uzivatelska_prava.csv`` obsahuje pravidla
 pro URL vzory a případně také pojmenované akce. Prázdná akce je platné pravidlo
 pouze pro URL. Jedna akce se může vyskytovat u více URL. URL se porovnává se
 vzorem z Django resolveru včetně převodníků a koncového lomítka.
+
+Pravidla pro URL vyhodnocuje ``PermissionMiddleware`` jen u přihlášených
+uživatelů. Na nepřihlášeného návštěvníka se matice nevztahuje a rozhoduje pouze
+vlastní kontrola adresy, například vyžadované přihlášení.
 
 Při importu se některé neomezené povolující záznamy záměrně odstraní
 kompakcí. Pokud pro hlavní roli a URL nebo akci nezůstane žádný odpovídající
@@ -37,14 +79,8 @@ neúplném importu mimo tuto službu. Pokrytí parametrického URL vzoru také
 nedokazuje existenci pravidla pro každou jednotlivou hodnotu parametru,
 například ``typ_vazby``.
 
-Balíček Rosetta obsahuje i vlastní regulární URL vzory. Běžné URL s ASCII
-indexem zachytí dřívější routy AMČR. U ne-ASCII číslic indexu mohou formulář
-a stažení přejít na routy balíčku: ty používají samostatnou kontrolu skupiny
-pro překlady a jiný klíč oprávnění než routy AMČR. Toto stávající chování se
-nemění; při změně rout nebo ochrany je nutné znovu posoudit příslušné výjimky.
-
-Kontrola zdroje a výjimky
--------------------------
+Kontrola zdroje
+---------------
 
 Z kořene repozitáře lze celou matici ověřit bez zápisu do databáze::
 
@@ -52,40 +88,77 @@ Z kořene repozitáře lze celou matici ověřit bez zápisu do databáze::
 
 Volba ``--file cesta/soubor.csv`` nebo ``--file cesta/soubor.xlsx`` ověří jiný
 úplný soubor. Příkaz kontroluje hlavičky, role a jejich podmínky, známé a
-nepokryté akce, chybějící i zastaralé URL vzory a dostupné doslovné odkazy na
-akce v kódu. Při chybách vypíše jejich umístění a skončí s nenulovým kódem.
+nepokryté akce a chybějící i zastaralé URL vzory. Při chybách vypíše jejich
+umístění a skončí s nenulovým kódem.
+Řádky, jejichž buňky jsou všechny prázdné (například prázdný řádek nebo samé
+čárky z exportu tabulky), se přeskočí a čísla ostatních řádků odpovídají
+souboru. Prázdný řádek nad hlavičkou CSV se ale hlásí jako chybná hlavička.
+Chybové buňky XLSX a vzorce bez uloženého výsledku se odmítnou; u ostatních
+vzorců se použije uložený výsledek. Přijímají se jen soubory CSV a XLSX. Starší
+formát XLS se odmítne, protože v něm nelze chybové buňky odhalit a načetly by
+se jako prázdné.
 Izolované nastavení načte stejný produkční URL strom včetně Rosetty, ale
 neotevírá spojení s PostgreSQL, Redisem ani Fedorou.
 
-Lokální běh vyžaduje instalované projektové Python závislosti podle verzovaných
-``webclient/requirements-dev.txt`` a ``webclient/requirements-docs.txt`` a
+Lokální běh vyžaduje instalované projektové Python závislosti podle verzovaného
+``webclient/requirements.txt`` a
 nativní knihovny GDAL, GEOS a libmagic. Na Ubuntu je poskytují balíčky
-``libgdal-dev``, ``libgeos-dev`` a ``libmagic1``. Stejný příkaz používá hook
-pre-commit a sestavení runtime obrazu; neplatná matice tak zastaví sestavení
-před publikací obrazu.
+``libgdal-dev``, ``libgeos-dev`` a ``libmagic1``.
 
-Výjimky pro nezávisle chráněné routy jsou uvedeny jako přesné vzory v
-``ROSETTA_ROUTE_EXCEPTIONS`` v ``webclient/core/permission_validation.py``;
-každá uvádí důvod a existující ochranu. Před přidáním či změnou výjimky je
-nutné ověřit skutečně dosažitelný pohled, jeho ochranu a pořadí překrývajících
-se rout a doplnit test. Stávající vynechání prefixů administrace a debug
-toolbaru odpovídá jejich vlastní ochraně; nové plošné výjimky se nepřidávají.
+Stejnou kontrolu spouštějí tři místa:
+
+* Workflow ``.github/workflows/permission_policy.yml`` (job ``permission-policy``)
+  ji spouští pro každé PR do ``test`` a ``main``, tedy i pro PR automatizace
+  (Dependabot, obnova pinů, opravná PR), která workflow ``Pre-commit`` vynechává,
+  dále při pushi do ``main`` a ručně. U PR ověřuje sloučený commit. V ochraně
+  větví ``test`` a ``main`` musí být ``permission-policy`` mezi požadovanými
+  checky vedle ``pre-commit``, jinak neplatná matice sloučení neblokuje.
+* Sestavení runtime obrazu: neplatná matice zastaví sestavení před publikací
+  obrazu.
+* Hook ``permission-policy`` v ``.pre-commit-config.yaml``. Je ve fázi ``manual``,
+  takže běžný ``git commit`` ani ``pre-commit run --all-files`` ho nespouští.
+  Důvodem jsou výše uvedené nativní knihovny a plné závislosti, mimo jiné
+  ``uwsgi``, které na čistém Windows nelze nainstalovat. Na Linuxu nebo ve WSL
+  s nativními knihovnami ho spustíte ručně::
+
+      pre-commit run --hook-stage manual permission-policy --all-files
+
+Řádek matice vyžaduje každá adresa kromě administrace a debug toolbaru; jiné
+výjimky nejsou. Administrace a debug toolbar se vynechávají pouze v jejich
+vlastních URL konfiguracích. V administraci musí být každý chráněný pohled
+obalený přes ``admin_view`` nebo standardní modelovou administraci.
 
 Import a obnova
 ---------------
 
-Administrátor může nahrát úplnou CSV/XLSX matici v administraci nebo znovu
+Uživatel s oprávněním měnit záznamy oprávnění může nahrát úplnou CSV/XLSX matici v administraci nebo znovu
 načíst verzovaný CSV soubor. Příkazový import se spouští z adresáře
-``webclient/`` v běžném provozním nastavení::
+``webclient/`` s nastavením daného prostředí. Například pro produkci::
 
-    python manage.py import_permissions
+    python manage.py import_permissions --settings=webclient.settings.production
 
-Všechny vstupy používají stejnou validaci před smazáním stávajících záznamů.
+Všechny vstupy používají stejnou validaci matice před smazáním stávajících záznamů.
 Nahrazení a kompakce probíhají v jedné transakci: neplatný soubor, chybějící
 standardní skupina nebo chyba zápisu zachovají předchozí politiku. CLI vrátí
-nenulový kód a administrace zobrazí chybu místo potvrzení úspěchu. Po opravě
-zdroje spusťte kontrolu znovu a ověřte přístup dotčených hlavních i doplňkových
-rolí.
+nenulový kód a administrace zobrazí chybu místo potvrzení úspěchu. Administrace
+vypíše každou chybu jako samostatnou zprávu, nejvýše prvních deset; u dalších
+uvede jen jejich počet a odkáže na příkaz ``check_permission_policy`` (u
+nahraného souboru s volbou ``--file``) a na log aplikace. Úplný výčet je přímo
+v textu logové zprávy, tedy v konzolovém logu kontejneru i v Logstash.
+Texty chyb matice jsou záměrně jen české, i v anglickém rozhraní
+administrace, protože matici importují pouze čeští správci. Překládá se jen
+souhrnná zpráva o počtu nezobrazených chyb. Stejné texty vypisují příkazy, CI
+a logy, takže nezávisí na zkompilovaných překladových katalozích.
+Po opravě zdroje spusťte kontrolu znovu a ověřte přístup dotčených hlavních i
+doplňkových rolí.
+
+Kopie matice uložená mimo repozitář může ještě obsahovat řádky
+``rosetta,files/<po_filter>/…``, které patřily zrušeným adresám balíčku.
+Takový soubor se odmítne a chyby tyto řádky pojmenují; odstraňte je.
+
+Nahrání výjimek oprávnění (``PermissionsSkip``) v administraci nahrazuje celý
+jejich seznam. Nahrát soubor a zobrazit výsledek smí jen uživatel s oprávněním
+tyto výjimky měnit; ostatním se odkaz na nahrání nenabízí.
 
 Importy je nutné provozně koordinovat: administrátoři spouštějí nahrání,
 opětovné načtení a CLI import jednotlivě a mimo nasazení či restarty, které
@@ -94,10 +167,5 @@ startovního importu se webový proces nespustí; předcházející migrace již
 proběhnout. Nasazení, které obchází standardní entrypoint, musí úspěšný import
 nebo již nainstalovanou politiku ověřit před zahájením provozu.
 
-Nasazovací wrapper zapíše novou verzi do ``logs/last_deployment_tag.txt`` až
-po úspěšném zdravotním testu nového místního webového kontejneru odpovídajícího
-aktuální službě a obrazu. Kontrola má omezenou dobu čekání; pokud je úloha na
-jiném Swarm uzlu a místní stav nelze ověřit, skončí chybou a ponechá předchozí
-úspěšnou verzi. Výchozí limit je 900 sekund, s intervalem 5 sekund. Zachovaná
-hodnota je podklad pro operátorem schválenou obnovu, nikoli automatický návrat:
-předchozí služba již mohla být při nasazení odstraněna.
+Ověření webu po startovním importu a vyhodnocení neúspěšného nasazení popisuje
+:ref:`deploy-web-readiness`.

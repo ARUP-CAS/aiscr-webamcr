@@ -11,9 +11,10 @@ from core.services import PermissionService
 from django.conf import settings
 from django.contrib import admin, messages
 from django.core.cache import cache
+from django.core.exceptions import PermissionDenied
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import transaction
-from django.http import HttpResponse
+from django.http import HttpResponse, HttpResponseNotAllowed
 from django.http.request import HttpRequest
 from django.shortcuts import redirect
 from django.template.response import TemplateResponse
@@ -22,7 +23,7 @@ from django.utils.translation import gettext as _
 from uzivatel.models import User
 
 from .connectors import RedisConnector
-from .constants import ROLE_NASTAVENI_ODSTAVKY
+from .constants import PERMISSIONS_ADMIN_MAX_DISPLAYED_ISSUES, ROLE_NASTAVENI_ODSTAVKY
 from .exceptions import WrongCSVError
 from .forms import OdstavkaSystemuForm, PermissionImportForm, PermissionSkipImportForm
 from .import_maintenance import (
@@ -259,7 +260,7 @@ class PermissionAdmin(admin.ModelAdmin):
 
         :return: HTTP odpověď s vyrenderovanou šablonou přehledové stránky.
         """
-        return super().changelist_view(request, {"import_list": True})
+        return super().changelist_view(request, {"import_list": self.has_change_permission(request)})
 
     def get_urls(self):
         """
@@ -283,30 +284,55 @@ class PermissionAdmin(admin.ModelAdmin):
         ]
         return my_urls + urls
 
+    def _reject_invalid_policy(self, request, err):
+        """
+        Oznámí chyby neplatné matice oprávnění a vrátí přesměrování na seznam oprávnění.
+
+        Úplný výčet chyb se vždy zapíše přímo do textu logové zprávy, aby byl vidět i v konzolovém logu.
+        Administrátorovi se každá chyba zobrazí jako samostatná zpráva (texty chyb jsou jen české),
+        protože HTML sloučí zalomení řádků do jednoho nečitelného odstavce. Při větším počtu chyb se zobrazí jen
+        prvních ``PERMISSIONS_ADMIN_MAX_DISPLAYED_ISSUES`` a zbytek shrne zpráva s odkazem na kontrolní příkaz.
+
+        :param request: Požadavek, jehož zprávy se doplní o chyby matice.
+        :param err: Výjimka ``PermissionPolicyError`` se seznamem všech chyb v ``err.issues``.
+        :return: Přesměrování na seznam oprávnění.
+        """
+        logger.error("core.admin.permissionAdmin.invalid_policy: %s", err, extra={"error": str(err)})
+        limit = PERMISSIONS_ADMIN_MAX_DISPLAYED_ISSUES
+        for issue in err.issues[:limit]:
+            self.message_user(request, str(issue), messages.ERROR)
+        if len(err.issues) > limit:
+            self.message_user(
+                request,
+                _("core.admin.permissionAdmin.invalidPolicy.truncated") % {"shown": limit, "total": len(err.issues)},
+                messages.ERROR,
+            )
+        return redirect(reverse("admin:core_permissions_changelist"))
+
     def import_file(self, request):
         """
-        Metoda view pro zobrazení formuláře a samtotný import oprávnení z excelu.
+        Zobrazí formulář pro nahrání matice oprávnění a nahraný soubor CSV nebo XLSX naimportuje.
 
-        :param request: Parametr ``request`` se předává do volání ``message_user()``, ``each_context()``, pracuje se s atributy ``method``, ``FILES``, ovlivňuje větvení podmínek, vstupuje do návratové hodnoty.
-
-            :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``redirect()``, výsledek volání ``TemplateResponse()``.
+        :param request: HTTP požadavek; požadavek ``POST`` obsahuje soubor matice v poli ``file``.
+        :return: Formulář, po úspěšném importu přesměrování na přehled importu a po chybě matice
+            přesměrování na seznam oprávnění.
+        :raises PermissionDenied: Pokud uživatel nemá oprávnění měnit záznamy oprávnění.
         """
+        if not self.has_change_permission(request):
+            raise PermissionDenied
         model = self.model
         opts = model._meta
         app_label = "core"
-        if request.method == "POST":
-            docfile = request.FILES["file"]
+        form = PermissionImportForm(request.POST, request.FILES) if request.method == "POST" else PermissionImportForm()
+        if request.method == "POST" and form.is_valid():
+            docfile = form.cleaned_data["file"]
             try:
-                sheet, missing = PermissionService().run(docfile)
+                sheet = PermissionService().run(docfile)
             except PermissionPolicyError as err:
-                logger.error("core.admin.permissionAdmin.invalid_policy", extra={"error": str(err)})
-                self.message_user(request, str(err), messages.ERROR)
-                return redirect(reverse("admin:core_permissions_changelist"))
-            cache.set("import_missing_results", missing, 120)
+                return self._reject_invalid_policy(request, err)
             json_sheet = sheet.to_json(orient="records")
             cache.set("import_json_results", json_sheet, 120)
             return redirect(reverse("admin:import_success"))
-        form = PermissionImportForm()
         media = self.media
         payload = {
             **self.admin_site.each_context(request),
@@ -328,16 +354,16 @@ class PermissionAdmin(admin.ModelAdmin):
 
     def import_success(self, request):
         """
-        Metoda view pro zobrazení tabulky s výsledkom importu.
+        Zobrazí výsledek posledního importu matice oprávnění uložený v cache.
 
-        :param request: Parametr ``request`` se předává do volání ``each_context()``, ``message_user()``, vstupuje do návratové hodnoty.
-
-            :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``redirect()``, výsledek volání ``TemplateResponse()``.
+        :param request: HTTP požadavek od klienta.
+        :return: Tabulka naimportovaných řádků, nebo přesměrování na seznam oprávnění, pokud výsledek v cache není.
+        :raises PermissionDenied: Pokud uživatel nemá oprávnění měnit záznamy oprávnění.
         """
+        if not self.has_change_permission(request):
+            raise PermissionDenied
         json_table = cache.get("import_json_results")
-        missing_urls = cache.get("import_missing_results")
         cache.delete("import_json_results")
-        cache.delete("import_missing_results")
         if not json_table:
             return redirect(reverse("admin:core_permissions_changelist"))
         table = json.loads(json_table)
@@ -350,7 +376,6 @@ class PermissionAdmin(admin.ModelAdmin):
             "title": _("core.admin.permissionAdmin.title.success"),
             "table": table,
             "media": media,
-            "missing_urls": missing_urls,
         }
         payload.update(
             {
@@ -367,12 +392,17 @@ class PermissionAdmin(admin.ModelAdmin):
 
     def reload_permissions(self, request):
         """
-        Metoda view pro automatický import oprávnění z csv v gitu a zobrazení výsledků importu.
+        Naimportuje verzovanou matici ``core/resources/uzivatelska_prava.csv`` a zobrazí výsledek.
 
-        :param request: Parametr ``request`` se předává do volání ``message_user()``, ``each_context()``, vstupuje do návratové hodnoty.
-
-            :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``redirect()``, výsledek volání ``TemplateResponse()``.
+        :param request: HTTP požadavek; import proběhne jen metodou ``POST``.
+        :return: Tabulka naimportovaných řádků, po chybě matice přesměrování na seznam oprávnění
+            a pro jinou metodu než ``POST`` odpověď se stavem 405.
+        :raises PermissionDenied: Pokud uživatel nemá oprávnění měnit záznamy oprávnění.
         """
+        if not self.has_change_permission(request):
+            raise PermissionDenied
+        if request.method != "POST":
+            return HttpResponseNotAllowed(["POST"])
         with open("core/resources/uzivatelska_prava.csv", "rb") as f:
             permission_file = SimpleUploadedFile(
                 name="uzivatelska_prava.csv",
@@ -380,11 +410,9 @@ class PermissionAdmin(admin.ModelAdmin):
                 content_type="application/csv",
             )
         try:
-            sheet, missing_urls = PermissionService().run(permission_file)
+            sheet = PermissionService().run(permission_file)
         except PermissionPolicyError as err:
-            logger.error("core.admin.permissionAdmin.invalid_policy", extra={"error": str(err)})
-            self.message_user(request, str(err), messages.ERROR)
-            return redirect(reverse("admin:core_permissions_changelist"))
+            return self._reject_invalid_policy(request, err)
         table = sheet.to_dict(orient="records")
         model = self.model
         opts = model._meta
@@ -395,7 +423,6 @@ class PermissionAdmin(admin.ModelAdmin):
             "title": _("core.admin.permissionAdmin.title.success"),
             "table": table,
             "media": media,
-            "missing_urls": missing_urls,
         }
         payload.update(
             {
@@ -430,7 +457,7 @@ class PermissionSkipAdmin(admin.ModelAdmin):
 
         :return: HTTP odpověď s vyrenderovanou šablonou přehledové stránky.
         """
-        return super().changelist_view(request, {"import_skip_list": True})
+        return super().changelist_view(request, {"import_skip_list": self.has_change_permission(request)})
 
     def get_urls(self):
         """
@@ -466,12 +493,15 @@ class PermissionSkipAdmin(admin.ModelAdmin):
 
     def import_skip_file(self, request):
         """
-        Metoda view pro zobrazení formuláře a samtotný import oprávnení z excelu.
+        Zobrazí formulář pro nahrání výjimek oprávnění a nahraným souborem CSV nahradí celý jejich seznam.
 
-        :param request: Parametr ``request`` se předává do volání ``message_user()``, ``each_context()``, pracuje se s atributy ``method``, ``FILES``, ovlivňuje větvení podmínek, vstupuje do návratové hodnoty.
-
-            :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``redirect()``, výsledek volání ``TemplateResponse()``.
+        :param request: HTTP požadavek; požadavek ``POST`` obsahuje soubor CSV v poli ``file``.
+        :return: Formulář, po nahrání přesměrování na přehled výsledků a po chybě souboru
+            přesměrování na seznam výjimek.
+        :raises PermissionDenied: Pokud uživatel nemá oprávnění měnit výjimky oprávnění.
         """
+        if not self.has_change_permission(request):
+            raise PermissionDenied
         model = self.model
         opts = model._meta
         app_label = "core"
@@ -545,16 +575,18 @@ class PermissionSkipAdmin(admin.ModelAdmin):
 
     def import_skip_success(self, request):
         """
-        Metoda view pro zobrazení tabulky s výsledkom importu.
+        Zobrazí výsledek posledního nahrání výjimek oprávnění uložený v cache.
 
-        :param request: Parametr ``request`` se předává do volání ``each_context()``, ``message_user()``, vstupuje do návratové hodnoty.
-
-            :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``redirect()``, výsledek volání ``TemplateResponse()``.
+        :param request: HTTP požadavek od klienta.
+        :return: Tabulka nahraných řádků, nebo přesměrování, pokud výsledek v cache není.
+        :raises PermissionDenied: Pokud uživatel nemá oprávnění měnit výjimky oprávnění.
         """
+        if not self.has_change_permission(request):
+            raise PermissionDenied
         json_table = cache.get("import_json_results")
         cache.delete("import_json_results")
         if not json_table:
-            return redirect(reverse("admin:core_permissions_skip_changelist"))
+            return redirect(reverse("admin:core_permissionsskip_changelist"))
         table = json.loads(json_table)
         model = self.model
         opts = model._meta

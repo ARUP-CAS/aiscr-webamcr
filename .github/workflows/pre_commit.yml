@@ -146,7 +146,7 @@ jobs:
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
 
       - name: Install native libraries for permission validation
-        id: native-libraries
+        id: native_libraries
         if: steps.gate.outputs.run == 'true'
         run: |
           sudo apt-get update
@@ -176,10 +176,28 @@ jobs:
       - name: Test workflow, reports, and dependency documentation
         id: tests
         if: steps.gate.outputs.run == 'true'
+        env:
+          PERMISSION_TEST_DB_PASSWORD: test-only-password
         run: |
+          set -euo pipefail
           python -m unittest discover -s scripts -p 'test_pre_commit*.py' -v
           python -m unittest discover -s scripts -p 'test_generate_js_libraries.py' -v
           python -m unittest discover -s scripts -p 'test_deploy_readiness.py' -v
+          container="permission-tests-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+          docker run -d --name "$container" -e POSTGRES_PASSWORD="$PERMISSION_TEST_DB_PASSWORD" \
+            -p 127.0.0.1::5432 postgis/postgis:16-3.4
+          for attempt in {1..60}; do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker exec "$container" pg_isready -h 127.0.0.1 -U postgres
+          port=$(docker port "$container" 5432/tcp)
+          export PERMISSION_TEST_DB_PORT="${port##*:}"
+          cd webclient
+          python manage.py test core.tests.test_permission_validation core.tests.test_permission_import \
+            core.tests.test_permission_characterization core.tests.test_download_distribution_view \
+            dokument.tests.test_permanentni_ident --settings=webclient.settings.permission_tests --noinput
 
       - name: Run convert_to_rst.py
         id: docs
@@ -262,6 +280,7 @@ jobs:
         env:
           RUN_MODE: ${{ steps.gate.outputs.mode }}
           FIX_DESTINATION: ${{ github.head_ref || github.ref_name }}
+          NATIVE_LIBRARIES_OUTCOME: ${{ steps.native_libraries.outcome }}
           COMPILE_OUTCOME: ${{ steps.compile.outcome }}
           INSTALL_OUTCOME: ${{ steps.install.outcome }}
           TESTS_OUTCOME: ${{ steps.tests.outcome }}

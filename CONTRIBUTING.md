@@ -202,6 +202,8 @@ Pokud `python` / `python3` není dostupný v prostředí:
 ## Automatické kontroly a opravy CI
 
 Workflow `.github/workflows/pre_commit.yml` má jeden požadovaný check `pre-commit`.
+Druhý požadovaný check, `permission-policy`, patří samostatnému workflow popsanému
+níže v části Kontrola matice oprávnění.
 Release PR `test → main` (otevření, znovuotevření nebo aktualizace) obnoví
 tranzitivní piny pomocí `scripts/compile_requirements.sh --upgrade` (režim `refresh`).
 Poté nainstaluje zkompilované závislosti, spustí regresní testy workflow, obnoví
@@ -270,7 +272,53 @@ Cílené regresní testy lze spustit bez Dockeru a GitHub přístupu:
 ```bash
 python -m unittest discover -s scripts -p 'test_pre_commit*.py' -v
 python -m unittest discover -s scripts -p 'test_generate_js_libraries.py' -v
+python -m unittest discover -s scripts -p 'test_deploy_readiness.py' -v
 ```
+
+Testy nasazovacích skriptů potřebují `bash` (na Windows je spusťte ve WSL); test
+zaseknutého Dockeru se bez GNU `timeout` přeskočí.
+
+Workflow `pre-commit` spouští před hooky všechny tři uvedené sady a také Django
+testy oprávnění, stahování distribucí a trvalých identifikátorů nad jednorázovou
+databází PostGIS. Selhání kterékoli z nich zabrání publikaci. Django testy lokálně
+vyžadují Docker, závislosti z `webclient/requirements.txt` a nativní knihovny GDAL,
+GEOS a libmagic. Z kořene repozitáře:
+
+```bash
+docker run -d --name permission-tests -e POSTGRES_PASSWORD=test-only-password \
+  -p 127.0.0.1::5432 postgis/postgis:16-3.4
+until docker exec permission-tests pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done
+port=$(docker port permission-tests 5432/tcp)
+export PERMISSION_TEST_DB_PORT="${port##*:}" PERMISSION_TEST_DB_PASSWORD=test-only-password
+(cd webclient && python manage.py test core.tests.test_permission_validation core.tests.test_permission_import \
+  core.tests.test_permission_characterization core.tests.test_download_distribution_view \
+  dokument.tests.test_permanentni_ident --settings=webclient.settings.permission_tests --noinput)
+docker rm -f permission-tests
+```
+
+### Kontrola matice oprávnění
+
+Samostatný workflow `.github/workflows/permission_policy.yml` s jobem
+`permission-policy` ověřuje, že matice oprávnění pokrývá všechny routy aplikace.
+Běží pro každé PR do `test` a `main`, tedy i pro PR automatizace (Dependabot,
+obnova pinů, opravná PR), která workflow `pre-commit` vynechává, dále při pushi do
+`main` a ručně (`gh workflow run permission_policy.yml --ref test`). U PR kontroluje
+sloučený commit, nic neopravuje a nezakládá opravná PR.
+
+Kontrolu spouští hook `permission-policy` z `.pre-commit-config.yaml`. Je ve fázi
+`manual`: běžný commit ani `pre-commit run --all-files` ho nespouští, protože
+potřebuje nativní knihovny GDAL, GEOS a libmagic a všechny závislosti z
+`webclient/requirements.txt` (včetně `uwsgi`, kterou na čistém Windows nelze
+sestavit). Na Linuxu nebo ve WSL s balíčky `libgdal-dev`, `libgeos-dev` a
+`libmagic1` ho spustíte ručně:
+
+```bash
+pre-commit run --hook-stage manual permission-policy --all-files
+```
+
+V ochraně větví `test` a `main` musí být mezi požadovanými checky `pre-commit` i
+`permission-policy`; bez druhého z nich neplatná matice sloučení neblokuje. Popis
+validace a výjimek je v `docs/source/10_bezpecnost/autorizace.rst`.
 
 ---
 

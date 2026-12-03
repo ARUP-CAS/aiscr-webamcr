@@ -47,18 +47,6 @@ class DJNemaPianError(Exception):
         super().__init__(self.dj)
 
 
-class WrongSheetError(Exception):
-    """Implementuje komponentu ``WrongSheetError`` v rámci aplikace."""
-
-    def __init__(self, message="Excel nema spravne sloupce"):
-        """
-        Inicializuje výjimku pro případ, kdy importovaný Excel soubor nemá správné sloupce.
-
-        :param message: Textová zpráva popisující důvod výjimky.
-        """
-        self.message = message
-
-
 class NeznamaGeometrieError(Exception):
     """Implementuje komponentu ``NeznamaGeometrieError`` v rámci aplikace."""
 

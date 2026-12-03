@@ -29,8 +29,9 @@ on:
         default: true
 
 concurrency:
-  group: tests-${{ github.repository }}
-  cancel-in-progress: true
+  group: deploy-${{ github.repository }}-DEV
+  cancel-in-progress: false
+  queue: max
 
 env:
   server_deploy_root: /home/amcr/aiscr-webamcr
@@ -84,49 +85,55 @@ jobs:
 
       - name: SSH deployment a testy
         shell: bash
+        env:
+          REQUESTED_DEPLOYMENT: ${{ inputs.nasadit_verzi }}
+          REQUESTED_MODE: ${{ inputs.test_mod }}
+          REQUESTED_NUMBER: ${{ inputs.test_cislo }}
         run: |
           set -euo pipefail
           # Pre-fill known_hosts once
           mkdir -p ~/.ssh
           echo "${{ secrets.SSH_KNOWN_HOST_DEV }}" >> ~/.ssh/known_hosts
           
-          # Pass variables explicitly to the SSH session
-          ssh amcr@${{ secrets.DEPLOYMENT_SERVER_DEV }}  <<'EOF'
-             sudo bash -c '
+          controller_bundle=$(base64 < "${{ env.dep_script }}" | tr -d '\n')
+          encode() { printf '%s' "$1" | base64 | tr -d '\n'; }
+          ssh amcr@${{ secrets.DEPLOYMENT_SERVER_DEV }} "sudo bash -s -- '$controller_bundle' '$(encode "$REQUESTED_DEPLOYMENT")' '$(encode "$REQUESTED_MODE")' '$(encode "$REQUESTED_NUMBER")' '$(encode "$GITHUB_REF_NAME")' '$(encode "$GITHUB_REF_TYPE")'" <<'EOF'
               set -euo pipefail
-              NASADIT="${{ inputs.nasadit_verzi }}"
-              TEST_MOD="${{ inputs.test_mod }}" 
-              TEST_CISLO="${{ inputs.test_cislo }}" 
-              REF_NAME="${{ github.ref_name }}"
-              REF_TYPE="${{ github.ref_type }}"
+              controller_dir=$(mktemp -d)
+              trap 'rm -rf -- "$controller_dir"' EXIT
+              printf '%s' "$1" | base64 -d > "$controller_dir/deploy_test_server.sh"
+              NASADIT=$(printf '%s' "$2" | base64 -d)
+              TEST_MOD=$(printf '%s' "$3" | base64 -d)
+              TEST_CISLO=$(printf '%s' "$4" | base64 -d)
+              REF_NAME=$(printf '%s' "$5" | base64 -d)
+              REF_TYPE=$(printf '%s' "$6" | base64 -d)
               SERVER_ROOT="${{ env.server_deploy_root }}"
-              DEP_SCRIPT="${{ env.dep_script }}"
               TEST_SCRIPT="${{ env.test_script }}"
-              cd $SERVER_ROOT
-              chmod +x $DEP_SCRIPT $TEST_SCRIPT
-              if [ $NASADIT = true ]; then
-                ./$DEP_SCRIPT $SERVER_ROOT $REF_NAME $REF_TYPE
-              fi
-              echo "Spouštím testy v režimu: $TEST_MOD"              
-              if [ "$TEST_MOD" = "konkretni" ] && [ -z "$TEST_CISLO" ]; then
-                echo "Missing test number"
+              if [ "$TEST_MOD" = "konkretni" ] && ! [[ "$TEST_CISLO" =~ ^[0-9]+$ ]]; then
+                echo "Invalid test number"
                 exit 1
               fi
-              case $TEST_MOD in
+              cd "$SERVER_ROOT"
+              chmod +x "$TEST_SCRIPT"
+              if [ "$NASADIT" = true ]; then
+                # Bez přesměrování by "docker exec -i" v nasazení přečetl zbytek tohoto skriptu ze vstupu.
+                bash "$controller_dir/deploy_test_server.sh" "$SERVER_ROOT" "$REF_NAME" "$REF_TYPE" </dev/null
+              fi
+              echo "Spouštím testy v režimu: $TEST_MOD"
+              case "$TEST_MOD" in
                 vsechny)
                 echo "Testuji vše"
-                ./$TEST_SCRIPT
+                "./$TEST_SCRIPT"
                 ;;
                 neuspesne)
                 echo "Testuji pouze neúspěšné"
-                ./$TEST_SCRIPT -f
+                "./$TEST_SCRIPT" -f
                 ;;
                 konkretni)
                 echo "Testuji test č. $TEST_CISLO"
-                ./$TEST_SCRIPT -t $TEST_CISLO ;;
+                "./$TEST_SCRIPT" -t "$TEST_CISLO" ;;
                 *) exit 1 ;;
               esac
-            '
           EOF
           
 

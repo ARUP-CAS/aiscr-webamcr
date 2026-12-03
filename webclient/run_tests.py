@@ -3,6 +3,7 @@ import logging
 import os
 import re
 import subprocess
+import sys
 from io import StringIO
 from threading import Thread
 
@@ -123,13 +124,14 @@ process = subprocess.Popen(
     text=True,
     shell=True,
 )
-if args.soubor is True:
-    t1 = Thread(target=filelog, args=[process.stdout]).start()
-    t2 = Thread(target=filelog, args=[process.stderr]).start()
-else:
-    t1 = Thread(target=reader_and_capture, args=[process.stdout]).start()
-    t2 = Thread(target=reader_and_capture, args=[process.stderr]).start()
+reader = filelog if args.soubor is True else reader_and_capture
+readers = [Thread(target=reader, args=[pipe]) for pipe in (process.stdout, process.stderr)]
+for thread in readers:
+    thread.start()
 process.wait()
+# Řádky s výsledkem musí být načtené dříve, než se výstup vyhodnotí.
+for thread in readers:
+    thread.join()
 
 logger.info("amcr_test_runner.end")
 
@@ -144,6 +146,11 @@ failures_match = re.search(r"failures=(\d+)", stdout_text)
 errors_match = re.search(r"errors=(\d+)", stdout_text)
 ok_match = re.search(r"\nOK\n", stdout_text)
 
+# Bez řádku "Ran N tests" běh nepřinesl žádný výsledek. S volbou -s se výstup zapisuje jen do souboru,
+# proto ho zde nelze posoudit.
+if args.soubor is not True and process.returncode != 0 and ran_match is None:
+    sys.exit(f"Testy nepřinesly žádný výsledek, manage.py test skončil kódem {process.returncode}.")
+
 ran = int(ran_match.group(1)) if ran_match else 0
 failures = int(failures_match.group(1)) if failures_match else 0
 errors = int(errors_match.group(1)) if errors_match else 0
@@ -154,8 +161,5 @@ with open("/vol/web/selenium_test/test_summary.env", "w") as f:
     f.write(f"PASSED={passed}\n")
     f.write(f"FAILED={failures + errors}\n")
 
-# Výsledek
-if failures + errors > 0:
-    exit(1)
-else:
-    exit(0)
+# Neúspěšné testy hlásí souhrn, který vyhodnotí workflow Run tests, proto skript i pro ně končí nulovým kódem.
+# Nenulový kód znamená běh bez výsledků a workflow se zastaví dříve, než by stáhlo starý souhrn.

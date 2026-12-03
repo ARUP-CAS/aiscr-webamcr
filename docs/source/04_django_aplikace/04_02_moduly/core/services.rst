@@ -22,7 +22,7 @@ Třídy
       Ověří soubor před nahrazením záznamů a zachová původní kompakci.
 
       :param docfile: Nahraný CSV nebo XLSX soubor s úplnou maticí oprávnění.
-      :return: Přehled zpracovaných řádků a prázdný seznam chybějících URL.
+      :return: Přehled zpracovaných řádků.
       :raises PermissionPolicyError: Při neplatné matici nebo neúspěšném importu.
 
    .. py:method:: _compact_unrestricted_permissions()

@@ -2,7 +2,6 @@ import logging
 
 from core.permission_validation import PermissionPolicyError
 from core.services import PermissionService
-from core.utils import hodnota_pro_log
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management.base import BaseCommand, CommandError
 from django.utils.translation import gettext as _
@@ -47,7 +46,7 @@ class Command(BaseCommand):
                 content_type="application/csv",
             )
         try:
-            sheet, missing = PermissionService().run(permission_file)
+            sheet = PermissionService().run(permission_file)
         except PermissionPolicyError as err:
             logger.error(
                 "core.management.commands.import_permissions.invalid_policy",
@@ -57,7 +56,7 @@ class Command(BaseCommand):
         else:
             logger.info(
                 "core.management.commands.import_permissions.results",
-                extra={"data": sheet.to_string(), "list": hodnota_pro_log(missing)},
+                extra={"data": sheet.to_string()},
             )
             self.stdout.write(self.style.SUCCESS(_("core.management.commands.import_permissions.finished_success")))
         logger.debug("core.management.commands.import_permissions.end")

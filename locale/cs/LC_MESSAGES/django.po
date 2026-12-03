@@ -2413,18 +2413,6 @@ msgstr "Převést na projektovou akci současnou samostatnou akci"
 msgid "arch_z.views.SamostatnaAkceChange.submitButton.text"
 msgstr "Převést"
 
-#: core/admin.py:304 core/admin.py:407
-msgid "core.admin.permissionAdmin.wrongCSVConfiguration.error"
-msgstr "Importovaný seznam URL neodpovídá očekávanému formátu."
-
-#: core/admin.py:312
-msgid "core.admin.permissionAdmin.wrongSheetConfiguration.error"
-msgstr "Importovaný list URLs neodpovídá očekávanému formátu."
-
-#: core/admin.py:320
-msgid "core.admin.permissionAdmin.wrongSheet.error"
-msgstr "Importovaný soubor neobsahuje list URLs."
-
 #: core/admin.py:332
 msgid "core.admin.permissionAdmin.title"
 msgstr "Import nastavení oprávnění"
@@ -2436,6 +2424,13 @@ msgstr "AMČR - přehled importu oprávnění"
 #: core/admin.py:380 core/admin.py:429
 msgid "core.admin.permissionAdmin.uploadSucces"
 msgstr "Oprávnění úspěšně importována"
+
+#: core/admin.py:306
+msgid "core.admin.permissionAdmin.invalidPolicy.truncated"
+msgstr ""
+"Zobrazeno prvních %(shown)d z %(total)d chyb. Úplný seznam vypíše příkaz "
+"check_permission_policy (s volbou --file pro nahraný soubor) a najdete ho i "
+"v logu aplikace."
 
 #: core/admin.py:509
 msgid "core.admin.permissionSkipAdmin.wrongDoc.error"
@@ -3520,10 +3515,6 @@ msgstr "Zpracování skončilo bez chyb."
 msgid "core.management.commands.import_permissions.Command.help"
 msgstr ""
 "Django management příkaz pro import uživatelských oprávnění z CSV souboru."
-
-#: core/management/commands/import_permissions.py:56
-msgid "core.management.commands.import_permissions.finished_error"
-msgstr "Chyba při importu oprávnění."
 
 #: core/management/commands/import_permissions.py:62
 msgid "core.management.commands.import_permissions.finished_success"
@@ -5400,16 +5391,6 @@ msgstr "Domů"
 #: core/templates/core/permission_import_success.html:10
 msgid "core.admin.templates.permissionImportSuccess.add"
 msgstr "Přidat"
-
-#: core/templates/core/permission_import_success.html:44
-msgid "core.admin.templates.permissionImportSuccess.nepodchycene_URL"
-msgstr "URL bez nastavených oprávnění"
-
-#: core/templates/core/permission_import_success.html:46
-msgid "core.admin.templates.permissionImportSuccess.nepodchycene_URL_help"
-msgstr ""
-"Seznam existujících URL adres, na které nejsou v importu aplikována žádná "
-"konkrétní pravidla."
 
 #: core/templates/core/permissions_changelist.html:10
 msgid "core.admin.templates.permissionsChangelist.add"

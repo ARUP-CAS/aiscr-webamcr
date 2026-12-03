@@ -9,7 +9,7 @@ repos:
     rev: 26.10.1
     hooks:
       - id: black
-        args: [ "--line-length", "120" ]
+        args: ["--line-length", "120"]
   - repo: https://github.com/pycqa/flake8
     rev: 7.5.0
     hooks:
@@ -28,6 +28,7 @@ repos:
         pass_filenames: false
         always_run: true
         require_serial: true
+        stages: [manual]
       - id: container-image-reference-parity
         name: Container image reference parity (Dockerfile + compose)
         entry: python scripts/check_container_image_reference_parity.py --fix

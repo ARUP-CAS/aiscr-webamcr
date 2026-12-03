@@ -15,6 +15,7 @@ Tato sekce obsahuje automaticky generovanou dokumentaci souborů v adresáři ``
    compile_requirements_sh
    copy_custom_html_py
    crontab_txt
+   deployment_images_sh
    dev_deploy_sh
    entrypoint_dev_sh
    entrypoint_sh

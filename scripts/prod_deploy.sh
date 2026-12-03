@@ -36,11 +36,11 @@ echo_dec ()
 }
 
 er () {
-    echo_dec "${1}"
-    eval "${1}"
-    ret_val=$?
+    echo_dec "$*"
+    "$@"
+    local ret_val=$?
     echo "....................."
-    echo ">> DONE: ${1} with status: ${ret_val}"
+    echo ">> DONE: $* with status: ${ret_val}"
     return $ret_val
 }
 
@@ -49,7 +49,7 @@ check_create_network () {
     docker network inspect ${network_name} > /dev/null 2>&1
     network_status=$?
     if [ ${network_status} -eq 1  ]; then
-      if er "docker network create -d overlay --attachable ${network_name}"; then
+      if er docker network create -d overlay --attachable "${network_name}"; then
         echo_dec "Network ${network_name} created"
       else
         return 1
@@ -61,9 +61,9 @@ check_create_network () {
 
 check_stack_exists ()
 {
-    docker stack ps ${stack_name} > /dev/null 2>&1
-    stack_status=$?
-    return ${stack_status}
+    local stacks
+    stacks=$(docker stack ls --format '{{.Name}}') || return 2
+    [[ $'\n'"${stacks}"$'\n' == *$'\n'"${stack_name}"$'\n'* ]]
 }
 
 run_default ()
@@ -93,13 +93,13 @@ run_default ()
    check_create_network || return 1
 
    #Update images
-   if ! er "${cmd_pull_images}"; then
+   if ! er docker pull "${proxy_image}" || ! er docker pull "${amcr_image}"; then
 	echo_dec "${msg_pull_fail} with TAG: ${IMAGE_TAG} => EXITING"
 	return 1
    fi
 
-   if er "${cmd_deploy_base} ${compose_proxy} ${stack_name} && \
-      ${cmd_deploy_base} ${compose_prod} ${stack_name}"; then
+   if er docker stack deploy --compose-file "${compose_proxy}" "${stack_name}" && \
+      er docker stack deploy --compose-file "${compose_prod}" "${stack_name}"; then
       echo_dec "$msg_success"
    else
       echo_dec "${msg_fail_build}"
@@ -194,18 +194,8 @@ done
 
 # Override image source path based on the chosen source
 # Compose image tags (must match how GitHub Actions publish images)
-case $IMAGE_SOURCE in
-  dockerhub)
-    export amcr_image="aiscr/webamcr:${IMAGE_TAG}"
-    export proxy_image="aiscr/webamcr-proxy:${IMAGE_TAG}"
-    export redis_image="aiscr/webamcr-redis:${IMAGE_TAG}"
-    ;;
-  github)
-    export amcr_image="ghcr.io/arup-cas/aiscr-webamcr:${IMAGE_TAG}"
-    export proxy_image="ghcr.io/arup-cas/aiscr-webamcr-proxy:${IMAGE_TAG}"
-    export redis_image="ghcr.io/arup-cas/aiscr-webamcr-redis:${IMAGE_TAG}"
-    ;;
-esac
+source "$(dirname "${BASH_SOURCE[0]}")/deployment_images.sh"
+set_deployment_images "${IMAGE_SOURCE}" "${IMAGE_TAG}" || exit 1
 
 stack_name="swarm_webamcr"
 network_name="prod-net" #MUST MATCH WITH COMPOSE FILES!!!
@@ -234,11 +224,6 @@ OPTIND=1
 exec > >(tee "${log_dir}/${log_file}" )
 exec 2>&1
 
-#Build commands
-cmd_stack_rm="docker stack rm ${stack_name}"
-cmd_pull_images="docker pull ${proxy_image} && docker pull ${amcr_image}"
-cmd_deploy_base="docker stack deploy --compose-file"
-
 prune_images (){
 #Cleaning old images
 echo "Pruning unused Docker images..."
@@ -258,15 +243,20 @@ while getopts "hxu:t:i" option; do
          option_passed=true
          prune_images
          echo_dec "Remove docker stack: ${stack_name}"
-         if check_stack_exists; then
-            if er "${cmd_stack_rm}"; then
+         check_stack_exists
+         stack_status=$?
+         if [ "${stack_status}" -eq 0 ]; then
+            if er docker stack rm "${stack_name}"; then
                 echo_dec "Stack ${stack_name} removal successful"
             else
                 echo_dec "Stack ${stack_name} removal FAILED"
                 exit 1
             fi
-         else
+         elif [ "${stack_status}" -eq 1 ]; then
              echo_dec "STACK ${stack_name} doesn't exist so can't be removed!!!"
+         else
+             echo_dec "Could not inspect Docker stacks"
+             exit 1
         fi
         echo sleep 20 second to wait before network is really removed.
         sleep 20 # Need to wait before network is really removed.
@@ -276,13 +266,23 @@ while getopts "hxu:t:i" option; do
         option_passed=true
         prune_images
         echo_dec "Update services with new images!"
-        if check_stack_exists ; then
+        check_stack_exists
+        stack_status=$?
+        if [ "${stack_status}" -eq 0 ]; then
             do_manual_checks
-            docker service update --force --image ${amcr_image} ${stack_name}_web && \
-            docker service update --force --image ${proxy_image} ${stack_name}_proxy && \
-            echo_dec "$msg_success" || echo_dec "$msg_fail_build"
-        else
+            if er docker service update --force --image "${amcr_image}" "${stack_name}_web" && \
+               er docker service update --force --image "${proxy_image}" "${stack_name}_proxy"; then
+                echo_dec "$msg_success"
+            else
+                echo_dec "$msg_fail_build"
+                exit 1
+            fi
+        elif [ "${stack_status}" -eq 1 ]; then
             echo_dec "SERVICE CANNOT BE UPDATED because stack doesn't exist !!!"
+            exit 1
+        else
+            echo_dec "Could not inspect Docker stacks"
+            exit 1
         fi
         ;;
       t)
@@ -299,7 +299,7 @@ while getopts "hxu:t:i" option; do
      \?) # Invalid option
          echo_dec "OPTION: INVALID"
          echo "Error: Invalid option ${option}"
-         exit;;
+         exit 1;;
    esac
 done
 

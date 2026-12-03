@@ -21,6 +21,11 @@ skript má následující parametry:
   
 Výsledky testů se uloží do /opt/selenium_test/results.xlsx. 
 
+Neúspěšné testy se hlásí v tabulce a v souhrnu ``test_summary.env``; skript pro
+ně končí kódem ``0``. Nenulový kód znamená, že běh nepřinesl žádný výsledek
+(spadl spouštěč testů nebo příprava testů), a workflow ``Run tests`` pak skončí
+chybou bez stažení souhrnu. U běhu na pozadí (``-b``) se kód nevyhodnocuje.
+
 V tabulce se ukládá:
  * `index` Pořadové číslo testu
  * `date` Datum a čas provedení testu
