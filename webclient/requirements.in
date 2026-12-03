@@ -1,7 +1,7 @@
 # Produkční (runtime) závislosti aplikace.
 # Autorský soubor: po úpravě spusťte scripts/compile_requirements.sh,
 # který vygeneruje requirements.txt s úplnými tranzitivními piny.
-Django==6.0.10
+Django==6.0.11
 asgiref==3.13.0
 psycopg2-binary==2.9.13
 simplejson==4.3.0
