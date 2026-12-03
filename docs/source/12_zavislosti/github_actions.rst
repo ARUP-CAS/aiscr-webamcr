@@ -46,12 +46,12 @@ Zdrojem verze a commitu jsou workflow, nikoli ručně udržovaný seznam.
      - `actions <https://github.com/actions>`__
      - `v7.0.1 <https://github.com/actions/checkout/releases/tag/v7.0.1>`__
      - `3d3c42e5aac5ba805825da76410c181273ba90b1 <https://github.com/actions/checkout/tree/3d3c42e5aac5ba805825da76410c181273ba90b1>`__
-     - ``.github/workflows/deployment.yml:69``, ``.github/workflows/deployment.yml:76``, ``.github/workflows/new-version.yml:218``, ``.github/workflows/new-version.yml:74``, ``.github/workflows/pre_commit.yml:111``, ``.github/workflows/publish_images.yml:74``, ``.github/workflows/run-tests.yml:79``
+     - ``.github/workflows/deployment.yml:69``, ``.github/workflows/deployment.yml:76``, ``.github/workflows/new-version.yml:273``, ``.github/workflows/new-version.yml:69``, ``.github/workflows/pre_commit.yml:111``, ``.github/workflows/publish_images.yml:74``, ``.github/workflows/run-tests.yml:79``
    * - ``actions/create-github-app-token``
      - `actions <https://github.com/actions>`__
      - `v3.4.0 <https://github.com/actions/create-github-app-token/releases/tag/v3.4.0>`__
      - `f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc <https://github.com/actions/create-github-app-token/tree/f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc>`__
-     - ``.github/workflows/new-version.yml:210``, ``.github/workflows/new-version.yml:66``, ``.github/workflows/pre_commit.yml:280``
+     - ``.github/workflows/new-version.yml:265``, ``.github/workflows/new-version.yml:61``, ``.github/workflows/pre_commit.yml:280``
    * - ``actions/github-script``
      - `actions <https://github.com/actions>`__
      - `v9.0.0 <https://github.com/actions/github-script/releases/tag/v9.0.0>`__
@@ -412,8 +412,16 @@ Reusable workflow ho musí deklarovat sám, protože ``secrets: inherit``
 nepředává secrets prostředí. V ``release`` je privátní klíč aplikace vydání
 ``aiscr-amcr-actions`` (``AISCR_AMCR_ACTIONS_KEY``) a zapisovací token Docker
 Hub (``DOCKER_HUB_TOKEN``). Aplikace vydání má jako jediná výjimku v pravidlech
-větve ``main``, protože ``new-version.yml`` zapisuje commit s ``CITATION.cff``
-přímo do ``main``; v pravidlech větve ``test`` výjimku nemá.
+větve ``main``, protože ``new-version.yml`` zapisuje release commit přímo do
+``main``; v pravidlech větve ``test`` výjimku nemá.
+
+Job ``update_files`` při každém vydání zapíše tag do ``CITATION.cff`` a tag bez
+prefixu ``v`` do ``package.json`` a obou kořenových polí ``version``
+v ``package-lock.json``; verzi zapisuje ``npm version`` z runneru bez skriptů
+životního cyklu. Vydání skončí chybou, pokud zapsaná verze neodpovídá tagu nebo
+pokud se v manifestech změnilo víc než řádky kořenové verze. Všechny tři soubory
+pak commitne a pushne jediný krok ``Commit release metadata`` před krokem
+``Set final SHA``, takže tag ukazuje na commit, který je nese.
 
 Opravné PR z pre-commit zakládá samostatná aplikace ``aiscr-pre-commit``
 s oprávněním zápisu ``contents`` a ``pull_requests``, bez výjimky v jakémkoli

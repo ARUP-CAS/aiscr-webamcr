@@ -108,8 +108,9 @@ docstring kontroly; neobchází vyloučení celého běhu.
 větve ``dependabot/*``, ``pre-commit-fixes/*`` a historická
 ``deps/python-pins-refresh`` jsou vyloučeny. Job úspěšně skončí bez změn nebo
 opravného PR a vypíše důvod v summary. To platí i při ručním spuštění či
-lidské aktualizaci vyloučeného PR; release push ``CITATION.cff`` tak nezaloží
-opravné PR mezi kroky vydání.
+lidské aktualizaci vyloučeného PR; release commit s ``CITATION.cff``,
+``package.json`` a ``package-lock.json`` tak nezaloží opravné PR mezi kroky
+vydání.
 
 Checkout používá zdrojový SHA původního PR, u pushů a ručních běhů SHA události.
 Neimportuje historii cílové větve. Po všech generátorech a hookách se změny
