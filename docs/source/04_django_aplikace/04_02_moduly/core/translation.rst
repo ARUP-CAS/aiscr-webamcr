@@ -90,7 +90,7 @@ Funkce
 
    :return: ``True``, pokud se katalogy znovu načetly, jinak ``False``.
 
-.. py:function:: reload_translation_catalogs_on_task_prerun(sender)
+.. py:function:: reload_translation_catalogs_on_task_prerun(sender, **kwargs)
 
    Přijímač signálu Celery ``task_prerun``: před spuštěním úlohy ověří runtime katalogy.
 
