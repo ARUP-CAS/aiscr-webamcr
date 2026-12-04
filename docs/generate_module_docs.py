@@ -6,19 +6,22 @@ a jejich uložení do docs/source/04_django_aplikace/04_02_moduly/
 Skript extrahuje docstringy z modulů a generuje podrobnou
 reStructuredText dokumentaci pro každý adresář modulu.
 
-Použití:
+Použití::
+
     python3 generate_module_docs.py [--build] [--mode MODE] [--module MODULE]
+                                    [--dependency-docs-only] [--verbose]
 
     Volby:
         --build         Také sestaví HTML dokumentaci (vyžaduje sphinx-build)
-        --mode MODE     Režim generování: 'autodoc' (výchozí) nebo 'explicit'
-                       - autodoc: Používá direktivy Sphinx autodoc
-                       - explicit: Zapisuje docstringy přímo do RST
+        --mode MODE     Režim generování: 'explicit' (výchozí) nebo 'autodoc'
+                        - explicit: Zapisuje docstringy přímo do RST
+                        - autodoc: Používá direktivy Sphinx autodoc
         --module MODULE Konkrétní modul ke zpracování (např. 'adb', 'core')
-                       Pokud není zadáno, zpracuje všechny moduly
+                        Pokud není zadáno, zpracuje všechny moduly
         --dependency-docs-only
-                       Obnoví jen stránky závislostí v 12_zavislosti (Docker
-                       image, JavaScript knihovny, inventář GitHub Actions)
+                        Obnoví jen stránky závislostí v 12_zavislosti (Docker
+                        image, JavaScript knihovny, inventář GitHub Actions)
+        --verbose       Podrobnější výstup o zpracování souborů a modulů
 
     Příklad s virtuálním prostředím:
         source .venv/bin/activate && python3 generate_module_docs.py --build
@@ -1411,6 +1414,17 @@ def format_docstring_for_rst(docstring: str, indent: str = "") -> List[str]:
         name_without_colon = section_name.rstrip(":")
         return section_translations.get(name_without_colon, name_without_colon)
 
+    def section_continues(line_index: int) -> bool:
+        """Ověří, zda po prázdném řádku pokračuje obsah sekce.
+
+        :param line_index: Index prázdného řádku v docstringu.
+        :return: True, pokud je nejbližší další neprázdný řádek odsazený, a patří tedy ještě do sekce.
+        """
+        for next_line in lines[line_index + 1 :]:
+            if next_line.strip():
+                return next_line.startswith("    ") or next_line.startswith("\t")
+        return False
+
     # Odsazení řádku, který otevřel doslovný blok (``…::``) nebo direktivu (``.. …::``); dokud trvá,
     # řádky se předávají beze změny a nehledají se v nich sekce (např. ukázkový docstring s ``Notes:``).
     literal_indent: Optional[int] = None
@@ -1464,9 +1478,7 @@ def format_docstring_for_rst(docstring: str, indent: str = "") -> List[str]:
 
         # Ověří, zda vstupujeme do vlastní sekce (např. „Rozdíly oproti NewFileUploadView:“).
         # Vlastní sekce detekuje jen tehdy, když už nejsme uvnitř známé sekce.
-        in_any_section = (
-            in_args_section or in_returns_like or in_status_codes_section or in_process_section or in_custom_section
-        )
+        in_any_section = in_field_section or in_custom_section
         if not in_any_section and is_custom_section(stripped, i):
             in_args_section = False
             args_variant = ""
@@ -1484,6 +1496,18 @@ def format_docstring_for_rst(docstring: str, indent: str = "") -> List[str]:
             result.append("")
             i += 1
             continue
+
+        # Prázdný řádek ukončí sekci, pokud za ním nepokračuje odsazený obsah sekce; následující text,
+        # doslovný blok (``Příklad::``) i direktiva se pak zpracují jako běžný text mimo sekci.
+        # Prázdný řádek uvnitř sekce (např. mezi argumenty) se vynechá.
+        if not stripped and in_any_section and not section_continues(i):
+            in_args_section = False
+            args_variant = ""
+            in_returns_like = False
+            returns_variant = ""
+            in_status_codes_section = False
+            in_process_section = False
+            in_custom_section = False
 
         # Zpracuje sekce typu Args – převod na Sphinx :param / :ivar (+ :type).
         if in_args_section and stripped:
@@ -1519,9 +1543,6 @@ def format_docstring_for_rst(docstring: str, indent: str = "") -> List[str]:
                         break
                     i += 1
                 continue
-            elif not stripped:
-                in_args_section = False
-                args_variant = ""
 
         # Zpracuje sekci Response Status Codes – formátuje ji jako seznam se zpětnými apostrofy kolem kódů.
         if in_status_codes_section and stripped:
@@ -1548,8 +1569,6 @@ def format_docstring_for_rst(docstring: str, indent: str = "") -> List[str]:
                         break
                     i += 1
                 continue
-            elif not stripped:
-                in_status_codes_section = False
 
         # Handle Process Description section - format as numbered list
         if in_process_section and stripped:
@@ -1576,8 +1595,6 @@ def format_docstring_for_rst(docstring: str, indent: str = "") -> List[str]:
                         break
                     i += 1
                 continue
-            elif not stripped:
-                in_process_section = False
 
         # Zpracuje vlastní sekce – formátuje odrážky a číslované seznamy.
         if in_custom_section and stripped:
@@ -1627,54 +1644,48 @@ def format_docstring_for_rst(docstring: str, indent: str = "") -> List[str]:
                         break
                     i += 1
                 continue
-            elif not stripped:
-                in_custom_section = False
 
         # Returns / Raises / Yields → Sphinx :return, :raises, :yields
-        if in_returns_like:
-            if not stripped:
-                in_returns_like = False
-                returns_variant = ""
-            else:
-                # Ověří, zda to odpovídá formátu typ: popis.
-                # Supports: Type, Type[inner], Type | Type2, Optional[Type], etc.
-                ret_match = re.match(r"^([\w\[\], |]+)\s*:\s*(.*)$", stripped)
-                if ret_match:
-                    ret_type = ret_match.group(1).strip()
-                    ret_desc = ret_match.group(2)
-                    if returns_variant == "Returns:":
-                        result.append(f"{indent}:return: {ret_desc}")
-                        result.append(f"{indent}:rtype: {ret_type}")
-                    elif returns_variant == "Raises:":
-                        result.append(f"{indent}:raises {ret_type}: {ret_desc}")
-                    elif returns_variant == "Yields:":
-                        body = f"*{ret_type}*: {ret_desc}" if ret_desc else f"``{ret_type}``"
-                        result.append(f"{indent}:yields: {body}")
-
-                    # Ověří navazující řádky.
-                    i += 1
-                    while i < len(lines):
-                        next_line = lines[i]
-                        next_stripped = next_line.strip()
-                        if not next_stripped or is_section_keyword(next_stripped):
-                            break
-                        if next_line.startswith("    ") or next_line.startswith("\t"):
-                            # Ověří, zda jde o novou položku typu.
-                            if re.match(r"^\s+[\w\[\], |]+\s*:", next_line):
-                                break
-                            result.append(f"{field_cont}{next_stripped}")
-                        else:
-                            break
-                        i += 1
-                    continue
+        if in_returns_like and stripped:
+            # Ověří, zda to odpovídá formátu typ: popis.
+            # Supports: Type, Type[inner], Type | Type2, Optional[Type], etc.
+            ret_match = re.match(r"^([\w\[\], |]+)\s*:\s*(.*)$", stripped)
+            if ret_match:
+                ret_type = ret_match.group(1).strip()
+                ret_desc = ret_match.group(2)
                 if returns_variant == "Returns:":
-                    result.append(f"{indent}:return: {stripped}")
+                    result.append(f"{indent}:return: {ret_desc}")
+                    result.append(f"{indent}:rtype: {ret_type}")
                 elif returns_variant == "Raises:":
-                    result.append(f"{indent}{stripped}")
+                    result.append(f"{indent}:raises {ret_type}: {ret_desc}")
                 elif returns_variant == "Yields:":
-                    result.append(f"{indent}:yields: {stripped}")
+                    body = f"*{ret_type}*: {ret_desc}" if ret_desc else f"``{ret_type}``"
+                    result.append(f"{indent}:yields: {body}")
+
+                # Ověří navazující řádky.
                 i += 1
+                while i < len(lines):
+                    next_line = lines[i]
+                    next_stripped = next_line.strip()
+                    if not next_stripped or is_section_keyword(next_stripped):
+                        break
+                    if next_line.startswith("    ") or next_line.startswith("\t"):
+                        # Ověří, zda jde o novou položku typu.
+                        if re.match(r"^\s+[\w\[\], |]+\s*:", next_line):
+                            break
+                        result.append(f"{field_cont}{next_stripped}")
+                    else:
+                        break
+                    i += 1
                 continue
+            if returns_variant == "Returns:":
+                result.append(f"{indent}:return: {stripped}")
+            elif returns_variant == "Raises:":
+                result.append(f"{indent}{stripped}")
+            elif returns_variant == "Yields:":
+                result.append(f"{indent}:yields: {stripped}")
+            i += 1
+            continue
 
         # Handle other sections or regular text
         if in_other_section and stripped:
@@ -1912,6 +1923,26 @@ Dokumentace modulu {module_dir_name}.
         return False
 
 
+def remove_stale_pages(output_dir: Path, page_stems: List[str]) -> None:
+    """Smaže stránky RST, ke kterým už ve zdrojích není soubor.
+
+    Zachová ``index.rst`` a stránky všech zdrojů, které generátor zpracovává, i když se jejich
+    stránku tentokrát nepodařilo vygenerovat. Ostatní soubory ``*.rst`` zbyly po smazaném nebo
+    přeskočeném zdroji: nevede na ně žádný toctree a Sphinx by je hlásil jako osiřelé. Každé
+    smazání vypíše a nastaví ``changes_detected``, takže hook ohlásí změnu jako u nové stránky.
+
+    :param output_dir: Výstupní adresář jedné skupiny stránek (modul, skripty v ``docs/`` nebo ``scripts/``).
+    :param page_stems: Názvy stránek bez přípony, které patří zpracovaným zdrojům.
+    """
+    global changes_detected
+    kept = set(page_stems) | {"index"}
+    for page in sorted(output_dir.glob("*.rst")):
+        if page.stem not in kept:
+            page.unlink()
+            changes_detected = True
+            print(f"    - Removed page without source: {output_dir.name}/{page.name}")
+
+
 def process_module(module_dir_name: str, mode: str = "autodoc") -> bool:
     """Zpracuje jeden adresář modulu.
 
@@ -1936,6 +1967,7 @@ def process_module(module_dir_name: str, mode: str = "autodoc") -> bool:
 
     generated_files = []
     skipped_files = []
+    page_stems = []
 
     # Získá všechny Python soubory v adresáři modulu.
     py_files = sorted(source_dir.glob("*.py"))
@@ -1958,8 +1990,11 @@ def process_module(module_dir_name: str, mode: str = "autodoc") -> bool:
             continue
 
         # Generate RST
+        page_stems.append(source_file.stem)
         if generate_rst_for_file(source_file, module_dir_name, output_dir, mode):
             generated_files.append(filename)
+
+    remove_stale_pages(output_dir, page_stems)
 
     # Generate index.rst
     if generated_files:
@@ -2233,6 +2268,7 @@ def generate_docs_scripts_docs(mode: str = "autodoc") -> bool:
 
     generated_files = []
     skipped_files = []
+    page_stems = []
 
     py_files = sorted(docs_dir.glob("*.py"))
     if not py_files:
@@ -2248,8 +2284,11 @@ def generate_docs_scripts_docs(mode: str = "autodoc") -> bool:
             skipped_files.append(source_file.name)
             continue
 
+        page_stems.append(source_file.stem)
         if generate_rst_for_docs_script(source_file, output_dir, mode):
             generated_files.append(source_file.name)
+
+    remove_stale_pages(output_dir, page_stems)
 
     if generated_files:
         generate_docs_scripts_index_rst(generated_files, output_dir)
@@ -2409,10 +2448,12 @@ def generate_project_scripts_docs() -> bool:
         vprint("  ⊝ No files found in scripts/")
         return False
 
-    for source_file in script_files:
-        doc_name = get_script_doc_name(source_file.name)
+    page_stems = [get_script_doc_name(source_file.name) for source_file in script_files]
+    for source_file, doc_name in zip(script_files, page_stems):
         if generate_rst_for_project_script(source_file, output_dir):
             generated_entries.append(doc_name)
+
+    remove_stale_pages(output_dir, page_stems)
 
     if generated_entries:
         generate_project_scripts_index_rst(generated_entries, output_dir)

@@ -14,16 +14,26 @@ a jejich uložení do docs/source/04_django_aplikace/04_02_moduly/
 Skript extrahuje docstringy z modulů a generuje podrobnou
 reStructuredText dokumentaci pro každý adresář modulu.
 
+Použití::
 
-**Použití:**
+    python3 generate_module_docs.py [--build] [--mode MODE] [--module MODULE]
+                                    [--dependency-docs-only] [--verbose]
 
-- autodoc: Používá direktivy Sphinx autodoc
-- explicit: Zapisuje docstringy přímo do RST
-  --module MODULE Konkrétní modul ke zpracování (např. 'adb', 'core')
-  Pokud není zadáno, zpracuje všechny moduly
-  --dependency-docs-only
-  Obnoví jen stránky závislostí v 12_zavislosti (Docker
-  image, JavaScript knihovny, inventář GitHub Actions)
+    Volby:
+        --build         Také sestaví HTML dokumentaci (vyžaduje sphinx-build)
+        --mode MODE     Režim generování: 'explicit' (výchozí) nebo 'autodoc'
+                        - explicit: Zapisuje docstringy přímo do RST
+                        - autodoc: Používá direktivy Sphinx autodoc
+        --module MODULE Konkrétní modul ke zpracování (např. 'adb', 'core')
+                        Pokud není zadáno, zpracuje všechny moduly
+        --dependency-docs-only
+                        Obnoví jen stránky závislostí v 12_zavislosti (Docker
+                        image, JavaScript knihovny, inventář GitHub Actions)
+        --verbose       Podrobnější výstup o zpracování souborů a modulů
+
+    Příklad s virtuálním prostředím:
+        source .venv/bin/activate && python3 generate_module_docs.py --build
+        source .venv/bin/activate && python3 generate_module_docs.py --module core
 
 Třídy
 ------
@@ -394,6 +404,18 @@ Funkce
    :param generated_files: Seznam vygenerovaných názvů souborů Python.
    :param output_dir: Výstupní adresář.
    :return: True v případě úspěchu, False v opačném případě
+
+.. py:function:: remove_stale_pages(output_dir, page_stems)
+
+   Smaže stránky RST, ke kterým už ve zdrojích není soubor.
+
+   Zachová ``index.rst`` a stránky všech zdrojů, které generátor zpracovává, i když se jejich
+   stránku tentokrát nepodařilo vygenerovat. Ostatní soubory ``*.rst`` zbyly po smazaném nebo
+   přeskočeném zdroji: nevede na ně žádný toctree a Sphinx by je hlásil jako osiřelé. Každé
+   smazání vypíše a nastaví ``changes_detected``, takže hook ohlásí změnu jako u nové stránky.
+
+   :param output_dir: Výstupní adresář jedné skupiny stránek (modul, skripty v ``docs/`` nebo ``scripts/``).
+   :param page_stems: Názvy stránek bez přípony, které patří zpracovaným zdrojům.
 
 .. py:function:: process_module(module_dir_name, mode)
 
