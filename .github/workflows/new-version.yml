@@ -7,11 +7,6 @@ on:
         description: 'Tag name following "vX.Y.Z" semantics, optionally with a suffix (e.g. "v1.0.0" or "v1.0.0-rc.1"):'
         type: string
         required: true
-      citation_update:
-        description: 'Update citation'
-        type: boolean
-        required: true
-        default: true
       environment:
         description: 'Environment'
         type: choice
@@ -40,8 +35,12 @@ jobs:
         run: echo "Release approved for $RELEASE_ENVIRONMENT"
 
   update_files:
-    name: Update citation
+    name: Update release metadata
     needs: release_gate
+    # Klíč aplikace vydání je jen v prostředí release, které připouští pouze main.
+    environment:
+      name: release
+      deployment: false
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -85,7 +84,6 @@ jobs:
           fi
 
       - name: Update CITATION.cff
-        if: ${{ inputs.citation_update }}
         shell: bash
         env:
           VERSION: ${{ inputs.new_tag }}
@@ -172,14 +170,75 @@ jobs:
               main()
           PY
 
+      - name: Write package version
+        shell: bash
+        env:
+          NEW_TAG: ${{ inputs.new_tag }}
+        run: |
+          set -euo pipefail
+          npm --version
+          npm version "$NEW_TAG" --no-git-tag-version --allow-same-version --ignore-scripts
+
+          EXPECTED="${NEW_TAG#v}" python3 <<'PY'
+          from __future__ import annotations
+
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          ROOT_VERSION_LINES = {"package.json": ("1", "1"), "package-lock.json": ("2", "2")}
+
+
+          def main() -> None:
+              tag = os.environ["NEW_TAG"]
+              expected = os.environ["EXPECTED"]
+              package = json.loads(Path("package.json").read_text(encoding="utf-8"))
+              lock = json.loads(Path("package-lock.json").read_text(encoding="utf-8"))
+              written = {
+                  "package.json version": package.get("version"),
+                  "package-lock.json version": lock.get("version"),
+                  'package-lock.json packages[""].version': lock.get("packages", {}).get("", {}).get("version"),
+              }
+              wrong = {field: value for field, value in written.items() if value != expected}
+              if wrong:
+                  found = ", ".join(f"{field}={value!r}" for field, value in wrong.items())
+                  raise SystemExit(f"Tag {tag} must be written as {expected!r}; npm wrote {found}")
+
+              diff = subprocess.run(
+                  ["git", "diff", "--numstat", "--", "package.json", "package-lock.json"],
+                  check=True,
+                  capture_output=True,
+                  text=True,
+              ).stdout
+              changed = {
+                  name: (added, deleted)
+                  for added, deleted, name in (line.split("\t") for line in diff.splitlines())
+              }
+              if changed not in ({}, ROOT_VERSION_LINES):
+                  raise SystemExit(f"npm changed more than the root version lines: {changed}")
+
+              print(f"package.json and package-lock.json version={expected}")
+
+
+          if __name__ == "__main__":
+              main()
+          PY
+
+      - name: Commit release metadata
+        shell: bash
+        env:
+          VERSION: ${{ inputs.new_tag }}
+        run: |
+          set -euo pipefail
           git config --global user.email "action@github.com"
           git config --global user.name "GitHub Action"
-          git add CITATION.cff
+          git add CITATION.cff package.json package-lock.json
 
           if git diff --staged --quiet; then
             echo "No changes to commit."
           else
-            git commit -m "Update CITATION.cff for release $VERSION"
+            git commit -m "Update release metadata for $VERSION"
             git pull --rebase origin main
             git push origin main || {
               echo "Push failed due to upstream changes. Retry release."
@@ -195,6 +254,9 @@ jobs:
   new_version:
     name: Create new tag
     needs: update_files
+    environment:
+      name: release
+      deployment: false
     permissions:
       contents: read
     runs-on: ubuntu-latest

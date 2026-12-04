@@ -97,22 +97,41 @@ Po zveřejnění obrazů spusťte workflow **Deployment to selected environment*
 zdroj obrazů. Výchozí volby jsou TEST a GitHub Container Registry. Pro
 Docker Hub vyberte zdroj ``DockerHub``.
 
-Workflow naváže VPN spojení, ověří dostupnost cílové stanice a připojí
+Před připojením VPN workflow ověří původ vydání. Tag musí být v historii
+větve ``main`` a obrazy webu, proxy i redis ve zvoleném registru musí mít
+atestaci původu z ``publish_images.yml`` na ``main``. Obojí splňují vydání od
+``1.2.1-beta3`` (16. 4. 2026); starší vydání byla sestavena z větve ``dev``
+a workflow je odmítne stejně jako tag ``v0.4.68``, který v historii ``main``
+není. Kontrolu nelze žádným vstupem obejít.
+
+Workflow pak naváže VPN spojení, ověří dostupnost cílové stanice a připojí
 se přes SSH. Na stanici načte Git tagy, přepne pracovní kopii na
 vybraný tag vydání a z něj spustí ``scripts/ci_deployment/deploy_server.sh``.
 Aktuální verze tohoto skriptu předá zvolený zdroj a tag obrazu skriptu
 ``scripts/prod_deploy.sh``, který nasadí danou verzi do Docker Swarm.
+Ověřené digesty obrazů předá workflow v proměnných ``AMCR_WEB_DIGEST``,
+``AMCR_PROXY_DIGEST`` a ``AMCR_REDIS_DIGEST``; ``scripts/prod_deploy.sh`` od
+této změny nasadí obrazy jako ``<obraz>:<tag>@<digest>``. Skripty starších
+vydání proměnné ignorují a stahují obrazy podle tagu.
 Poté wrapper ověří připravenost nasazeného stacku.
 
-Správce repozitáře nastavuje pro workflow tyto GitHub secrets.
+Správce repozitáře nastavuje secrets nasazení v prostředích GitHub ``DEV``
+a ``TEST`` pod stejnými názvy; na úrovni repozitáře žádný secret nasazení není.
+``DEV`` nemá politiku větví ani schvalovatele, aby šly testy na DEV spustit
+z libovolné větve. ``TEST`` připouští jen běhy z větve ``main`` a vyžaduje
+schválení určeným nasazujícím, který smí schválit i vlastní běh; nasazení na
+TEST se proto spouští z ``main``.
 
-* VPN_CA_CRT - certifikát CA pro VPN
-* VPN_USER_CRT - certifikát uživatele pro VPN
-* VPN_USER_KEY - privátní klíč uživatele pro VPN
-* VPN_SECRET_USERNAME_PASSWORD - uživatelské heslo pro VPN
-* ``DEPLOYMENT_SERVER_DEV`` a ``DEPLOYMENT_SERVER_TEST`` – adresy cílových stanic
-* ``SSH_KNOWN_HOST_DEV`` a ``SSH_KNOWN_HOST_TEST`` – ověřené záznamy hostitelů pro SSH
-* ``SSH_PRIVATE_KEY_SERVER_DEV`` a ``SSH_PRIVATE_KEY_SERVER_TEST`` – privátní klíče pro SSH připojení na cílové stanice
+* ``DEPLOYMENT_SERVER`` – adresa cílové stanice
+* ``SSH_KNOWN_HOST`` – ověřený záznam hostitele pro SSH
+* ``SSH_PRIVATE_KEY_SERVER`` – privátní klíč pro SSH připojení na cílovou stanici
+* ``VPN_CA_CRT`` – certifikát CA pro VPN
+* ``VPN_USER_CRT`` – certifikát uživatele pro VPN
+* ``VPN_USER_KEY`` – privátní klíč uživatele pro VPN
+* ``VPN_SECRET_USERNAME_PASSWORD`` – heslo pro VPN, které OpenVPN čte přes ``--askpass``
+
+Větve založené před přesunem secrets do prostředí čtou dřívější názvy s příponou
+``_DEV`` a ``_TEST``; pro ``Run tests`` je rebasujte na ``test``.
 
 =========================================
 Skriptované nasazení verzovaných obrazů

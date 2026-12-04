@@ -99,6 +99,10 @@ Help ()
     -t deploy all services in swarm mode with tag name <tag_name>
     -i information about available versions
 
+    The deployment workflow passes verified digests in AMCR_WEB_DIGEST,
+    AMCR_PROXY_DIGEST and AMCR_REDIS_DIGEST (sha256:<64 hex>); all three
+    then pin the images to <image>:<tag>@<digest>. Without them the tag is used.
+
 EOF
 }
 
@@ -177,6 +181,20 @@ case $IMAGE_SOURCE in
     export redis_image="ghcr.io/arup-cas/aiscr-webamcr-redis:${IMAGE_TAG}"
     ;;
 esac
+
+# Pin the images to the digests the deployment workflow verified; all three or none.
+image_digests="${AMCR_WEB_DIGEST:-}${AMCR_PROXY_DIGEST:-}${AMCR_REDIS_DIGEST:-}"
+if [[ -n "$image_digests" ]]; then
+    for digest in "${AMCR_WEB_DIGEST:-}" "${AMCR_PROXY_DIGEST:-}" "${AMCR_REDIS_DIGEST:-}"; do
+        if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Error: Image digests must be three sha256:<64 hex> values." >&2
+            exit 1
+        fi
+    done
+    export amcr_image="${amcr_image}@${AMCR_WEB_DIGEST}"
+    export proxy_image="${proxy_image}@${AMCR_PROXY_DIGEST}"
+    export redis_image="${redis_image}@${AMCR_REDIS_DIGEST}"
+fi
 
 stack_name="swarm_webamcr"
 network_name="prod-net" #MUST MATCH WITH COMPOSE FILES!!!
