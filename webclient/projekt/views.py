@@ -48,6 +48,7 @@ from core.message_constants import (
     DATUM_OZNAMENI_SE_NEPOVEDLO_EDITOVAT,
     MAXIMUM_IDENT_DOSAZEN,
     PRISTUP_ZAKAZAN,
+    PROJEKT_NEKDO_ZMENIL_STAV,
     PROJEKT_NELZE_ARCHIVOVAT,
     PROJEKT_NELZE_NAVRHNOUT_KE_ZRUSENI,
     PROJEKT_NELZE_SMAZAT,
@@ -87,6 +88,7 @@ from core.utils import (
     get_projects_from_envelope,
     get_timezone,
     hodnota_pro_log,
+    is_lock_not_available,
 )
 from core.views import PermissionFilterMixin, SearchListView, check_stav_changed
 from dal import autocomplete
@@ -95,8 +97,8 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.gis.geos import Point
-from django.core.exceptions import PermissionDenied
-from django.db import transaction
+from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
+from django.db import OperationalError, transaction
 from django.db.models import Q
 from django.db.models.functions import Length
 from django.http import Http404, HttpResponse, JsonResponse, StreamingHttpResponse
@@ -640,6 +642,59 @@ def edit(request, ident_cely):
     )
 
 
+class _ProjektNedostupnyError(Exception):
+    """Projekt právě mění jiná transakce nebo mu mezitím jiný uživatel či cron změnil stav."""
+
+
+def _lock_projekt_nowait(projekt: Projekt, check_stav: bool = True) -> Projekt:
+    """
+    Načte projekt znovu se zámkem řádku, na který se nečeká.
+
+    Cron úlohy (např. anonymizace zrušených projektů) drží zámek řádku projektu po dobu volání do Fedory.
+    Čekání by skončilo po ``statement_timeout`` a Fedora transakce otevřená před zápisem by zůstala viset,
+    proto se zámek bere před vytvořením Fedora transakce a bez čekání.
+
+    :param projekt: Projekt načtený dříve v požadavku; z něj se použije ``pk``, ``ident_cely`` a ``stav``.
+    :param check_stav: Pokud je ``True``, ověří se, že stav projektu pod zámkem odpovídá stavu načtenému dříve.
+    :return: Čerstvě načtený projekt zamčený do konce transakce požadavku.
+    Zamykací dotaz běží ve vlastním savepointu: při ``ATOMIC_REQUESTS`` by jeho selhání (``55P03``) jinak
+    nechalo transakci celého požadavku přerušenou a další přístup do DB by selhal.
+
+    :raises _ProjektNedostupnyError: Pokud řádek drží jiná transakce, projekt mezitím někdo smazal
+        nebo se jeho stav změnil.
+    """
+    try:
+        with transaction.atomic():
+            locked = Projekt.objects.select_for_update(nowait=True).get(pk=projekt.pk)
+    except ObjectDoesNotExist as err:
+        logger.info("projekt.views.lock_projekt_nowait.deleted", extra={"ident_cely": projekt.ident_cely})
+        raise _ProjektNedostupnyError from err
+    except OperationalError as err:
+        if not is_lock_not_available(err):
+            raise
+        logger.info("projekt.views.lock_projekt_nowait.locked", extra={"ident_cely": projekt.ident_cely})
+        raise _ProjektNedostupnyError from err
+    if check_stav and locked.stav != projekt.stav:
+        logger.info("projekt.views.lock_projekt_nowait.stav_changed", extra={"ident_cely": projekt.ident_cely})
+        raise _ProjektNedostupnyError
+    return locked
+
+
+def _projekt_nedostupny_response(request, ident_cely):
+    """
+    Vytvoří odpověď pro projekt, který je právě zpracováván nebo změnil stav.
+
+    :param request: Požadavek, do jehož zpráv se přidá chybová hláška.
+    :param ident_cely: Identifikátor projektu pro přesměrování na detail.
+    :return: ``JsonResponse`` se stavem 403 a adresou detailu projektu.
+    """
+    messages.add_message(request, messages.ERROR, PROJEKT_NEKDO_ZMENIL_STAV)
+    return JsonResponse(
+        {"redirect": reverse("projekt:detail", kwargs={"ident_cely": ident_cely})},
+        status=403,
+    )
+
+
 @login_required
 @allowed_user_groups([ROLE_ADMIN_ID, ROLE_ARCHIVAR_ID])
 @handle_fedora_error
@@ -660,6 +715,10 @@ def smazat(request, ident_cely):
             status=403,
         )
     if request.method == "POST":
+        try:
+            projekt = _lock_projekt_nowait(projekt)
+        except _ProjektNedostupnyError:
+            return _projekt_nedostupny_response(request, ident_cely)
         projekt.create_transaction(request.user, ZAZNAM_USPESNE_SMAZAN)
         projekt.initial_dokumenty = list(projekt.casti_dokumentu.all().values_list("dokument__id", flat=True))
         projekt.close_active_transaction_when_finished = True
@@ -700,7 +759,7 @@ class ProjektPermissionFilterMixin(PermissionFilterMixin):
             :return: Vrací výsledek volání ``Q()``.
         """
         if ownership == Permissions.ownershipChoices.our:
-            return Q(**{"organizace": self.request.user.organizace})
+            return Q(organizace__in=self.request.user.organizace_podstrom_ids)
         else:
             return Q()
 
@@ -851,7 +910,7 @@ class ProjektListView(SearchListView, ProjektPermissionFilterMixin):
         :return: Vrací výsledek volání ``check_filter_permission()``.
         """
         qs = super().get_queryset()
-        qs = qs.order_by(*self._get_sort_params())
+        qs = qs.order_by(*self.filter_valid_sort_params(qs, self._get_sort_params()))
         qs = (
             qs.filter(stav__gt=PROJEKT_STAV_VYTVORENY)
             .select_related(
@@ -1497,6 +1556,10 @@ def vratit(request, ident_cely):
         form = VratitForm(request.POST)
         if form.is_valid():
             duvod = form.cleaned_data["reason"]
+            try:
+                projekt = _lock_projekt_nowait(projekt)
+            except _ProjektNedostupnyError:
+                return _projekt_nedostupny_response(request, ident_cely)
             projekt.create_transaction(request.user, PROJEKT_USPESNE_VRACEN)
             projekt.set_vracen(request.user, projekt.stav - 1, duvod)
             projekt.close_active_transaction_when_finished = True
@@ -1548,6 +1611,10 @@ def vratit_navrh_zruseni(request, ident_cely):
         form = VratitForm(request.POST)
         if form.is_valid():
             duvod = form.cleaned_data["reason"]
+            try:
+                projekt = _lock_projekt_nowait(projekt)
+            except _ProjektNedostupnyError:
+                return _projekt_nedostupny_response(request, ident_cely)
             projekt.create_transaction(request.user, PROJEKT_USPESNE_VRACEN)
             projekt.set_znovu_zapsan(request.user, duvod)
             projekt.close_active_transaction_when_finished = True
@@ -1641,6 +1708,11 @@ def generovat_oznameni(request, ident_cely):
     if projekt.typ_projektu.id != TYP_PROJEKTU_ZACHRANNY_ID:
         logger.debug("projekt.views.generovat_oznameni.wrong_project_tpye")
         messages.add_message(request, messages.SUCCESS, PROJEKT_NENI_TYP_ZACHRANNY)
+        return redirect(projekt.get_absolute_url())
+    try:
+        projekt = _lock_projekt_nowait(projekt, check_stav=False)
+    except _ProjektNedostupnyError:
+        messages.add_message(request, messages.ERROR, PROJEKT_NEKDO_ZMENIL_STAV)
         return redirect(projekt.get_absolute_url())
     fedora_transaction = projekt.create_transaction(request.user)
     fedora_transaction.success_message = _("projekt.views.generovat_oznameni.success")
@@ -1960,13 +2032,14 @@ class ProjectTableRowView(LoginRequiredMixin, View):
         """
         Vrací výsledek operace.
 
-        Archeologové vidí pouze projekty průzkumového typu ze své organizace
-        v aktivním stavu (zahájený nebo ukončený v terénu).
+        Archeologové vidí projekty průzkumového typu ze své organizace a jejích
+        podřízených organizací v aktivním stavu (zahájený nebo ukončený v terénu).
 
         :param request: Parametr ``request`` předává se do volání ``get()``, pracuje se s atributy ``GET``, ``user``.
 
             :return: Vrací výsledek volání ``HttpResponse()``.
-            :raises PermissionDenied: Pokud archeolog žádá projekt mimo svou organizaci nebo mimo povolené stavy.
+            :raises PermissionDenied: Pokud archeolog žádá projekt mimo svou organizaci a její podřízené organizace
+                nebo mimo povolené stavy.
         """
         projekt_id = request.GET.get("id")
         if not projekt_id:
@@ -1975,8 +2048,8 @@ class ProjectTableRowView(LoginRequiredMixin, View):
             qs = Projekt.objects.filter(
                 id=projekt_id,
                 typ_projektu=TYP_PROJEKTU_PRUZKUM_ID,
-                organizace=request.user.organizace,
                 stav__in=[PROJEKT_STAV_ZAHAJENY_V_TERENU, PROJEKT_STAV_UKONCENY_V_TERENU],
+                organizace__in=request.user.organizace_podstrom_ids,
             )
             if not qs.exists():
                 raise PermissionDenied
