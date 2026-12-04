@@ -738,6 +738,14 @@ msgid "core.views.post_upload.error.maximal_file_name_exceeded"
 msgstr ""
 "The maximum number of attached files has been reached for record {ident}."
 
+#: core/exceptions.py:156
+msgid "core.views.post_upload.gps_cleanup_failed"
+msgstr "The photo could not be safely stripped of GPS metadata, so it was not saved. Check that the file is valid and not damaged."
+
+#: core/exceptions.py:164
+msgid "core.views.post_upload.pas_image_too_large"
+msgstr "One side of the PAS photo exceeds the maximum allowed dimension. Please reduce its size and try again."
+
 #: api/views.py:3483 api/views.py:3493 api/views.py:3503 api/views.py:3513
 msgid "api.views.SamostatnyNalezFotografieUploadView.post.internal_error"
 msgstr "An internal error occurred while uploading the image."
@@ -5580,6 +5588,10 @@ msgstr " could not be uploaded. "
 msgid "core.templates.core.upload_file.dz.fileTooBig"
 msgstr "The maximum file size (250 MB) has been exceeded."
 
+#: core/templates/core/upload_file.html:86
+msgid "core.templates.core.upload_file.dz.imageTooLarge"
+msgstr "The maximum image side length ({max} px) has been exceeded."
+
 #: core/templates/core/upload_file.html:85
 #: oznameni/templates/oznameni/index_2.html:173
 #: pian/templates/pian/importovat_pian_modal.html:53
@@ -6042,6 +6054,14 @@ msgstr "File import failed: file extension does not match file type."
 #: cron/tasks.py:264
 msgid "cron.tasks.run_data_import.failed_mime_not_allowed"
 msgstr "File import failed: file type is not allowed for linked record."
+
+#: cron/tasks.py:291
+msgid "cron.tasks.run_data_import.failed_gps_removal"
+msgstr "File import failed: the photo could not be safely stripped of GPS metadata."
+
+#: cron/tasks.py:292
+msgid "cron.tasks.run_data_import.failed_pas_image_too_large"
+msgstr "File import failed: one side of the PAS photo exceeds the maximum allowed dimension."
 
 #: cron/tasks.py:265
 msgid "cron.tasks.run_data_import.finished"

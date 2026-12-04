@@ -729,6 +729,14 @@ msgid "core.views.post_upload.error.maximal_file_name_exceeded"
 msgstr ""
 "U záznamu {ident} bylo dosaženo maximálního počtu přiložených souborů."
 
+#: core/exceptions.py:156
+msgid "core.views.post_upload.gps_cleanup_failed"
+msgstr "Fotografii se nepodařilo bezpečně zbavit GPS metadat, a proto nebyla uložena. Zkontrolujte, zda je soubor platný a nepoškozený."
+
+#: core/exceptions.py:164
+msgid "core.views.post_upload.pas_image_too_large"
+msgstr "Některá strana fotografie PAS přesahuje maximální povolený rozměr. Zmenšete ji prosím a zkuste to znovu."
+
 #: api/views.py:3483 api/views.py:3493 api/views.py:3503 api/views.py:3513
 msgid "api.views.SamostatnyNalezFotografieUploadView.post.internal_error"
 msgstr "Při nahrávání souboru došlo k interní chybě."
@@ -5556,6 +5564,10 @@ msgstr " se nepodařilo nahrát. "
 msgid "core.templates.core.upload_file.dz.fileTooBig"
 msgstr "Byla překročena maximální velikost souboru (250 MB)."
 
+#: core/templates/core/upload_file.html:86
+msgid "core.templates.core.upload_file.dz.imageTooLarge"
+msgstr "Byla překročena maximální délka strany obrázku ({max} px)."
+
 #: core/templates/core/upload_file.html:85
 #: oznameni/templates/oznameni/index_2.html:173
 #: pian/templates/pian/importovat_pian_modal.html:53
@@ -6018,6 +6030,14 @@ msgstr "Import souboru selhal: přípona neodpovídá typu souboru."
 #: cron/tasks.py:264
 msgid "cron.tasks.run_data_import.failed_mime_not_allowed"
 msgstr "Import souboru selhal: typ souboru není u navázaného záznamu povolen."
+
+#: cron/tasks.py:291
+msgid "cron.tasks.run_data_import.failed_gps_removal"
+msgstr "Import souboru selhal: fotografii se nepodařilo bezpečně zbavit GPS metadat."
+
+#: cron/tasks.py:292
+msgid "cron.tasks.run_data_import.failed_pas_image_too_large"
+msgstr "Import souboru selhal: některá strana fotografie PAS přesahuje maximální povolený rozměr."
 
 #: cron/tasks.py:265
 msgid "cron.tasks.run_data_import.finished"

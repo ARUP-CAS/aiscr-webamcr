@@ -1,3 +1,6 @@
+from django.utils.translation import gettext_noop
+
+
 class PianNotInKladysm5Error(Exception):
     """Implementuje komponentu ``PianNotInKladysm5Error`` v rámci aplikace."""
 
@@ -132,3 +135,32 @@ class StateChangedError(Exception):
         :param message: Textová zpráva popisující důvod výjimky.
         """
         self.message = message
+
+
+class PasImageRejectedError(ValueError):
+    """
+    Fotografii PAS nelze přijmout; nesmí se archivovat.
+
+    Potomci určují klíč zprávy pro uživatele (``message_id``), klíč stavové zprávy importu dat
+    (``import_status_id``) a HTTP status odpovědi (``http_status``).
+    """
+
+    message_id = ""
+    import_status_id = ""
+    http_status = 500
+
+
+class GpsDataRemovalError(PasImageRejectedError):
+    """Fotografii nelze bezpečně zbavit GPS metadat a nesmí se archivovat."""
+
+    message_id = gettext_noop("core.views.post_upload.gps_cleanup_failed")
+    import_status_id = "cron.tasks.run_data_import.failed_gps_removal"
+    http_status = 422  # Unprocessable Content: soubor nelze zpracovat (rozebrat) a bezpečně zbavit GPS
+
+
+class PasImageTooLargeError(PasImageRejectedError):
+    """Fotografie PAS má některou stranu delší než povolený limit (:data:`core.image_dimensions.PAS_MAX_IMAGE_SIDE_PX`)."""
+
+    message_id = gettext_noop("core.views.post_upload.pas_image_too_large")
+    import_status_id = "cron.tasks.run_data_import.failed_pas_image_too_large"
+    http_status = 413  # Content Too Large

@@ -1,5 +1,6 @@
 """Jednotkové testy pro ``cron.tasks.run_data_import`` — mapper ``SamostatnyNalezMapper``."""
 
+import io
 import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock, mock_open, patch
@@ -11,9 +12,17 @@ from cron import tasks as cron_tasks
 from cron.tests._run_data_import_mapper_base import JOB_ID, RunDataImportMapperTestBase
 from historie.models import Historie
 from pas.models import SamostatnyNalez
+from PIL import Image
 
 FILE_KEY = "samostatne_nalezy"
 SOUBOR_FILE_KEY = "soubory"
+
+
+def _tiny_png() -> bytes:
+    """Vrátí platný malý PNG (fotografie PAS se při importu bezeztrátově zbavuje GPS a nevalidní obraz se odmítne)."""
+    out = io.BytesIO()
+    Image.new("RGB", (4, 4)).save(out, "PNG")
+    return out.getvalue()
 
 
 class RunDataImportSamostatnyNalezTest(RunDataImportMapperTestBase):
@@ -61,8 +70,9 @@ class RunDataImportSamostatnyNalezTest(RunDataImportMapperTestBase):
         nalez.save()
         return nalez
 
-    def _soubor_phase_patches(self):
+    def _soubor_phase_patches(self, photo_bytes=None):
         """Patche potřebné pro import binárního souboru navázaného na samostatný nález."""
+        photo_bytes = _tiny_png() if photo_bytes is None else photo_bytes
         binary_result = SimpleNamespace(
             size_mb=0.001,
             sha_512="sha",
@@ -74,7 +84,7 @@ class RunDataImportSamostatnyNalezTest(RunDataImportMapperTestBase):
         connector.save_binary_file.return_value = binary_result
         return [
             patch("cron.tasks.os.path.isfile", return_value=True),
-            patch("builtins.open", mock_open(read_data=b"plain text")),
+            patch("builtins.open", mock_open(read_data=photo_bytes)),
             # SamostatnyNalez povoluje pouze obrazové MIME typy (PAS_ACCEPTED_MIMES).
             patch("core.models.Soubor.get_mime_types", return_value="image/png"),
             patch("cron.tasks.FedoraRepositoryConnector", return_value=connector),
@@ -103,6 +113,23 @@ class RunDataImportSamostatnyNalezTest(RunDataImportMapperTestBase):
         soubor = Soubor.objects.get(vazba__samostatny_nalez_souboru__ident_cely=ident_cely, nazev="nalez.png")
         self.assertIsNotNone(soubor.rozsah)
         self.assertEqual(soubor.rozsah, 1)
+
+    def test_unparsable_photo_stops_import_with_gps_removal_status(self):
+        """Fotografii, o níž nelze prokázat, že neobsahuje GPS, import odmítne a zastaví."""
+        ident_cely = "C-202399001-N00011"
+        fake_redis, _ = self.run_import(FILE_KEY, self._base_payload(ident_cely))
+        self.assert_import_success(fake_redis)
+
+        fake_redis, _ = self.run_import_records(
+            SOUBOR_FILE_KEY,
+            [{"vazba": ident_cely, "nazev": "nalez.png"}],
+            extra_patches=self._soubor_phase_patches(photo_bytes=b"plain text"),
+        )
+
+        self.assert_import_failed(fake_redis)
+        status_message = fake_redis.get(f"import_data_status_message_tr_{JOB_ID}").decode("utf-8")
+        self.assertEqual(status_message, "cron.tasks.run_data_import.failed_gps_removal")
+        self.assertFalse(Soubor.objects.filter(nazev="nalez.png").exists())
 
     def test_duplicate_insert_fails(self):
         """Ověřuje, že duplicitní INSERT import záznamu samostatny nalez skončí selháním."""
