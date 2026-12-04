@@ -51,6 +51,50 @@ def _names(testcase):
     return [name for name, _args, _kwargs in testcase.calls.mock_calls]
 
 
+def _track_ident(testcase, obj, initial):
+    """
+    Zpřístupní ``obj.ident_cely`` jako vlastnost, jejíž zápisy se zaznamenají do ``testcase.calls``.
+
+    Zápis se v ``testcase.calls`` objeví jako ``ident_set`` s novou hodnotou, takže test může ověřit,
+    kdy přesně se identifikátor vrací vůči ostatním voláním (kompenzace, rollback Fedory).
+
+    :param testcase: Test s atributem ``calls`` (viz ``_patch_transaction``).
+    :param obj: Mock záznamu; vlastnost se nastaví na jeho (vlastní) třídě.
+    :param initial: Počáteční hodnota ``ident_cely``.
+    """
+    state = {"value": initial}
+
+    def accessor(*args):
+        if args:
+            state["value"] = args[0]
+            testcase.calls.ident_set(args[0])
+            return None
+        return state["value"]
+
+    type(obj).ident_cely = mock.PropertyMock(side_effect=accessor)
+
+
+def _fail_after_state_change(obj, error, original_stav):
+    """
+    Vrátí ``side_effect`` metody ``set_vraceny``: změní ``stav`` v paměti a vyvolá chybu.
+
+    ``refresh_from_db`` obnoví původní ``stav`` jako odrolovaná DB; test tak rozliší, zda se rozhodnutí
+    o kompenzaci dělá nad stavem načteným z DB, nebo nad zastaralým stavem v paměti.
+
+    :param obj: Mock záznamu.
+    :param error: Výjimka, která se vyvolá po změně stavu.
+    :param original_stav: Stav před vrácením (stav uložený v DB po odrolování).
+    :return: Funkce použitelná jako ``side_effect``.
+    """
+
+    def side_effect(*args, **kwargs):
+        obj.stav = original_stav - 1
+        raise error
+
+    obj.refresh_from_db.side_effect = lambda: setattr(obj, "stav", original_stav)
+    return side_effect
+
+
 class DokumentArchivovatDoiErrorTests(SimpleTestCase):
     """``dokument.views.archivovat``: odmítnutí DOI nevrací 500 a kompenzace předchází ``set_rollback``."""
 
@@ -58,7 +102,8 @@ class DokumentArchivovatDoiErrorTests(SimpleTestCase):
         from dokument.views import archivovat
 
         _patch_transaction(self, "dokument.views")
-        dokument = mock.Mock(ident_cely="TMP-1", stav=D_STAV_ODESLANY)
+        dokument = mock.Mock(stav=D_STAV_ODESLANY)
+        _track_ident(self, dokument, "TMP-1")
         dokument.casti.all.return_value = []
         dokument.set_archivovany.side_effect = lambda *a, **k: setattr(dokument, "ident_cely", "PERM-1")
         dokument.doi_publish.side_effect = error
@@ -78,7 +123,16 @@ class DokumentArchivovatDoiErrorTests(SimpleTestCase):
         response, dokument = self._run(DoiWriteError(400, "ends_with?", "url"))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(json.loads(response.content)["redirect"], "/detail")
-        self.assertEqual(_names(self), ["atomic_exit", "doi_hide", "fedora_rollback", "set_rollback"])
+        # Původní identifikátor se vrací až po kompenzaci (ta míří na DOI pod trvalým identifikátorem)
+        # a před rollbackem Fedory (výsledek se do Redis ukládá pod ``ident_cely``).
+        self.assertEqual(
+            _names(self),
+            ["ident_set", "atomic_exit", "doi_hide", "ident_set", "fedora_rollback", "set_rollback"],
+        )
+        self.assertEqual(
+            [c.args[0] for c in self.calls.mock_calls if c[0] == "ident_set"],
+            ["PERM-1", "TMP-1"],
+        )
         self.set_rollback.assert_called_once_with(True)
         dokument.doi_hide.assert_called_once_with(False)
         self.assertEqual(dokument.ident_cely, "TMP-1")
@@ -117,7 +171,7 @@ class DokumentVratitErrorTests(SimpleTestCase):
 
         _patch_transaction(self, "dokument.views")
         dokument = mock.Mock(ident_cely="X-D", stav=stav)
-        dokument.set_vraceny.side_effect = error
+        dokument.set_vraceny.side_effect = _fail_after_state_change(dokument, error, stav)
         self.calls.attach_mock(dokument.refresh_from_db, "refresh_from_db")
         self.calls.attach_mock(dokument.doi_publish, "doi_publish")
         fedora_transaction = dokument.create_transaction.return_value
@@ -167,7 +221,7 @@ class PasVratitFedoraErrorTests(SimpleTestCase):
 
         _patch_transaction(self, "pas.views")
         sn = mock.Mock(ident_cely="X-N", stav=stav)
-        sn.set_vracen.side_effect = error
+        sn.set_vracen.side_effect = _fail_after_state_change(sn, error, stav)
         self.calls.attach_mock(sn.refresh_from_db, "refresh_from_db")
         self.calls.attach_mock(sn.igsn_publish, "igsn_publish")
         fedora_transaction = sn.create_transaction.return_value
@@ -285,35 +339,77 @@ def _fail_on_first_call(error):
 class ArchZArchivovatDoiErrorTests(SimpleTestCase):
     """``arch_z.views.archivovat``: ``set_rollback`` až po kompenzaci IGSN."""
 
-    def _run(self, **az_side_effects):
+    def _run(self, document_error=None, hide_error=None, **az_side_effects):
         from arch_z.models import ArcheologickyZaznam
         from arch_z.views import archivovat
 
         _patch_transaction(self, "arch_z.views")
-        az = _lokalita_az(ArcheologickyZaznam, stav=AZ_STAV_ODESLANY)
+        az = mock.Mock(spec=ArcheologickyZaznam)
+        az.stav = AZ_STAV_ODESLANY
+        az.typ_zaznamu = ArcheologickyZaznam.TYP_ZAZNAMU_LOKALITA
+        az.lokalita = mock.Mock(igsn="10.1/igsn")
+        _track_ident(self, az, "TMP-L")
         az.get_absolute_url.return_value = "/az"
+        archive_error = az_side_effects.pop("set_archivovany", None)
+
+        def set_archivovany(*args, **kwargs):
+            az.ident_cely = "PERM-L"
+            if archive_error is not None:
+                raise archive_error
+
+        az.set_archivovany.side_effect = set_archivovany
         for name, error in az_side_effects.items():
             getattr(az, name).side_effect = error
+        document = mock.Mock(doi="10.1/doi", stav=D_STAV_ARCHIVOVANY)
+        document.doi_update.side_effect = document_error
+        az.casti_dokumentu.all.return_value = [mock.Mock(dokument=document)]
+        az.igsn_lokalita_hide.side_effect = hide_error
         self.calls.attach_mock(az.igsn_lokalita_hide, "igsn_lokalita_hide")
         self.calls.attach_mock(az.create_transaction.return_value.rollback_transaction, "fedora_rollback")
         with mock.patch("arch_z.views.get_object_or_404", return_value=az), mock.patch(
             "arch_z.views.check_stav_changed", return_value=False
-        ), mock.patch("arch_z.views.get_message", return_value="msg"):
-            response = archivovat(_request(), "X-L")
+        ), mock.patch("arch_z.views.get_message", return_value="msg"), mock.patch("arch_z.views.Mailer"):
+            if hide_error is not None:
+                with self.assertRaises(type(hide_error)):
+                    archivovat(_request(), "TMP-L")
+                return None, az
+            response = archivovat(_request(), "TMP-L")
         return response, az
 
-    def test_fedora_error_hides_igsn_before_set_rollback(self):
-        """Chyba Fedory: skrytí IGSN a rollback Fedory proběhnou před ``set_rollback``."""
+    def test_fedora_error_hides_igsn_and_restores_ident_before_rollbacks(self):
+        """Chyba Fedory: skrytí IGSN, návrat identifikátoru a rollback Fedory předchází ``set_rollback``."""
         response, az = self._run(set_archivovany=FedoraError("url", "error", 500))
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(_names(self), ["igsn_lokalita_hide", "fedora_rollback", "set_rollback"])
+        self.assertEqual(
+            _names(self),
+            ["ident_set", "igsn_lokalita_hide", "ident_set", "fedora_rollback", "set_rollback"],
+        )
         az.igsn_lokalita_hide.assert_called_once_with(False)
+        self.assertEqual(az.ident_cely, "TMP-L")
 
-    def test_doi_error_only_rolls_back(self):
-        """Odmítnutí DataCite: odrolování DB i Fedory bez další kompenzace."""
-        response, az = self._run(igsn_lokalita_publish=DoiWriteError(400, "x", "url"))
+    def test_document_doi_error_hides_published_igsn(self):
+        """Odmítnutí DOI připojeného dokumentu po publikaci IGSN: IGSN se skryje, ident se vrátí."""
+        response, az = self._run(document_error=DoiWriteError(400, "x", "url"))
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(_names(self), ["fedora_rollback", "set_rollback"])
+        self.assertEqual(
+            _names(self),
+            ["ident_set", "igsn_lokalita_hide", "ident_set", "fedora_rollback", "set_rollback"],
+        )
+        az.igsn_lokalita_hide.assert_called_once_with(False)
+        self.assertEqual(az.ident_cely, "TMP-L")
+
+    def test_failed_compensation_still_rolls_back_fedora_and_db(self):
+        """Selhání skrytí IGSN (např. výpadek DataCite) nesmí zanechat běžící Fedora transakci ani DB bez rollbacku."""
+        from pid.exceptions import DoiConnectionError
+
+        _response, az = self._run(
+            set_archivovany=FedoraError("url", "error", 500), hide_error=DoiConnectionError(None, "down", "url")
+        )
+        self.assertEqual(
+            _names(self),
+            ["ident_set", "igsn_lokalita_hide", "ident_set", "fedora_rollback", "set_rollback"],
+        )
+        self.assertEqual(az.ident_cely, "TMP-L")
 
 
 class ArchZVratitErrorTests(SimpleTestCase):
@@ -326,7 +422,10 @@ class ArchZVratitErrorTests(SimpleTestCase):
         _patch_transaction(self, "arch_z.views")
         az = _lokalita_az(ArcheologickyZaznam)
         az.get_absolute_url.return_value = "/az"
-        az.set_vraceny.side_effect = error
+        az.set_vraceny.side_effect = _fail_after_state_change(az, error, AZ_STAV_ARCHIVOVANY)
+        # Model ``igsn_lokalita_publish`` publikuje jen archivovaný záznam; mock si zapamatuje stav, který viděl.
+        self.stav_seen_by_publish = []
+        az.igsn_lokalita_publish.side_effect = lambda **kwargs: self.stav_seen_by_publish.append(az.stav)
         self.calls.attach_mock(az.refresh_from_db, "refresh_from_db")
         self.calls.attach_mock(az.igsn_lokalita_publish, "igsn_lokalita_publish")
         self.calls.attach_mock(az.create_transaction.return_value.rollback_transaction, "fedora_rollback")
@@ -353,6 +452,8 @@ class ArchZVratitErrorTests(SimpleTestCase):
             _names(self), ["atomic_exit", "fedora_rollback", "refresh_from_db", "igsn_lokalita_publish", "set_rollback"]
         )
         az.igsn_lokalita_publish.assert_called_once_with(check_status=False)
+        # Po odrolování savepointu se publikuje nad stavem z DB, ne nad vráceným stavem v paměti.
+        self.assertEqual(self.stav_seen_by_publish, [AZ_STAV_ARCHIVOVANY])
 
     def test_doi_error_only_rolls_back(self):
         """Odmítnutí DataCite: odrolování bez kompenzace publikací."""
@@ -388,13 +489,21 @@ class ArchZSmazatFedoraErrorTests(SimpleTestCase):
 class ExterniOdkazOdpojitViewsDoiErrorTests(SimpleTestCase):
     """Odpojení externího odkazu: obnova IGSN lokality předchází ``set_rollback``."""
 
-    def _run(self, view_cls):
+    def _run(self, view_cls, compensation_error=None):
         from arch_z.models import ArcheologickyZaznam, ExterniOdkaz
 
         _patch_transaction(self, "ez.views")
         az = _lokalita_az(ArcheologickyZaznam)
         eo = mock.Mock(archeologicky_zaznam=az)
-        az.lokalita.igsn_update.side_effect = _fail_on_first_call(DoiWriteError(400, "x", "url"))
+        write_error = DoiWriteError(400, "x", "url")
+
+        def igsn_update(*args, **kwargs):
+            if not args and not kwargs:
+                raise write_error
+            if compensation_error is not None:
+                raise compensation_error
+
+        az.lokalita.igsn_update.side_effect = igsn_update
         self.calls.attach_mock(az.lokalita.igsn_update, "igsn_update")
         zaznam = mock.Mock()
         zaznam.get_absolute_url.return_value = "/zaznam"
@@ -404,6 +513,10 @@ class ExterniOdkazOdpojitViewsDoiErrorTests(SimpleTestCase):
         with mock.patch.object(view_cls, "get_zaznam", return_value=zaznam), mock.patch.object(
             ExterniOdkaz.objects, "get", return_value=eo
         ), mock.patch("ez.views.get_message", return_value="msg"):
+            if compensation_error is not None:
+                with self.assertRaises(type(compensation_error)):
+                    view.post(_request())
+                return None, az
             response = view.post(_request())
         return response, az
 
@@ -423,6 +536,18 @@ class ExterniOdkazOdpojitViewsDoiErrorTests(SimpleTestCase):
         from ez.views import ExterniOdkazOdpojitAZView
 
         self._assert_order(*self._run(ExterniOdkazOdpojitAZView))
+
+    def test_failed_compensation_still_rolls_back_fedora_and_db(self):
+        """Selhání obnovy IGSN (např. výpadek DataCite) nesmí vynechat rollback Fedory ani DB."""
+        from ez.views import ExterniOdkazOdpojitAZView, ExterniOdkazOdpojitView
+        from pid.exceptions import DoiConnectionError
+
+        for view_cls in (ExterniOdkazOdpojitView, ExterniOdkazOdpojitAZView):
+            with self.subTest(view_cls.__name__):
+                self._run(view_cls, compensation_error=DoiConnectionError(None, "down", "url"))
+                self.assertEqual(
+                    _names(self), ["igsn_update", "atomic_exit", "igsn_update", "fedora_rollback", "set_rollback"]
+                )
 
 
 class DokumentCastOdpojitViewDoiErrorTests(SimpleTestCase):

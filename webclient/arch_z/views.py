@@ -959,6 +959,7 @@ def archivovat(request, ident_cely):
         )
     if request.method == "POST":
         fedora_transaction = az.create_transaction(request.user, get_message(az, "USPESNE_ARCHIVOVANA"))
+        old_ident = az.ident_cely
         try:
             az.set_archivovany(request.user)
 
@@ -983,10 +984,17 @@ def archivovat(request, ident_cely):
             return JsonResponse({"redirect": az.get_absolute_url()})
         except (DoiWriteError, FedoraError) as err:
             logger.info("arch_z.views.archivovat.post_error", extra={"error": err, "ident_cely": az.ident_cely})
-            if isinstance(err, FedoraError):
+            try:
+                # Skrytí platí i pro ``DoiWriteError``: IGSN lokality mohla být publikována dřív, než selhala
+                # aktualizace DOI připojeného dokumentu. Pokud se publikace nezdařila, je skrytí bez efektu.
                 az.igsn_lokalita_hide(False)
-            fedora_transaction.rollback_transaction()
-            transaction.set_rollback(True)
+            finally:
+                # Výsledek transakce se do Redis ukládá pod identifikátorem záznamu; po odrolování DB platí
+                # původní identifikátor, na který míří přesměrování a pod kterým hlášku načte middleware.
+                # Fedora transakce se odroluje i při selhání kompenzace (např. ``DoiConnectionError``).
+                az.ident_cely = old_ident
+                fedora_transaction.rollback_transaction()
+                transaction.set_rollback(True)
         return JsonResponse({"redirect": az.get_absolute_url()})
     else:
         warnings, docs_warings = az.check_pred_archivaci()
