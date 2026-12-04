@@ -8,8 +8,8 @@ výpis ``ldp:contains`` v n-triples, rozlišení kontejneru podle 404 na ``fcr:m
 ``ebucore:filename`` z ``Content-Disposition``. Test toto chování ověří na skutečné instanci, takže
 odhalí změnu protokolu, kvůli které by kterýkoli z obou průchodů přestal fungovat.
 
-Vyžaduje ``settings.FEDORA_INTEGRATION_TESTS=True``; výchozí hodnota z ``get_secret``
-je False, ve vývojovém ``dev.py`` je True. Zapisuje do Fedory nastavené v ``settings``. Pod vlastním dočasným
+Vyžaduje ``settings.FEDORA_INTEGRATION_TESTS=True`` z ``get_secret``; výchozí hodnota je False
+a žádný settings modul ji nepřepisuje. Zapisuje do Fedory nastavené v ``settings``. Pod vlastním dočasným
 záznamem si postaví strom souboru a po testu ho smaže i s tombstonem::
 
     docker compose -f docker-compose-dev-local-db-all-containers.yml exec \\

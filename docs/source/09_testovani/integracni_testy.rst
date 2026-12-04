@@ -14,14 +14,14 @@ Spuštění testů
 Všechny zde popsané integrační testy povoluje společné Django nastavení
 ``FEDORA_INTEGRATION_TESTS``. Načítá se přes ``get_secret("FEDORA_INTEGRATION_TESTS", False)``
 a povolí testy při hodnotě ``true``, ``"true"``, ``1`` nebo ``"1"`` v JSON konfiguraci. Výchozí stav je
-``False``; v ``webclient.settings.dev`` je explicitně nastaven na ``True``. Testy čtou
+``False`` a žádný settings modul ho nepřepisuje, ani vývojový ``dev`` či ``dev_test``. Testy čtou
 ``settings.FEDORA_INTEGRATION_TESTS``, nikoli proměnnou prostředí. Přepínač nenahrazuje
 kontrolu cílové adresy ani další potřebné vstupy jednotlivých testů. Nahrazuje původní
 přímé čtení přepínače testů Fedory z prostředí. Název ``FEDORA_INTEGRATION_TESTS``
 se používá společně i pro PAS integrační test.
 
-Pro vývojové settings není další zapnutí potřeba. Pro ostatní prostředí
-v konfiguraci načítané funkcí ``get_secret`` nastavte ``"FEDORA_INTEGRATION_TESTS": true``.
+Zápis do Fedory musí být vždy výslovně povolen. V každém prostředí včetně vývojového
+nastavte v konfiguraci načítané funkcí ``get_secret`` ``"FEDORA_INTEGRATION_TESTS": true``.
 V Dockeru jde o připojený secret ``/run/secrets/db_conf``, lokálně se používá
 ``webclient/webclient/settings/sample_secrets_db.json``. Konfiguraci s přihlašovacími údaji
 nevkládejte do Git. Nastavení se načítá při startu procesu; po změně spusťte nový testovací
@@ -89,7 +89,7 @@ V Django konfiguraci povolte společný přepínač a v prostředí nastavte vst
    * - Proměnná
      - Hodnota
    * - ``FEDORA_INTEGRATION_TESTS``
-     - ``true`` v JSON konfiguraci přes ``get_secret``; v ``dev.py`` je vždy ``True``
+     - ``true`` v JSON konfiguraci přes ``get_secret``
    * - ``PAS_UPLOAD_BASE_URL``
      - ``https://amcr-test.aiscr.cz`` nebo povolená lokální adresa nginx
    * - ``INTEGRATION_API_TEST_USERNAME``
