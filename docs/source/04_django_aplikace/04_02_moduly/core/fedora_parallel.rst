@@ -31,17 +31,47 @@ Třídy
    :param traceback: Textový výpis zásobníku výjimky (jen u ``FAILED``).
 
 
+.. py:class:: _WorkerConnections
+
+   DB spojení vláken exekutoru jedné fáze.
+
+   Vlákno používá své spojení pro všechny své položky, takže se nepřipojuje znovu pro každou položku.
+   Po položce zavře jen spojení, které položka nechala nepoužitelné. Všechna spojení vláken se zavřou
+   až po skončení fáze, z hlavního vlákna: ``ThreadPoolExecutor`` nemá hook na ukončení vlákna.
+
+   **Metody:**
+
+   .. py:method:: __init__()
+
+      Inicializuje prázdný seznam spojení.
+
+   .. py:method:: after_task()
+
+      Ve vlákně exekutoru zaznamená jeho spojení a zavře ta, která položka nechala nepoužitelná.
+
+      Spojení se zavře, když zůstalo mimo režim autocommit (otevřená transakce), nebo když při něm
+      nastala chyba databáze a neprojde kontrolou ``is_usable()``. Zdravé spojení zůstane otevřené pro
+      další položku vlákna. Chyba při kontrole nebo zavření se zaloguje, aby nenahradila výsledek položky.
+
+   .. py:method:: close_all()
+
+      Po skončení vláken zavře z hlavního vlákna všechna zaznamenaná spojení.
+
+      Django spojení jiného vlákna zavřít nedovolí, proto se na dobu zavření povolí sdílení mezi
+      vlákny. Chyba při zavření jednoho spojení se zaloguje a nezastaví zavření ostatních.
+
+
 Funkce
 ------
 
-.. py:function:: _run_task(task, item, close_connections)
+.. py:function:: _run_task(task, item, worker_connections)
 
    Zpracuje jednu položku a převede výsledek nebo výjimku na ``Outcome``.
 
    :param task: Funkce zpracovávající jednu položku.
    :param item: Zpracovávaná položka.
-   :param close_connections: ``True`` ve vlákně exekutoru: po úloze se zavřou DB spojení tohoto
-       vlákna, aby po skončení fáze nezůstala otevřená. V hlavním vlákně se spojení nezavírají.
+   :param worker_connections: Ve vlákně exekutoru spojení fáze: po úloze se zaznamenají a zavřou jen
+       nepoužitelná, zbytek až po fázi. V hlavním vlákně ``None``, spojení se nezavírají.
    :return: ``SUCCESS`` s návratovou hodnotou úlohy, nebo ``FAILED`` s výjimkou a výpisem zásobníku.
 
 .. py:function:: run_parallel(items, task, *, workers, should_stop)

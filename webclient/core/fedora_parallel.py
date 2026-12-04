@@ -8,6 +8,8 @@ výsledek.
 """
 
 import contextvars
+import logging
+import threading
 import traceback
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
@@ -15,6 +17,8 @@ from enum import Enum
 from typing import Any, Callable, Iterable, Iterator
 
 from django.db import connections
+
+logger = logging.getLogger(__name__)
 
 #: Kolik úloh na jedno vlákno smí čekat ve frontě exekutoru. Vlákno, které dokončí úlohu, tak hned
 #: bere další a nečeká, až hlavní vlákno převezme výsledek.
@@ -53,14 +57,72 @@ class Outcome:
 _UNATTEMPTED = Outcome(OutcomeStatus.UNATTEMPTED)
 
 
-def _run_task(task: Callable[[Any], Any], item: Any, close_connections: bool) -> Outcome:
+class _WorkerConnections:
+    """
+    DB spojení vláken exekutoru jedné fáze.
+
+    Vlákno používá své spojení pro všechny své položky, takže se nepřipojuje znovu pro každou položku.
+    Po položce zavře jen spojení, které položka nechala nepoužitelné. Všechna spojení vláken se zavřou
+    až po skončení fáze, z hlavního vlákna: ``ThreadPoolExecutor`` nemá hook na ukončení vlákna.
+    """
+
+    def __init__(self):
+        """Inicializuje prázdný seznam spojení."""
+        self._lock = threading.Lock()
+        self._connections = {}
+
+    def after_task(self):
+        """
+        Ve vlákně exekutoru zaznamená jeho spojení a zavře ta, která položka nechala nepoužitelná.
+
+        Spojení se zavře, když zůstalo mimo režim autocommit (otevřená transakce), nebo když při něm
+        nastala chyba databáze a neprojde kontrolou ``is_usable()``. Zdravé spojení zůstane otevřené pro
+        další položku vlákna. Chyba při kontrole nebo zavření se zaloguje, aby nenahradila výsledek položky.
+        """
+        for connection in connections.all(initialized_only=True):
+            with self._lock:
+                self._connections[id(connection)] = connection
+            if connection.connection is None:
+                continue
+            try:
+                if connection.get_autocommit() != connection.settings_dict["AUTOCOMMIT"]:
+                    connection.close()
+                elif connection.errors_occurred:
+                    if connection.is_usable():
+                        connection.errors_occurred = False
+                    else:
+                        connection.close()
+            except Exception:
+                logger.exception("core.fedora_parallel.close_broken_connection_failed")
+
+    def close_all(self):
+        """
+        Po skončení vláken zavře z hlavního vlákna všechna zaznamenaná spojení.
+
+        Django spojení jiného vlákna zavřít nedovolí, proto se na dobu zavření povolí sdílení mezi
+        vlákny. Chyba při zavření jednoho spojení se zaloguje a nezastaví zavření ostatních.
+        """
+        with self._lock:
+            worker_connections = list(self._connections.values())
+            self._connections.clear()
+        for connection in worker_connections:
+            connection.inc_thread_sharing()
+            try:
+                connection.close()
+            except Exception:
+                logger.exception("core.fedora_parallel.close_worker_connection_failed")
+            finally:
+                connection.dec_thread_sharing()
+
+
+def _run_task(task: Callable[[Any], Any], item: Any, worker_connections: _WorkerConnections | None) -> Outcome:
     """
     Zpracuje jednu položku a převede výsledek nebo výjimku na ``Outcome``.
 
     :param task: Funkce zpracovávající jednu položku.
     :param item: Zpracovávaná položka.
-    :param close_connections: ``True`` ve vlákně exekutoru: po úloze se zavřou DB spojení tohoto
-        vlákna, aby po skončení fáze nezůstala otevřená. V hlavním vlákně se spojení nezavírají.
+    :param worker_connections: Ve vlákně exekutoru spojení fáze: po úloze se zaznamenají a zavřou jen
+        nepoužitelná, zbytek až po fázi. V hlavním vlákně ``None``, spojení se nezavírají.
     :return: ``SUCCESS`` s návratovou hodnotou úlohy, nebo ``FAILED`` s výjimkou a výpisem zásobníku.
     """
     try:
@@ -68,8 +130,8 @@ def _run_task(task: Callable[[Any], Any], item: Any, close_connections: bool) ->
     except Exception as exc:
         return Outcome(OutcomeStatus.FAILED, error=exc, traceback=traceback.format_exc())
     finally:
-        if close_connections:
-            connections.close_all()
+        if worker_connections is not None:
+            worker_connections.after_task()
 
 
 def run_parallel(
@@ -103,13 +165,16 @@ def run_parallel(
     stopped = False
     next_index = 0
     running = {}
+    worker_connections = _WorkerConnections()
     executor = ThreadPoolExecutor(max_workers=workers)
     try:
         while True:
             if not stopped and should_stop():
                 stopped = True
             while not stopped and next_index < len(items) and len(running) < workers * _QUEUED_PER_WORKER:
-                future = executor.submit(contextvars.copy_context().run, _run_task, task, items[next_index], True)
+                future = executor.submit(
+                    contextvars.copy_context().run, _run_task, task, items[next_index], worker_connections
+                )
                 running[future] = next_index
                 next_index += 1
             if not running:
@@ -120,6 +185,7 @@ def run_parallel(
                 yield index, items[index], future.result()
     finally:
         executor.shutdown(wait=True)
+        worker_connections.close_all()
     for index in range(next_index, len(items)):
         yield index, items[index], _UNATTEMPTED
 
@@ -140,4 +206,4 @@ def _run_inline(items: list, task: Callable[[Any], Any], should_stop: Callable[[
         if stopped:
             yield index, item, _UNATTEMPTED
             continue
-        yield index, item, _run_task(task, item, False)
+        yield index, item, _run_task(task, item, None)

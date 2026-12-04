@@ -3,11 +3,81 @@
 import contextvars
 import threading
 import time
+from unittest.mock import patch
 
 from core.fedora_parallel import OutcomeStatus, run_parallel
 from django.test import SimpleTestCase
 
 _marker = contextvars.ContextVar("marker", default=None)
+
+
+class _FakeConnection:
+    """Náhrada DB spojení jednoho vlákna, která zaznamenává zavření."""
+
+    def __init__(self):
+        """Vytvoří otevřené, zdravé spojení v režimu autocommit."""
+        self.connection = object()
+        self.settings_dict = {"AUTOCOMMIT": True}
+        self.errors_occurred = False
+        self.usable = True
+        self.thread_sharing = 0
+        self.closes = []
+
+    def get_autocommit(self):
+        """
+        Vrátí režim autocommit spojení.
+
+        :return: Vždy ``True``.
+        """
+        return True
+
+    def is_usable(self):
+        """
+        Vrátí, zda spojení projde kontrolou použitelnosti.
+
+        :return: Hodnota ``usable`` nastavená testem.
+        """
+        return self.usable
+
+    def inc_thread_sharing(self):
+        """Povolí sdílení spojení mezi vlákny."""
+        self.thread_sharing += 1
+
+    def dec_thread_sharing(self):
+        """Zruší povolení sdílení spojení mezi vlákny."""
+        self.thread_sharing -= 1
+
+    def close(self):
+        """Zaznamená vlákno a stav sdílení při zavření a spojení zavře."""
+        self.closes.append((threading.current_thread(), self.thread_sharing))
+        self.connection = None
+
+
+class _FakeConnections:
+    """Náhrada ``django.db.connections``: každé vlákno má své spojení."""
+
+    def __init__(self):
+        """Vytvoří prázdnou mapu spojení vláken."""
+        self.lock = threading.Lock()
+        self.by_thread = {}
+
+    def current(self):
+        """
+        Vrátí spojení aktuálního vlákna, případně ho vytvoří.
+
+        :return: ``_FakeConnection`` aktuálního vlákna.
+        """
+        with self.lock:
+            return self.by_thread.setdefault(threading.current_thread(), _FakeConnection())
+
+    def all(self, initialized_only=False):
+        """
+        Vrátí spojení aktuálního vlákna.
+
+        :param initialized_only: Ignoruje se.
+        :return: Seznam se spojením aktuálního vlákna.
+        """
+        return [self.current()]
 
 
 class RunParallelTest(SimpleTestCase):
@@ -146,3 +216,60 @@ class RunParallelTest(SimpleTestCase):
             [outcomes[i].status for i in range(4)],
             [OutcomeStatus.SUCCESS, OutcomeStatus.FAILED, OutcomeStatus.SUCCESS, OutcomeStatus.SUCCESS],
         )
+
+    def test_worker_connection_is_reused_and_closed_after_phase(self):
+        """Zdravé spojení vlákna se mezi položkami nezavírá; zavře se jednou po fázi z hlavního vlákna."""
+        fake_connections = _FakeConnections()
+        closes_during_phase = []
+
+        def task(item):
+            closes_during_phase.extend(fake_connections.current().closes)
+
+        with patch("core.fedora_parallel.connections", fake_connections):
+            self.collect(range(6), task, workers=2)
+
+        self.assertEqual(closes_during_phase, [])
+        self.assertTrue(fake_connections.by_thread)
+        for connection in fake_connections.by_thread.values():
+            self.assertEqual(connection.closes, [(threading.main_thread(), 1)])
+            self.assertEqual(connection.thread_sharing, 0)
+
+    def test_unusable_worker_connection_is_closed_after_its_item(self):
+        """Spojení, které položka nechala po chybě databáze nepoužitelné, se zavře hned ve vlákně."""
+        fake_connections = _FakeConnections()
+
+        def task(item):
+            connection = fake_connections.current()
+            connection.errors_occurred = True
+            connection.usable = False
+
+        with patch("core.fedora_parallel.connections", fake_connections):
+            self.collect(range(1), task, workers=2)
+
+        (connection,) = fake_connections.by_thread.values()
+        worker_thread, thread_sharing = connection.closes[0]
+        self.assertIsNot(worker_thread, threading.main_thread())
+        self.assertEqual(thread_sharing, 0)
+
+    def test_worker_connection_usable_after_error_is_kept(self):
+        """Spojení, které po chybě databáze projde kontrolou, zůstane otevřené a chyba se vynuluje."""
+        fake_connections = _FakeConnections()
+
+        def task(item):
+            fake_connections.current().errors_occurred = True
+
+        with patch("core.fedora_parallel.connections", fake_connections):
+            self.collect(range(1), task, workers=2)
+
+        (connection,) = fake_connections.by_thread.values()
+        self.assertFalse(connection.errors_occurred)
+        self.assertEqual(connection.closes, [(threading.main_thread(), 1)])
+
+    def test_inline_mode_closes_no_connection(self):
+        """Při postupném zpracování v hlavním vlákně se spojení nezavírají."""
+        fake_connections = _FakeConnections()
+
+        with patch("core.fedora_parallel.connections", fake_connections):
+            self.collect(range(3), lambda item: fake_connections.current(), workers=1)
+
+        self.assertEqual(fake_connections.current().closes, [])
