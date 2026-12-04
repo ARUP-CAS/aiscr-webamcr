@@ -114,14 +114,7 @@ class Model3DTable(SearchTable):
         soubor = prvni_soubor_dle_nazvu(record.soubory.soubory.all())
         if soubor is not None:
             soubor: Soubor
-            thumbnail_url = reverse(
-                "core:download_thumbnail",
-                args=(
-                    "model3d",
-                    record.ident_cely,
-                    soubor.id,
-                ),
-            )
+            thumbnail_url = soubor.thumbnail_url("model3d", record.ident_cely)
             thumbnail_large_url = reverse(
                 "core:download_thumbnail_large",
                 args=(
@@ -268,14 +261,7 @@ class DokumentTable(SearchTable):
             soubor = None
         if soubor is not None:
             soubor: Soubor
-            thumbnail_url = reverse(
-                "core:download_thumbnail",
-                args=(
-                    "dokument",
-                    record.ident_cely,
-                    soubor.id,
-                ),
-            )
+            thumbnail_url = soubor.thumbnail_url("dokument", record.ident_cely)
             thumbnail_large_url = reverse(
                 "core:download_thumbnail_large",
                 args=(
