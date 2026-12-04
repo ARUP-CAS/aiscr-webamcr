@@ -88,7 +88,9 @@ Generování náhledů u všech nahrávaných obrázků:
 - **JPEG** se dekóduje přes ``Image.draft`` rovnou ve zmenšeném měřítku (1/8), takže i obrázek se stovkami milionů
   pixelů stojí v paměti jen desítky MB. Pillow kontroluje limit ``Image.MAX_IMAGE_PIXELS`` už v ``Image.open`` a nad
   jeho dvojnásobkem obrázek nevrátí, proto se JPEG v takovém případě otevře přímo přes ``JpegImageFile`` a platí
-  vlastní strop ``THUMB_JPEG_MAX_PIXELS`` (1 miliarda pixelů); nad ním se použije ikona typu.
+  vlastní strop ``THUMB_JPEG_MAX_PIXELS`` (1 miliarda pixelů); nad ním se použije ikona typu. U **progresivního JPEG**
+  ``draft`` paměť neušetří (dekodér drží koeficienty celého obrazu, naměřeno +310 MB při 100 milionech pixelů proti
+  +11 MB u baseline), proto pro něj platí nižší strop ``THUMB_PROGRESSIVE_JPEG_MAX_PIXELS`` (100 milionů pixelů).
 - **Ostatní formáty** (PNG, TIFF, BMP a další) se dekódují celé, a proto se u nich po otevření (jen hlavička)
   hlídá práh ``MAX_THUMBNAIL_PIXELS`` (200 milionů pixelů, šířka krát výška). Větší obrázek se nedekóduje a místo
   náhledu se rovnou použije ikona, jako při neúspěšném generování.

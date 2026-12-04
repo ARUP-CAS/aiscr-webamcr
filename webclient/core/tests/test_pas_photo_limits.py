@@ -254,3 +254,45 @@ class ThumbnailGenerationTests(SimpleTestCase):
         with mock.patch.object(Soubor, "get_thumb_icon", return_value=(None, "image/png")):
             result = self.generate("mala.png", small, False)
         self.assertEqual(Image.open(result).size, (100, 50))
+
+
+def progressive_jpeg_with_declared_size(width, height):
+    """Vyrobí malý progresivní JPEG, v jehož hlavičce (``SOF2``) je jiný rozměr (simulace obrovského obrázku).
+
+    :param width: Rozměr zapsaný do hlavičky.
+    :param height: Rozměr zapsaný do hlavičky.
+    :return: Bajty JPEG; dekódovat se nedá, otevřít ano.
+    """
+    out = io.BytesIO()
+    Image.new("RGB", (64, 64), (120, 80, 40)).save(out, "JPEG", progressive=True)
+    data = bytearray(out.getvalue())
+    sof = data.index(b"\xff\xc2")
+    data[sof + 5 : sof + 9] = struct.pack(">HH", height, width)
+    return bytes(data)
+
+
+class ProgressiveJpegThumbnailTests(SimpleTestCase):
+    """Progresivní JPEG drží v paměti koeficienty celého obrazu, ``draft`` ji neušetří, proto má nižší strop."""
+
+    def test_progressive_jpeg_above_its_ceiling_is_rejected(self):
+        """Progresivní JPEG nad ``THUMB_PROGRESSIVE_JPEG_MAX_PIXELS`` se odmítne (náhled bude ikona)."""
+        data = progressive_jpeg_with_declared_size(12000, 12000)  # 144 Mpx
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            with self.assertRaises(Image.DecompressionBombError):
+                open_for_thumbnail(io.BytesIO(data))
+
+    def test_progressive_jpeg_above_pillow_hard_limit_is_rejected(self):
+        """Stejně se odmítne i progresivní JPEG nad 2× ``MAX_IMAGE_PIXELS`` (otevírá se přímo)."""
+        with self.assertRaises(Image.DecompressionBombError):
+            open_for_thumbnail(io.BytesIO(progressive_jpeg_with_declared_size(21000, 21000)))
+
+    def test_progressive_jpeg_below_ceiling_opens(self):
+        """Progresivní JPEG pod stropem se otevře."""
+        opened = open_for_thumbnail(io.BytesIO(progressive_jpeg_with_declared_size(9000, 9000)))
+        self.assertEqual(opened.size, (9000, 9000))
+
+    def test_baseline_jpeg_with_same_size_still_opens(self):
+        """Baseline JPEG stejné velikosti se otevře (``draft`` u něj paměť šetří)."""
+        opened = open_for_thumbnail(io.BytesIO(jpeg_with_declared_size(12000, 12000)))
+        self.assertEqual(opened.size, (12000, 12000))

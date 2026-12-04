@@ -58,6 +58,13 @@ Funkce
    :param limit: Nejdelší povolená strana v pixelech.
    :return: ``True`` jen při prokázaném překročení; u nerozpoznaného rozměru ``False``.
 
+.. py:function:: _check_jpeg_pixels(opened)
+
+   Ověří počet pixelů JPEG proti stropům pro náhled (obecnému a pro progresivní kódování).
+
+   :param opened: Otevřený, dosud nedekódovaný JPEG.
+   :raises Image.DecompressionBombError: Pokud JPEG strop překračuje.
+
 .. py:function:: open_for_thumbnail(image)
 
    Otevře obrázek pro generování náhledu; JPEG i nad limitem Pillow, aby šel zmenšit přes ``Image.draft``.
@@ -66,7 +73,9 @@ Funkce
    ``DecompressionBombError`` a obraz nevrátí, takže nejde zavolat ``draft``). U JPEG se proto při této chybě
    soubor otevře přímo přes ``JpegImageFile``, který kontrolu nedělá, a uplatní se vlastní strop
    ``THUMB_JPEG_MAX_PIXELS``. JPEG se dekóduje až při ``Image.thumbnail`` (``draft`` jej čte rovnou
-   v měřítku 1/8), takže stojí desítky MB i u stovek Mpx.
+   v měřítku 1/8), takže baseline JPEG stojí desítky MB i u stovek Mpx. U progresivního JPEG to neplatí
+   (dekodér drží koeficienty celého obrazu), proto pro něj platí nižší strop
+   ``THUMB_PROGRESSIVE_JPEG_MAX_PIXELS``. Víceskenový baseline JPEG, který Pillow neoznačí, se tím nezachytí.
 
    Ostatní formáty se dekódují celé, proto se u nich po otevření (jen hlavička) hlídá práh
    ``MAX_THUMBNAIL_PIXELS``. Platí i pro formáty, jejichž rozměr známe jen z Pillow (např. BMP).

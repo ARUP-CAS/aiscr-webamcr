@@ -876,3 +876,59 @@ class IfdBoundaryAndTrailerTests(SimpleTestCase):
         """Neplatný kandidát bez EXIF a XMP (např. video) se přeskočí a soubor se nemění."""
         data = plain_jpeg() + b"\xff\xd8\xff\xe1\x00\x01" + b"video payload"
         self.assertEqual(remove_gps_lossless(data), (data, False))
+
+
+def tiff_with_thumbnails(thumbnails, shared=False):
+    """Složí TIFF s řetězem IFD, z nichž každý odkazuje na JPEG miniaturu (tagy 0x0201/0x0202).
+
+    :param thumbnails: Seznam miniatur; i-tý IFD odkazuje na i-tou (nebo vždy na první, je-li ``shared``).
+    :param shared: Zda všechny IFD sdílejí první miniaturu.
+    :return: Bajty TIFF.
+    """
+    e = "<"
+    ifd_size = 2 + 2 * 12 + 4
+    count = len(thumbnails)
+    data_start = 8 + count * ifd_size
+    offsets, blob = [], b""
+    for thumb in thumbnails:
+        offsets.append(data_start + len(blob))
+        blob += thumb
+    body = b""
+    for i in range(count):
+        index = 0 if shared else i
+        nxt = 8 + (i + 1) * ifd_size if i + 1 < count else 0
+        body += struct.pack(e + "H", 2)
+        body += struct.pack(e + "HHII", 0x0201, 4, 1, offsets[index])
+        body += struct.pack(e + "HHII", 0x0202, 4, 1, len(thumbnails[index]))
+        body += struct.pack(e + "I", nxt)
+    return b"II*\x00" + struct.pack(e + "I", 8) + body + blob
+
+
+class ThumbnailBudgetTests(SimpleTestCase):
+    """Miniatury v EXIF se prohledávají jednou a mají souhrnný rozpočet (review PR #4603)."""
+
+    def many_segments_jpeg(self, segments=2000):
+        """Vytvoří JPEG z mnoha prázdných segmentů COM (jeho průchod je drahý).
+
+        :param segments: Počet segmentů.
+        :return: Bajty JPEG.
+        """
+        return b"\xff\xd8" + b"\xff\xfe\x00\x02" * segments + b"\xff\xd9"
+
+    def test_shared_thumbnail_is_scanned_once(self):
+        """Stovky IFD sdílejících jednu miniaturu ji prohledají jen jednou, ne pro každý IFD."""
+        data = tiff_with_thumbnails([self.many_segments_jpeg()] * 300, shared=True)
+        import core.gps_strip as module
+
+        with mock.patch.object(module, "_scan_jpeg", wraps=module._scan_jpeg) as scan:
+            self.assertEqual(remove_gps_lossless(data), (data, False))
+        self.assertEqual(scan.call_count, 1)
+
+    def test_total_thumbnail_bytes_are_budgeted(self):
+        """Souhrn bajtů odlišných miniatur je omezen; překročení se odmítne."""
+        thumbs = [self.many_segments_jpeg(500 + i) for i in range(5)]
+        data = tiff_with_thumbnails(thumbs)
+        self.assertEqual(remove_gps_lossless(data), (data, False))
+        with mock.patch("core.gps_strip._MAX_THUMB_SCAN_BYTES", 4000):
+            with self.assertRaises(GpsStripError):
+                remove_gps_lossless(data)

@@ -70,6 +70,8 @@ _GPS_NEEDLES = tuple(
     "GPS".encode(encoding) for encoding in ("ascii", "utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be")
 )
 _MAX_THUMB_DEPTH = 3
+#: Souhrn bajtů miniatur, které se za celý průchod smějí prohledat (každá odlišná miniatura se prohledá jednou).
+_MAX_THUMB_SCAN_BYTES = 8 * 1024 * 1024
 #: Nejvyšší počet pokusů o rozbor JPEG za koncem hlavního obrazu (brání opakovanému prohledávání zbytku souboru).
 _MAX_TRAILING_CANDIDATES = 64
 _MAX_SUB_IFDS = 1000
@@ -106,6 +108,9 @@ class _Context:
         #: Souhrn záznamů IFD a rozbalených bajtů PNG textu za celý průchod (rozpočty proti zneužití).
         self.entries = 0
         self.inflated = 0
+        #: Již prohledané miniatury ``(začátek, délka)`` a souhrn jejich bajtů (sdílená miniatura se neprochází znovu).
+        self.thumbs = set()
+        self.thumb_bytes = 0
         #: Nalezené GPS IFD jako dvojice ``(pořadí bajtů, {tag: (typ, počet, bajty hodnoty)})``.
         self.gps_ifds = []
 
@@ -303,6 +308,12 @@ class _Tiff:
         length = min(length, self.end - begin)
         if bytes(self.buf[begin : begin + 3]) != _JPEG_SOI:
             return
+        if (begin, length) in self.ctx.thumbs:
+            return
+        self.ctx.thumbs.add((begin, length))
+        self.ctx.thumb_bytes += length
+        if self.ctx.thumb_bytes > _MAX_THUMB_SCAN_BYTES:
+            raise GpsStripError("Miniatury v EXIF jsou dohromady příliš velké")
         if self.ctx.depth >= _MAX_THUMB_DEPTH:
             raise GpsStripError("Příliš hluboké vnoření miniatur")
         self.ctx.depth += 1

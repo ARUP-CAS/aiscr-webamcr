@@ -16,6 +16,10 @@ PAS_MAX_IMAGE_SIDE_PX = 20000
 MAX_THUMBNAIL_PIXELS = 200_000_000
 #: Strop počtu pixelů JPEG, u něhož se ještě generuje náhled (dekóduje se zmenšeně přes ``Image.draft``).
 THUMB_JPEG_MAX_PIXELS = 1_000_000_000
+#: Strop počtu pixelů progresivního JPEG, u něhož se ještě generuje náhled. Progresivní JPEG má více skenů, takže
+#: dekodér drží v paměti koeficienty celého obrazu a ``Image.draft`` paměť neušetří (zhruba 3 B/px u 4:2:0, 6 B/px
+#: u 4:4:4; naměřeno +310 MB při 100 Mpx proti +11 MB u baseline JPEG).
+THUMB_PROGRESSIVE_JPEG_MAX_PIXELS = 100_000_000
 
 _MAX_TIFF_IFDS = 1000
 #: Souhrnný počet záznamů IFD přes všechny snímky TIFF (brání práci s překrývajícími se poli záznamů).
@@ -159,6 +163,24 @@ def exceeds_max_side(data, limit=PAS_MAX_IMAGE_SIDE_PX):
     return size is not None and max(size) > limit
 
 
+def _check_jpeg_pixels(opened):
+    """Ověří počet pixelů JPEG proti stropům pro náhled (obecnému a pro progresivní kódování).
+
+    :param opened: Otevřený, dosud nedekódovaný JPEG.
+    :raises Image.DecompressionBombError: Pokud JPEG strop překračuje.
+    """
+    pixels = opened.width * opened.height
+    if pixels > THUMB_JPEG_MAX_PIXELS:
+        raise Image.DecompressionBombError(
+            f"JPEG ({pixels} pixelů) překračuje limit náhledu {THUMB_JPEG_MAX_PIXELS} pixelů."
+        )
+    if opened.info.get("progressive") and pixels > THUMB_PROGRESSIVE_JPEG_MAX_PIXELS:
+        raise Image.DecompressionBombError(
+            f"Progresivní JPEG ({pixels} pixelů) překračuje limit náhledu "
+            f"{THUMB_PROGRESSIVE_JPEG_MAX_PIXELS} pixelů."
+        )
+
+
 def open_for_thumbnail(image):
     """Otevře obrázek pro generování náhledu; JPEG i nad limitem Pillow, aby šel zmenšit přes ``Image.draft``.
 
@@ -166,7 +188,9 @@ def open_for_thumbnail(image):
     ``DecompressionBombError`` a obraz nevrátí, takže nejde zavolat ``draft``). U JPEG se proto při této chybě
     soubor otevře přímo přes ``JpegImageFile``, který kontrolu nedělá, a uplatní se vlastní strop
     ``THUMB_JPEG_MAX_PIXELS``. JPEG se dekóduje až při ``Image.thumbnail`` (``draft`` jej čte rovnou
-    v měřítku 1/8), takže stojí desítky MB i u stovek Mpx.
+    v měřítku 1/8), takže baseline JPEG stojí desítky MB i u stovek Mpx. U progresivního JPEG to neplatí
+    (dekodér drží koeficienty celého obrazu), proto pro něj platí nižší strop
+    ``THUMB_PROGRESSIVE_JPEG_MAX_PIXELS``. Víceskenový baseline JPEG, který Pillow neoznačí, se tím nezachytí.
 
     Ostatní formáty se dekódují celé, proto se u nich po otevření (jen hlavička) hlídá práh
     ``MAX_THUMBNAIL_PIXELS``. Platí i pro formáty, jejichž rozměr známe jen z Pillow (např. BMP).
@@ -183,13 +207,11 @@ def open_for_thumbnail(image):
             raise
         image.seek(0)
         opened = JpegImagePlugin.JpegImageFile(image)
-        pixels = opened.width * opened.height
-        if pixels > THUMB_JPEG_MAX_PIXELS:
-            raise Image.DecompressionBombError(
-                f"JPEG ({pixels} pixelů) překračuje limit náhledu {THUMB_JPEG_MAX_PIXELS} pixelů."
-            )
+        _check_jpeg_pixels(opened)
         return opened
-    if opened.format != "JPEG" and opened.width * opened.height > MAX_THUMBNAIL_PIXELS:
+    if opened.format == "JPEG":
+        _check_jpeg_pixels(opened)
+    elif opened.width * opened.height > MAX_THUMBNAIL_PIXELS:
         raise Image.DecompressionBombError(
             f"Obrázek ({opened.width * opened.height} pixelů) překračuje limit náhledu {MAX_THUMBNAIL_PIXELS} pixelů."
         )
