@@ -11134,6 +11134,14 @@ msgid "pas.forms.te_uzivatel_email.error.wrongGroup"
 msgstr ""
 "User with email address {email} does not exist or cannot be a manager."
 
+#: pas/forms.py:94
+msgid "pas.forms.presunNalezForm.projekt.tooltip"
+msgstr "Project to which the find will be moved."
+
+#: pas/forms.py:95
+msgid "pas.forms.presunNalezForm.projekt.label"
+msgstr "Project"
+
 #: pas/forms.py:79
 msgid "pas.forms.potvrditNalezForm.prenado.choice.ano"
 msgstr "Yes"
@@ -11906,6 +11914,14 @@ msgstr "Our records"
 #: pas/views.py:862
 msgid "pas.views.samostatnyNalezListView.header.default"
 msgstr "Select"
+
+#: pas/views.py:1027
+msgid "pas.views.presunout.title.text"
+msgstr "Move individual find"
+
+#: pas/views.py:1029
+msgid "pas.views.presunout.submitButton.text"
+msgstr "Move"
 
 #: pas/views.py:1022
 msgid "pas.views.smazat.title.text"
@@ -15423,6 +15439,10 @@ msgstr "History"
 #: templates/toolbar_pas.html:59
 msgid "templates.toolbarPas.smazatNalez.label"
 msgstr "Delete find"
+
+#: templates/toolbar_pas.html:62
+msgid "templates.toolbarPas.presunoutNalez.label"
+msgstr "Move find"
 
 #: templates/toolbar_pas.html:62
 msgid "templates.toolbarPas.digiArchivLink.label"

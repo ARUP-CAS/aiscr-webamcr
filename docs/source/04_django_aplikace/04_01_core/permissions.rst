@@ -204,6 +204,7 @@ Používá se pro bližší specifikaci akce či součásti view, pro které se 
 - ``pas_potvrdit``
 - ``pas_vratit``
 - ``pas_smazat``
+- ``pas_presunout``
 - ``pas_ulozeni_edit``
 - ``pas_zapsat_do_projektu``
 - ``mapa_pas``
@@ -282,4 +283,4 @@ Používá se pro bližší specifikaci akce či součásti view, pro které se 
 - ``vypis_ez``
 - ``historie_fedora``
 
-**Celkem:** 153 akcí
+**Celkem:** 154 akcí

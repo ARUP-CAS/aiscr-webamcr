@@ -403,6 +403,19 @@ Funkce
 
    :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``JsonResponse()``, výsledek volání ``render()``.
 
+.. py:function:: presunout(request, ident_cely)
+
+   Funkce pohledu pro přesun samostatného nálezu do jiného projektu pomocí modalu.
+
+   Přístup má jen uživatel, který může nález editovat (bez ohledu na ``predano_organizace``). Nález dostane nový
+   ident podle cílového projektu, soubory a historie se zachovají, ve Fedoře vznikne nový kontejner
+   s ``dcterms:replaces`` a původní se označí jako smazaný (viz ``SamostatnyNalez.presun_do_projektu``).
+
+   :param request: Požadavek; používá se ``method``, ``POST`` a ``user``.
+   :param ident_cely: Ident přesouvaného samostatného nálezu.
+   :return: ``JsonResponse`` s adresou přesměrování po POST, jinak vykreslený modal s výběrem projektu.
+   :raises PermissionDenied: Pokud uživatel nemá oprávnění nález přesunout.
+
 .. py:function:: smazat(request, ident_cely)
 
    Funkce pohledu pro smazání samostatného nálezu pomocí modalu.

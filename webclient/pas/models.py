@@ -1,3 +1,5 @@
+import logging
+from contextvars import ContextVar
 from functools import cached_property
 
 from core.connectors import RedisConnector
@@ -18,11 +20,11 @@ from core.constants import (
     VRACENI_SN,
     ZAPSANI_SN,
 )
-from core.models import ModelWithMetadata, SouborVazby, prvni_soubor_dle_nazvu
+from core.models import ModelWithMetadata, Permissions, SouborVazby, check_permissions, prvni_soubor_dle_nazvu
 from django.conf import settings
 from django.contrib.gis.db import models as pgmodels
 from django.core.exceptions import PermissionDenied
-from django.db import models
+from django.db import models, transaction
 from django.db.models import CheckConstraint, Prefetch, Q
 from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
@@ -39,6 +41,55 @@ from heslar.models import Heslar, RuianKatastr
 from historie.models import Historie, HistorieVazby
 from projekt.models import Projekt
 from uzivatel.models import Organizace, Osoba, User
+
+logger = logging.getLogger(__name__)
+
+# Při kontrole oprávnění k přesunu nálezu do jiného projektu se nesmí přihlížet k organizaci ``predano_organizace``,
+# jinak by si cílové muzeum mohlo nálezy "krást" do svých projektů.
+_ignore_predano_organizace = ContextVar("pas_ignore_predano_organizace", default=False)
+
+
+class PresunNalezuNeniMozny(Exception):
+    """Nález už není ve výchozím projektu (souběžný nebo opakovaný přesun), proto se nepřesouvá znovu."""
+
+
+def _zaradit_skryti_igsn(novy_ident, puvodni_ident, puvodni_igsn):
+    """
+    Zařadí po commitu přesunu úlohu, která skryje původní IGSN v DataCite (s opakováním při chybě).
+
+    Selhání zařazení (např. nedostupný broker) se zaloguje jako chyba s původním identem a IGSN; přesun je už hotový.
+
+    :param novy_ident: Ident nálezu po přesunu.
+    :param puvodni_ident: Ident nálezu před přesunem.
+    :param puvodni_igsn: IGSN nálezu před přesunem.
+    """
+    from pas.tasks import skryt_igsn_po_presunu
+
+    try:
+        skryt_igsn_po_presunu.delay(novy_ident, puvodni_ident, puvodni_igsn)
+    except Exception:
+        logger.exception(
+            "pas.models.presun.igsn_task_enqueue_failed",
+            extra={"ident_cely": novy_ident, "puvodni_ident": puvodni_ident, "igsn": puvodni_igsn},
+        )
+
+
+def check_presun_permission(user, sn):
+    """
+    Ověří, zda může uživatel přesunout samostatný nález do jiného projektu.
+
+    Platí samostatné oprávnění ``pas_presunout`` (pravidla v ``uzivatelska_prava.csv``, ve výchozím stavu shodná s
+    ``pas_edit``), ale vlastnictví odvozené z pole ``predano_organizace`` se při kontrole ignoruje.
+
+    :param user: Uživatel, jehož oprávnění se ověřuje.
+    :param sn: Samostatný nález, který se má přesunout.
+    :return: ``True``, pokud uživatel nález smí přesunout, jinak ``False``.
+    """
+    token = _ignore_predano_organizace.set(True)
+    try:
+        return check_permissions(Permissions.actionChoices.pas_presunout, user, sn.ident_cely)
+    finally:
+        _ignore_predano_organizace.reset(token)
 
 
 class SamostatnyNalez(ExportModelOperationsMixin("samostatny_nalez"), ModelWithMetadata):
@@ -455,7 +506,8 @@ class SamostatnyNalez(ExportModelOperationsMixin("samostatny_nalez"), ModelWithM
         """
         Vrací create org.
 
-        Zahrnuje organizaci projektu i cílovou organizaci nálezu (``predano_organizace``), pokud je nastavena.
+        Zahrnuje organizaci projektu i cílovou organizaci nálezu (``predano_organizace``), pokud je nastavena
+        a nejde o kontrolu oprávnění k přesunu nálezu (viz ``check_presun_permission``).
 
         :return: Vrací n-tici.
         """
@@ -463,7 +515,7 @@ class SamostatnyNalez(ExportModelOperationsMixin("samostatny_nalez"), ModelWithM
         proj_org = self.projekt.organizace
         if proj_org:
             orgs.append(proj_org)
-        if self.predano_organizace and self.predano_organizace != proj_org:
+        if self.predano_organizace and self.predano_organizace != proj_org and not _ignore_predano_organizace.get():
             orgs.append(self.predano_organizace)
         return tuple(orgs)
 
@@ -537,6 +589,75 @@ class SamostatnyNalez(ExportModelOperationsMixin("samostatny_nalez"), ModelWithM
             )
         )
         return RedisConnector.prepare_models_for_redis(SamostatnyNalezTable(data=data))
+
+    def presun_do_projektu(self, novy_projekt, user, fedora_transaction):
+        """
+        Přesune nález do jiného projektu.
+
+        Nález dostane nový ident podle cílového projektu, v databázi zůstává stejný záznam (tím se zachová historie
+        nálezu i jeho souborů). Kontejner a soubory ve Fedoře se přesunou přes ``record_ident_change`` s
+        ``delete_container=False`` (původní kontejner se označí jako smazaný a nový dostane ``dcterms:replaces``).
+        Již přidělené IGSN se v nálezu vyprázdní a nové se přidělí při další archivaci. Skrytí původního záznamu
+        v DataCite (nevratné) se po commitu DB a Fedory zařadí jako Celery úloha s opakováním, takže při selhání
+        nezůstane nález s mrtvým IGSN. Před výpočtem identu se ve stálém pořadí zamknou oba projekty a přesouvaný
+        nález se znovu načte z DB, aby se neuložila zastaralá data. Údaj ``původní ident -> nový ident`` se doplní
+        do poznámky záznamu SN01 v historii. Fedora transakci uzavírá až poslední ``save()`` (callback po commitu DB).
+
+        :param novy_projekt: Cílový projekt typu průzkum.
+        :param user: Uživatel provádějící přesun (nepoužívá se; historie přesunu se doplňuje do existujícího záznamu SN01).
+        :param fedora_transaction: Aktivní Fedora transakce nálezu.
+        :raises MaximalIdentNumberError: Pokud cílový projekt již dosáhl maxima nálezů.
+        :raises PresunNalezuNeniMozny: Pokud už nález není ve výchozím projektu.
+        """
+        from core.ident_cely import get_sn_ident
+
+        puvodni_projekt_id = self.projekt_id
+        # Oba projekty se zamykají najednou ve stálém pořadí (podle pk): souběžné přesuny tam a zpět se nezablokují
+        # a nikdo si nevezme stejný ident. Poté se zamkne a znovu načte přesouvaný nález i oba projekty, aby se
+        # neuložila zastaralá data (např. souběžná úprava uložení nebo stavu projektu).
+        list(
+            Projekt.objects.select_for_update()
+            .filter(pk__in={puvodni_projekt_id, novy_projekt.pk})
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+        SamostatnyNalez.objects.select_for_update().get(pk=self.pk)
+        self.refresh_from_db()
+        if self.projekt_id != puvodni_projekt_id or self.projekt_id == novy_projekt.pk:
+            # Souběžný nebo opakovaný přesun už nález přesunul; nesmí se přečíslovat podruhé.
+            raise PresunNalezuNeniMozny(self.ident_cely)
+        old_projekt = self.projekt
+        novy_projekt.refresh_from_db()
+        old_ident = self.ident_cely
+        new_ident = get_sn_ident(novy_projekt)
+        self.active_transaction = fedora_transaction
+        puvodni_igsn = self.igsn
+        self.igsn = None
+        self.projekt = novy_projekt
+        self.ident_cely = new_ident
+        self.save()
+        self.record_ident_change(old_ident, fedora_transaction, delete_container=False)
+        poznamka = f"{old_ident} -> {new_ident}"
+        zapsani = self.historie.historie_set.filter(typ_zmeny=ZAPSANI_SN).order_by("datum_zmeny", "pk").first()
+        if zapsani is not None:
+            zapsani.poznamka = f"{zapsani.poznamka}\n{poznamka}" if zapsani.poznamka else poznamka
+            zapsani.save()
+        else:
+            # Záznam SN01 se nevytváří: jeho uživatel určuje vlastníka nálezu a přesouvající uživatel by jím neoprávněně
+            # (trvale) získal vlastnická práva.
+            logger.warning("pas.models.presun.zapsani_sn_chybi", extra={"ident_cely": new_ident})
+        for projekt in (old_projekt, novy_projekt):
+            projekt.set_pristupnost()
+            projekt.active_transaction = fedora_transaction
+            projekt.save()
+        if puvodni_igsn:
+            # Registrováno před callbackem zavírajícím Fedora transakci: DB už je v té chvíli commitnutá, takže
+            # selhání Fedory nesmí zabránit skrytí původního IGSN (selhání commitu DB callbacky nespustí vůbec).
+            transaction.on_commit(lambda: _zaradit_skryti_igsn(new_ident, old_ident, puvodni_igsn))
+        # Zavření Fedora transakce se zaregistruje až jako poslední ``on_commit`` callback, jinak by se předchozí
+        # zápisy (``dcterms:replaces``, metadata projektů) spouštěly na už uzavřené transakci.
+        self.close_active_transaction_when_finished = True
+        self.save()
 
     def set_igsn(self):
         """Nastaví igsn. v aplikaci."""

@@ -2981,7 +2981,12 @@ INSERT DATA { <> dcterms:type "deleted" .};"""
             headers = {
                 "Content-Type": "application/sparql-update",
             }
-            data = "INSERT DATA {<> <http://purl.org/dc/terms/type> 'deleted'}"
+            # Stejně jako ``record_deletion``: dřívější značka ``restored`` (kontejner byl už jednou obnoven)
+            # se odstraní, aby kontejner nebyl současně ``deleted`` i ``restored``.
+            data = (
+                "DELETE WHERE {<> <http://purl.org/dc/terms/type> 'restored'};"
+                "INSERT DATA {<> <http://purl.org/dc/terms/type> 'deleted'}"
+            )
             self._send_request(url, FedoraRequestType.CHANGE_IDENT_CONNECT_RECORDS_6, headers=headers, data=data)
         logger.debug(
             "core_repository_connector.record_ident_change.end",

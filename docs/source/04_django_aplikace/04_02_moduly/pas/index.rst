@@ -13,3 +13,4 @@ Dokumentace modulu pas.
    signals
    filters
    tables
+   tasks
