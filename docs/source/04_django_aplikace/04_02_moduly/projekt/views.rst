@@ -17,7 +17,7 @@ Třídy
       Vrátí soubory projektu ve stejném pořadí jako detail projektu.
 
       :param zaznam: Projekt, jehož soubory se zobrazují.
-      :return: Queryset souborů z ``Projekt.get_soubory()``.
+      :return: Queryset souborů z ``Projekt.get_soubory()``, nebo ``None``, pokud projekt vazbu souborů nemá.
 
    .. py:method:: get_show()
 

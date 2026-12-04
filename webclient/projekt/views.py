@@ -225,9 +225,9 @@ class ProjektSouboryTableView(SouboryTableView):
         Vrátí soubory projektu ve stejném pořadí jako detail projektu.
 
         :param zaznam: Projekt, jehož soubory se zobrazují.
-        :return: Queryset souborů z ``Projekt.get_soubory()``.
+        :return: Queryset souborů z ``Projekt.get_soubory()``, nebo ``None``, pokud projekt vazbu souborů nemá.
         """
-        return zaznam.get_soubory()
+        return zaznam.get_soubory() if zaznam.soubory else None
 
     def get_show(self, zaznam, user):
         """
