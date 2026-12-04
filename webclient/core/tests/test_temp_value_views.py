@@ -69,8 +69,22 @@ class TempValueViewsAuthTest(SimpleTestCase):
 
         response = self._call(views.AbortDownloadUpdateTempValueView, VLASTNI)
         self.assertEqual(response.status_code, 200)
-        self.assertIsNotNone(self.redis.get(VLASTNI + "_stat"))
+        # ``create_export`` bere export za zrušený jen při přesné hodnotě ``-1``; TTL musí zůstat zachován.
+        self.assertEqual(self.redis.get(VLASTNI + "_stat"), "-1")
+        self.assertEqual(self.redis.ttl(VLASTNI + "_stat"), 3500)
 
         response = self._call(views.DeleteTempValueView, VLASTNI)
         self.assertEqual(response.status_code, 200)
         self.assertIsNone(self.redis.get(VLASTNI))
+
+    def test_email_s_plusem_a_zakodovany_klic(self):
+        """E-mail s ``+`` funguje, pokud klient klíč zakóduje (``encodeURIComponent`` v export_modal.html)."""
+        email = "jan+test@example.cz"
+        klic = "export_jan+test(at)example.cz_ABCDEF"
+        self.redis.set(klic, b'{"percent": 7, "text": "y"}')
+        request = self.factory.get("/x", {"temp_name": klic})
+        self.assertIn("%2B", request.META["QUERY_STRING"])
+        request.user = SimpleNamespace(is_authenticated=True, email=email)
+        response = views.ReadTempValueView.as_view()(request)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.content)["percent"], 7)
