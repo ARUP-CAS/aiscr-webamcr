@@ -140,8 +140,9 @@ def run_parallel(
     """
     Zpracuje položky souběžně v nejvýš ``workers`` vláknech a vrací výsledky, jak dobíhají.
 
-    Když ``should_stop`` vrátí ``True``, žádná další položka se už nespustí: rozběhnuté úlohy doběhnou
-    a jejich výsledky se vrátí, nespuštěné položky se nakonec vrátí jako ``UNATTEMPTED``. Neúspěch
+    Když ``should_stop`` vrátí ``True``, žádná další položka se už nespustí: úlohy čekající ve frontě
+    exekutoru se zruší a vrátí jako ``UNATTEMPTED``, rozběhnuté úlohy doběhnou a jejich výsledky se
+    vrátí, neodeslané položky se nakonec vrátí také jako ``UNATTEMPTED``. Neúspěch
     položky sám nic nezastaví; zda se po chybě pokračuje, rozhoduje volající přes ``should_stop``.
     ``should_stop`` se volá v hlavním vlákně před první položkou, po převzetí výsledků a pak nejméně
     jednou za ``_WAIT_TIMEOUT`` sekund.
@@ -171,6 +172,9 @@ def run_parallel(
         while True:
             if not stopped and should_stop():
                 stopped = True
+                for future in [future for future in running if future.cancel()]:
+                    index = running.pop(future)
+                    yield index, items[index], _UNATTEMPTED
             while not stopped and next_index < len(items) and len(running) < workers * _QUEUED_PER_WORKER:
                 future = executor.submit(
                     contextvars.copy_context().run, _run_task, task, items[next_index], worker_connections

@@ -169,6 +169,35 @@ class RunParallelTest(SimpleTestCase):
         self.assertTrue(unattempted)
         self.assertFalse(set(unattempted) & set(started))
 
+    def test_stop_cancels_queued_tasks(self):
+        """Po požadavku na zastavení se úlohy čekající ve frontě exekutoru nespustí a vrátí se jako neprovedené."""
+        started = []
+        both_running = threading.Barrier(2, timeout=5)
+        stop_requested = threading.Event()
+        release = threading.Event()
+
+        def task(item):
+            started.append(item)
+            # Items 0 and 1 occupy both workers, so items 2 and 3 stay queued until the stop.
+            both_running.wait()
+            if item == 0:
+                stop_requested.set()
+            release.wait(timeout=5)
+            return item
+
+        outcomes = {}
+        with patch("core.fedora_parallel._WAIT_TIMEOUT", 0.01):
+            for index, _, outcome in run_parallel(range(6), task, workers=2, should_stop=stop_requested.is_set):
+                outcomes[index] = outcome
+                if outcome.status is OutcomeStatus.UNATTEMPTED:
+                    release.set()
+
+        self.assertEqual(sorted(started), [0, 1])
+        self.assertEqual(
+            [outcomes[i].status for i in range(6)],
+            [OutcomeStatus.SUCCESS] * 2 + [OutcomeStatus.UNATTEMPTED] * 4,
+        )
+
     def test_should_stop_before_start_runs_nothing(self):
         """Požadavek na zastavení před první položkou nic nespustí."""
         started = []

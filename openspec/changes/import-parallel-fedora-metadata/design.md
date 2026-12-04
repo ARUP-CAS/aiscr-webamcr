@@ -52,7 +52,7 @@ def run_parallel(items, task, *, workers, should_stop) -> Iterator[tuple[int, it
   - Each task is submitted as `contextvars.copy_context().run(_wrapped, task, item)`, so the PERF4 deferral applies in worker threads. The deferral state is a mutable object shared by the copied contexts, so "something changed" is still recorded and the single DigiArchiv update at the end still happens.
 - **Collection:**
   - The main thread loops on `wait(futures, timeout=1, return_when=FIRST_COMPLETED)`. It yields each finished outcome with the item's index and calls `should_stop()` on every iteration.
-  - When `should_stop()` returns `True`, it submits nothing more, collects the running tasks to completion, and then yields the unsubmitted items as `Outcome.unattempted`. A failed outcome stops nothing by itself: the import's `should_stop` returns `True` after a failure when "stop after error" is set, so stopping after errors is the caller's decision.
+  - When `should_stop()` returns `True`, it submits nothing more, cancels the submitted tasks that haven't started and yields them as `Outcome.unattempted`, collects the running tasks to completion, and then yields the unsubmitted items as `Outcome.unattempted`. A failed outcome stops nothing by itself: the import's `should_stop` returns `True` after a failure when "stop after error" is set, so stopping after errors is the caller's decision.
   - The 1-second timeout keeps the stop flag and the lock refresh responsive even when no task finishes.
 - **Worker wrapper:** `_wrapped` turns any exception into `Outcome.failed(error, traceback_text)`, so reporting stays in the main thread. A worker thread keeps its database connection across its items, so it doesn't reconnect for every item. In `finally`, the wrapper records the thread's connections and closes only one the item left unusable: outside autocommit (an open transaction), or after a database error when `is_usable()` fails. `ThreadPoolExecutor` has no per-thread teardown hook, so after `executor.shutdown(wait=True)` the main thread closes all recorded worker connections, with thread sharing temporarily allowed. Inline mode closes nothing.
 - **Inline mode:** when `workers == 1`, items run in the calling thread with the same outcome semantics. That keeps exact serial behavior, and existing tests (which run inside a `TestCase` transaction) see their data.
@@ -111,6 +111,7 @@ def run_parallel(items, task, *, workers, should_stop) -> Iterator[tuple[int, it
   - one outcome per item in any completion order;
   - a failure alone doesn't stop submission (threaded and inline);
   - `should_stop`, including one that turns true after a failure, with the remaining items unattempted;
+  - a stop cancels tasks still queued in the executor and reports them as unattempted, with real threads;
   - `ContextVar` propagation into workers;
   - inline mode in the calling thread.
 - **Connector:** with a mocked `_send_request`, check the following for a new container, an existing container with its link, an existing container without its link, and a restored container:
