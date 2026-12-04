@@ -709,6 +709,32 @@ class CopyJobsTest(DbCopyFixtureMixin, TestCase):
         self.assertEqual(self.schemas(), {"aktualni"})
         self.assertEqual(self.query_target("SELECT count(*) FROM aktualni.zaznamy")[0][0], 3)
 
+    def test_admin_only_member_that_grants_itself_the_role_fails_the_job(self):
+        """Neuvedený člen jen s ``ADMIN OPTION``, který si roli udělí s ``INHERIT``, obnovu zastaví se svým názvem."""
+        self.assertTrue(jobs.run_refresh(tables=TABLES).succeeded)
+        role = sql.Identifier(self.reader_role)
+        grantor, member = sql.Identifier(self.grantor_role), sql.Identifier(self.account_b)
+        with self.target.cursor() as cursor:
+            cursor.execute(sql.SQL("GRANT {} TO {} WITH ADMIN TRUE, INHERIT FALSE, SET FALSE").format(role, grantor))
+            cursor.execute(sql.SQL("SET ROLE {}").format(grantor))
+            cursor.execute(sql.SQL("GRANT {} TO {} WITH ADMIN TRUE, INHERIT FALSE, SET FALSE").format(role, member))
+            cursor.execute(sql.SQL("SET ROLE {}").format(member))
+            cursor.execute(sql.SQL("GRANT {} TO {} WITH INHERIT TRUE").format(role, member))
+            cursor.execute("RESET ROLE")
+        self.assertEqual(self.count_as(self.account_b, "aktualni.zaznamy"), 3)
+        exported = mock.Mock()
+        with self.assertLogs("core.db_copy.access", level="ERROR"):
+            outcome = jobs.run_refresh(tables=TABLES, hooks={"snapshot_exported": exported})
+        self.assertEqual(
+            outcome.reason,
+            {
+                "id": "core.db_copy.failure.reader_not_revoked",
+                "params": {"role": self.reader_role, "accounts": self.account_b},
+            },
+        )
+        exported.assert_not_called()
+        self.assertEqual(self.schemas(), {"aktualni"})
+
     def test_admin_only_membership_is_left_and_cannot_read(self):
         """Členství jen s ``ADMIN OPTION`` (bez ``INHERIT`` a ``SET``) zůstane, obnova uspěje a účet kopii nečte."""
         with self.target.cursor() as cursor:
@@ -902,6 +928,7 @@ class SchemaOwnershipTest(DbCopyFixtureMixin, TestCase):
         self.assertIsNone(overview["error"])
         self.assertEqual(overview["rolling"]["name"], pipeline.ROLLING_SCHEMA)
         self.assertEqual(overview["snapshots"], [])
+        self.assertEqual(overview["leftovers"], [])
         outcome = jobs.delete_snapshot("cizi")
         self.assertEqual(outcome.reason, {"id": "core.db_copy.snapshot.not_owned", "params": {"name": "cizi"}})
         self.assertEqual(jobs.run_snapshot("cizi", tables=TABLES).reason["id"], "core.db_copy.snapshot.name_taken")
@@ -1033,6 +1060,40 @@ class HeldSchemaTest(DbCopyFixtureMixin, TestCase):
         self.assertTrue(third.succeeded, third.reason)
         self.assertEqual(third.warnings, [])
         self.assertEqual(self.schemas(), {pipeline.ROLLING_SCHEMA})
+
+    def leftovers(self):
+        """
+        Vrátí schémata čekající na smazání tak, jak je vidí stránka kopie.
+
+        :return: Seznam n-tic (název, druh, velikost v bajtech, drží ho jiné spojení).
+        """
+        overview = jobs.target_overview(config.load_settings())
+        self.assertIsNone(overview["error"])
+        return [(item["name"], item["kind"], item["size_bytes"], item["held"]) for item in overview["leftovers"]]
+
+    def test_replaced_version_in_use_is_listed_until_dropped(self):
+        """Nahrazenou verzi drženou čtenářem stránka vypíše s velikostí jako drženou, dokud ji obnova nesmaže."""
+        reader = _autocommit(self.target_db)
+        self.addCleanup(reader.close)
+        reader.autocommit = False
+        with reader.cursor() as cursor:
+            cursor.execute("SELECT count(*) FROM aktualni.zaznamy")
+        with mock.patch.object(pipeline, "DROP_LOCK_TIMEOUT", "1s"):
+            self.assertTrue(jobs.run_refresh(tables=TABLES).succeeded)
+        (retired,) = [name for name in self.schemas() if name.startswith(pipeline.RETIRED_PREFIX)]
+        ((name, kind, size, held),) = self.leftovers()
+        self.assertEqual((name, kind, held), (retired, jobs.LEFTOVER_RETIRED, True))
+        self.assertGreater(size, 0)
+
+        with reader.cursor() as cursor:
+            cursor.execute(sql.SQL("LOCK TABLE {}.zaznamy IN ACCESS EXCLUSIVE MODE").format(sql.Identifier(retired)))
+        with mock.patch.object(jobs, "OVERVIEW_LOCK_TIMEOUT", "100ms"):
+            self.assertEqual(self.leftovers(), [(retired, jobs.LEFTOVER_RETIRED, None, True)])
+
+        reader.rollback()
+        self.assertEqual([item[3] for item in self.leftovers()], [False])
+        self.assertTrue(jobs.run_refresh(tables=TABLES).succeeded)
+        self.assertEqual(self.leftovers(), [])
 
 
 class CleanupLoggingTest(TestCase):

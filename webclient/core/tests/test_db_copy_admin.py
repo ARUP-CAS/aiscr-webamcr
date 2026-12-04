@@ -81,6 +81,7 @@ OVERVIEW = {
             "duration_seconds": 1.0,
         }
     ],
+    "leftovers": [],
     "error": None,
 }
 
@@ -223,6 +224,40 @@ class DbCopyAdminPageTest(SimpleTestCase):
         self.assertFalse([handler for handler in handlers if "pwn" in handler], handlers)
         script = content[content.index("<script>") : content.index("</script>")]
         self.assertNotIn("pwn", script)
+
+    def test_leftover_schemas_are_listed_with_size_and_status_without_actions(self):
+        """Schémata čekající na smazání se vypíšou escapovaná, s velikostí a stavem a bez formuláře."""
+        name = '_retired_<b>"x"'
+        leftovers = [
+            {"name": name, "kind": jobs.LEFTOVER_RETIRED, "size_bytes": 5 * 1_048_576, "held": True},
+            {"name": "_staging_aktualni_1", "kind": jobs.LEFTOVER_STAGING, "size_bytes": None, "held": True},
+            {"name": "_retired_volne", "kind": jobs.LEFTOVER_RETIRED, "size_bytes": 1_048_576, "held": False},
+        ]
+        status = "core.templates.admin.db_copy.leftover.status."
+        for running, staging_status in ((False, "held"), (True, "running_job")):
+            with self.subTest(running=running):
+                if running:
+                    self.redis.set(RedisConnector.IMPORT_DATA_LOCK_KEY, f"{jobs.LOCK_TOKEN_PREFIX}refresh:x")
+                overview = {**OVERVIEW, "leftovers": [dict(item) for item in leftovers]}
+                with patch("core.db_copy.jobs.target_overview", return_value=overview):
+                    response = self.call()
+                shown = response.context_data["leftovers"]
+                self.assertEqual([item["size_mb"] for item in shown], [5.0, None, 1.0])
+                self.assertEqual(
+                    [item["status_label"] for item in shown],
+                    [f"{status}held", f"{status}{staging_status}", f"{status}next_job"],
+                )
+                content = response.content.decode()
+                start = content.index('id="db-copy-leftovers"')
+                table = content[start : content.index("</table>", start)]
+                self.assertIn("_retired_&lt;b&gt;&quot;x&quot;", table)
+                self.assertNotIn(name, content)
+                self.assertIn("<td>–</td>", table)
+                self.assertNotIn("<form", table)
+
+    def test_no_leftover_table_without_leftovers(self):
+        """Bez schémat čekajících na smazání stránka tabulku nevypíše."""
+        self.assertNotIn('id="db-copy-leftovers"', self.call().content.decode())
 
     def test_last_failure_and_warnings_are_translated(self):
         """Poslední selhání a upozornění se zobrazí přeložené přes ``translate_status_value``."""

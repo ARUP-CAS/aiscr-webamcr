@@ -75,6 +75,7 @@ PUBLISH_LOCK_TIMEOUT = "60s"
 _DIAGNOSTIC_NAMES = ("schema_name", "table_name", "column_name", "constraint_name")
 _COPY_CHUNK = 1 << 16
 _SNAPSHOT_NAME = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+_LEFTOVER_PREFIXES = (STAGING_PREFIX, RETIRED_PREFIX)
 _RESERVED_SCHEMAS = {ROLLING_SCHEMA, "public", "information_schema"}
 
 
@@ -296,7 +297,20 @@ def published_schemas(cursor) -> list[str]:
     :param cursor: Kurzor spojení do databáze kopie.
     :return: Seřazené názvy bez pracovních a vyřazených schémat.
     """
-    return [name for name in owned_schemas(cursor) if not name.startswith((STAGING_PREFIX, RETIRED_PREFIX))]
+    return [name for name in owned_schemas(cursor) if not name.startswith(_LEFTOVER_PREFIXES)]
+
+
+def leftover_schemas(cursor) -> list[str]:
+    """
+    Vrátí pracovní a vyřazená schémata se značkou :data:`OWNER_MARKER`, která čekají na smazání.
+
+    Pracovní schéma patří běžící úloze, nebo zůstalo po přerušené úloze; vyřazené schéma je nahrazená
+    verze průběžné kopie. Příští obnova nebo snapshot smaže každé, které žádné jiné spojení nedrží.
+
+    :param cursor: Kurzor spojení do databáze kopie.
+    :return: Seřazené názvy pracovních a vyřazených schémat.
+    """
+    return [name for name in owned_schemas(cursor) if name.startswith(_LEFTOVER_PREFIXES)]
 
 
 def _identifier(name: str) -> sql.Identifier:

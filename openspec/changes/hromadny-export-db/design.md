@@ -219,6 +219,13 @@ A retired schema that a reader still holds cannot be dropped within the lock
 timeout of D6; the job then adds a warning naming that schema, every later job
 that still cannot drop it warns again (D12), and the operator documentation
 (D14) describes how to find the holding session and drop the schema by hand.
+Until a job drops it, the copy page lists the schema with its size and whether a
+session holds it (D11), so the space it takes is visible.
+
+No separate cleanup is needed when a job runs out of space: every refresh and
+snapshot drops the unused staging and retired schemas at its start, before it
+reads production (D12). A job that fails for lack of space therefore leaves only
+retired schemas that a reader holds, which no cleanup could drop.
 
 Alternatives considered:
 
@@ -280,8 +287,11 @@ has started, whether the refresh then succeeds or fails; a refresh that fails
 every time (for example on a foreign key that no longer holds) therefore runs
 once a day instead of at every tick, and does not hold the import lock for the
 rest of the day. If Redis loses the record, at most one extra attempt follows.
-When the lock is busy or the settings are incomplete the refresh has not
-started: the tick removes its claim, logs the skip, and a later tick retries. The tick reads only `_kopie_info` of `aktualni`,
+When the lock is busy, the settings are incomplete, or reading the settings, the
+import lock or its holder fails before the job holds the lock, the refresh has
+not started: the job logs such a failure like any job failure (D13) and reports
+it as not started instead of raising, the tick removes its claim, logs the skip,
+and a later tick retries. The tick reads only `_kopie_info` of `aktualni`,
 not the sizes and metadata of every schema that the copy page shows. No refresh
 time means no scheduled refresh. Deploys are not detected; the refresh time is
 expected to avoid deploy windows (maintainer decision).
@@ -292,6 +302,10 @@ Alternatives considered:
   Rejected: two sources of truth for the time and side effects in a settings
   save.
 - *Detect deploys or announced outages.* Declined by the maintainer.
+- *Release the claim in the tick whenever the refresh raises.* Rejected: it
+  would also release the claim of a refresh that had started and was then
+  interrupted, which this decision keeps; the defect is that the job raised
+  instead of reporting that it had not started.
 
 ### D9 — Reader access through one role the application only fills
 
@@ -312,8 +326,13 @@ warning, so the job reads the membership again after revoking: if an unlisted
 member can still use the role, the synchronization fails naming the account and
 the job stops before reading production. A membership that holds only
 `ADMIN OPTION`, without `INHERIT` or `SET`, is left in place because it cannot
-read the copy; PostgreSQL 16 creates such a membership for an administrator
-without superuser rights who creates the role with `CREATEROLE`. Reader accounts
+read the copy. Its holder can grant the role onward, to another account or to
+itself; a grant that lets an unlisted account use the role is one the writer
+did not make, so the next job cannot revoke it, fails before reading production
+and names the account. Only the writer account should hold `ADMIN OPTION` on the
+reader role. A superuser creates the reader role, so no administrator holds the
+admin-only membership that PostgreSQL 16 gives an administrator without
+superuser rights who creates a role with `CREATEROLE`. Reader accounts
 therefore receive the role only from the job; a membership granted by hand by
 another role fails the job once its account leaves the list. Access runs
 through role membership and does not depend on the new data, so a removed
@@ -342,9 +361,12 @@ Alternatives considered:
   `SET` kept reading the copy.
 - *Revoke every unlisted membership, including one that only holds
   `ADMIN OPTION`, and fail when one remains.* Rejected by the maintainer
-  (2026-12-03): the writer cannot revoke the membership PostgreSQL 16 gives the
-  administrator who created the role, which confers no read access, so every job
-  would fail.
+  (2026-12-03; reason restated 2026-12-04, with the reader role created by a
+  superuser): an admin-only membership gives no read access, and failing every
+  job because of one would stop refreshes for all readers. Whenever the admin
+  right is used to give read access, by granting the role to another account or
+  to itself, the next job catches it: it fails before reading production and
+  names the account.
 
 ### D10 — Drift check as a pre-commit hook, cross-checked by a Django test
 
@@ -402,6 +424,17 @@ page checks the import lock and refuses with the reason. While a job runs, the
 page reloads itself every 15 seconds. The confirmation before deleting a
 snapshot takes the schema name from a data attribute of the form and inserts it
 as text; no schema name is written into inline JavaScript.
+
+When marked staging or retired schemas wait to be dropped, the page lists them
+in a separate table with name, kind, size and status. The status says whether
+another session holds a lock on the schema or on one of its tables, read from
+`pg_locks` when the page loads, because that is what makes the drop wait; the
+working schema of a running copy job is shown as such. The size is read with a
+lock timeout of one second and shown as unknown when an exclusive lock, such as
+a running job adding keys or a drop in progress, does not release in time, so
+the page never waits on a job. The table offers no
+delete action: a schema that a session holds cannot be dropped from the page
+either, and the next refresh or snapshot drops the others (D12).
 
 ### D12 — Copy schemas carry an ownership marker
 
@@ -469,9 +502,11 @@ setup procedures: the target server and its sizing, the writer account, the
 reader role and the reader accounts (membership only through the job, D9),
 network access, the secret key, the settings item and who can see it (D2), the
 first refresh and its checks, the schedule, snapshots, out-of-space failures and
-schemas held by readers, the change of reader role, rollback, and the drift
-check. The writer password key joins the `db_conf` table of `secrets.rst`. The
-page cites no change or task identifiers.
+schemas held by readers together with the copy page's table of schemas waiting
+to be dropped (D11), the rule that only the writer account holds `ADMIN OPTION`
+on the reader role, which a superuser creates (D9), the change of reader role,
+rollback, and the drift check. The writer password key joins the `db_conf`
+table of `secrets.rst`. The page cites no change or task identifiers.
 
 `docs/generate_module_docs.py` documents only the top-level modules of each app,
 so the copy's package has no generated pages. The generator gains an explicit

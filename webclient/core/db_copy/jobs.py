@@ -38,6 +38,26 @@ STATUS_TTL_SECONDS = 60 * 60 * 24 * 60
 SCHEDULE_CLAIM_KEY_PREFIX = "db_copy_schedule_claim"
 SCHEDULE_CLAIM_TTL_SECONDS = 60 * 60 * 24 * 2
 TARGET_CONNECT_TIMEOUT = 10
+#: Časový limit zámků pro zjištění velikosti schématu, které čeká na smazání, na stránce kopie.
+OVERVIEW_LOCK_TIMEOUT = "1s"
+#: Druh schématu čekajícího na smazání: pracovní schéma běžící nebo přerušené úlohy.
+LEFTOVER_STAGING = "staging"
+#: Druh schématu čekajícího na smazání: nahrazená verze průběžné kopie.
+LEFTOVER_RETIRED = "retired"
+
+_LOCK_HELD_BY_OTHER_SESSION = (
+    "l.granted AND l.pid <> pg_backend_pid() "
+    "AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+)
+#: Schémata ze seznamu ``%(names)s``, na nichž nebo na jejichž tabulce či pohledu drží jiné spojení zámek.
+_HELD_SCHEMAS = (
+    "SELECT n.nspname FROM pg_locks l JOIN pg_class c ON c.oid = l.relation "
+    "JOIN pg_namespace n ON n.oid = c.relnamespace "
+    f"WHERE l.locktype = 'relation' AND {_LOCK_HELD_BY_OTHER_SESSION} AND n.nspname = ANY(%(names)s) "
+    "UNION SELECT n.nspname FROM pg_locks l JOIN pg_namespace n ON n.oid = l.objid "
+    "WHERE l.locktype = 'object' AND l.classid = 'pg_namespace'::regclass "
+    f"AND {_LOCK_HELD_BY_OTHER_SESSION} AND n.nspname = ANY(%(names)s)"
+)
 
 JOB_REFRESH = "refresh"
 JOB_SNAPSHOT = "snapshot"
@@ -49,7 +69,7 @@ class JobOutcome:
     """
     Výsledek pokusu o úlohu kopie DB.
 
-    :ivar started: ``False``, pokud úloha vůbec nezačala (nenastaveno, obsazeno, neplatný název).
+    :ivar started: ``False``, pokud úloha nezačala (nenastaveno, obsazeno, neplatný název, chyba před získáním zámku).
     :ivar succeeded: ``True`` při úspěchu.
     :ivar reason: Důvod neúspěchu ``{"id": ..., "params": ...}``, nebo ``None``.
     :ivar result: Výsledek sestavení schématu, pokud nějaké proběhlo.
@@ -140,16 +160,24 @@ def _target_kwargs(copy_settings) -> dict:
 
 
 def _run(job: str, work, name: str | None = None, heartbeat_seconds: float = HEARTBEAT_SECONDS) -> JobOutcome:
-    """Společný průběh úlohy: nastavení, zámek, stav, zpracování chyb; zámek uvolní vždy."""
-    copy_settings = config.load_settings()
-    if copy_settings is None:
-        return JobOutcome(started=False, reason=_reason("core.db_copy.not_configured"))
-    redis = _redis()
-    lock = _ImportLock(redis, job, heartbeat_seconds)
-    if not lock.acquire():
-        busy = "core.db_copy.busy.copy" if lock_holder(redis) == "copy" else "core.db_copy.busy.import"
-        logger.info("core.db_copy.jobs.busy", extra={"job": job, "reason": busy})
-        return JobOutcome(started=False, reason=_reason(busy))
+    """
+    Společný průběh úlohy: nastavení, zámek, stav, zpracování chyb; zámek uvolní vždy.
+
+    Chyba při čtení nastavení, získání zámku importu nebo zjištění jeho držitele se zaloguje jako
+    selhání úlohy a vrátí jako nezačatá úloha s důvodem místo výjimky, takže plánovač uvolní zábor dne.
+    """
+    try:
+        copy_settings = config.load_settings()
+        if copy_settings is None:
+            return JobOutcome(started=False, reason=_reason("core.db_copy.not_configured"))
+        redis = _redis()
+        lock = _ImportLock(redis, job, heartbeat_seconds)
+        if not lock.acquire():
+            busy = "core.db_copy.busy.copy" if lock_holder(redis) == "copy" else "core.db_copy.busy.import"
+            logger.info("core.db_copy.jobs.busy", extra={"job": job, "reason": busy})
+            return JobOutcome(started=False, reason=_reason(busy))
+    except Exception as error:  # noqa: BLE001 - úloha, která nezačala, se hlásí výsledkem, ne výjimkou
+        return JobOutcome(started=False, reason=_failure_reason(job, error))
     try:
         return _run_locked(job, work, name, copy_settings, redis, lock)
     finally:
@@ -345,22 +373,27 @@ def delete_snapshot(name: str) -> JobOutcome:
     return _run(JOB_DELETE_SNAPSHOT, work, name=name)
 
 
-def _schema_inventory(cursor) -> list[dict]:
-    """Zveřejněná schémata kopie s velikostí a metadaty běhu."""
-    names = pipeline.published_schemas(cursor)
-    if not names:
-        return []
+def _schema_sizes(cursor, names: list[str]) -> dict[str, int]:
+    """Velikost schémat v bajtech: součet ``pg_total_relation_size`` jejich tabulek včetně indexů a TOAST."""
     cursor.execute(
         "SELECT n.nspname, COALESCE(SUM(pg_total_relation_size(c.oid)), 0) FROM pg_namespace n "
         "LEFT JOIN pg_class c ON c.relnamespace = n.oid AND c.relkind IN ('r', 'm') "
         "WHERE n.nspname = ANY(%s) GROUP BY n.nspname ORDER BY n.nspname",
         (names,),
     )
+    return {name: int(size) for name, size in cursor.fetchall()}
+
+
+def _schema_inventory(cursor) -> list[dict]:
+    """Zveřejněná schémata kopie s velikostí a metadaty běhu."""
+    names = pipeline.published_schemas(cursor)
+    if not names:
+        return []
     schemas = []
-    for name, size in cursor.fetchall():
+    for name, size in _schema_sizes(cursor, names).items():
         info = {
             "name": name,
-            "size_bytes": int(size),
+            "size_bytes": size,
             "snapshot_at": None,
             "finished_at": None,
             "duration_seconds": None,
@@ -380,24 +413,57 @@ def _schema_inventory(cursor) -> list[dict]:
     return schemas
 
 
+def _leftover_inventory(cursor) -> list[dict]:
+    """
+    Pracovní a vyřazená schémata kopie, která čekají na smazání, s velikostí a tím, zda je drží jiné spojení.
+
+    Schéma drží jiné spojení, pokud má zámek na schématu nebo na některé jeho tabulce; takový zámek
+    nechá smazání schématu čekat. Velikost se zjišťuje s časovým limitem zámků
+    :data:`OVERVIEW_LOCK_TIMEOUT`, protože ji výhradní zámek (klíče běžící úlohy, rozpracované
+    smazání) jinak blokuje; schéma, jehož velikost se v limitu nezjistí, má velikost ``None``.
+    """
+    names = pipeline.leftover_schemas(cursor)
+    if not names:
+        return []
+    cursor.execute(_HELD_SCHEMAS, {"names": names})
+    held = {row[0] for row in cursor.fetchall()}
+    cursor.execute("SET LOCAL lock_timeout = %s", (OVERVIEW_LOCK_TIMEOUT,))
+    leftovers = []
+    for name in names:
+        cursor.execute("SAVEPOINT db_copy_leftover_size")
+        try:
+            size = _schema_sizes(cursor, [name]).get(name, 0)
+            cursor.execute("RELEASE SAVEPOINT db_copy_leftover_size")
+        except pg_errors.LockNotAvailable:
+            cursor.execute("ROLLBACK TO SAVEPOINT db_copy_leftover_size")
+            size = None
+        kind = LEFTOVER_STAGING if name.startswith(pipeline.STAGING_PREFIX) else LEFTOVER_RETIRED
+        leftovers.append({"name": name, "kind": kind, "size_bytes": size, "held": name in held})
+    return leftovers
+
+
 def target_overview(copy_settings) -> dict:
     """
-    Načte z databáze kopie stav průběžné kopie a seznam snapshotů.
+    Načte z databáze kopie stav průběžné kopie, seznam snapshotů a schémata čekající na smazání.
 
-    Vypisuje jen zveřejněná schémata, která založily úlohy kopie; jiná schémata databáze kopie vynechá.
+    Vypisuje jen schémata, která založily úlohy kopie; jiná schémata databáze kopie vynechá.
 
     :param copy_settings: Ověřené nastavení kopie DB.
-    :return: ``{"rolling": {...} | None, "snapshots": [...], "error": None | str}``.
+    :return: ``{"rolling": {...} | None, "snapshots": [...], "leftovers": [...], "error": None | str}``;
+        položka ``leftovers`` má klíče ``name``, ``kind`` (:data:`LEFTOVER_STAGING` nebo
+        :data:`LEFTOVER_RETIRED`), ``size_bytes`` (``None``, pokud ji výhradní zámek nedovolil zjistit)
+        a ``held`` (schéma drží jiné spojení).
     """
     try:
         with psycopg2.connect(**_target_kwargs(copy_settings)) as connection, connection.cursor() as cursor:
             schemas = _schema_inventory(cursor)
+            leftovers = _leftover_inventory(cursor)
         connection.close()
     except (psycopg2.Error, config.CopyConfigurationError) as error:
-        return {"rolling": None, "snapshots": [], "error": type(error).__name__}
+        return {"rolling": None, "snapshots": [], "leftovers": [], "error": type(error).__name__}
     rolling = next((item for item in schemas if item["name"] == pipeline.ROLLING_SCHEMA), None)
     snapshots = [item for item in schemas if item["name"] != pipeline.ROLLING_SCHEMA]
-    return {"rolling": rolling, "snapshots": snapshots, "error": None}
+    return {"rolling": rolling, "snapshots": snapshots, "leftovers": leftovers, "error": None}
 
 
 def snapshot_name_taken(name: str) -> bool:
@@ -522,7 +588,8 @@ def schedule_tick(now: datetime | None = None) -> JobOutcome | None:
     Před spuštěním obnovy tik zabere dnešní den zápisem do Redis, který uspěje jen pro první tik dne
     (``SET NX``); ze dvou souběžných tiků tak obnovu spustí nejvýš jeden. Zabraný den zůstane, jakmile
     obnova začne, takže další tiky téhož dne obnovu nespustí, ani když selhala. Obnova, která nezačala
-    (zámek drží import, chybí nastavení), zábor uvolní a zkusí se při dalším tiku.
+    (zámek drží import, chybí nastavení, čtení nastavení nebo zámku selhalo dřív, než obnova zámek
+    držela), zábor uvolní a zkusí se při dalším tiku.
 
     :param now: Aktuální čas pro testy.
     :return: Výsledek obnovy, nebo ``None``, pokud obnova nebyla na řadě nebo den zabral jiný tik.

@@ -268,6 +268,16 @@ Funkce
    :param cursor: Kurzor spojení do databáze kopie.
    :return: Seřazené názvy bez pracovních a vyřazených schémat.
 
+.. py:function:: leftover_schemas(cursor)
+
+   Vrátí pracovní a vyřazená schémata se značkou :data:`OWNER_MARKER`, která čekají na smazání.
+
+   Pracovní schéma patří běžící úloze, nebo zůstalo po přerušené úloze; vyřazené schéma je nahrazená
+   verze průběžné kopie. Příští obnova nebo snapshot smaže každé, které žádné jiné spojení nedrží.
+
+   :param cursor: Kurzor spojení do databáze kopie.
+   :return: Seřazené názvy pracovních a vyřazených schémat.
+
 .. py:function:: _identifier(name)
 
    Popis není k dispozici.

@@ -94,6 +94,7 @@ version of the rolling copy.
 - **WHEN** the refresh cannot drop the replaced version
 - **THEN** the refresh is reported as completed, with a warning on the copy page naming the schema left in place
 - **AND** every later refresh or snapshot that still cannot drop it shows the warning again, and the first one that can drops it
+- **AND** until a job drops it, the copy page lists the schema with its size and shows whether a session holds it
 
 ### Requirement: Superadmin starts a refresh by hand
 
@@ -158,6 +159,13 @@ nor start two scheduled refreshes from checks that run at the same time.
 - **GIVEN** the scheduled time has passed today and no scheduled refresh has started since
 - **WHEN** two scheduler checks run at the same moment
 - **THEN** at most one of them starts a scheduled refresh
+
+#### Scenario: Scheduled refresh fails before it starts
+
+- **GIVEN** the scheduled time has passed today and no scheduled refresh has started since
+- **WHEN** a scheduler check finds the refresh due but the refresh fails to read its settings or the import lock before it holds the lock
+- **THEN** no refresh has started and the failure is logged
+- **AND** a later check the same day starts the refresh
 
 ### Requirement: Superadmin manages named snapshots
 

@@ -14,6 +14,7 @@ import psycopg2
 from core.connectors import RedisConnector
 from core.db_copy import config, jobs, pipeline
 from core.tests.fake_redis import FakeRedis
+from django.db import OperationalError as DjangoOperationalError
 from django.test import SimpleTestCase
 from redis.exceptions import ConnectionError as RedisConnectionError
 
@@ -194,6 +195,34 @@ class CopyJobLifecycleTest(SimpleTestCase):
         self.assertEqual((outcome.started, outcome.reason["id"]), (False, "core.db_copy.busy.import"))
         work.assert_not_called()
         self.assertEqual(self.redis.get(LOCK_KEY), "import-token")
+
+    def assert_did_not_start(self, error_type):
+        """
+        Spustí obnovu a ověří, že nezačala: vrátí důvod, zaloguje selhání a sestavení neproběhne.
+
+        :param error_type: Název třídy výjimky, kterou má nést důvod nezačaté úlohy.
+        """
+        work = mock.Mock(return_value=(None, []))
+        with self.assertLogs("core.db_copy.jobs", level="ERROR") as logs:
+            outcome = self.run_job(work)
+        self.assertEqual(
+            (outcome.started, outcome.reason),
+            (False, {"id": "core.db_copy.failure.unexpected", "params": {"error": error_type}}),
+        )
+        self.assertIn("core.db_copy.jobs.unexpected_error", "\n".join(logs.output))
+        work.assert_not_called()
+        self.assertIsNone(self.redis.get(jobs.STATUS_RUNNING_KEY))
+
+    def test_settings_read_failure_is_a_job_that_did_not_start(self):
+        """Selže-li čtení nastavení kopie, úloha nezačne a výjimku nevyhodí."""
+        outage = DjangoOperationalError("simulated database outage")
+        with mock.patch.object(jobs.config, "load_settings", side_effect=outage):
+            self.assert_did_not_start("OperationalError")
+
+    def test_lock_acquisition_failure_is_a_job_that_did_not_start(self):
+        """Selže-li zápis zámku importu do Redis, úloha nezačne a výjimku nevyhodí."""
+        self.redis = _FailingRedis(fail_set={LOCK_KEY})
+        self.assert_did_not_start("ConnectionError")
 
 
 class CopyStatusTest(SimpleTestCase):

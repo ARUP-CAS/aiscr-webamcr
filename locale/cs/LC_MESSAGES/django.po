@@ -2732,6 +2732,46 @@ msgstr "Vytvořit snapshot"
 msgid "core.templates.admin.db_copy.snapshot_name_help"
 msgstr "Malá písmena bez diakritiky, číslice a podtržítko, nejvýše 40 znaků, začíná písmenem. Snapshoty se nemažou automaticky."
 
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.leftovers"
+msgstr "Schémata čekající na smazání"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.leftover_name"
+msgstr "Schéma"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.leftover_kind"
+msgstr "Druh"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.leftover_status"
+msgstr "Stav"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.leftovers_help"
+msgstr "Příští obnova nebo snapshot smaže každé z těchto schémat, které žádné jiné spojení nedrží. Schéma, které drží čtecí spojení, zůstane, dokud to spojení neukončí svou transakci; postup popisuje dokumentace kopie DB."
+
+#: core/admin_sites.py
+msgid "core.templates.admin.db_copy.leftover.kind.staging"
+msgstr "Pracovní schéma úlohy"
+
+#: core/admin_sites.py
+msgid "core.templates.admin.db_copy.leftover.kind.retired"
+msgstr "Nahrazená verze průběžné kopie"
+
+#: core/admin_sites.py
+msgid "core.templates.admin.db_copy.leftover.status.running_job"
+msgstr "Patří běžící úloze"
+
+#: core/admin_sites.py
+msgid "core.templates.admin.db_copy.leftover.status.held"
+msgstr "Drží ho jiné spojení"
+
+#: core/admin_sites.py
+msgid "core.templates.admin.db_copy.leftover.status.next_job"
+msgstr "Smaže ho příští obnova nebo snapshot"
+
 #: templates/admin/import_data/import_data.html
 msgid "core.templates.admin.import_data.db_copy_is_running"
 msgstr "Právě běží úloha kopie DB; hromadný import teď nelze spustit."

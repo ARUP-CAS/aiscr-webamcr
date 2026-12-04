@@ -8,6 +8,7 @@ from core.db_copy import config, jobs
 from core.tests.fake_redis import FakeRedis
 from django.conf import settings
 from django.test import SimpleTestCase
+from redis.exceptions import ConnectionError as RedisConnectionError
 
 PRAHA = ZoneInfo("Europe/Prague")
 
@@ -143,6 +144,22 @@ class ScheduleTickTest(SimpleTestCase):
         with self.assertLogs("core.db_copy.jobs", level="INFO") as logs:
             first = self.tick(at(2, 2, 0), at(1, 2, 30), outcome=BUSY)
         first.assert_called_once()
+        self.assertIn("core.db_copy.jobs.schedule_skipped", "\n".join(logs.output))
+        self.assertIsNone(self.claim(2))
+        self.tick(at(2, 2, 15), at(1, 2, 30)).assert_called_once()
+        self.assertIsNotNone(self.claim(2))
+
+    def test_refresh_failing_before_the_lock_releases_the_claim(self):
+        """Obnova, která selže při získání zámku importu, nezačala: tik uvolní zábor a pozdější tik ji spustí."""
+        with (
+            mock.patch.object(jobs.config, "load_settings", return_value=SETTINGS),
+            mock.patch.object(jobs, "rolling_finished_at", return_value=at(1, 2, 30)),
+            mock.patch.object(jobs.RedisConnector, "acquire_import_lock", side_effect=RedisConnectionError("outage")),
+            self.assertLogs("core.db_copy.jobs", level="INFO") as logs,
+        ):
+            outcome = jobs.schedule_tick(at(2, 2, 0))
+        self.assertFalse(outcome.started)
+        self.assertEqual(outcome.reason["id"], "core.db_copy.failure.unexpected")
         self.assertIn("core.db_copy.jobs.schedule_skipped", "\n".join(logs.output))
         self.assertIsNone(self.claim(2))
         self.tick(at(2, 2, 15), at(1, 2, 30)).assert_called_once()

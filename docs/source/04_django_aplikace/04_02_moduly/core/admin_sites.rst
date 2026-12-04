@@ -125,9 +125,11 @@ Třídy
 
    .. py:method:: db_copy()
 
-      Stránka kopie DB: stav průběžné kopie, poslední selhání, snapshoty a akce.
+      Stránka kopie DB: stav průběžné kopie, poslední selhání, snapshoty, schémata čekající na smazání a akce.
 
-      Akce ``refresh`` a ``snapshot`` zařadí Celery úlohu, ``delete`` smaže snapshot hned. Žádná akce
+      Schémata čekající na smazání (pracovní a vyřazená) mají velikost a stav: pracovní schéma běžící
+      úlohy, schéma držené jiným spojením, nebo schéma, které smaže příští úloha; smazat je ze stránky
+      nelze. Akce ``refresh`` a ``snapshot`` zařadí Celery úlohu, ``delete`` smaže snapshot hned. Žádná akce
       nezačne, když zámek importu drží hromadný import nebo jiná úloha kopie; heslo zapisujícího účtu
       se nikde nezobrazuje.
 

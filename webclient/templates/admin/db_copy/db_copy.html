@@ -129,6 +129,29 @@
         <p class="help">{% trans "core.templates.admin.db_copy.snapshot_name_help" %}</p>
       </form>
     </div>
+
+    {% if leftovers %}
+      <div class="db-copy-section">
+        <h3>{% trans "core.templates.admin.db_copy.leftovers" %}</h3>
+        <table class="db-copy-table" id="db-copy-leftovers">
+          <tr>
+            <th>{% trans "core.templates.admin.db_copy.leftover_name" %}</th>
+            <th>{% trans "core.templates.admin.db_copy.leftover_kind" %}</th>
+            <th>{% trans "core.templates.admin.db_copy.size_mb" %}</th>
+            <th>{% trans "core.templates.admin.db_copy.leftover_status" %}</th>
+          </tr>
+          {% for leftover in leftovers %}
+            <tr>
+              <td>{{ leftover.name }}</td>
+              <td>{{ leftover.kind_label }}</td>
+              <td>{% if leftover.size_mb is None %}–{% else %}{{ leftover.size_mb }}{% endif %}</td>
+              <td>{{ leftover.status_label }}</td>
+            </tr>
+          {% endfor %}
+        </table>
+        <p class="help">{% trans "core.templates.admin.db_copy.leftovers_help" %}</p>
+      </div>
+    {% endif %}
     <script>
       // Potvrzení smazání čte text z atributu data-confirm; název schématu se tak nikdy nevkládá do JavaScriptu.
       document.querySelectorAll("form.db-copy-delete").forEach(function (form) {

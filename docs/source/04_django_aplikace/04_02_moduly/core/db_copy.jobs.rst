@@ -21,7 +21,7 @@ Třídy
 
    Výsledek pokusu o úlohu kopie DB.
 
-   :ivar started: ``False``, pokud úloha vůbec nezačala (nenastaveno, obsazeno, neplatný název).
+   :ivar started: ``False``, pokud úloha nezačala (nenastaveno, obsazeno, neplatný název, chyba před získáním zámku).
    :ivar succeeded: ``True`` při úspěchu.
    :ivar reason: Důvod neúspěchu ``{"id": ..., "params": ...}``, nebo ``None``.
    :ivar result: Výsledek sestavení schématu, pokud nějaké proběhlo.
@@ -72,6 +72,9 @@ Funkce
 .. py:function:: _run(job, work, name, heartbeat_seconds)
 
    Společný průběh úlohy: nastavení, zámek, stav, zpracování chyb; zámek uvolní vždy.
+
+   Chyba při čtení nastavení, získání zámku importu nebo zjištění jeho držitele se zaloguje jako
+   selhání úlohy a vrátí jako nezačatá úloha s důvodem místo výjimky, takže plánovač uvolní zábor dne.
 
 .. py:function:: _run_locked(job, work, name, copy_settings, redis, lock)
 
@@ -132,18 +135,34 @@ Funkce
    :return: Výsledek úlohy; snapshot čtený jiným spojením vrátí důvod ``core.db_copy.snapshot.busy``
        a schéma, které úlohy kopie nezaložily, důvod ``core.db_copy.snapshot.not_owned``.
 
+.. py:function:: _schema_sizes(cursor, names)
+
+   Velikost schémat v bajtech: součet ``pg_total_relation_size`` jejich tabulek včetně indexů a TOAST.
+
 .. py:function:: _schema_inventory(cursor)
 
    Zveřejněná schémata kopie s velikostí a metadaty běhu.
 
+.. py:function:: _leftover_inventory(cursor)
+
+   Pracovní a vyřazená schémata kopie, která čekají na smazání, s velikostí a tím, zda je drží jiné spojení.
+
+   Schéma drží jiné spojení, pokud má zámek na schématu nebo na některé jeho tabulce; takový zámek
+   nechá smazání schématu čekat. Velikost se zjišťuje s časovým limitem zámků
+   :data:`OVERVIEW_LOCK_TIMEOUT`, protože ji výhradní zámek (klíče běžící úlohy, rozpracované
+   smazání) jinak blokuje; schéma, jehož velikost se v limitu nezjistí, má velikost ``None``.
+
 .. py:function:: target_overview(copy_settings)
 
-   Načte z databáze kopie stav průběžné kopie a seznam snapshotů.
+   Načte z databáze kopie stav průběžné kopie, seznam snapshotů a schémata čekající na smazání.
 
-   Vypisuje jen zveřejněná schémata, která založily úlohy kopie; jiná schémata databáze kopie vynechá.
+   Vypisuje jen schémata, která založily úlohy kopie; jiná schémata databáze kopie vynechá.
 
    :param copy_settings: Ověřené nastavení kopie DB.
-   :return: ``{"rolling": {...} | None, "snapshots": [...], "error": None | str}``.
+   :return: ``{"rolling": {...} | None, "snapshots": [...], "leftovers": [...], "error": None | str}``;
+       položka ``leftovers`` má klíče ``name``, ``kind`` (:data:`LEFTOVER_STAGING` nebo
+       :data:`LEFTOVER_RETIRED`), ``size_bytes`` (``None``, pokud ji výhradní zámek nedovolil zjistit)
+       a ``held`` (schéma drží jiné spojení).
 
 .. py:function:: snapshot_name_taken(name)
 
@@ -202,7 +221,8 @@ Funkce
    Před spuštěním obnovy tik zabere dnešní den zápisem do Redis, který uspěje jen pro první tik dne
    (``SET NX``); ze dvou souběžných tiků tak obnovu spustí nejvýš jeden. Zabraný den zůstane, jakmile
    obnova začne, takže další tiky téhož dne obnovu nespustí, ani když selhala. Obnova, která nezačala
-   (zámek drží import, chybí nastavení), zábor uvolní a zkusí se při dalším tiku.
+   (zámek drží import, chybí nastavení, čtení nastavení nebo zámku selhalo dřív, než obnova zámek
+   držela), zábor uvolní a zkusí se při dalším tiku.
 
    :param now: Aktuální čas pro testy.
    :return: Výsledek obnovy, nebo ``None``, pokud obnova nebyla na řadě nebo den zabral jiný tik.

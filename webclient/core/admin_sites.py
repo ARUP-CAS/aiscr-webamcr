@@ -688,9 +688,11 @@ class AmcrCustomAdminSite(admin.AdminSite):
 
     def db_copy(self, request):
         """
-        Stránka kopie DB: stav průběžné kopie, poslední selhání, snapshoty a akce.
+        Stránka kopie DB: stav průběžné kopie, poslední selhání, snapshoty, schémata čekající na smazání a akce.
 
-        Akce ``refresh`` a ``snapshot`` zařadí Celery úlohu, ``delete`` smaže snapshot hned. Žádná akce
+        Schémata čekající na smazání (pracovní a vyřazená) mají velikost a stav: pracovní schéma běžící
+        úlohy, schéma držené jiným spojením, nebo schéma, které smaže příští úloha; smazat je ze stránky
+        nelze. Akce ``refresh`` a ``snapshot`` zařadí Celery úlohu, ``delete`` smaže snapshot hned. Žádná akce
         nezačne, když zámek importu drží hromadný import nebo jiná úloha kopie; heslo zapisujícího účtu
         se nikde nezobrazuje.
 
@@ -737,6 +739,20 @@ class AmcrCustomAdminSite(admin.AdminSite):
             failure["text"] = translate(failure.get("reason"))
         for snapshot in overview["snapshots"]:
             snapshot["size_mb"] = round(snapshot["size_bytes"] / 1_048_576, 1)
+        leftover_kinds = {
+            db_copy_jobs.LEFTOVER_STAGING: _("core.templates.admin.db_copy.leftover.kind.staging"),
+            db_copy_jobs.LEFTOVER_RETIRED: _("core.templates.admin.db_copy.leftover.kind.retired"),
+        }
+        for leftover in overview["leftovers"]:
+            size = leftover["size_bytes"]
+            leftover["size_mb"] = None if size is None else round(size / 1_048_576, 1)
+            leftover["kind_label"] = leftover_kinds[leftover["kind"]]
+            if running and leftover["kind"] == db_copy_jobs.LEFTOVER_STAGING:
+                leftover["status_label"] = _("core.templates.admin.db_copy.leftover.status.running_job")
+            elif leftover["held"]:
+                leftover["status_label"] = _("core.templates.admin.db_copy.leftover.status.held")
+            else:
+                leftover["status_label"] = _("core.templates.admin.db_copy.leftover.status.next_job")
         refresh_time = copy_settings.refresh_time
         context.update(
             target=copy_settings.public_summary(),
@@ -749,6 +765,7 @@ class AmcrCustomAdminSite(admin.AdminSite):
             warnings=[translate(item) for item in state["warnings"]],
             rolling=overview["rolling"],
             snapshots=overview["snapshots"],
+            leftovers=overview["leftovers"],
             target_error=overview["error"],
         )
         return TemplateResponse(request, "admin/db_copy/db_copy.html", context)

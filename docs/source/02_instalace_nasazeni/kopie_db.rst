@@ -53,12 +53,12 @@ obnova řádově minuty.
 Účty a role
 ~~~~~~~~~~~
 
-Účty a hesla zakládají IT admini; aplikace hesla čtecích účtů nespravuje. Příklad (názvy jsou
-jen ukázkové):
+Účty a hesla zakládají IT admini; aplikace hesla čtecích účtů nespravuje. Příkazy spouští
+superuživatel cílového serveru (názvy jsou jen ukázkové):
 
 .. code-block:: sql
 
-   -- čtecí role bez přihlášení; aplikace jí uděluje práva na schémata kopie
+   -- čtecí role bez přihlášení; zakládá ji superuživatel, aplikace jí uděluje práva na schémata kopie
    CREATE ROLE amcr_kopie_read NOLOGIN;
 
    -- zapisující účet aplikace: vlastník databáze kopie a správce členství ve čtecí roli
@@ -78,9 +78,13 @@ Pravidla pro členství ve čtecí roli:
 * PostgreSQL 16 dovolí zapisujícímu účtu odebrat jen členství, která sám udělil. Pokud čtecí roli
   udělil účtu někdo jiný a účet v seznamu není, úloha skončí dřív, než čte produkci, a stránka kopie
   uvede jeho název (viz `Členství, které aplikace nemůže odebrat`_).
-* Členství jen s ``ADMIN OPTION`` (bez ``INHERIT`` a ``SET``) zůstává, protože kopii číst
-  nedovolí. Takové členství dostane od PostgreSQL 16 správce bez práv superuživatele, který čtecí
-  roli založil s ``CREATEROLE``.
+* Čtecí roli zakládá superuživatel. Správce bez práv superuživatele, který by ji založil
+  s ``CREATEROLE``, by od PostgreSQL 16 automaticky dostal členství s ``ADMIN OPTION``.
+* ``ADMIN OPTION`` na čtecí roli má jen zapisující účet. Členství jen s ``ADMIN OPTION`` (bez
+  ``INHERIT`` a ``SET``) úloha ponechá, protože kopii číst nedovolí. Jeho držitel ale může čtecí roli
+  udělit jinému účtu i sám sobě. Takové členství zapisující účet neudělil a nemůže ho odebrat: není-li
+  účet v seznamu ``READER_ACCOUNTS``, příští úloha skončí dřív, než čte produkci, a stránka kopie
+  uvede jeho název.
 
 Síťový přístup
 ~~~~~~~~~~~~~~
@@ -230,7 +234,21 @@ Schéma, které drží čtenář
 Nahrazenou verzi kopie (schéma ``_retired_…``) nebo pozůstatek přerušené úlohy (schéma
 ``_staging_…``) nelze smazat, dokud ho čte otevřená transakce nebo spojení. Úloha přesto skončí
 úspěšně, přidá upozornění s názvem schématu a každá další úloha se ho pokusí smazat znovu a znovu
-upozorní. Dlouho držené schéma zabírá místo na disku; lze ho odstranit ručně:
+upozorní.
+
+Dokud takové schéma existuje, stránka Kopie DB ho uvádí v tabulce **Schémata čekající na smazání**
+s druhem (pracovní schéma úlohy nebo nahrazená verze průběžné kopie), velikostí v MB a stavem:
+
+* *Patří běžící úloze* – pracovní schéma právě běžící úlohy kopie.
+* *Drží ho jiné spojení* – jiné spojení drží zámek na schématu nebo na některé jeho tabulce,
+  takže smazání by čekalo.
+* *Smaže ho příští obnova nebo snapshot* – schéma žádné jiné spojení nedrží.
+
+Stav i velikost se zjišťují při načtení stránky. Drží-li schéma výlučný zámek, např. běžící úloha
+při doplňování klíčů nebo probíhající mazání, a neuvolní ho do jedné sekundy, zobrazí se místo
+velikosti „–“; stránka tak na úlohu nečeká. Tabulka nenabízí smazání, schémata maže úloha kopie.
+
+Dlouho držené schéma zabírá místo na disku; lze ho odstranit ručně:
 
 1. Najděte spojení, která schéma drží (v databázi kopie, jako superuživatel):
 
@@ -287,7 +305,9 @@ nebo jako role, která ho udělila:
    -- uzivatel_kopie a spravce nahraďte hodnotami ze sloupců clen a udelil
    REVOKE amcr_kopie_read FROM uzivatel_kopie GRANTED BY spravce;
 
-Má-li účet kopii číst, místo odebrání ho doplňte do ``READER_ACCOUNTS``. Potom obnovu spusťte znovu.
+Má-li účet kopii číst, místo odebrání ho doplňte do ``READER_ACCOUNTS``. Má-li ``ADMIN OPTION``
+na čtecí roli jiný účet než zapisující, odeberte jeho členství stejným příkazem, aby roli nemohl
+udělit znovu. Potom obnovu spusťte znovu.
 
 Další upozornění a důvody
 ~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -304,7 +324,8 @@ Další upozornění a důvody
 Změna čtecí role
 ----------------
 
-1. IT admini založí novou roli bez přihlášení a udělí ji zapisujícímu účtu s ``ADMIN OPTION``:
+1. Superuživatel cílového serveru založí novou roli bez přihlášení a udělí ji zapisujícímu účtu
+   s ``ADMIN OPTION``:
 
    .. code-block:: sql
 

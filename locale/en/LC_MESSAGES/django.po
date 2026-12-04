@@ -2753,6 +2753,46 @@ msgstr "Create snapshot"
 msgid "core.templates.admin.db_copy.snapshot_name_help"
 msgstr "Lowercase letters without diacritics, digits and underscores, at most 40 characters, starting with a letter. Snapshots are never deleted automatically."
 
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.leftovers"
+msgstr "Schemas waiting to be dropped"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.leftover_name"
+msgstr "Schema"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.leftover_kind"
+msgstr "Kind"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.leftover_status"
+msgstr "Status"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.leftovers_help"
+msgstr "The next refresh or snapshot drops each of these schemas that no other session holds. A schema that a reader session holds stays until that session ends its transaction; the copy DB documentation describes what to do."
+
+#: core/admin_sites.py
+msgid "core.templates.admin.db_copy.leftover.kind.staging"
+msgstr "Working schema of a job"
+
+#: core/admin_sites.py
+msgid "core.templates.admin.db_copy.leftover.kind.retired"
+msgstr "Replaced version of the rolling copy"
+
+#: core/admin_sites.py
+msgid "core.templates.admin.db_copy.leftover.status.running_job"
+msgstr "Belongs to the running job"
+
+#: core/admin_sites.py
+msgid "core.templates.admin.db_copy.leftover.status.held"
+msgstr "Held by another session"
+
+#: core/admin_sites.py
+msgid "core.templates.admin.db_copy.leftover.status.next_job"
+msgstr "The next refresh or snapshot drops it"
+
 #: templates/admin/import_data/import_data.html
 msgid "core.templates.admin.import_data.db_copy_is_running"
 msgstr "A database copy job is running; a bulk import cannot start now."
