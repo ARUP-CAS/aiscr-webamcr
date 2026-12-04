@@ -13,7 +13,7 @@
 
 ## 3. Parallel runner
 
-- [x] 3.1 Create `webclient/core/fedora_parallel.py` with `run_parallel` and its outcome types per design D1: bounded submission, `contextvars.copy_context().run`, `FIRST_COMPLETED` collection with a 1 s timeout, stop on `should_stop` or the first failure, unattempted items, `connections.close_all()` per task, and inline mode for `workers == 1`. Czech Sphinx docstrings. Verify: `SimpleTestCase` tests with fake tasks show that concurrency never exceeds `workers`, there's one outcome per item in any completion order, the first failure stops submission and leaves the remaining items unattempted, `should_stop` is honored, `ContextVar` values are visible in workers, and inline mode runs in the calling thread.
+- [x] 3.1 Create `webclient/core/fedora_parallel.py` with `run_parallel` and its outcome types per design D1: bounded submission, `contextvars.copy_context().run`, `FIRST_COMPLETED` collection with a 1 s timeout, stop only when `should_stop` returns `True` (an item failure stops nothing by itself), unattempted items, `connections.close_all()` per task, and inline mode for `workers == 1`. Czech Sphinx docstrings. Verify: `SimpleTestCase` tests with fake tasks show that concurrency never exceeds `workers`, there's one outcome per item in any completion order, a failure alone doesn't stop submission, a `should_stop` that turns true (also after a failure) stops it and leaves the remaining items unattempted, `ContextVar` values are visible in workers, and inline mode runs in the calling thread.
 
 ## 4. Parallel Fedora metadata phase (spec: Parallel metadata updates per target, Stop on first failure, User stop and lock loss, Progress and result reporting, Shared code-table cache)
 
