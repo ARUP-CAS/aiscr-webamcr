@@ -1,5 +1,11 @@
 from core.forms import ImportDataAdminForm
-from core.import_data_mappers import DokumentMapper, ImportDataError, ImportModelMapper
+from core.import_data_mappers import (
+    DokumentMapper,
+    ImportDataError,
+    ImportModelMapper,
+    UzivatelNotifikaceMapper,
+    UzivatelOpravneniMapper,
+)
 from cron.tests._run_data_import_mapper_base import RunDataImportMapperTestBase
 from dokument.models import Dokument, DokumentExtraData
 from historie.models import Historie
@@ -118,3 +124,16 @@ class ValidateRecordDeletionTest(RunDataImportMapperTestBase):
             [self.dokument], DELETE, {"unique_keys": {}, "deleted": batch_deleted}
         )
         self.assertIn((DokumentExtraData, extra_data.pk), batch_deleted)
+
+    def test_user_relation_delete_does_not_validate_user_deletion(self):
+        """DELETE vazby uživatele maže jen M2M řádek: historie uživatele (RESTRICT) ho neodmítne."""
+        Historie.objects.create(typ_zmeny="IMP", uzivatel=self.user, vazba=self.dokument.historie)
+        batch_deleted = set()
+        for mapper_class, relation_field in (
+            (UzivatelOpravneniMapper, "skupina"),
+            (UzivatelNotifikaceMapper, "notifikace"),
+        ):
+            mapper_class({"uzivatel": self.user.ident_cely, relation_field: "x"}).validate_model_records(
+                [self.user], DELETE, {"unique_keys": {}, "deleted": batch_deleted}
+            )
+        self.assertNotIn((User, self.user.pk), batch_deleted)

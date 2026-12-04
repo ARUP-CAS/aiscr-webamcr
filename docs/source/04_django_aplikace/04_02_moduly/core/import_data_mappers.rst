@@ -2710,6 +2710,20 @@ Třídy
       :raises ImportDataError: Pokud mapper nepodporuje požadovanou importní akci.
       :raises ImportDataIntegrityError: Pokud importovaný uživatel neexistuje.
 
+   .. py:method:: validate_model_records()
+
+      Ověří záznamy řádku; u DELETE se maže jen vazba uživatele, ne uživatel.
+
+      DELETE odebere pouze řádek M2M vazby (skupinu nebo typ notifikace), na který nic neodkazuje, a existenci
+      vazby ověřuje ``import_validation``. Simulace smazání celého uživatele by řádek chybně odmítla kvůli
+      ``RESTRICT`` vazbě ``Historie.uzivatel`` a zapsala by uživatele mezi záznamy mazané dávkou, proto se
+      u DELETE přeskočí.
+
+      :param records: Instance modelů vrácené ``create_records`` pro tento řádek.
+      :param performed_action: Typ prováděné operace importu.
+      :param batch_state: Stav sdílený řádky dávky, viz ``ImportModelMapper.validate_model_records``.
+      :raises ImportDataError: Vyvolá se u INSERT, pokud záznam porušuje pravidlo modelu.
+
    .. py:method:: import_validation()
 
       Ověří, že import relace uživatele způsobí skutečnou změnu.
