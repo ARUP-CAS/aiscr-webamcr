@@ -51,3 +51,26 @@ class DeferDigiarchivUpdateTest(SimpleTestCase):
             self.commit(0)
 
         self.call_digiarchiv_update.assert_not_called()
+
+    def test_dispatch_failure_after_block_is_logged_not_raised(self):
+        """Selhání spuštění aktualizace po bloku se zaloguje a z bloku nevyletí."""
+        self.call_digiarchiv_update.side_effect = RuntimeError("broker down")
+
+        with self.assertLogs("core.repository_connector", level="ERROR") as logs:
+            with defer_digiarchiv_update():
+                self.commit(1)
+
+        self.call_digiarchiv_update.assert_called_once_with()
+        self.assertIn("core_repository_connector.defer_digiarchiv_update.dispatch_failed", logs.output[0])
+
+    def test_dispatch_failure_does_not_replace_block_exception(self):
+        """Chyba bloku se propaguje, i když po ní selže spuštění aktualizace."""
+        self.call_digiarchiv_update.side_effect = RuntimeError("broker down")
+
+        with self.assertLogs("core.repository_connector", level="ERROR"):
+            with self.assertRaises(ValueError):
+                with defer_digiarchiv_update():
+                    self.commit(1)
+                    raise ValueError("block failed")
+
+        self.call_digiarchiv_update.assert_called_once_with()

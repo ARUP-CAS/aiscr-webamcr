@@ -1196,3 +1196,7 @@ Funkce
    Commit se změnou (``FedoraTransaction.mark_transaction_as_closed``) v bloku jen zaznamená, že se něco
    změnilo, místo aby při každém commitu kontroloval fronty Celery a spouštěl aktualizaci. Používá ho
    import dat, který provádí tisíce commitů.
+
+   Selhání spuštění aktualizace po bloku (např. nedostupný broker Celery) se jen zaloguje: data bloku
+   jsou už potvrzená a výjimka by nahradila výsledek nebo chybu bloku. Zmeškanou aktualizaci dožene
+   další commit se změnou, protože DigiArchiv aktualizuje všechny změny najednou.
