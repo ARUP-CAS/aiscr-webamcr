@@ -58,10 +58,19 @@ Funkce
    :param limit: Nejdelší povolená strana v pixelech.
    :return: ``True`` jen při prokázaném překročení; u nerozpoznaného rozměru ``False``.
 
-.. py:function:: exceeds_max_pixels(data, limit)
+.. py:function:: open_for_thumbnail(image)
 
-   Zjistí, zda má obrázek více pixelů než limit (šířka krát výška).
+   Otevře obrázek pro generování náhledu; JPEG i nad limitem Pillow, aby šel zmenšit přes ``Image.draft``.
 
-   :param data: Obsah souboru.
-   :param limit: Nejvyšší povolený počet pixelů.
-   :return: ``True`` jen při prokázaném překročení; u nerozpoznaného rozměru ``False``.
+   Pillow kontroluje ``Image.MAX_IMAGE_PIXELS`` už v ``Image.open`` (nad dvojnásobkem limitu vyvolá
+   ``DecompressionBombError`` a obraz nevrátí, takže nejde zavolat ``draft``). U JPEG se proto při této chybě
+   soubor otevře přímo přes ``JpegImageFile``, který kontrolu nedělá, a uplatní se vlastní strop
+   ``THUMB_JPEG_MAX_PIXELS``. JPEG se dekóduje až při ``Image.thumbnail`` (``draft`` jej čte rovnou
+   v měřítku 1/8), takže stojí desítky MB i u stovek Mpx.
+
+   Ostatní formáty se dekódují celé, proto se u nich po otevření (jen hlavička) hlídá práh
+   ``MAX_THUMBNAIL_PIXELS``. Platí i pro formáty, jejichž rozměr známe jen z Pillow (např. BMP).
+
+   :param image: Binární obsah obrázku (``BytesIO``).
+   :return: Otevřený, dosud nedekódovaný obrázek.
+   :raises Image.DecompressionBombError: Pokud obrázek překročí příslušný limit pixelů.

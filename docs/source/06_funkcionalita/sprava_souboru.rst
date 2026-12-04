@@ -81,10 +81,19 @@ GPS obsahuje, vyvolá se ``GpsDataRemovalError`` a soubor se **neuloží**: webo
 a import dat zastaví s hlášením o selhání odstranění GPS.
 
 Fotografie PAS, u níž má některá strana více než 20 000 px, se odmítne (``PasImageTooLargeError``, HTTP 422).
-Rozměr se zjišťuje z hlavičky souboru (``core.image_dimensions``). Pro generování náhledů u všech nahrávaných obrázků platí
-samostatný práh 200 milionů pixelů (šířka krát výška, ``MAX_THUMBNAIL_PIXELS``): větší obrázek se nedekóduje a místo náhledu
-se rovnou použije ikona, jako při neúspěšném generování. Se stejnou hodnotou je sjednocený i limit dekompresní bomby
-Pillow (``Image.MAX_IMAGE_PIXELS``, nastavuje se při startu aplikace v ``core.apps.CoreConfig.ready``), takže se obrázky
-do 200 milionů pixelů dekódují bez varování a Pillow odmítne až obrázky nad dvojnásobkem. Podmínky nahrávání ostatních
-souborů se tím nemění.
+Rozměr se zjišťuje z hlavičky souboru (``core.image_dimensions``).
+
+Generování náhledů u všech nahrávaných obrázků:
+
+- **JPEG** se dekóduje přes ``Image.draft`` rovnou ve zmenšeném měřítku (1/8), takže i obrázek se stovkami milionů
+  pixelů stojí v paměti jen desítky MB. Pillow kontroluje limit ``Image.MAX_IMAGE_PIXELS`` už v ``Image.open`` a nad
+  jeho dvojnásobkem obrázek nevrátí, proto se JPEG v takovém případě otevře přímo přes ``JpegImageFile`` a platí
+  vlastní strop ``THUMB_JPEG_MAX_PIXELS`` (1 miliarda pixelů); nad ním se použije ikona typu.
+- **Ostatní formáty** (PNG, TIFF, BMP a další) se dekódují celé, a proto se u nich po otevření (jen hlavička)
+  hlídá práh ``MAX_THUMBNAIL_PIXELS`` (200 milionů pixelů, šířka krát výška). Větší obrázek se nedekóduje a místo
+  náhledu se rovnou použije ikona, jako při neúspěšném generování.
+- Limit dekompresní bomby Pillow (``Image.MAX_IMAGE_PIXELS``) se při startu aplikace v ``core.apps.CoreConfig.ready``
+  nastavuje na stejných 200 milionů pixelů, takže se obrázky do této velikosti dekódují bez varování.
+
+Podmínky nahrávání ostatních souborů se tím nemění.
 

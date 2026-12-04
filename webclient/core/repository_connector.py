@@ -19,12 +19,12 @@ from core.distribution_names import (
     is_reserved_distribution_name,
     normalize_distribution_name,
 )
-from core.image_dimensions import MAX_THUMBNAIL_PIXELS, exceeds_max_pixels
+from core.image_dimensions import open_for_thumbnail
 from core.log_middleware import LogMiddleware
 from core.utils import get_mime_type
 from django.conf import settings
 from pdf2image import convert_from_bytes
-from PIL import Image, ImageOps
+from PIL import ImageOps
 from requests.adapters import HTTPAdapter
 from requests.auth import HTTPBasicAuth
 from xml_generator.generator import DocumentGenerator
@@ -1536,34 +1536,27 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         """
         logger.debug("core_repository_connector.__generate_thumb.start", extra={"file": file_name, "large": large})
 
-        def __is_too_large_image(content: BytesIO) -> bool:
-            """
-            Zjistí z hlavičky souboru, zda má obrázek více pixelů než ``MAX_THUMBNAIL_PIXELS``.
-
-            :param content: Obsah souboru.
-            :return: ``True`` jen při prokázaném překročení limitu.
-            """
-            content.seek(0)
-            try:
-                with content.getbuffer() as view:
-                    return exceeds_max_pixels(view)
-            finally:
-                content.seek(0)
-
         def resize_image(image: BytesIO, large_inner=False):
             """
             Změní velikost obrázku na zadaný rozměr a vrátí jako PNG v BytesIO.
+
+            Obrázek se nejdřív zmenší a teprve pak otočí podle EXIF orientace. ``Image.thumbnail`` umí JPEG
+            dekódovat rovnou ve zmenšeném měřítku (``Image.draft``) jen u dosud nenačteného obrázku, kdežto
+            ``ImageOps.exif_transpose`` jej načte v plném rozlišení. Výsledné rozměry se pořadím nemění,
+            protože cílový rámeček je čtvercový.
 
             :param image: Vstupní obrázek v binární podobě k převzorkování.
             :param large_inner: Příznak pro výběr max. rozměru (False: maximální hrana malého náhledu
                 ``THUMB_MAX_PX``, True: maximální hrana velkého náhledu ``THUMB_LARGE_MAX_PX``).
             :return: Změněný obrázek jako PNG v BytesIO bufferu.
+            :raises Image.DecompressionBombError: Pokud obrázek překročí limit pixelů (viz ``open_for_thumbnail``);
+                ``__generate_thumb_from_icon`` pak použije ikonu typu.
             """
-            image = Image.open(image)
-            image = ImageOps.exif_transpose(image)
+            image = open_for_thumbnail(image)
             hrana = THUMB_LARGE_MAX_PX if large_inner else THUMB_MAX_PX
             max_size = (hrana, hrana)
             image.thumbnail(max_size)
+            image = ImageOps.exif_transpose(image)
             output_buffer = BytesIO()
             image.save(output_buffer, format="PNG")
             output_buffer.seek(0)
@@ -1611,17 +1604,6 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
                     )
                     return None
                 return resize_image(thumb_icon, large)
-
-        if not file_name.lower().endswith(".pdf") and __is_too_large_image(file_content):
-            # Příliš velký obrázek se nedekóduje (paměť, čas, ochrana Pillow); rovnou se použije ikona.
-            logger.info(
-                "core_repository_connector.__generate_thumb.too_large",
-                extra={"file": file_name, "large": large, "limit": MAX_THUMBNAIL_PIXELS},
-            )
-            from core.models import Soubor
-
-            thumb_icon, _mime_type = Soubor.get_thumb_icon(file_content)
-            return resize_image(thumb_icon, large) if thumb_icon is not None else None
 
         if file_name.lower().endswith(".pdf"):
             try:

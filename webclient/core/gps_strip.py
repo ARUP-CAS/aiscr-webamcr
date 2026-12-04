@@ -58,12 +58,33 @@ _HEIF_BRANDS = {
 }
 
 _MAX_IFDS = 100000
+#: Souhrnný počet záznamů IFD za celý průchod souborem (brání práci s překrývajícími se poli záznamů).
+_MAX_TOTAL_ENTRIES = 1_000_000
+#: Nejvyšší velikost jednoho rozbaleného textového chunku PNG a souhrn všech rozbalených chunků v jednom průchodu.
+_MAX_PNG_TEXT_BYTES = 16 * 1024 * 1024
+_MAX_PNG_INFLATED_TOTAL = 64 * 1024 * 1024
+#: Řetězec GPS v kódování, v němž může být uložen XMP (UTF-8 a ASCII, UTF-16 a UTF-32 v obou pořadích bajtů).
+_GPS_NEEDLES = tuple(
+    "GPS".encode(encoding) for encoding in ("ascii", "utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be")
+)
 _MAX_THUMB_DEPTH = 3
 _MAX_SUB_IFDS = 1000
 
 
 class GpsStripError(ValueError):
     """Soubor nelze spolehlivě zbavit GPS metadat, nebo jej nelze rozebrat."""
+
+
+def _xmp_has_gps(data) -> bool:
+    """Zjistí, zda XMP obsahuje řetězec GPS v kterémkoli z kódování povolených pro XMP.
+
+    XMP smí být kromě UTF-8 i UTF-16 a UTF-32; v nich se text ``GPS`` neobjeví jako sousední bajty ASCII.
+
+    :param data: Bajty XMP paketu (``bytes`` nebo ``bytearray``).
+    :return: ``True``, pokud paket řetězec GPS nese.
+    """
+    raw = bytes(data)
+    return any(needle in raw for needle in _GPS_NEEDLES)
 
 
 class _Context:
@@ -78,6 +99,9 @@ class _Context:
         self.collect = collect
         self.found = 0
         self.depth = 0
+        #: Souhrn záznamů IFD a rozbalených bajtů PNG textu za celý průchod (rozpočty proti zneužití).
+        self.entries = 0
+        self.inflated = 0
         #: Nalezené GPS IFD jako dvojice ``(pořadí bajtů, {tag: (typ, počet, bajty hodnoty)})``.
         self.gps_ifds = []
 
@@ -199,6 +223,9 @@ class _Tiff:
         self._need(base, 2)
         count = struct.unpack(e + "H", bytes(buf[base : base + 2]))[0]
         self._need(base, 2 + 12 * count + 4)
+        ctx.entries += count
+        if ctx.entries > _MAX_TOTAL_ENTRIES:
+            raise GpsStripError("Příliš mnoho záznamů IFD")
         thumb_offset = thumb_length = None
         index = 0
         while index < count:
@@ -215,7 +242,7 @@ class _Tiff:
                     continue
             elif tag == TAG_XMP:
                 begin, finish = self._value_range(entry, type_id, n, value)
-                if b"GPS" in bytes(buf[begin:finish]):
+                if _xmp_has_gps(buf[begin:finish]):
                     ctx.found += 1
                     if ctx.edit:
                         buf[begin:finish] = bytes(finish - begin)
@@ -370,7 +397,7 @@ def _process_app1(buf, marker_pos: int, payload: int, payload_end: int, ctx: _Co
     if head.startswith(_JPEG_EXIF_PREFIX):
         _Tiff(buf, payload + 6, payload_end, ctx).process()
     elif head.startswith(_JPEG_XMP_PREFIXES):
-        if b"GPS" in bytes(buf[payload:payload_end]):
+        if _xmp_has_gps(buf[payload:payload_end]):
             ctx.found += 1
             if ctx.edit:
                 buf[marker_pos + 1] = 0xEF
@@ -397,13 +424,32 @@ def _process_jpeg(buf, ctx: _Context) -> None:
             pos = candidate + 3
 
 
-def _png_text(chunk_type: bytes, data: bytes):
+def _inflate_limited(data: bytes, ctx: "_Context") -> bytes:
+    """Rozbalí zlib data s omezením výstupu na jeden chunk i na celý průchod souborem.
+
+    :param data: Komprimovaná data.
+    :param ctx: Stav průchodu; započítává se do něj souhrn rozbalených bajtů.
+    :return: Rozbalená data.
+    :raises GpsStripError: Pokud výstup přesáhne rozpočet, nebo jsou data neplatná či neúplná.
+    """
+    decompressor = zlib.decompressobj()
+    out = decompressor.decompress(data, _MAX_PNG_TEXT_BYTES)
+    if decompressor.unconsumed_tail or not decompressor.eof:
+        raise GpsStripError("Textový chunk PNG je po rozbalení příliš velký nebo neúplný")
+    ctx.inflated += len(out)
+    if ctx.inflated > _MAX_PNG_INFLATED_TOTAL:
+        raise GpsStripError("Textové chunky PNG jsou po rozbalení dohromady příliš velké")
+    return out
+
+
+def _png_text(chunk_type: bytes, data: bytes, ctx: "_Context"):
     """Rozebere textový chunk PNG.
 
     :param chunk_type: Typ chunku (``tEXt``, ``zTXt`` nebo ``iTXt``).
     :param data: Data chunku.
+    :param ctx: Stav průchodu (rozpočet rozbalených bajtů).
     :return: Dvojice ``(klíč, text)``; text je u komprimovaných chunků rozbalený.
-    :raises GpsStripError: Pokud chunk nelze rozebrat.
+    :raises GpsStripError: Pokud chunk nelze rozebrat nebo se po rozbalení nevejde do rozpočtu.
     """
     key, sep, rest = data.partition(b"\x00")
     if not sep:
@@ -412,11 +458,11 @@ def _png_text(chunk_type: bytes, data: bytes):
         if chunk_type == b"tEXt":
             return key, rest
         if chunk_type == b"zTXt":
-            return key, zlib.decompress(rest[1:])
+            return key, _inflate_limited(rest[1:], ctx)
         compressed = rest[0]
         rest = rest[2:]
         rest = rest.split(b"\x00", 1)[1].split(b"\x00", 1)[1]
-        return key, zlib.decompress(rest) if compressed else rest
+        return key, _inflate_limited(rest, ctx) if compressed else rest
     except (IndexError, zlib.error) as err:
         raise GpsStripError("Chunk PNG nelze rozbalit") from err
 
@@ -436,7 +482,7 @@ def _raw_profile_has_gps(text: bytes, key: bytes, ctx: "_Context | None" = None)
         raise GpsStripError("Neplatný profil PNG") from err
     kind = key.lower()
     if b"xmp" in kind:
-        return b"GPS" in blob
+        return _xmp_has_gps(blob)
     if b"exif" not in kind and b"app1" not in kind:
         # IPTC, ICC a další profily nejsou struktura TIFF a GPS v nich není.
         return False
@@ -449,6 +495,19 @@ def _raw_profile_has_gps(text: bytes, key: bytes, ctx: "_Context | None" = None)
     return probe.found > 0
 
 
+def _trailer_may_carry_gps(trailer) -> bool:
+    """Zjistí, zda data za koncem PNG (IEND) vypadají jako metadata s možným GPS.
+
+    Dekodéry data za IEND ignorují, ale jiné nástroje je čtou. Pokud se zbytek nedá rozebrat po chuncích
+    a obsahuje EXIF nebo text GPS, nelze o souboru prohlásit, že GPS neobsahuje.
+
+    :param trailer: Bajty za posledním rozebraným chunkem.
+    :return: ``True``, pokud zbytek nese chunk ``eXIf``, signaturu Exif nebo text GPS.
+    """
+    raw = bytes(trailer)
+    return b"eXIf" in raw or b"Exif" in raw or _xmp_has_gps(raw)
+
+
 def _process_png(buf, ctx: _Context) -> None:
     """Projde chunky PNG; po úpravě chunku přepočítá jeho CRC.
 
@@ -457,20 +516,23 @@ def _process_png(buf, ctx: _Context) -> None:
     :raises GpsStripError: Pokud je struktura chunků porušená.
     """
     pos = 8
+    after_iend = False
     while pos + 12 <= len(buf):
         length = struct.unpack(">I", bytes(buf[pos : pos + 4]))[0]
         chunk_type = bytes(buf[pos + 4 : pos + 8])
         data_start, data_end = pos + 8, pos + 8 + length
         if data_end + 4 > len(buf):
+            if after_iend and not _trailer_may_carry_gps(buf[pos:]):
+                return
             raise GpsStripError("Zkrácený chunk PNG")
         before = ctx.found
         neutralize = False
         if chunk_type == b"eXIf":
             _Tiff(buf, data_start, data_end, ctx).process()
         elif chunk_type in (b"tEXt", b"zTXt", b"iTXt"):
-            key, text = _png_text(chunk_type, bytes(buf[data_start:data_end]))
+            key, text = _png_text(chunk_type, bytes(buf[data_start:data_end]), ctx)
             if key == b"XML:com.adobe.xmp":
-                neutralize = b"GPS" in text
+                neutralize = _xmp_has_gps(text)
             elif key.startswith(b"Raw profile type"):
                 neutralize = _raw_profile_has_gps(text, key, ctx)
             if neutralize:
@@ -482,7 +544,9 @@ def _process_png(buf, ctx: _Context) -> None:
             struct.pack_into(">I", buf, data_end, zlib.crc32(bytes(buf[pos + 4 : data_end])))
         pos = data_end + 4
         if chunk_type == b"IEND":
-            return
+            after_iend = True
+    if after_iend and pos < len(buf) and _trailer_may_carry_gps(buf[pos:]):
+        raise GpsStripError("Za koncem PNG zůstala data, která mohou nést GPS a nelze je rozebrat")
 
 
 def iter_boxes(buf, start: int, end: int):
@@ -562,7 +626,7 @@ def _heif_items(buf, meta_start: int, meta_end: int) -> dict:
         elif box_type == b"iloc":
             iloc = (begin, finish)
         elif box_type == b"idat":
-            idat = begin
+            idat = (begin, finish)
     if not kinds:
         return {}
     if iloc is None:
@@ -584,7 +648,8 @@ def _heif_items(buf, meta_start: int, meta_end: int) -> dict:
         if version in (1, 2):
             method = _read_uint(buf, pos, 2) & 0xF
             pos += 2
-        pos += 2  # data_reference_index
+        data_reference = _read_uint(buf, pos, 2)
+        pos += 2
         base = _read_uint(buf, pos, base_size)
         pos += base_size
         extents = _read_uint(buf, pos, 2)
@@ -600,16 +665,20 @@ def _heif_items(buf, meta_start: int, meta_end: int) -> dict:
             raise GpsStripError("Porušený box iloc")
         if item_id not in kinds:
             continue
+        if data_reference != 0:
+            raise GpsStripError("EXIF/XMP v HEIF je uložen v externím zdroji dat")
         if len(found) != 1 or found[0][1] == 0:
             raise GpsStripError("Nepodporované umístění EXIF/XMP v HEIF")
+        low, high = 0, len(buf)
         if method == 0:
             absolute = base + found[0][0]
         elif method == 1 and idat is not None:
-            absolute = idat + base + found[0][0]
+            low, high = idat
+            absolute = low + base + found[0][0]
         else:
             raise GpsStripError("Nepodporované umístění EXIF/XMP v HEIF")
-        if absolute + found[0][1] > len(buf):
-            raise GpsStripError("EXIF/XMP v HEIF leží mimo soubor")
+        if absolute < low or absolute + found[0][1] > high:
+            raise GpsStripError("EXIF/XMP v HEIF leží mimo svůj box nebo soubor")
         items[item_id] = (kinds[item_id], absolute, absolute + found[0][1])
     if set(items) != set(kinds):
         raise GpsStripError("EXIF/XMP položka HEIF nemá umístění")
@@ -628,7 +697,7 @@ def _process_heif(buf, ctx: _Context) -> None:
             continue
         for kind, start, end in _heif_items(buf, begin, finish).values():
             if kind == "xmp":
-                if b"GPS" in bytes(buf[start:end]):
+                if _xmp_has_gps(buf[start:end]):
                     ctx.found += 1
                     if ctx.edit:
                         buf[start:end] = bytes(end - start)
@@ -678,7 +747,7 @@ def _scan(buf, kind: str, ctx: _Context) -> None:
 
 
 def remove_gps_lossless(data: bytes) -> tuple:
-    """Odstraní GPS metadata z JPEG, PNG nebo TIFF bez dekódování a překódování obrazu.
+    """Odstraní GPS metadata z JPEG, PNG, TIFF nebo HEIF/HEIC/AVIF bez dekódování a překódování obrazu.
 
     Nejprve se soubor jen prohledá; bez GPS se vrátí beze změny a bez kopie. Při nálezu se pořídí
     jedna kopie, GPS se v ní přepíše na místě (délka souboru se nemění) a výsledek se znovu prohledá.

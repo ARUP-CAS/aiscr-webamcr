@@ -150,6 +150,15 @@ Třídy
 Funkce
 ------
 
+.. py:function:: _xmp_has_gps(data)
+
+   Zjistí, zda XMP obsahuje řetězec GPS v kterémkoli z kódování povolených pro XMP.
+
+   XMP smí být kromě UTF-8 i UTF-16 a UTF-32; v nich se text ``GPS`` neobjeví jako sousední bajty ASCII.
+
+   :param data: Bajty XMP paketu (``bytes`` nebo ``bytearray``).
+   :return: ``True``, pokud paket řetězec GPS nese.
+
 .. py:function:: _scan_jpeg(buf, start, end, ctx)
 
    Projde markery jednoho JPEG a zpracuje segmenty APP1 s EXIF a XMP.
@@ -183,14 +192,24 @@ Funkce
    :param buf: Bajty souboru.
    :param ctx: Stav průchodu.
 
-.. py:function:: _png_text(chunk_type, data)
+.. py:function:: _inflate_limited(data, ctx)
+
+   Rozbalí zlib data s omezením výstupu na jeden chunk i na celý průchod souborem.
+
+   :param data: Komprimovaná data.
+   :param ctx: Stav průchodu; započítává se do něj souhrn rozbalených bajtů.
+   :return: Rozbalená data.
+   :raises GpsStripError: Pokud výstup přesáhne rozpočet, nebo jsou data neplatná či neúplná.
+
+.. py:function:: _png_text(chunk_type, data, ctx)
 
    Rozebere textový chunk PNG.
 
    :param chunk_type: Typ chunku (``tEXt``, ``zTXt`` nebo ``iTXt``).
    :param data: Data chunku.
+   :param ctx: Stav průchodu (rozpočet rozbalených bajtů).
    :return: Dvojice ``(klíč, text)``; text je u komprimovaných chunků rozbalený.
-   :raises GpsStripError: Pokud chunk nelze rozebrat.
+   :raises GpsStripError: Pokud chunk nelze rozebrat nebo se po rozbalení nevejde do rozpočtu.
 
 .. py:function:: _raw_profile_has_gps(text, key, ctx)
 
@@ -200,6 +219,16 @@ Funkce
    :param key: Klíč chunku (obsahuje typ profilu).
    :param ctx: Stav průchodu; při čtení polohy se do něj přenesou nalezená GPS IFD.
    :return: Zda profil GPS obsahuje.
+
+.. py:function:: _trailer_may_carry_gps(trailer)
+
+   Zjistí, zda data za koncem PNG (IEND) vypadají jako metadata s možným GPS.
+
+   Dekodéry data za IEND ignorují, ale jiné nástroje je čtou. Pokud se zbytek nedá rozebrat po chuncích
+   a obsahuje EXIF nebo text GPS, nelze o souboru prohlásit, že GPS neobsahuje.
+
+   :param trailer: Bajty za posledním rozebraným chunkem.
+   :return: ``True``, pokud zbytek nese chunk ``eXIf``, signaturu Exif nebo text GPS.
 
 .. py:function:: _process_png(buf, ctx)
 
@@ -265,7 +294,7 @@ Funkce
 
 .. py:function:: remove_gps_lossless(data)
 
-   Odstraní GPS metadata z JPEG, PNG nebo TIFF bez dekódování a překódování obrazu.
+   Odstraní GPS metadata z JPEG, PNG, TIFF nebo HEIF/HEIC/AVIF bez dekódování a překódování obrazu.
 
    Nejprve se soubor jen prohledá; bez GPS se vrátí beze změny a bez kopie. Při nálezu se pořídí
    jedna kopie, GPS se v ní přepíše na místě (délka souboru se nemění) a výsledek se znovu prohledá.

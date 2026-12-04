@@ -8,9 +8,11 @@ EXIF se v testech skládá ručně, aby šlo ověřit obě pořadí bajtů a odk
 import io
 import struct
 import zlib
+from unittest import mock
 
 import numpy as np
 from core.gps_strip import GpsStripError, read_gps_position, remove_gps_lossless
+from core.image_dimensions import image_dimensions
 from django.test import SimpleTestCase
 from PIL import ExifTags, Image, ImageCms
 from PIL.JpegImagePlugin import get_sampling
@@ -681,3 +683,121 @@ class NestedGpsTests(SimpleTestCase):
         )
         data = self.jpeg_with(patched)
         self.assertEqual(remove_gps_lossless(data), (data, False))
+
+
+def png_chunk(chunk_type, data):
+    """Složí chunk PNG se správným CRC.
+
+    :param chunk_type: Čtyřznakový typ chunku.
+    :param data: Data chunku.
+    :return: Bajty chunku.
+    """
+    return struct.pack(">I", len(data)) + chunk_type + data + struct.pack(">I", zlib.crc32(chunk_type + data))
+
+
+def plain_png():
+    """Vytvoří malý PNG bez metadat.
+
+    :return: Bajty PNG.
+    """
+    out = io.BytesIO()
+    Image.fromarray(np.zeros((4, 4, 3), "uint8")).save(out, "PNG")
+    return out.getvalue()
+
+
+def build_heif_idat(extra=0, with_gps=True):
+    """Složí HEIF, jehož položka Exif leží v boxu ``idat`` (construction_method 1).
+
+    :param extra: Počet bajtů, o které extent přesahuje konec ``idat``.
+    :param with_gps: Zda EXIF nese GPS.
+    :return: Bajty souboru.
+    """
+    exif = struct.pack(">I", 0) + build_exif_block("<", with_gps)
+    infe = box(b"infe", struct.pack(">BBBBHH", 2, 0, 0, 0, 1, 0) + b"Exif" + b"x\x00")
+    iinf = box(b"iinf", struct.pack(">BBBBH", 0, 0, 0, 0, 1) + infe)
+    iloc = box(
+        b"iloc",
+        struct.pack(">BBBBBBH", 1, 0, 0, 0, 0x44, 0x00, 1) + struct.pack(">HHHHII", 1, 1, 0, 1, 0, len(exif) + extra),
+    )
+    meta = box(b"meta", b"\x00\x00\x00\x00" + iinf + iloc + box(b"idat", exif))
+    return box(b"ftyp", b"heic\x00\x00\x00\x00mif1heic") + meta + box(b"mdat", b"\xaa" * 40)
+
+
+class HardeningTests(SimpleTestCase):
+    """Odolnost proti záměrně upraveným souborům (připomínky review PR #4603)."""
+
+    def test_utf16_xmp_with_gps_is_neutralized_in_heif_and_jpeg(self):
+        """XMP v UTF-16 nese GPS jako ``G\\0P\\0S\\0``; odstraní se stejně jako UTF-8."""
+        xmp = "<x:xmpmeta><rdf:Description exif:GPSLatitude='50,5N' exif:GPSLongitude='14,25E'/></x:xmpmeta>"
+        for encoding in ("utf-16", "utf-16-be", "utf-32"):
+            with self.subTest(encoding=encoding):
+                payload = xmp.encode(encoding)
+                heif, _ = build_heif(with_gps=False, xmp=payload)
+                result, changed = remove_gps_lossless(heif)
+                self.assertTrue(changed)
+                self.assertEqual(len(result), len(heif))
+                self.assertNotIn(payload, result)
+                jpeg = with_segments(plain_jpeg(), app1(b"http://ns.adobe.com/xap/1.0/\x00" + payload))
+                result, changed = remove_gps_lossless(jpeg)
+                self.assertTrue(changed)
+                self.assertNotIn(payload, result)
+
+    def test_utf16_xmp_without_gps_is_kept(self):
+        """UTF-16 XMP bez GPS se nemění."""
+        heif, _ = build_heif(with_gps=False, xmp="<x:xmpmeta>autor</x:xmpmeta>".encode("utf-16"))
+        self.assertEqual(remove_gps_lossless(heif), (heif, False))
+
+    def test_exif_chunk_after_png_iend_is_cleaned(self):
+        """GPS v chunku ``eXIf`` za ``IEND`` se odstraní (za koncem PNG se pokračuje po chuncích)."""
+        exif = build_exif_block("<")
+        data = plain_png() + png_chunk(b"eXIf", exif)
+        result, changed = remove_gps_lossless(data)
+        self.assertTrue(changed)
+        self.assertEqual(len(result), len(data))
+        self.assertNotIn(struct.pack("<6I", 50, 1, 5, 1, 12, 1), result)
+
+    def test_unparsable_trailer_with_exif_after_iend_fails_closed(self):
+        """Za ``IEND`` zbytek, který nejde rozebrat a nese EXIF, se odmítne; neutrální zbytek projde."""
+        with self.assertRaises(GpsStripError):
+            remove_gps_lossless(plain_png() + b"\x00\x00\xff\xffExif\x00\x00" + b"x" * 40)
+        harmless = plain_png() + b"trailing bytes"
+        self.assertEqual(remove_gps_lossless(harmless), (harmless, False))
+
+    def test_png_text_decompression_is_bounded(self):
+        """Textový chunk, který se rozbalí nad rozpočet, skončí chybou; běžný text projde."""
+        bomb = png_chunk(b"zTXt", b"Comment\x00\x00" + zlib.compress(b"\x00" * (17 * 1024 * 1024)))
+        data = plain_png()
+        iend = data.rindex(b"IEND") - 4
+        with self.assertRaises(GpsStripError):
+            remove_gps_lossless(data[:iend] + bomb + data[iend:])
+        small = png_chunk(b"zTXt", b"Comment\x00\x00" + zlib.compress(b"hello"))
+        ok = data[:iend] + small + data[iend:]
+        self.assertEqual(remove_gps_lossless(ok), (ok, False))
+
+    def test_total_ifd_entry_budget(self):
+        """Souhrnný počet záznamů IFD je omezen; překročení se odmítne a neovlivní běžné soubory."""
+        jpeg = with_segments(plain_jpeg(), app1(b"Exif\x00\x00" + build_exif_block("<")))
+        with mock.patch("core.gps_strip._MAX_TOTAL_ENTRIES", 1):
+            with self.assertRaises(GpsStripError):
+                remove_gps_lossless(jpeg)
+        self.assertTrue(remove_gps_lossless(jpeg)[1])
+        tiff, _ = build_tiff("<")
+        self.assertIsNotNone(image_dimensions(tiff))
+        with mock.patch("core.image_dimensions._MAX_TIFF_TOTAL_ENTRIES", 1):
+            self.assertIsNone(image_dimensions(tiff))
+
+    def test_heif_external_data_reference_fails_closed(self):
+        """Položka, jejíž data leží v externím zdroji (nenulový ``data_reference_index``), se odmítne."""
+        data, _ = build_heif()
+        position = data.index(b"iloc") + 16
+        self.assertEqual(data[position : position + 2], b"\x00\x00")
+        patched = data[:position] + b"\x00\x01" + data[position + 2 :]
+        with self.assertRaises(GpsStripError):
+            remove_gps_lossless(patched)
+
+    def test_heif_idat_extent_must_stay_inside_idat(self):
+        """Extent položky v ``idat`` nesmí přesáhnout box ``idat`` (jinak by se upravila cizí data)."""
+        result, changed = remove_gps_lossless(build_heif_idat())
+        self.assertTrue(changed)
+        with self.assertRaises(GpsStripError):
+            remove_gps_lossless(build_heif_idat(extra=12))

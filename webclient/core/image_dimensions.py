@@ -8,13 +8,19 @@ velmi velký obrázek nezabere paměť ani čas a nenarazí na ochranu Pillow p�
 import struct
 
 from core.gps_strip import GpsStripError, iter_boxes
+from PIL import Image, JpegImagePlugin
 
 #: Nejdelší povolená strana obrázku v pixelech u fotografií PAS (pravidlo pro uživatele).
 PAS_MAX_IMAGE_SIDE_PX = 20000
 #: Nejvyšší počet pixelů obrázku, u něhož se ještě generuje náhled (ochrana paměti); větší obrázek dostane ikonu.
 MAX_THUMBNAIL_PIXELS = 200_000_000
+#: Strop počtu pixelů JPEG, u něhož se ještě generuje náhled (dekóduje se zmenšeně přes ``Image.draft``).
+THUMB_JPEG_MAX_PIXELS = 1_000_000_000
 
 _MAX_TIFF_IFDS = 1000
+#: Souhrnný počet záznamů IFD přes všechny snímky TIFF (brání práci s překrývajícími se poli záznamů).
+_MAX_TIFF_TOTAL_ENTRIES = 1_000_000
+_JPEG_SIGNATURE = b"\xff\xd8\xff"
 #: Markery ``SOFn``; ``C4`` (DHT), ``C8`` (JPG) a ``CC`` (DAC) mezi nimi nejsou.
 _JPEG_SOF = frozenset(set(range(0xC0, 0xD0)) - {0xC4, 0xC8, 0xCC})
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -67,12 +73,16 @@ def _tiff_size(data):
     e = "<" if bytes(data[:2]) == b"II" else ">"
     offset = struct.unpack(e + "I", bytes(data[4:8]))[0]
     width = height = 0
+    total_entries = 0
     seen = set()
     while offset and offset not in seen and len(seen) < _MAX_TIFF_IFDS:
         seen.add(offset)
         if offset + 2 > len(data):
             break
         count = struct.unpack(e + "H", bytes(data[offset : offset + 2]))[0]
+        total_entries += count
+        if total_entries > _MAX_TIFF_TOTAL_ENTRIES:
+            return None
         end = offset + 2 + 12 * count + 4
         if end > len(data):
             break
@@ -149,12 +159,38 @@ def exceeds_max_side(data, limit=PAS_MAX_IMAGE_SIDE_PX):
     return size is not None and max(size) > limit
 
 
-def exceeds_max_pixels(data, limit=MAX_THUMBNAIL_PIXELS):
-    """Zjistí, zda má obrázek více pixelů než limit (šířka krát výška).
+def open_for_thumbnail(image):
+    """Otevře obrázek pro generování náhledu; JPEG i nad limitem Pillow, aby šel zmenšit přes ``Image.draft``.
 
-    :param data: Obsah souboru.
-    :param limit: Nejvyšší povolený počet pixelů.
-    :return: ``True`` jen při prokázaném překročení; u nerozpoznaného rozměru ``False``.
+    Pillow kontroluje ``Image.MAX_IMAGE_PIXELS`` už v ``Image.open`` (nad dvojnásobkem limitu vyvolá
+    ``DecompressionBombError`` a obraz nevrátí, takže nejde zavolat ``draft``). U JPEG se proto při této chybě
+    soubor otevře přímo přes ``JpegImageFile``, který kontrolu nedělá, a uplatní se vlastní strop
+    ``THUMB_JPEG_MAX_PIXELS``. JPEG se dekóduje až při ``Image.thumbnail`` (``draft`` jej čte rovnou
+    v měřítku 1/8), takže stojí desítky MB i u stovek Mpx.
+
+    Ostatní formáty se dekódují celé, proto se u nich po otevření (jen hlavička) hlídá práh
+    ``MAX_THUMBNAIL_PIXELS``. Platí i pro formáty, jejichž rozměr známe jen z Pillow (např. BMP).
+
+    :param image: Binární obsah obrázku (``BytesIO``).
+    :return: Otevřený, dosud nedekódovaný obrázek.
+    :raises Image.DecompressionBombError: Pokud obrázek překročí příslušný limit pixelů.
     """
-    size = image_dimensions(data)
-    return size is not None and size[0] * size[1] > limit
+    try:
+        opened = Image.open(image)
+    except Image.DecompressionBombError:
+        image.seek(0)
+        if bytes(image.read(len(_JPEG_SIGNATURE))) != _JPEG_SIGNATURE:
+            raise
+        image.seek(0)
+        opened = JpegImagePlugin.JpegImageFile(image)
+        pixels = opened.width * opened.height
+        if pixels > THUMB_JPEG_MAX_PIXELS:
+            raise Image.DecompressionBombError(
+                f"JPEG ({pixels} pixelů) překračuje limit náhledu {THUMB_JPEG_MAX_PIXELS} pixelů."
+            )
+        return opened
+    if opened.format != "JPEG" and opened.width * opened.height > MAX_THUMBNAIL_PIXELS:
+        raise Image.DecompressionBombError(
+            f"Obrázek ({opened.width * opened.height} pixelů) překračuje limit náhledu {MAX_THUMBNAIL_PIXELS} pixelů."
+        )
+    return opened

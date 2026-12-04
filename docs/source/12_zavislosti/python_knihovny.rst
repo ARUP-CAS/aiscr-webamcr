@@ -395,10 +395,6 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - 9.0.43
      - Apache-2.0
      - https://github.com/daviddrysdale/python-phonenumbers
-   * - piexif
-     - 1.1.3
-     - MIT License
-     - https://github.com/hMatoba/Piexif
    * - pillow
      - 13.0.0
      - MIT-CMU
