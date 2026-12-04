@@ -1877,6 +1877,20 @@ Třídy
       :return: Slovník s podmínkou pro dohledání záznamu z bázové validace.
       :raises ImportDataError: Vyvolá se, pokud cílová dokumentační jednotka přesunu už ADB má.
 
+   .. py:method:: validate_model_records()
+
+      Ověří záznamy řádku; přesouvaný ADB ověří pod jeho původní dokumentační jednotkou.
+
+      Dokumentační jednotka je primární klíč ADB. Po přiřazení cílové jednotky by kontrola unikátnosti
+      nevyloučila původní řádek ADB a jeho ``ident_cely`` by hlásila jako duplicitní. Po dobu bázové
+      validace se proto přesouvanému ADB vrátí původní jednotka a poté znovu cílová. Zda cílová jednotka
+      nemá ADB, ověřuje ``import_validation``.
+
+      :param records: Instance modelů vrácené ``create_records`` pro tento řádek.
+      :param performed_action: Typ prováděné operace importu.
+      :param batch_state: Stav sdílený řádky dávky, viz ``ImportModelMapper.validate_model_records``.
+      :raises ImportDataError: Vyvolá se, pokud záznam porušuje pravidlo modelu nebo opakuje unikátní hodnotu.
+
    .. py:method:: record_postprocessing()
 
       Při UPDATE se změnou dokumentační jednotky přesune ADB i jeho výškové body na novou jednotku.

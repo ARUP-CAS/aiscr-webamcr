@@ -3848,6 +3848,32 @@ class AdbMapper(ImportModelMapper):
             seen_in_batch.add(batch_key)
         return filter_kwargs
 
+    def validate_model_records(self, records, performed_action, batch_state: dict) -> None:
+        """
+        Ověří záznamy řádku; přesouvaný ADB ověří pod jeho původní dokumentační jednotkou.
+
+        Dokumentační jednotka je primární klíč ADB. Po přiřazení cílové jednotky by kontrola unikátnosti
+        nevyloučila původní řádek ADB a jeho ``ident_cely`` by hlásila jako duplicitní. Po dobu bázové
+        validace se proto přesouvanému ADB vrátí původní jednotka a poté znovu cílová. Zda cílová jednotka
+        nemá ADB, ověřuje ``import_validation``.
+
+        :param records: Instance modelů vrácené ``create_records`` pro tento řádek.
+        :param performed_action: Typ prováděné operace importu.
+        :param batch_state: Stav sdílený řádky dávky, viz ``ImportModelMapper.validate_model_records``.
+        :raises ImportDataError: Vyvolá se, pokud záznam porušuje pravidlo modelu nebo opakuje unikátní hodnotu.
+        """
+        moved = []
+        for record in records:
+            initial_dj = getattr(record, "initial_dokumentacni_jednotka", None) if isinstance(record, Adb) else None
+            if initial_dj is not None and record.dokumentacni_jednotka_id != initial_dj.pk:
+                moved.append((record, record.dokumentacni_jednotka))
+                record.dokumentacni_jednotka = initial_dj
+        try:
+            super().validate_model_records(records, performed_action, batch_state)
+        finally:
+            for record, target_dj in moved:
+                record.dokumentacni_jednotka = target_dj
+
     @classmethod
     def record_postprocessing(cls, record: Adb, performed_action, fedora_transaction):
         """

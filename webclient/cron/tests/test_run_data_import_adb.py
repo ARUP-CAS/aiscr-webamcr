@@ -407,6 +407,28 @@ class RunDataImportAdbTest(TestCase):
             az.refresh_from_db()
             self.assertTrue(Historie.objects.filter(vazba=az.historie).exists(), az.ident_cely)
 
+    def test_validation_phase_accepts_move_to_empty_dj(self):
+        """Validace řádku jako v ``run_data_import_validation`` přijme přesun ADB na DJ bez ADB (F32).
+
+        ``ident_cely`` přesouvaného ADB se nesmí hlásit jako duplicitní s jeho vlastním původním řádkem.
+        """
+        self._create_existing_adb()
+        _, new_dj = self._create_second_dj()
+        payload = self._build_insert_payload()
+        del payload["__file_name"]
+        payload["dokumentacni_jednotka"] = new_dj.ident_cely
+        action = ImportDataAdminForm.PERFORMED_ACTION_UPDATE
+        mapper = AdbMapper(payload)
+
+        mapper.map(action, serialize=True, include_primary_key=True)
+        mapper.check_required_fields(action)
+        mapper.import_validation(action, self.user.id, seen_in_batch=set())
+        records = mapper.create_records(action)
+        mapper.validate_model_records(records, action, {"unique_keys": {}, "deleted": set()})
+
+        (record,) = records
+        self.assertEqual(record.dokumentacni_jednotka, new_dj)
+
     def test_validation_rejects_move_to_dj_that_has_adb(self):
         """Ověřuje, že validace odmítne přesun ADB na DJ, která už ADB má (F32)."""
         self._create_existing_adb()
