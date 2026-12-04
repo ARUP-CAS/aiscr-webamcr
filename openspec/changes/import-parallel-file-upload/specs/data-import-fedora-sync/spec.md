@@ -36,13 +36,14 @@ The number of owners processed at once in the file phase, and the number of reco
 - **THEN** files are uploaded one after another in import order, as before this change
 
 ### Requirement: Error handling in the parallel file phase
-A failed file SHALL be reported with the same error result as in a serial run. With "stop after error", the owner's remaining files SHALL NOT be processed, no further owner SHALL start, running owners SHALL finish their current file, and owners that never started SHALL have their files reported as not processed. With "continue after error", the owner's remaining files and all other owners SHALL still be processed.
+A failed file SHALL be reported with the same error result as in a serial run. With "stop after error", the owner's remaining files SHALL NOT be processed, no further owner SHALL start, running owners SHALL finish their current file, and files of owners that never started SHALL be left out of the files report, as in a serial run that stops. With "continue after error", the owner's remaining files and all other owners SHALL still be processed.
 
 #### Scenario: Failure with stop after error
 - **GIVEN** "stop after error" and an upload that fails for an owner's first file
 - **WHEN** the file phase runs
 - **THEN** that owner's remaining files are not uploaded
 - **AND** no further owner starts and the import ends as failed
+- **AND** files of owners that never started have no entry in the files report
 
 #### Scenario: Failure with continue after error
 - **GIVEN** "continue after error" and an upload that fails for one file

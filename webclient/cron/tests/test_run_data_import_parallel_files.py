@@ -119,6 +119,8 @@ class RunDataImportParallelFilesTest(RunDataImportMapperTestBase):
         uploaded = self.uploaded_files(fake_redis)
         self.assertNotIn("a2.txt", uploaded)
         self.assertNotIn("c1.txt", uploaded)
+        reported = [entry["file_name"] for entry in self._file_import_results(fake_redis)]
+        self.assertNotIn("c1.txt", reported)
 
     def test_user_stop_during_file_phase_stops_before_next_file(self):
         """Zastavení uživatelem během fáze souborů ukončí rozběhnuté vlastníky před dalším souborem a nespustí další.
