@@ -369,10 +369,6 @@ class ArchZArchivovatDoiErrorTests(SimpleTestCase):
         with mock.patch("arch_z.views.get_object_or_404", return_value=az), mock.patch(
             "arch_z.views.check_stav_changed", return_value=False
         ), mock.patch("arch_z.views.get_message", return_value="msg"), mock.patch("arch_z.views.Mailer"):
-            if hide_error is not None:
-                with self.assertRaises(type(hide_error)):
-                    archivovat(_request(), "TMP-L")
-                return None, az
             response = archivovat(_request(), "TMP-L")
         return response, az
 
@@ -398,13 +394,18 @@ class ArchZArchivovatDoiErrorTests(SimpleTestCase):
         az.igsn_lokalita_hide.assert_called_once_with(False)
         self.assertEqual(az.ident_cely, "TMP-L")
 
-    def test_failed_compensation_still_rolls_back_fedora_and_db(self):
-        """Selhání skrytí IGSN (např. výpadek DataCite) nesmí zanechat běžící Fedora transakci ani DB bez rollbacku."""
+    def test_failed_igsn_hide_is_logged_and_does_not_raise(self):
+        """Výpadek DataCite při skrytí IGSN: rollbacky proběhnou, chyba se zaloguje a view vrátí redirect, ne 500."""
         from pid.exceptions import DoiConnectionError
 
-        _response, az = self._run(
-            set_archivovany=FedoraError("url", "error", 500), hide_error=DoiConnectionError(None, "down", "url")
-        )
+        with self.assertLogs("arch_z.views", level="WARNING") as logs:
+            response, az = self._run(
+                document_error=DoiWriteError(400, "x", "url"),
+                hide_error=DoiConnectionError(None, "down", "url"),
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.content)["redirect"], "/az")
+        self.assertTrue(any("igsn_hide_failed" in r.getMessage() for r in logs.records))
         self.assertEqual(
             _names(self),
             ["ident_set", "igsn_lokalita_hide", "ident_set", "fedora_rollback", "set_rollback"],

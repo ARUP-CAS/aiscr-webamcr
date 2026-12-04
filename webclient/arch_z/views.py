@@ -987,7 +987,16 @@ def archivovat(request, ident_cely):
             try:
                 # Skrytí platí i pro ``DoiWriteError``: IGSN lokality mohla být publikována dřív, než selhala
                 # aktualizace DOI připojeného dokumentu. Pokud se publikace nezdařila, je skrytí bez efektu.
-                az.igsn_lokalita_hide(False)
+                try:
+                    az.igsn_lokalita_hide(False)
+                except DoiWriteError as hide_err:
+                    # Kompenzace je best-effort: při výpadku DataCite (``DoiConnectionError``) nesmí skrytí
+                    # přebít původní chybu a vrátit uživateli HTTP 500 místo přesměrování s hláškou.
+                    logger.warning(
+                        "arch_z.views.archivovat.igsn_hide_failed",
+                        extra={"error": hide_err, "ident_cely": old_ident},
+                        exc_info=True,
+                    )
             finally:
                 # Výsledek transakce se do Redis ukládá pod identifikátorem záznamu; po odrolování DB platí
                 # původní identifikátor, na který míří přesměrování a pod kterým hlášku načte middleware.
