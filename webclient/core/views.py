@@ -85,7 +85,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.gis.db.models.functions import AsWKT, PointOnSurface
-from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.exceptions import FieldError, PermissionDenied, ValidationError
 from django.core.files.uploadedfile import TemporaryUploadedFile
 from django.core.validators import URLValidator
 from django.db import transaction
@@ -94,6 +94,7 @@ from django.http import (
     FileResponse,
     Http404,
     HttpResponse,
+    HttpResponseBadRequest,
     HttpResponseRedirect,
     JsonResponse,
     StreamingHttpResponse,
@@ -210,7 +211,6 @@ def delete_file_DZ(request, typ_vazby, ident_cely, pk):
     soubor.deleted_by_user = request.user
     soubor.active_transaction = fedora_transaction
     soubor_pk = soubor.pk
-    transaction_error = False
     # try je vně atomic bloku, aby výjimka z Fedory odrolovala i smazání v DB (savepoint);
     # jinak by DB smazání zůstalo zapsané, zatímco Fedora transakce je už odvolaná.
     try:
@@ -219,7 +219,7 @@ def delete_file_DZ(request, typ_vazby, ident_cely, pk):
             connector = FedoraRepositoryConnector(soubor.vazba.navazany_objekt, fedora_transaction)
             logger.debug("core.views.delete_file_DZ.deleted.delete_binary_file_completely", extra={"pk": soubor_pk})
             connector.delete_binary_file_completely(soubor)
-            fedora_transaction.mark_transaction_as_closed()
+            transaction.on_commit(fedora_transaction.mark_transaction_as_closed)
             return JsonResponse({"success": True})
     except FedoraUpdatedByAnotherTransactionError as err:
         logger.debug(
@@ -227,7 +227,6 @@ def delete_file_DZ(request, typ_vazby, ident_cely, pk):
             extra={"pk": soubor_pk, "error": err, "transaction": fedora_transaction.uid},
         )
         messages.add_message(request, messages.ERROR, ZAZNAM_SE_NEPOVEDLO_SMAZAT_JINA_TRANSAKCE)
-        transaction_error = True
     except FedoraBinaryFileAlreadyDeletedError as err:
         # Soubor mezitím smazal souběžný požadavek z jiného okna (issue #4174).
         logger.info(
@@ -235,27 +234,7 @@ def delete_file_DZ(request, typ_vazby, ident_cely, pk):
             extra={"pk": soubor_pk, "error": err, "transaction": fedora_transaction.uid},
         )
         messages.add_message(request, messages.ERROR, ZAZNAM_SE_NEPOVEDLO_SMAZAT)
-        transaction_error = True
-    if transaction_error is False and Soubor.objects.filter(pk=soubor_pk).exists():
-        # Není jisté, zda je 404 jediná správná varianta.
-        logger.debug("core.views.delete_file_DZ.not_deleted", extra={"soubor": soubor})
-        messages.add_message(request, messages.ERROR, ZAZNAM_SE_NEPOVEDLO_SMAZAT)
-        django_messages = []
-        for message in messages.get_messages(request):
-            django_messages.append(
-                {
-                    "level": message.level,
-                    "message": message.message,
-                    "extra_tags": message.tags,
-                }
-            )
-        fedora_transaction.rollback_transaction()
-        return JsonResponse({"success": False}, status=400)
-
-    if not transaction_error and fedora_transaction.status == FedoraTransactionStatus.ACTIVE:
-        fedora_transaction.mark_transaction_as_closed()
-    elif transaction_error and fedora_transaction.status == FedoraTransactionStatus.ACTIVE:
-        fedora_transaction.rollback_transaction()
+    # Úspěch vrací uvnitř ``atomic`` bloku; Fedora transakci při chybě odvolá už konektor před vyhozením výjimky.
     return JsonResponse({"success": False}, status=400)
 
 
@@ -303,8 +282,8 @@ def delete_file(request, typ_vazby, ident_cely, pk):
         soubor.deleted_by_user = request.user
         soubor.active_transaction = fedora_transaction
         soubor_pk = soubor.pk
-        transaction_error = False
         # try je vně atomic bloku, aby výjimka z Fedory odrolovala i smazání v DB (savepoint).
+        # Transakci Fedory před vyhozením obou zachycených výjimek odvolá už ``FedoraRepositoryConnector._send_request``.
         try:
             with transaction.atomic():
                 soubor.delete()
@@ -318,8 +297,6 @@ def delete_file(request, typ_vazby, ident_cely, pk):
                 extra={"pk": soubor_pk, "error": err, "transaction": fedora_transaction.uid},
             )
             messages.add_message(request, messages.ERROR, ZAZNAM_SE_NEPOVEDLO_SMAZAT_JINA_TRANSAKCE)
-            if fedora_transaction.status == FedoraTransactionStatus.ACTIVE:
-                fedora_transaction.rollback_transaction()
             return JsonResponse({"success": False}, status=400)
         except FedoraBinaryFileAlreadyDeletedError as err:
             # Soubor mezitím smazal souběžný požadavek z jiného okna (issue #4174).
@@ -328,24 +305,7 @@ def delete_file(request, typ_vazby, ident_cely, pk):
                 extra={"pk": soubor_pk, "error": err, "transaction": fedora_transaction.uid},
             )
             messages.add_message(request, messages.ERROR, ZAZNAM_SE_NEPOVEDLO_SMAZAT)
-            if fedora_transaction.status == FedoraTransactionStatus.ACTIVE:
-                fedora_transaction.rollback_transaction()
             return JsonResponse({"success": False}, status=400)
-        if transaction_error is False and Soubor.objects.filter(pk=soubor_pk).exists():
-            # Není jisté, zda je 404 jediná správná varianta.
-            logger.debug("core.views.delete_file.not_deleted", extra={"soubor": soubor})
-            messages.add_message(request, messages.ERROR, ZAZNAM_SE_NEPOVEDLO_SMAZAT)
-            django_messages = []
-            for message in messages.get_messages(request):
-                django_messages.append(
-                    {
-                        "level": message.level,
-                        "message": message.message,
-                        "extra_tags": message.tags,
-                    }
-                )
-            fedora_transaction.rollback_transaction()
-            return JsonResponse({"messages": django_messages}, status=400)
         next_url = request.POST.get("next")
         if next_url:
             if url_has_allowed_host_and_scheme(next_url, allowed_hosts=settings.ALLOWED_HOSTS):
@@ -355,10 +315,7 @@ def delete_file(request, typ_vazby, ident_cely, pk):
                 response = reverse("core:home")
         else:
             response = reverse("core:home")
-        if not transaction_error and fedora_transaction.status == FedoraTransactionStatus.ACTIVE:
-            fedora_transaction.mark_transaction_as_closed()
-        elif transaction_error and fedora_transaction.status == FedoraTransactionStatus.ACTIVE:
-            fedora_transaction.rollback_transaction()
+        transaction.on_commit(fedora_transaction.mark_transaction_as_closed)
         return JsonResponse({"redirect": response})
     else:
         context = {
@@ -757,7 +714,11 @@ class UploadFileView(LoginRequiredMixin, TemplateView):
         """
         Načte doménový záznam, ke kterému se budou soubory nahrávat.
 
+        Dokument musí svým typem odpovídat ``typ_vazby`` (``model3d`` jen 3D model, ``dokument`` jen
+        běžný dokument); neznámá hodnota ``typ_vazby`` se neinterpretuje jako projekt.
+
         :return: Vrací výsledek volání ``get_object_or_404()``.
+        :raises Http404: Záznam neexistuje, typ dokumentu neodpovídá ``typ_vazby`` nebo je ``typ_vazby`` neznámá.
         """
         self.typ_vazby = self.kwargs.get("typ_vazby")
         self.ident = self.kwargs.get("ident_cely")
@@ -767,15 +728,20 @@ class UploadFileView(LoginRequiredMixin, TemplateView):
         if self.typ_vazby == "pas":
             self.info_tooltip = _("core.upload_file_PAS.tooltip")
             return get_object_or_404(SamostatnyNalez, ident_cely=self.ident)
-        elif self.typ_vazby == "dokument":
-            self.info_tooltip = _("core.upload_file_dokument.tooltip")
-            return get_object_or_404(Dokument, ident_cely=self.ident)
-        elif self.typ_vazby == "model3d":
-            self.info_tooltip = _("core.upload_file_model3d.tooltip")
-            return get_object_or_404(Dokument, ident_cely=self.ident)
-        else:
+        elif self.typ_vazby in ("dokument", "model3d"):
+            self.info_tooltip = (
+                _("core.upload_file_model3d.tooltip")
+                if self.typ_vazby == "model3d"
+                else _("core.upload_file_dokument.tooltip")
+            )
+            dokument = get_object_or_404(Dokument, ident_cely=self.ident)
+            if not typ_vazby_odpovida_dokumentu(dokument, self.typ_vazby):
+                raise Http404
+            return dokument
+        elif self.typ_vazby == "projekt":
             self.info_tooltip = _("core.upload_file_projekt.tooltip")
             return get_object_or_404(Projekt, ident_cely=self.ident)
+        raise Http404
 
     def get_context_data(self, **kwargs):
         """
@@ -844,7 +810,8 @@ class BasePostUploadView(View):
     souboru potomkům přes handle_upload(). Potomci musí tuto metodu implementovat.
 
     :ivar http_method_names: Povolené HTTP metody — pouze POST.
-    :ivar source_url: URL zdroje souboru, pokud je specifikována.
+    :ivar source_url: Trasa uploadu odvozená z ``typ_vazby`` (``soubor/nahrat/<typ_vazby>/``); podle ní se volí
+        whitelist MIME typů. Hodnotu zaslanou klientem server nepoužívá.
     :ivar fedora_transaction: Instance transakce pro práci s Fedora repository.
     :ivar original_filename: Původní název nahrávaného souboru.
     """
@@ -866,13 +833,14 @@ class BasePostUploadView(View):
             400: Validační chyba (chybějící soubor, šifrovaný, virus, neplatný MIME typ)
             500: Neznámá chyba při zpracování
 
-        :param request: Parametr ``request`` předává se do volání ``warning()``, ``handle_upload()``, pracuje se s atributy ``POST``, ``FILES``, vstupuje do návratové hodnoty.
+        :param request: Parametr ``request`` předává se do volání ``warning()``, ``handle_upload()``, pracuje se s atributem ``FILES``, vstupuje do návratové hodnoty.
         :param args: Parametr ``args`` se předává do volání ``handle_upload()``, vstupuje do návratové hodnoty.
         :param kwargs: Parametr ``kwargs`` se předává do volání ``handle_upload()``, vstupuje do návratové hodnoty.
 
             :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``_unknown_error_response()``, výsledek volání ``JsonResponse()``, výsledek volání ``handle_upload()``.
         """
-        self.source_url = request.POST.get("source-url", "")
+        # Whitelist MIME typů se volí podle trasy, ne podle hodnoty ``source-url`` zaslané klientem.
+        self.source_url = f"soubor/nahrat/{kwargs.get('typ_vazby', '')}/"
         self.fedora_transaction = FedoraTransaction()
         soubor: TemporaryUploadedFile = request.FILES.get("file")
         if not soubor:
@@ -1138,6 +1106,13 @@ class NewFileUploadView(BasePostUploadView):
                 new_name = get_projekt_soubor_name(objekt, filename)
         elif typ_vazby in ("dokument", "model3d"):
             dokument = Dokument.objects.filter(ident_cely=ident_cely).first()
+            if dokument and not typ_vazby_odpovida_dokumentu(dokument, typ_vazby):
+                self.fedora_transaction.rollback_transaction()
+                logger.warning(
+                    "core.views.post_upload.error.typ_vazby_type_mismatch",
+                    extra={"ident_cely": ident_cely, "typ_vazby": typ_vazby},
+                )
+                return JsonResponse({"error": str(SPATNY_ZAZNAM_SOUBOR_VAZBA)}, status=400)
             if dokument:
                 objekt = dokument
                 new_name = get_next_soubor_name(objekt, filename)
@@ -1785,7 +1760,8 @@ class PermissionFilterMixin:
         filter_historie = {"uzivatel": self.request.user}
         filtered_my = Historie.objects.filter(**filter_historie)
         if ownership == Permissions.ownershipChoices.our:
-            filter_historie = {"uzivatel__organizace": self.request.user.organizace}
+            organization_ids = self.request.user.organizace_podstrom_ids
+            filter_historie = {"uzivatel__organizace__in": organization_ids}
             filtered_our = Historie.objects.filter(**filter_historie)
             return Q(**{"historie_zapsat__in": filtered_our})
         else:
@@ -1896,8 +1872,11 @@ class SearchListView(ExportMixin, LoginRequiredMixin, SingleTableMixin, FilterVi
 
         logger.debug("core.views.SearchListView.create_export.start", extra={"format": export_format})
         if self.redis_value_list_field and self.redis_snapshot_prefix:
+            export_suffix_string = self.request.GET.get("export_suffix_string")
+            if not export_suffix_string:
+                logger.warning("core.views.SearchListView.create_export.missing_export_suffix_string")
+                return HttpResponseBadRequest("Missing parameter export_suffix_string")
             r = RedisConnector.get_connection_decode()
-            export_suffix_string = self.request.GET["export_suffix_string"]
             redis_variable_name = f"export_{self.request.user.email.replace('@', '(at)')}_{export_suffix_string}"
             update_progress_bar(r, redis_variable_name, 0, _("core.templates.core.export_modal.collecting_data"))
             dataset = self.get_table_data()
@@ -2020,10 +1999,44 @@ class SearchListView(ExportMixin, LoginRequiredMixin, SingleTableMixin, FilterVi
         """
         Vrací sort params.
 
-        :return: Načtená data odpovídající zadaným vstupům.
+        Hodnoty ``sort`` pochází z URL, proto se duplicity zahodí a počet termínů se omezí na
+        ``max_sort_params``; další hodnoty se ignorují. Tím je omezená i práce, kterou
+        ``filter_valid_sort_params`` vynaloží na ověření řazení.
+
+        :return: Seznam unikátních názvů polí pro řazení, nejvýše ``max_sort_params``.
         """
-        sort_params = self.request.GET.getlist("sort")
-        return sort_params
+        sort_params = list(dict.fromkeys(self.request.GET.getlist("sort")))
+        return sort_params[: self.max_sort_params]
+
+    #: Nejvyšší počet termínů ``sort`` z URL, které seznam zohlední (viz ``_get_sort_params``).
+    max_sort_params = 8
+
+    @staticmethod
+    def filter_valid_sort_params(qs, sort_params):
+        """
+        Odstraní z parametrů řazení pole, která querysetu nelze použít pro ``order_by()``.
+
+        Parametr ``sort`` pochází z URL a uživatel (nebo bot) ho může libovolně změnit. Každá hodnota se
+        ověří sestavením SQL dotazu s řazením (``as_sql()``, bez spuštění dotazu v databázi). Samotné
+        ``order_by()`` odmítne jen neexistující pole modelu, kdežto neplatné pole přes vazbu
+        (např. ``vazba__neexistuje``) selže až při kompilaci dotazu. Neplatná pole se zalogují jako
+        varování a vynechají, takže se seznam zobrazí s ostatním (nebo výchozím) řazením místo HTTP 500.
+
+        :param qs: Queryset, nad kterým se bude řadit.
+        :param sort_params: Seznam názvů polí pro řazení (po případném přejmenování na pole modelu).
+        :return: Seznam polí, která lze použít v ``order_by()``.
+        """
+        valid_params = []
+        for param in sort_params:
+            try:
+                qs.order_by(param).query.get_compiler(using=qs.db).as_sql()
+            except FieldError:
+                logger.warning(
+                    "core.views.SearchListView.filter_valid_sort_params.invalid_field", extra={"sort": param}
+                )
+                continue
+            valid_params.append(param)
+        return valid_params
 
     def get_context_data(self, **kwargs):
         """
@@ -2418,23 +2431,48 @@ def post_ajax_get_list_map_data(request, layer):
     return JsonResponse({"heat": back, "algorithm": "heat", "count": len(back)}, status=200)
 
 
+def typ_vazby_odpovida_dokumentu(dokument, typ_vazby):
+    """
+    Zjistí, zda ``typ_vazby`` odpovídá skutečnému typu dokumentu.
+
+    Hodnoty ``model3d`` a ``dokument`` se k oprávněním i whitelistům MIME typů vážou odlišně, proto
+    smí ``model3d`` patřit jen 3D modelu a ``dokument`` jen běžnému dokumentu.
+
+    :param dokument: Dokument, ke kterému se soubor váže.
+    :param typ_vazby: Typ vazby z URL (``model3d`` nebo ``dokument``).
+    :return: ``True``, pokud typ vazby odpovídá typu dokumentu.
+    """
+    return dokument.je_model_3d == (typ_vazby == "model3d")
+
+
 def check_soubor_vazba(typ_vazby, ident, id_zaznamu):
     """
     Ověří soubor vazba.
 
-    :param typ_vazby: Parametr ``typ_vazby`` ovlivňuje větvení podmínek.
-    :param ident: Identifikátor ``ident`` používaný pro dohledání cílového záznamu.
-    :param id_zaznamu: Parametr ``id_zaznamu`` předává se do volání ``filter()``.
+    Hodnoty ``model3d`` a ``dokument`` se k oprávněním vážou odlišnými řádky matice, proto musí
+    ``typ_vazby`` odpovídat skutečnému typu dokumentu (3D model vs. běžný dokument); jinak by šlo
+    omezení přístupnosti obejít záměnou segmentu v URL.
 
-        :return: Vrací ``True`` nebo ``False`` podle vyhodnocení podmínek.
-        :raises ZaznamSouborNotmatching: Vyvolá se při splnění podmínky ``soubor.count() > 0``.
+    :param typ_vazby: Typ vazby z URL (``model3d``, ``dokument``, ``pas`` nebo ``projekt``).
+    :param ident: Identifikátor ``ident`` používaný pro dohledání cílového záznamu.
+    :param id_zaznamu: Primární klíč souboru, který musí patřit k záznamu.
+
+    :return: ``True``, pokud soubor patří k záznamu odpovídajícího typu.
+    :raises ZaznamSouborNotmatching: Soubor nepatří k záznamu nebo typ dokumentu neodpovídá ``typ_vazby``.
+    :raises Http404: ``typ_vazby`` je neznámá hodnota (nebo záznam neexistuje); volající ji nezachytává,
+        takže se vrací HTTP 404 místo chybové hlášky o vazbě.
     """
     if typ_vazby == "model3d" or typ_vazby == "dokument":
-        soubor = get_object_or_404(Dokument, ident_cely=ident).soubory.soubory.filter(pk=id_zaznamu)
+        dokument = get_object_or_404(Dokument, ident_cely=ident)
+        if not typ_vazby_odpovida_dokumentu(dokument, typ_vazby):
+            raise ZaznamSouborNotmatching
+        soubor = dokument.soubory.soubory.filter(pk=id_zaznamu)
     elif typ_vazby == "pas":
         soubor = get_object_or_404(SamostatnyNalez, ident_cely=ident).soubory.soubory.filter(pk=id_zaznamu)
     elif typ_vazby == "projekt":
         soubor = get_object_or_404(Projekt, ident_cely=ident).soubory.soubory.filter(pk=id_zaznamu)
+    else:
+        raise Http404
     if soubor.count() > 0:
         return True
     else:
@@ -2548,8 +2586,13 @@ class RosettaFileLevelMixinWithBackup(RosettaFileLevelMixin):
         return path
 
 
-class TranslationImportView(FormView, RosettaFileLevelMixinWithBackup):
-    """Třída pohledu pro import překladových souborů."""
+class TranslationImportView(RosettaFileLevelMixinWithBackup, FormView):
+    """
+    Třída pohledu pro import překladových souborů.
+
+    Mixin Rosetty musí být první, aby se uplatnily jeho dekorátory na ``dispatch``
+    (``user_passes_test`` a ``never_cache``).
+    """
 
     template_name = "rosetta/import_form.html"
     form_class = TranslationImportForm
@@ -2562,6 +2605,8 @@ class TranslationImportView(FormView, RosettaFileLevelMixinWithBackup):
 
             :return: Vrací výsledek volání ``redirect()``.
         """
+        # Vyhodnotí oprávnění k jazyku (404) dřív, než se nahraný soubor zkopíruje a naparsuje.
+        current_po_path = Path(self.po_file_path)
         new_pofile = form.cleaned_data["file"]
         tmp_path = None
         try:
@@ -2588,7 +2633,7 @@ class TranslationImportView(FormView, RosettaFileLevelMixinWithBackup):
             logger.error("core.views.TranslationImportView.form_valid", extra={"error": str(e)})
             messages.add_message(self.request, messages.ERROR, str(e))
             return redirect(reverse("rosetta-file-list", args=[self.po_filter]))
-        p = Path(self.po_file_path)
+        p = current_po_path
         date_sufix = datetime.strftime(datetime.now(), "%d%m%Y%H%M%S")
         p.rename(Path(p.parent, f"{p.stem}_backup_{date_sufix}{p.suffix}"))
         self.handle_uploaded_file(new_pofile)

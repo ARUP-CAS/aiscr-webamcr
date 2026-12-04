@@ -2961,6 +2961,14 @@ msgstr ""
 " databázi neexistuje a v importním souboru je uveden až později. Uveďte "
 "záznam {parent} v souboru před záznamem {child}."
 
+#: core/import_data_mappers.py
+msgid "core_admin.ImportDataOrganizationCycleError.message"
+msgstr "V hierarchii organizací je cyklus přes pole součást: {organizations}."
+
+#: heslar/forms.py
+msgid "heslar.forms.OrganizaceAdminForm.clean_soucast.invalid"
+msgstr "Organizace nemůže být součástí sama sebe ani některé ze svých podřízených organizací."
+
 #: core/import_data_mappers.py:835 core/import_data_mappers.py:847
 msgid "core_admin.ImportDataError.message.invalid_integer_value"
 msgstr "Neplatná celočíselná hodnota"
@@ -8892,7 +8900,10 @@ msgstr "Cesta k archivu ZIP s VFR ST_UZSZ (definiční body)."
 #: heslar/management/commands/aktualizuj_ruian_shp.py:99
 msgid ""
 "heslar.management.commands.aktualizuj_ruian_shp.Command.add_arguments.valid_to_help"
-msgstr "Datum platnosti dat ve formátu RRRR-MM-DD."
+msgstr ""
+"Datum platnosti dat ve formátu RRRR-MM-DD. Nepovinné: u archivu 1.zip od "
+"ČÚZK se odvodí jako den před datem vygenerování archivu; datum vygenerování "
+"a pozdější se odmítne."
 
 #: heslar/migrations/0014_ruian_geom_srid_5514.py:248
 #: heslar/migrations/0014_ruian_geom_srid_5514.py:265
@@ -11118,6 +11129,10 @@ msgstr "Identifikační číslo nálezu v rámci organizace."
 #: pas/forms.py:112
 msgid "pas.forms.potvrditNalezForm.predanoOrganizace.tooltip"
 msgstr "Organizace, kde bude nález trvale uložen."
+
+#: pas/forms.py:151
+msgid "pas.forms.potvrditNalezForm.predanoOrganizace.prefillNotice"
+msgstr "Předvyplněno podle organizace projektu."
 
 #: pas/forms.py:113
 msgid "pas.forms.potvrditNalezForm.pristupnost.tooltip"
@@ -17657,3 +17672,13 @@ msgid "vypis.templates.vypis_list.error.500"
 msgstr ""
 "Záznam se nepodařilo vypsat z důvodu chyby serveru. V případě opakujících se"
 " problémů kontaktujte správce systému."
+
+msgid "heslar.views.ContinueKatastrProcessing.changed"
+msgstr "Katastrální území změněno"
+
+msgid "heslar.views.ContinueKatastrProcessing.no_change"
+msgstr "Katastrální území nezměněno"
+
+#: heslar/admin.py
+msgid "heslar.admin.OrganizaceAdmin.import_blocks_changes"
+msgstr "Během importu nelze přidávat, měnit ani mazat organizace. Pokud nelze ověřit stav importu, zkuste to později."

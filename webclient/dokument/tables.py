@@ -114,14 +114,7 @@ class Model3DTable(SearchTable):
         soubor = prvni_soubor_dle_nazvu(record.soubory.soubory.all())
         if soubor is not None:
             soubor: Soubor
-            thumbnail_url = reverse(
-                "core:download_thumbnail",
-                args=(
-                    "model3d",
-                    record.ident_cely,
-                    soubor.id,
-                ),
-            )
+            thumbnail_url = soubor.thumbnail_url("model3d", record.ident_cely)
             thumbnail_large_url = reverse(
                 "core:download_thumbnail_large",
                 args=(
@@ -253,10 +246,13 @@ class DokumentTable(SearchTable):
 
     def render_nahled(self, value, record):
         """
-        Vykreslí HTML náhled modelu 3D.
+        Vykreslí HTML náhled běžného dokumentu (nikoli modelu 3D).
+
+        Odkazy na náhled i velký náhled se skládají s ``typ_vazby="dokument"``, aby prošly kontrolou
+        ``check_soubor_vazba``; modely 3D vykresluje samostatná ``Model3DTable``.
 
         :param value: Hodnota sloupce (ignorováno).
-        :param record: Záznam s daty modelu 3D.
+        :param record: Záznam běžného dokumentu (jiného typu než model 3D).
         :return: HTML řetězec s náhledem nebo prázdný řetězec.
         """
         if hasattr(record.soubory, "soubory_nahled"):
@@ -265,18 +261,11 @@ class DokumentTable(SearchTable):
             soubor = None
         if soubor is not None:
             soubor: Soubor
-            thumbnail_url = reverse(
-                "core:download_thumbnail",
-                args=(
-                    "model3d",
-                    record.ident_cely,
-                    soubor.id,
-                ),
-            )
+            thumbnail_url = soubor.thumbnail_url("dokument", record.ident_cely)
             thumbnail_large_url = reverse(
                 "core:download_thumbnail_large",
                 args=(
-                    "model3d",
+                    "dokument",
                     record.ident_cely,
                     soubor.id,
                 ),

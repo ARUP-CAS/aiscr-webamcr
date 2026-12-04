@@ -518,6 +518,9 @@ def edit_ulozeni(request, ident_cely):
     Funkce pohledu pro editaci uložení samostatného nálezu pomocí modalu.
 
     Pole ``predano_organizace`` je zobrazeno jako editovatelné; archeolog může zvolit cílovou organizaci (muzeum) nezávisle na organizaci projektu.
+    Při otevření modalu (GET) se prázdné pole předvyplní organizací projektu, pokud je tato organizace typu muzeum
+    (``SamostatnyNalez.navrh_predano_organizace()``), a pod polem se zobrazí upozornění. Předvyplnění nic
+    neukládá; uloží se až hodnota odeslaná formulářem (POST).
 
     :param request: Parametr ``request`` se předává do volání ``check_stav_changed()``, ``PotvrditNalezForm()``, pracuje se s atributy ``method``, ``POST``, ovlivňuje větvení podmínek, vstupuje do návratové hodnoty.
     :param ident_cely: Parametr ``ident_cely`` se předává do volání ``get_object_or_404()``, ``JsonResponse()``, vstupuje do návratové hodnoty.
@@ -556,6 +559,7 @@ def edit_ulozeni(request, ident_cely):
             predano_required=predano_required,
             initial={"old_stav": sn.stav},
             predano_hidden=False,
+            predano_prefill=True,
             prefix="edit-ulozeni",
         )
     context = {
@@ -696,7 +700,10 @@ def potvrdit(request, ident_cely):
     """
     Funkce pohledu pro potvrzení samostatného nálezu pomocí modalu.
 
-    Při potvrzení zobrazí formulář včetně pole ``predano_organizace``, které archeolog může vyplnit výběrem cílové organizace. Hodnota není odvozena od organizace projektu, ale uložena přímo z formuláře.
+    Při potvrzení zobrazí formulář včetně pole ``predano_organizace``, které archeolog může vyplnit výběrem cílové organizace.
+    Při otevření modalu (GET) se prázdné pole předvyplní organizací projektu, pokud je tato organizace typu muzeum
+    (``SamostatnyNalez.navrh_predano_organizace()``), a pod polem se zobrazí upozornění. Předvyplnění nic
+    neukládá; uloží se hodnota odeslaná formulářem (POST), kterou uživatel může před odesláním změnit.
 
     :param request: Parametr ``request`` se předává do volání ``add_message()``, ``check_stav_changed()``, pracuje se s atributy ``session``, ``method``, ovlivňuje větvení podmínek, vstupuje do návratové hodnoty.
     :param ident_cely: Parametr ``ident_cely`` se předává do volání ``get_object_or_404()``, ``JsonResponse()``, vstupuje do návratové hodnoty.
@@ -741,6 +748,7 @@ def potvrdit(request, ident_cely):
             initial={"old_stav": sn.stav},
             predano_hidden=False,
             predano_required=True,
+            predano_prefill=True,
             prefix="potvrdit",
         )
     context = {
@@ -841,9 +849,8 @@ class PasPermissionFilterMixin(PermissionFilterMixin):
         filter_historie = {"uzivatel": self.request.user}
         filtered_my = Historie.objects.filter(**filter_historie)
         if ownership == p.ownershipChoices.our:
-            return Q(projekt__organizace=self.request.user.organizace) | Q(
-                predano_organizace=self.request.user.organizace
-            )
+            organization_ids = self.request.user.organizace_podstrom_ids
+            return Q(projekt__organizace__in=organization_ids) | Q(predano_organizace__in=organization_ids)
         else:
             return Q(**{"historie_zapsat__in": filtered_my})
 
@@ -913,6 +920,7 @@ class SamostatnyNalezListView(SearchListView, PasPermissionFilterMixin):
         sort_params = self._get_sort_params()
         sort_params = [self.rename_field_for_ordering(x) for x in sort_params]
         qs = super().get_queryset()
+        sort_params = self.filter_valid_sort_params(qs, sort_params)
         qs = qs.order_by(*sort_params)
         qs = qs.distinct("pk", *sort_params)
         qs = (
@@ -1190,6 +1198,7 @@ class UzivatelSpolupraceListView(SearchListView):
                 "spolupracovnik__first_name",
                 "spolupracovnik__ident_cely",
             ]
+        sort_params = self.filter_valid_sort_params(qs, sort_params)
         qs = qs.order_by(*sort_params)
         qs = qs.distinct("pk", *sort_params)
         qs = qs.select_related(
@@ -1212,7 +1221,7 @@ class UzivatelSpolupraceListView(SearchListView):
         """
         filtered_my = Q(spolupracovnik=self.request.user)
         if ownership == p.ownershipChoices.our:
-            filtered_our = Q(vedouci__organizace=self.request.user.organizace)
+            filtered_our = Q(vedouci__organizace__in=self.request.user.organizace_podstrom_ids)
             return filtered_our | filtered_my
         else:
             return filtered_my

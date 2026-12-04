@@ -86,9 +86,9 @@ Třídy
 
    .. py:method:: _base_image()
 
-      Vrátí základní název image bez tagu.
+      Vrátí základní název image bez tagu a bez případného digestu.
 
-      :param full_tag: Plný tag image (např. ``redis:8.4.0``).
+      :param full_tag: Plný tag image (např. ``redis:8.4.0`` nebo ``redis:8.4.0@sha256:…``).
       :type full_tag: str
       :return: Název image bez tagu (např. ``redis``).
       :rtype: str
@@ -108,10 +108,15 @@ Třídy
    :type homepage: str
 
 
+.. py:class:: WorkflowAction
+
+   Ověřený tvar externího odkazu a jeho umístění ve zdroji workflow.
+
+
 Funkce
 ------
 
-.. py:function:: vprint()
+.. py:function:: vprint(*args, **kwargs)
 
    Vypíše zprávu pouze ve verbose režimu.
 
@@ -297,6 +302,17 @@ Funkce
 
    :param source_file: Cesta ke zdrojovému souboru.
    :return: tuple: (docstring modulu nebo None, třídy, funkce); třídy a funkce jsou seznamy slovníků.
+
+.. py:function:: _signature_parameters(arguments)
+
+   Vrátí parametry funkce v pořadí signatury bez výchozích hodnot.
+
+   Zachová pouze poziční parametry s oddělovačem ``/``, ``*args``, holou
+   ``*`` před pouze pojmenovanými parametry bez ``*args`` a ``**kwargs``,
+   aby direktiva ``py:function`` odpovídala skutečné signatuře.
+
+   :param arguments: Uzel ``ast.arguments`` dokumentované funkce.
+   :return: Položky signatury v pořadí zdrojového kódu.
 
 .. py:function:: _looks_like_sphinx_fieldlist(docstring)
 
@@ -568,11 +584,20 @@ Funkce
    :return: Seznam řádků RST bloku pro daný image.
    :rtype: List[str]
 
+.. py:function:: _strip_digest(full_tag)
+
+   Odstraní z odkazu na image připnutý digest, aby tag zůstal čitelný.
+
+   :param full_tag: Odkaz na image, případně ve tvaru ``název:tag@sha256:…``.
+   :type full_tag: str
+   :return: Odkaz bez části za ``@``.
+   :rtype: str
+
 .. py:function:: _extract_version(full_tag)
 
-   Extrahuje verzi tagu z plného tagu Docker image.
+   Extrahuje verzi tagu z plného tagu Docker image; připnutý digest ignoruje.
 
-   :param full_tag: Plný tag image (např. ``redis:8.4.0``).
+   :param full_tag: Plný tag image (např. ``redis:8.4.0`` nebo ``redis:8.4.0@sha256:…``).
    :type full_tag: str
    :return: Verze tagu (např. ``8.4.0``), nebo ``latest`` pokud tag není přítomen.
    :rtype: str
@@ -771,6 +796,45 @@ Funkce
    :param begin_marker: Značka začátku bloku (výchozí blok Node.js knihoven).
    :param end_marker: Značka konce bloku.
    :return: Obsah po vložení bloku, jinak ``block`` předřazený před ``content``.
+
+.. py:function:: mapping_value(node, key)
+
+   Vrátí položku YAML mapy bez převodu klíče ``on`` na boolean.
+
+   :param node: Uzel mapy nebo jiný YAML uzel.
+   :param key: Hledaný název položky.
+   :return: Uzel hodnoty, nebo ``None`` při chybějící položce.
+
+.. py:function:: action_nodes(document)
+
+   Vybere volání akcí a reusable workflows, nikoli text shellu.
+
+   :param document: Kořen parsovaného workflow.
+   :return: Iterátor uzlů ``uses`` na úrovni jobů a jejich kroků.
+
+.. py:function:: parse_workflow_actions(text, filename)
+
+   Načte externí akce s úplným SHA a skutečným komentářem vydání.
+
+   :param text: Úplný zdroj workflow v YAML.
+   :param filename: Název zdroje uváděný v záznamech a diagnostice.
+   :return: Odkazy v pořadí zdroje; lokální volání jsou vynechána.
+   :raises ValueError: Při neplatném YAML, mutabilním odkazu či chybějící verzi.
+
+.. py:function:: action_reference_errors(text, filename)
+
+   Vrátí diagnostiku stejného parseru, který používá inventář.
+
+   :param text: Úplný zdroj workflow v YAML.
+   :param filename: Název uváděný v diagnostice spolu s číslem řádku.
+   :return: Seznam chyb; existenci SHA v upstream repozitáři neověřuje.
+
+.. py:function:: generate_github_actions_rst()
+
+   Obnoví inventář GitHub Actions ze skutečných YAML odkazů bez síťových volání.
+
+   :return: True po úspěšném zpracování včetně prázdného inventáře.
+   :raises ValueError: Při neplatném workflow nebo odkazu; dokumentaci nepřepíše.
 
 .. py:function:: generate_js_libraries_rst()
 

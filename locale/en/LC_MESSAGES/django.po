@@ -2958,6 +2958,14 @@ msgstr ""
 " not exist in the database and appears later in the import file. Place "
 "record {parent} before record {child} in the file."
 
+#: core/import_data_mappers.py
+msgid "core_admin.ImportDataOrganizationCycleError.message"
+msgstr "The organization hierarchy contains a cycle through the soucast field: {organizations}."
+
+#: heslar/forms.py
+msgid "heslar.forms.OrganizaceAdminForm.clean_soucast.invalid"
+msgstr "An organization cannot be part of itself or one of its descendants."
+
 #: core/import_data_mappers.py:835 core/import_data_mappers.py:847
 msgid "core_admin.ImportDataError.message.invalid_integer_value"
 msgstr "Invalid integer value"
@@ -8918,7 +8926,10 @@ msgstr "Path to the ZIP archive with VFR ST_UZSZ (definition points)."
 #: heslar/management/commands/aktualizuj_ruian_shp.py:99
 msgid ""
 "heslar.management.commands.aktualizuj_ruian_shp.Command.add_arguments.valid_to_help"
-msgstr "Data validity date in YYYY-MM-DD format."
+msgstr ""
+"Data validity date in YYYY-MM-DD format. Optional: for the 1.zip archive "
+"from ČÚZK it is derived as the day before the archive was generated; the "
+"generation date and later dates are rejected."
 
 #: heslar/migrations/0014_ruian_geom_srid_5514.py:248
 #: heslar/migrations/0014_ruian_geom_srid_5514.py:265
@@ -11166,6 +11177,10 @@ msgstr "Identification number of the find within the organisation."
 #: pas/forms.py:112
 msgid "pas.forms.potvrditNalezForm.predanoOrganizace.tooltip"
 msgstr "The organisation where the find will be permanently stored."
+
+#: pas/forms.py:151
+msgid "pas.forms.potvrditNalezForm.predanoOrganizace.prefillNotice"
+msgstr "Prefilled from the project's organisation."
 
 #: pas/forms.py:113
 msgid "pas.forms.potvrditNalezForm.pristupnost.tooltip"
@@ -17738,3 +17753,13 @@ msgid "vypis.templates.vypis_list.error.500"
 msgstr ""
 "The record could not be displayed due to a server error. If the problem "
 "persists,please contact your system administrator."
+
+msgid "heslar.views.ContinueKatastrProcessing.changed"
+msgstr "Cadastral area changed"
+
+msgid "heslar.views.ContinueKatastrProcessing.no_change"
+msgstr "Cadastral area unchanged"
+
+#: heslar/admin.py
+msgid "heslar.admin.OrganizaceAdmin.import_blocks_changes"
+msgstr "Organizations cannot be added, changed or deleted during an import. If the import status is unavailable, try again later."

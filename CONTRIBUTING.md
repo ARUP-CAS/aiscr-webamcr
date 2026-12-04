@@ -216,8 +216,9 @@ obnovy dokumentace závislostí.
 Běhy vyvolané účtem s příponou `[bot]`, PR autora Dependabot a zdrojové větve
 `dependabot/*`, `pre-commit-fixes/*` a `deps/python-pins-refresh` jsou úspěšné
 no-op běhy s vysvětlením ve workflow summary. Vyloučení platí i při aktualizaci
-nebo opakování běhu člověkem. Zahrnuje push `CITATION.cff` z release App: během
-release nevzniká další opravné PR. Ruční výběr režimu vyloučení neobchází.
+nebo opakování běhu člověkem. Zahrnuje release commit z release App, který nese
+`CITATION.cff`, `package.json` a `package-lock.json`: během release nevzniká další
+opravné PR. Ruční výběr režimu vyloučení neobchází.
 
 Ruční spuštění používá jediný vstup `mode` místo původních `dependencies` a
 `upgrade_python_pins`:
@@ -269,7 +270,7 @@ Cílené regresní testy lze spustit bez Dockeru a GitHub přístupu:
 
 ```bash
 python -m unittest discover -s scripts -p 'test_pre_commit*.py' -v
-python -m unittest discover -s scripts -p 'test_generate_js_libraries.py' -v
+python -m unittest discover -s scripts -p 'test_generate_*.py' -v
 ```
 
 ---
