@@ -295,7 +295,9 @@ class RunDataImportSouborTest(RunDataImportMapperTestBase):
         self.assert_import_failed(fake_redis)
         reported = self._fedora_update_result(fake_redis)["0"]
         self.assertNotIn("cron.tasks.run_data_import.fedora_waiting_data_import", reported)
-        self.assertTrue(any("Simulované selhání obnovy metadat." in item for item in reported), reported)
+        (error,) = [json.loads(item) for item in reported]
+        self.assertEqual(error["id"], "cron.tasks.run_data_import.fedora_error")
+        self.assertIn("Simulované selhání obnovy metadat.", error["params"]["message"])
 
     def test_insert_soubor_history_note_contains_only_file_name(self):
         """Poznámka historie importovaného souboru obsahuje jen název souboru, ne cestu na svazku."""
