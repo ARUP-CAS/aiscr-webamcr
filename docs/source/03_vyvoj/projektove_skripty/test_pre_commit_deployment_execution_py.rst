@@ -107,6 +107,14 @@ Třídy
 
       Nápověda má přednost před platnými operacemi, ne před validací.
 
+   .. py:method:: test_verified_digests_pin_every_image_or_stop_before_docker()
+
+      Tři ověřené digesty připnou stažení i stack; neúplná či chybná sada skončí před Dockerem.
+
+   .. py:method:: test_without_digests_images_stay_tag_based()
+
+      Volající bez digestů, například starší wrapper, nasadí image podle tagu jako dříve.
+
    .. py:method:: test_production_operation_order_tag_selection_and_guidance()
 
       Pořadí operací, společný tag i pokyny bez voleb zůstanou zachovány.
