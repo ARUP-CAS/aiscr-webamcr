@@ -218,11 +218,11 @@ Nahrání fotografie
    ``{ident}F###``) a přípona se ověří proti detekovanému MIME typu
    (``get_mime_safe_soubor_name``): neodpovídá-li obsahu, nahradí se příponou z MIME typu, a vždy se
    uloží malými písmeny. MIME typ bez známé přípony nebo vyčerpané pořadové číslo vrací ``422``.
-   Obrázek, jehož některá strana má více než **20 000 px** (``PAS_MAX_IMAGE_SIDE_PX``), vrací ``422``;
+   Obrázek, jehož některá strana má více než **20 000 px** (``PAS_MAX_IMAGE_SIDE_PX``), vrací ``413`` (Content Too Large);
    rozměr se čte z hlavičky souboru, obraz se nedekóduje.
    U formátů JPEG, PNG, TIFF, HEIC a HEIF se **odstraní GPS metadata** bezeztrátově (viz
-   :ref:`fotografie-pas-gps`). Soubor, o němž nelze prokázat, že GPS neobsahuje, vrací ``500``
-   a neuloží se.
+   :ref:`fotografie-pas-gps`). Soubor, který nelze rozebrat nebo o němž nelze prokázat, že GPS neobsahuje,
+   vrací ``422`` (Unprocessable Content) a neuloží se.
 #. Uložení do Fedory; u archivovaného záznamu ``SN34`` a aktualizace IGSN.
 #. ``201`` s aktualizovanými XML metadaty záznamu.
 

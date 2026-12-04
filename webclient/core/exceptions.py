@@ -155,7 +155,7 @@ class GpsDataRemovalError(PasImageRejectedError):
 
     message_id = gettext_noop("core.views.post_upload.gps_cleanup_failed")
     import_status_id = "cron.tasks.run_data_import.failed_gps_removal"
-    http_status = 500
+    http_status = 422  # Unprocessable Content: soubor nelze zpracovat (rozebrat) a bezpečně zbavit GPS
 
 
 class PasImageTooLargeError(PasImageRejectedError):
@@ -163,4 +163,4 @@ class PasImageTooLargeError(PasImageRejectedError):
 
     message_id = gettext_noop("core.views.post_upload.pas_image_too_large")
     import_status_id = "cron.tasks.run_data_import.failed_pas_image_too_large"
-    http_status = 422
+    http_status = 413  # Content Too Large

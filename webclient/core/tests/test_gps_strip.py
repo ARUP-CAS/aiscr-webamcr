@@ -801,3 +801,78 @@ class HardeningTests(SimpleTestCase):
         self.assertTrue(changed)
         with self.assertRaises(GpsStripError):
             remove_gps_lossless(build_heif_idat(extra=12))
+
+
+def exif_with_exif_ifd_at_block_end(endian="<", with_link=True, truncated=False):
+    """Složí TIFF blok EXIF, v němž je GPS IFD ukryt v Exif IFD, který končí přesně hranicí bloku.
+
+    :param endian: ``"<"`` nebo ``">"``.
+    :param with_link: Zda Exif IFD nese koncový odkaz na další IFD (4 bajty); bez něj IFD hranicí bloku končí.
+    :param truncated: Zda Exif IFD slibuje víc záznamů, než se do bloku vejde.
+    :return: Bajty TIFF bloku.
+    """
+    e = endian
+    header = (b"II*\x00" if e == "<" else b"MM\x00*") + struct.pack(e + "I", 8)
+    gps_off = 8 + 2 + 12 + 4
+    lat_off = gps_off + 2 + 12 * 4 + 4
+    exif_off = lat_off + 48
+    ifd0 = struct.pack(e + "H", 1) + struct.pack(e + "HHII", 0x8769, 4, 1, exif_off) + struct.pack(e + "I", 0)
+    gps = struct.pack(e + "H", 4)
+    gps += struct.pack(e + "HHI", 1, 2, 2) + b"N\x00\x00\x00"
+    gps += struct.pack(e + "HHII", 2, 5, 3, lat_off)
+    gps += struct.pack(e + "HHI", 3, 2, 2) + b"E\x00\x00\x00"
+    gps += struct.pack(e + "HHII", 4, 5, 3, lat_off + 24)
+    gps += struct.pack(e + "I", 0)
+    values = struct.pack(e + "6I", 50, 1, 5, 1, 12, 1) + struct.pack(e + "6I", 14, 1, 25, 1, 30, 1)
+    if truncated:
+        exif = struct.pack(e + "H", 100) + b"\x00" * 12
+    else:
+        exif = struct.pack(e + "H", 1) + struct.pack(e + "HHII", 0x8825, 4, 1, gps_off)
+        exif += struct.pack(e + "I", 0) if with_link else b""
+    return header + ifd0 + gps + values + exif
+
+
+class IfdBoundaryAndTrailerTests(SimpleTestCase):
+    """Chybějící odkaz na další IFD, zkrácený Exif IFD a neplatné obrazy za koncem JPEG (review PR #4603)."""
+
+    def jpeg_with(self, exif_block):
+        """Vloží blok EXIF do JPEG.
+
+        :param exif_block: Bajty TIFF bloku EXIF.
+        :return: Bajty JPEG.
+        """
+        return with_segments(plain_jpeg(), app1(b"Exif\x00\x00" + exif_block))
+
+    def test_exif_ifd_without_trailing_link_is_traversed(self):
+        """Exif IFD bez koncového 4B odkazu (končí hranicí bloku) se projde a GPS v něm se odstraní."""
+        for endian in ("<", ">"):
+            for with_link in (True, False):
+                with self.subTest(endian=endian, with_link=with_link):
+                    jpeg = self.jpeg_with(exif_with_exif_ifd_at_block_end(endian, with_link))
+                    self.assertIsNotNone(read_gps_position(jpeg))
+                    result, changed = remove_gps_lossless(jpeg)
+                    self.assertTrue(changed)
+                    self.assertEqual(len(result), len(jpeg))
+                    self.assertNotIn(struct.pack(endian + "6I", 50, 1, 5, 1, 12, 1), result)
+                    self.assertIsNone(read_gps_position(result))
+
+    def test_truncated_exif_ifd_fails_closed(self):
+        """Exif IFD, který začíná v bloku, ale jeho záznamy z bloku vybíhají, se odmítne."""
+        with self.assertRaises(GpsStripError):
+            remove_gps_lossless(self.jpeg_with(exif_with_exif_ifd_at_block_end("<", truncated=True)))
+
+    def test_too_many_trailing_candidates_fail_closed(self):
+        """Nepřiměřeně mnoho neplatných kandidátů na JPEG za koncem souboru se odmítne (brání kvadratickému průchodu)."""
+        with self.assertRaises(GpsStripError):
+            remove_gps_lossless(plain_jpeg() + b"\xff\xd8\xff\xe1\x00\x01" * 200)
+
+    def test_malformed_trailing_candidate_followed_by_exif_fails_closed(self):
+        """Zlomený kandidát, za nímž leží EXIF, se neignoruje (GPS by mohlo zůstat v zahozeném zbytku)."""
+        trailer = b"\xff\xd8\xff\xe1\x00\x01" + app1(b"Exif\x00\x00" + build_exif_block("<"))
+        with self.assertRaises(GpsStripError):
+            remove_gps_lossless(plain_jpeg() + trailer)
+
+    def test_malformed_trailing_candidate_without_metadata_is_ignored(self):
+        """Neplatný kandidát bez EXIF a XMP (např. video) se přeskočí a soubor se nemění."""
+        data = plain_jpeg() + b"\xff\xd8\xff\xe1\x00\x01" + b"video payload"
+        self.assertEqual(remove_gps_lossless(data), (data, False))

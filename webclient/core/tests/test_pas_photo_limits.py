@@ -108,7 +108,7 @@ class ProcessPasPhotoTests(SimpleTestCase):
             with self.assertRaises(PasImageTooLargeError) as raised:
                 Soubor.process_pas_photo(io.BytesIO(data))
         remove.assert_not_called()
-        self.assertEqual(raised.exception.http_status, 422)
+        self.assertEqual(raised.exception.http_status, 413)
         self.assertIsInstance(raised.exception, PasImageRejectedError)
 
     def test_gps_removed_losslessly_from_allowed_image(self):
@@ -129,7 +129,7 @@ class ProcessPasPhotoTests(SimpleTestCase):
         broken = b"II+\x00" + original[4:]  # BigTIFF hlavička, kterou modul bezpečně odmítne
         with self.assertRaises(GpsDataRemovalError) as raised:
             Soubor.process_pas_photo(io.BytesIO(broken))
-        self.assertEqual(raised.exception.http_status, 500)
+        self.assertEqual(raised.exception.http_status, 422)
 
     def test_remove_gps_data_is_fail_closed(self):
         """``remove_gps_data`` při chybě vyvolá výjimku místo vrácení originálu."""

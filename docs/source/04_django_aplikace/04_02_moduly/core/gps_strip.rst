@@ -67,15 +67,26 @@ Třídy
 
       Projde všechny IFD dosažitelné z hlavičky a nalezená GPS data započítá, případně přepíše.
 
-   .. py:method:: _chain_link_fits()
+   .. py:method:: _ifd_state()
 
-      Zjistí, zda odkaz na další IFD v řetězu míří na celý IFD uvnitř bloku.
+      Určí, zda se na offsetu nachází IFD, který lze projít.
 
-      Odkaz mimo blok (u reálných souborů bývá nesmyslný) čtečky ignorují jako konec řetězu, takže
-      se tak chová i tento průchod; první IFD a SubIFD se ale ověřují přísně.
+      Odkaz celý mimo blok (u reálných souborů bývá nesmyslný) čtečky ignorují. IFD, který začíná v bloku,
+      ale jeho záznamy z bloku vybíhají, projít nelze; u řetězu IFD se to bere jako konec řetězu, u ukazatelů
+      na Exif a Interoperability IFD jako chyba (nelze prokázat, že neobsahuje GPS). Chybějící koncový odkaz
+      na další IFD (4 bajty) nevadí.
 
-      :param offset: Offset dalšího IFD od začátku TIFF bloku (0 = konec řetězu).
-      :return: ``True``, pokud má smysl IFD zpracovat.
+      :param offset: Offset IFD od začátku TIFF bloku (0 = žádný IFD).
+      :return: ``"absent"`` (žádný nebo celý mimo blok), ``"truncated"`` (záznamy vybíhají z bloku)
+          nebo ``"ok"``.
+
+   .. py:method:: _link_size()
+
+      Vrátí velikost koncového odkazu na další IFD (4 bajty), nebo 0, pokud IFD končí hranicí bloku.
+
+      :param base: Absolutní pozice počtu záznamů IFD.
+      :param count: Počet záznamů IFD.
+      :return: ``4`` nebo ``0``.
 
    .. py:method:: _inline_value()
 
@@ -129,7 +140,7 @@ Třídy
 
       Vyjme záznam z IFD posunem následujících záznamů; ostatní offsety zůstanou platné.
 
-      Uvolněných 12 bajtů za ukazatelem na další IFD se vynuluje. Čtečky tolerují mezeru,
+      Uvolněných 12 bajtů na konci IFD (za ukazatelem na další IFD, pokud existuje) se vynuluje. Čtečky tolerují mezeru,
       protože IFD i jeho data se dohledávají podle absolutních offsetů.
 
       :param base: Absolutní pozice počtu záznamů IFD.
@@ -187,7 +198,8 @@ Funkce
 
    Zpracuje hlavní JPEG a obrazy připojené za jeho EOI (MPF, náhledy, gain mapy).
 
-   Připojená data, která se jako JPEG nedají rozebrat (například video u „motion photo"), se přeskočí.
+   Připojená data, která se jako JPEG nedají rozebrat (například video u „motion photo"), se přeskočí, pokud
+   za neplatným kandidátem neleží EXIF nebo XMP. Počet pokusů je omezen (``_MAX_TRAILING_CANDIDATES``).
 
    :param buf: Bajty souboru.
    :param ctx: Stav průchodu.

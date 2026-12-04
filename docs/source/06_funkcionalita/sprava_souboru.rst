@@ -77,10 +77,10 @@ nemění. Odstraňuje se ukazatel na GPS IFD včetně jeho hodnot a XMP, které 
 beze změny.
 
 Pokud soubor nelze spolehlivě rozebrat (poškozená struktura, nepodporovaná varianta jako BigTIFF) nebo po úpravě
-GPS obsahuje, vyvolá se ``GpsDataRemovalError`` a soubor se **neuloží**: webové rozhraní vrací HTTP 500, API ``500``
+GPS obsahuje, vyvolá se ``GpsDataRemovalError`` a soubor se **neuloží**: webové rozhraní i API vrací HTTP 422
 a import dat zastaví s hlášením o selhání odstranění GPS.
 
-Fotografie PAS, u níž má některá strana více než 20 000 px, se odmítne (``PasImageTooLargeError``, HTTP 422).
+Fotografie PAS, u níž má některá strana více než 20 000 px, se odmítne (``PasImageTooLargeError``, HTTP 413).
 Rozměr se zjišťuje z hlavičky souboru (``core.image_dimensions``).
 
 Generování náhledů u všech nahrávaných obrázků:
