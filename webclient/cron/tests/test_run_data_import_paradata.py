@@ -1,6 +1,5 @@
 """Jednotkové testy pro ``cron.tasks.run_data_import`` — mapper ``ParadataMapper``."""
 
-import json
 from unittest.mock import patch
 
 from core.constants import NAHRANI_DISTRIBUCE
@@ -150,7 +149,7 @@ class RunDataImportParadataTest(RunDataImportDistributionTestBase):
         self.assert_import_success(fake_redis)
         reported = self.fedora_result(fake_redis)["0"]
         self.assertTrue(any("fedora_record" in item for item in reported), reported)
-        history_result = json.loads(fake_redis.get(f"import_data_history_record_result_tr_{JOB_ID}"))["0"]
+        history_result = self.history_record_result(fake_redis)["0"]
         self.assertIn("history_record_created", history_result)
 
     def test_implicit_distribution_name_is_accepted(self):
