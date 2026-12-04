@@ -289,16 +289,23 @@ Třídy
 
 .. py:class:: TranslationImportForm
 
-   Implementuje komponentu ``TranslationImportForm`` v rámci aplikace.
+   Formulář pro nahrání PO souboru do vybraného runtime katalogu.
 
    **Metody:**
 
+   .. py:method:: clean_file()
+
+      Ověří velikost a příponu nahraného PO souboru.
+
+      :return: Soubor s příponou ``.po`` o velikosti od 1000 B do 10 MiB včetně.
+      :raises forms.ValidationError: Pokud soubor nesplní požadavky na velikost nebo příponu.
+
    .. py:method:: clean()
 
-      Validuje nahraný PO soubor — kontroluje velikost a formát.
+      Porovná identifikátor katalogu z formuláře s identifikátorem aktuálního cíle.
 
-      :return: Slovník s očistěnými daty formuláře.
-      :raises forms.ValidationError: Pokud je soubor příliš malý (< 1000 B) nebo nemá příponu ``.po``.
+      :return: Ověřená data formuláře.
+      :raises forms.ValidationError: Pokud identifikátor chybí nebo se cíl formuláře změnil.
 
 
 .. py:class:: ImportDataAdminForm
