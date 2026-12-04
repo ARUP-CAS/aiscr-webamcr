@@ -1166,7 +1166,7 @@ Funkce
 
    :return: Nakonfigurovaná ``requests.Session`` instance.
 
-.. py:function:: _get_fedora_session()
+.. py:function:: _get_fedora_session(*, admin=False)
 
    Vrátí Fedora session pro aktuální vlákno a zadanou identitu.
 

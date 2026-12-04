@@ -44,7 +44,7 @@ Funkce
        vlákna, aby po skončení fáze nezůstala otevřená. V hlavním vlákně se spojení nezavírají.
    :return: ``SUCCESS`` s návratovou hodnotou úlohy, nebo ``FAILED`` s výjimkou a výpisem zásobníku.
 
-.. py:function:: run_parallel(items, task)
+.. py:function:: run_parallel(items, task, *, workers, should_stop)
 
    Zpracuje položky souběžně v nejvýš ``workers`` vláknech a vrací výsledky, jak dobíhají.
 

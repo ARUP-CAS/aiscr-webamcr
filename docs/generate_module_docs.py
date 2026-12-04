@@ -1224,6 +1224,11 @@ def extract_docstrings(source_file: Path) -> Tuple[Optional[str], List[Dict[str,
             docstring = ast.get_docstring(node) or "Popis není k dispozici."
             # Získá signaturu funkce.
             args = [arg.arg for arg in node.args.args]
+            # Argumenty jen pojmenované (za ``*``) jsou povinnou součástí volání, signatura je musí ukázat.
+            if node.args.kwonlyargs:
+                args.append(f"*{node.args.vararg.arg}" if node.args.vararg else "*")
+                for kwonly_arg, default in zip(node.args.kwonlyargs, node.args.kw_defaults):
+                    args.append(kwonly_arg.arg if default is None else f"{kwonly_arg.arg}={ast.unparse(default)}")
             functions.append({"name": node.name, "docstring": docstring, "args": args, "lineno": node.lineno})
 
     return module_doc, classes, functions
