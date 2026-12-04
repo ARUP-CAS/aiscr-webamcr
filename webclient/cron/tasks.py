@@ -3661,7 +3661,8 @@ def run_data_import(job_id, user_id, lock_token):
 
                     :param err: Výjimka zachycená při zpracování položky.
                     :param error_traceback: Výpis zásobníku z vlákna ``run_parallel``, kde chyba vznikla; bez něj
-                        se použije výpis právě ošetřované výjimky."""
+                        se použije výpis právě ošetřované výjimky.
+                    :return: Výsledek chyby pro report Fedory, který lze zapsat i k dalším dotčeným řádkům."""
                     nonlocal failed
                     if fedora_transaction is not None:
                         fedora_transaction.rollback_transaction()
@@ -3707,6 +3708,7 @@ def run_data_import(job_id, user_id, lock_token):
                             translation_value("cron.tasks.run_data_import.{}".format(status_id)),
                         )
                     failed = True
+                    return error_result
 
                 try:
                     redis_connector.set(
@@ -4047,7 +4049,10 @@ def run_data_import(job_id, user_id, lock_token):
                                     "related_metadata_pk": obj_pk,
                                     "related_metadata_ident_cely": entry["ident_cely"],
                                 }
-                                report_file_phase_error(outcome.error, outcome.traceback)
+                                error_result = report_file_phase_error(outcome.error, outcome.traceback)
+                                for rid in entry["record_ids"]:
+                                    if import_fedora_result.get(rid) == [fedora_waiting_data_import_id]:
+                                        import_fedora_result[rid] = [error_result]
                                 continue
                             for rid in entry["record_ids"]:
                                 if import_fedora_result.get(rid) == [fedora_waiting_data_import_id]:

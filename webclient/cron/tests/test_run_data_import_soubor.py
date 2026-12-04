@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, mock_open, patch
 from core.constants import IMPORT, SN_ZAPSANY, SOUBOR_RELATION_TYPE
 from core.forms import ImportDataAdminForm
 from core.models import Soubor
+from core.repository_connector import FedoraError
 from core.tests.fake_redis import FakeRedis
 from cron.tests._run_data_import_mapper_base import JOB_ID, RunDataImportMapperTestBase
 from historie.models import Historie, HistorieVazby
@@ -276,6 +277,25 @@ class RunDataImportSouborTest(RunDataImportMapperTestBase):
             any(self.dokument.ident_cely in item for item in fedora_update_result["0"]),
             "Report musí obsahovat informaci o aktualizaci Fedora metadat navázaného záznamu.",
         )
+
+    def test_related_metadata_refresh_failure_is_reported_on_file_row(self):
+        """Chyba obnovy metadat navázaného záznamu nahradí u řádku souboru čekací text v reportu Fedory."""
+        from dokument.models import Dokument
+
+        def failing_refresh(instance, *args, **kwargs):
+            # The metadata phase sets defer_fedora_link; the refresh loads the record fresh without it.
+            if isinstance(instance, Dokument) and not instance.defer_fedora_link:
+                raise FedoraError("http://fedora.test", "Simulované selhání obnovy metadat.", 500)
+
+        fake_redis, _ = self._run_soubor_import(
+            [{"vazba": self.dokument.ident_cely, "nazev": "refresh-failure.txt"}],
+            save_metadata_side_effect=failing_refresh,
+        )
+
+        self.assert_import_failed(fake_redis)
+        reported = self._fedora_update_result(fake_redis)["0"]
+        self.assertNotIn("cron.tasks.run_data_import.fedora_waiting_data_import", reported)
+        self.assertTrue(any("Simulované selhání obnovy metadat." in item for item in reported), reported)
 
     def test_insert_soubor_history_note_contains_only_file_name(self):
         """Poznámka historie importovaného souboru obsahuje jen název souboru, ne cestu na svazku."""
