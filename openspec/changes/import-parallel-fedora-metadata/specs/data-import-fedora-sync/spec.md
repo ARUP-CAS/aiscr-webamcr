@@ -64,22 +64,29 @@ In the import's Fedora metadata phase, a target's `/model/{model}/member` link, 
 #### Scenario: Link transaction fails
 - **WHEN** a target's record transaction commits and its link transaction then fails
 - **THEN** the link transaction is rolled back and the target is reported as failed
-- **AND** the import stops as on any other Fedora failure
+- **AND** the import handles it as any other target failure
 
 #### Scenario: Web saves are unaffected
 - **WHEN** a record is saved outside the import's metadata phase
 - **THEN** a missing link is created in the same transaction as before
 
-### Requirement: Stop on first failure in the parallel phase
-When a target fails, the import SHALL start no further targets, let running targets finish and record their results, report every unstarted target as unattempted, and fail the import with the first failure's error (F43). The failed target's open transaction SHALL be rolled back as today.
+### Requirement: Failure handling in the parallel phase
+When a target fails and "stop after error" is set, the import SHALL start no further targets, let running targets finish and record their results, report every unstarted target as unattempted, and fail the import with the first failure's error (F43). Without "stop after error", a target failure SHALL NOT stop the phase: the remaining targets SHALL be written and reported, and the import SHALL finish with errors. In both cases the failed target's open transaction SHALL be rolled back as today.
 
-#### Scenario: One target fails while others are running
-- **GIVEN** 100 targets and 20 workers
+#### Scenario: One target fails while others are running, stop after error
+- **GIVEN** 100 targets, 20 workers and "stop after error" set
 - **WHEN** target 30 fails
 - **THEN** no new target starts
 - **AND** running targets finish and are reported as succeeded or failed
 - **AND** unstarted targets are reported as unattempted
 - **AND** the import ends as failed
+
+#### Scenario: One target fails, continue after error
+- **GIVEN** 100 targets, 20 workers and "stop after error" not set
+- **WHEN** target 30 fails
+- **THEN** all other targets are written and reported as succeeded or failed
+- **AND** no target is reported as unattempted
+- **AND** the import finishes with errors
 
 ### Requirement: User stop and lock loss in the parallel phase
 A user stop request or a lost import lock SHALL stop starting new targets. Running targets SHALL finish, and unstarted targets SHALL be reported as unattempted, as in the serial run. A lost lock SHALL save the current results and end the import with the lock-lost error.

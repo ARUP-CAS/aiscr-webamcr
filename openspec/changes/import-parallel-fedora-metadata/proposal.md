@@ -14,7 +14,7 @@ This change affects **application behavior** only. It doesn't touch governance, 
 - **Shared code-table cache:** rows of shared code tables (heslář, RÚIAN, users, persons, organizations) are cached across documents while the phase generates XML. `generate_metadata_fast` measured about 32–46 % fewer SQL queries with this cache.
 - **Unchanged:**
   - the data phase, the file phase, the owner metadata regeneration after files, and the distribution phase;
-  - stopping on the first error (F43), user stop, and import-lock handling;
+  - stopping on the first error when "stop after error" is set (F43), continuing after errors otherwise, user stop, and import-lock handling;
   - the content of the user-visible import results;
   - rollback of a failed transaction;
   - link creation everywhere outside the import's metadata phase.
