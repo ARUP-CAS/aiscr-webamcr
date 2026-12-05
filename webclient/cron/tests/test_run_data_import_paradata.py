@@ -1,5 +1,6 @@
 """Jednotkové testy pro ``cron.tasks.run_data_import`` — mapper ``ParadataMapper``."""
 
+import json
 from unittest.mock import patch
 
 from core.constants import NAHRANI_DISTRIBUCE
@@ -188,6 +189,13 @@ class RunDataImportParadataTest(RunDataImportDistributionTestBase):
         self.assertEqual(file_results[0]["file_name"], "chybi.json")
         self.assertIn("file_not_found_in_directory", file_results[0]["additional_info_tr"])
         self.assert_no_connector_method_called("save_paradata")
+        fedora_results = json.loads(fake_redis.get(f"import_fedora_result_tr_{JOB_ID}"))
+        self.assertEqual(fedora_results["0"], ["cron.tasks.run_data_import.file_not_found_in_directory"])
+        fedora_targets = json.loads(fake_redis.get(f"import_fedora_target_results_tr_{JOB_ID}"))
+        self.assertEqual(
+            [(target["record_ids"], target["result"]) for target in fedora_targets],
+            [([0], "cron.tasks.run_data_import.fedora_target_error")],
+        )
 
     def test_fedora_write_failure_marks_import_as_failed(self):
         """Selhání ``save_paradata`` ve Fedoře musí import označit jako selhalý."""

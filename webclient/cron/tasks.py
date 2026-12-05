@@ -2615,11 +2615,16 @@ def run_data_import(job_id, user_id, lock_token):
                             ),
                         )
                         mark_row_failed(record_id, "cron.tasks.run_data_import.file_not_found_in_directory")
+                        # Like a Fedora failure: the row's Fedora result must not stay "waiting for data import".
+                        import_fedora_result[record_id] = [
+                            translation_value("cron.tasks.run_data_import.file_not_found_in_directory")
+                        ]
                         missing_file = True
                         break
                     with open(file_path, "rb") as f:
                         row["content"] = BytesIO(f.read())
                 if missing_file:
+                    add_fedora_target_result(ident_cely, rows, "cron.tasks.run_data_import.fedora_target_error")
                     failed = True
                     if stop_when_error:
                         stopped = True

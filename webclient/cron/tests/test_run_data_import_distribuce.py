@@ -368,6 +368,12 @@ class RunDataImportDistribuceTest(RunDataImportDistributionTestBase):
         self.assertIn("file_not_found_in_directory", file_results[0]["additional_info_tr"])
         self.assert_no_connector_method_called("save_distribution")
         self.assertEqual(self.progress_details(fake_redis), ["cron.tasks.run_data_import.file_not_found_in_directory"])
+        fedora_results = json.loads(fake_redis.get(f"import_fedora_result_tr_{JOB_ID}"))
+        self.assertEqual(fedora_results["0"], ["cron.tasks.run_data_import.file_not_found_in_directory"])
+        self.assertEqual(
+            [(target["record_ids"], target["result"]) for target in self.fedora_target_results(fake_redis)],
+            [([0], "cron.tasks.run_data_import.fedora_target_error")],
+        )
 
     def test_fedora_write_failure_marks_import_as_failed(self):
         """Selhání ``save_distribution`` ve Fedoře musí import označit jako selhalý."""
