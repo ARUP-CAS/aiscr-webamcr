@@ -103,6 +103,16 @@ Třídy
 
       :return: Vrací výsledek volání ``distinct()``.
 
+   .. py:method:: filter_by_oblast()
+
+      Filtruje archeologické záznamy podle územní příslušnosti určené úvodním segmentem identifikátoru.
+
+      :param queryset: QuerySet akcí nebo lokalit k filtrování.
+      :param name: Jméno pole filtru, nepoužívá se.
+      :param value: Vybrané oblasti (``OBLAST_CECHY``, ``OBLAST_MORAVA``).
+
+      :return: Záznamy kterékoli z vybraných oblastí; bez výběru nezměněný ``queryset``.
+
    .. py:method:: filter_ident_cely()
 
       Metoda pro filtrování podle identu akce, ale i dočasného.
