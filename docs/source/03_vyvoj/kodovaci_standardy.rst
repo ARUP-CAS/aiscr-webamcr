@@ -99,6 +99,13 @@ hooky, bez nesouvisejících upgradů pinů. Běžné PR do ``test`` používaj�
 ``checks``: kompilace bez upgradu a standardní kontroly. Přímé piny v
 ``requirements*.in`` se automaticky neupgradují.
 
+V každém režimu se před hooky obnoví stránky Docker image, JavaScript knihoven
+a inventář GitHub Actions
+(``docs/generate_module_docs.py --dependency-docs-only``, v režimech ``docs``
+a ``refresh`` přes ``docs/licenses/convert_to_rst.py``). Drift, který v nich zanechal dřívější
+merge, například PR Dependabotu, tak skončí v opravném PR a check sám neshodí.
+Chybu generátoru znovu ohlásí hook ``generate-module-docs``.
+
 Ruční vstup ``mode`` nabízí ``checks`` (kontroly), ``docs`` (kontroly a
 dokumentace bez upgradu; výchozí) a ``refresh`` (kontroly, obnova pinů a
 dokumentace). Samostatný vstup ``bypass_docstring_exclusions`` rozšíří rozsah

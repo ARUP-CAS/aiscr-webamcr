@@ -246,6 +246,34 @@ constraints.
 - **THEN** the chosen release and its residual risk are explained with sources
 - **AND** the explanation distinguishes the action wrapper from nested actions and downloaded tools
 
+### Requirement: Inherited dependency-documentation drift is proposed, not failed
+
+The pre-commit CI SHALL refresh the generated dependency pages (the Actions
+inventory, the Docker image page and the JavaScript library page) before it
+runs the hooks, in every mode in which it runs. A page that differs only
+because an earlier merge left it stale SHALL be proposed through the fix PR
+and SHALL NOT by itself fail the check. The `generate-module-docs` hook SHALL
+keep refreshing and validating these pages for local commits.
+
+#### Scenario: A merged Dependabot update left the inventory stale
+
+- **GIVEN** a merged Dependabot update changed an action pin without refreshing the inventory
+- **WHEN** pre-commit CI runs for a later pull request in any mode
+- **THEN** the inventory is refreshed before the hooks and proposed through the fix PR
+- **AND** the check does not fail because of that refresh
+
+#### Scenario: Validation errors still fail the check
+
+- **GIVEN** a workflow carries an invalid action reference, or a Docker image has no metadata entry
+- **WHEN** pre-commit CI runs
+- **THEN** the `generate-module-docs` hook reports the error and the check fails
+
+#### Scenario: A local commit still refreshes through the hook
+
+- **GIVEN** a developer changes an action pin locally without refreshing the inventory
+- **WHEN** the pre-commit hook runs on commit
+- **THEN** it refreshes the inventory and reports the modified file, as before
+
 ### Requirement: Dependency documentation remains durable
 
 The dependency page SHALL describe enduring behavior, rationale and operating

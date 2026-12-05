@@ -3,6 +3,8 @@ KOMPONENTA signály
 
 Definice signálů.
 
+.. py:currentmodule:: komponenta.signals
+
 Funkce
 ------
 

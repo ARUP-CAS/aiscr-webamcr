@@ -3,6 +3,8 @@ DOKUMENT formuláře
 
 Definice formulářů.
 
+.. py:currentmodule:: dokument.forms
+
 Třídy
 ------
 

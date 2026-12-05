@@ -3,6 +3,8 @@ LOKALITA signály
 
 Definice signálů.
 
+.. py:currentmodule:: lokalita.signals
+
 Funkce
 ------
 

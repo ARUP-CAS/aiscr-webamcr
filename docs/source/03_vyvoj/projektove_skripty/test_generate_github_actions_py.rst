@@ -3,6 +3,8 @@ Skript test_generate_github_actions.py
 
 Automaticky generovaná dokumentace skriptu ``scripts/test_generate_github_actions.py``.
 
+.. py:currentmodule:: scripts.test_generate_github_actions
+
 Přehled modulu
 --------------
 
@@ -87,6 +89,10 @@ Třídy
    .. py:method:: test_standard_pre_commit_entry_runs_inventory_and_reports_changes()
 
       Skutečný vstup generátoru zapojený v hooku vrací 1 při změně a 0 po obnově.
+
+   .. py:method:: test_dependency_docs_only_refreshes_only_dependency_pages()
+
+      Volba pro CI obnoví jen stránky závislostí, změnu ohlásí kódem 1 a po obnově vrátí 0.
 
    .. py:method:: test_existing_ci_discovers_dependency_generation_tests()
 

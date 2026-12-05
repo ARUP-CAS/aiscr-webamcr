@@ -3,6 +3,8 @@ Skript check_npm_vendor_package_names.py
 
 Automaticky generovaná dokumentace skriptu ``scripts/check_npm_vendor_package_names.py``.
 
+.. py:currentmodule:: scripts.check_npm_vendor_package_names
+
 Přehled modulu
 --------------
 

@@ -3,6 +3,8 @@ CORE ident_cely
 
 Modul ident_cely.
 
+.. py:currentmodule:: core.ident_cely
+
 Funkce
 ------
 

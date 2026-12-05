@@ -3,6 +3,8 @@ ADB signály
 
 Definice signálů.
 
+.. py:currentmodule:: adb.signals
+
 Funkce
 ------
 

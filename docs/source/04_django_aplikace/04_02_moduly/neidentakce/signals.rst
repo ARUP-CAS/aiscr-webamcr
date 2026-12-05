@@ -3,6 +3,8 @@ NEIDENTAKCE signály
 
 Definice signálů.
 
+.. py:currentmodule:: neidentakce.signals
+
 Funkce
 ------
 

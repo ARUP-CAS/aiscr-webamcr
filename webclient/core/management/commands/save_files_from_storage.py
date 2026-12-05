@@ -32,9 +32,9 @@ class Command(BaseCommand):
     Hostitelský adresář ``/home/migrace`` je v Docker YAML namapovaný na ``/vol/data-migrace``,
     proto se uvnitř kontejneru používá cesta ``/vol/data-migrace``::
 
-    python manage.py save_files_from_storage /vol/data-migrace/files --pks 1 2 3
-    python manage.py save_files_from_storage /vol/data-migrace/files --range 100 200
-    python manage.py save_files_from_storage /vol/data-migrace/files --pks 10 20 --save-thumbs
+        python manage.py save_files_from_storage /vol/data-migrace/files --pks 1 2 3
+        python manage.py save_files_from_storage /vol/data-migrace/files --range 100 200
+        python manage.py save_files_from_storage /vol/data-migrace/files --pks 10 20 --save-thumbs
     """
 
     help = _("core.management.commands.save_files_from_storage.Command.help")

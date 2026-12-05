@@ -3,6 +3,8 @@ ARCH_Z views
 
 Definice views.
 
+.. py:currentmodule:: arch_z.views
+
 Třídy
 ------
 

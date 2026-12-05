@@ -3,6 +3,8 @@ DOKUMENT signály
 
 Definice signálů.
 
+.. py:currentmodule:: dokument.signals
+
 Funkce
 ------
 

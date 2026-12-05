@@ -3,6 +3,8 @@ Skript test_pre_commit_execution_pipeline.py
 
 Automaticky generovaná dokumentace skriptu ``scripts/test_pre_commit_execution_pipeline.py``.
 
+.. py:currentmodule:: scripts.test_pre_commit_execution_pipeline
+
 Přehled modulu
 --------------
 

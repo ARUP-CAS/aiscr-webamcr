@@ -3,6 +3,8 @@ ARCH_Z signály
 
 Definice signálů.
 
+.. py:currentmodule:: arch_z.signals
+
 Funkce
 ------
 

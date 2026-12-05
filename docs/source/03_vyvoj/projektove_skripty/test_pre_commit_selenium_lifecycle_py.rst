@@ -3,6 +3,8 @@ Skript test_pre_commit_selenium_lifecycle.py
 
 Automaticky generovaná dokumentace skriptu ``scripts/test_pre_commit_selenium_lifecycle.py``.
 
+.. py:currentmodule:: scripts.test_pre_commit_selenium_lifecycle
+
 Přehled modulu
 --------------
 

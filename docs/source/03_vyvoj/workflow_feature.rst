@@ -1,5 +1,5 @@
 Workflow implementace požadavku
-==================
+===============================
 
 Vizualizace implementace nového požadavku (feature/enhancement) napříč etapami.
 

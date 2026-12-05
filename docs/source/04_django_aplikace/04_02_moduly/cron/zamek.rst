@@ -3,6 +3,8 @@ CRON zamek
 
 Modul zamek.
 
+.. py:currentmodule:: cron.zamek
+
 Přehled modulu
 --------------
 
