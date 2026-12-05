@@ -490,12 +490,6 @@ Třídy
 
       :param value: Hodnota z CSV, případně ``None`` pro prázdnou buňku.
 
-   .. py:method:: is_null()
-
-      Určí, zda null.
-
-      :return: Vrací ``True`` nebo ``False`` podle vyhodnocení podmínek.
-
    .. py:method:: instance_value()
 
       Provádí operaci instance value.

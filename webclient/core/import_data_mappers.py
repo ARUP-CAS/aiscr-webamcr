@@ -810,15 +810,6 @@ class BaseImportField:
         self._value = self._process_value(value)
 
     @property
-    def is_null(self):
-        """
-        Určí, zda null.
-
-        :return: Vrací ``True`` nebo ``False`` podle vyhodnocení podmínek.
-        """
-        return self._value is None
-
-    @property
     def instance_value(self):
         """
         Provádí operaci instance value.
