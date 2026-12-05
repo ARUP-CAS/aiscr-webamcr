@@ -747,6 +747,10 @@ msgid "arch_z.filters.ArchZaznamFilter.ident_cely.label"
 msgstr "ID"
 
 #: arch_z/filters.py:132
+msgid "arch_z.filters.ArchZaznamFilter.oblast.label"
+msgstr "Územní příslušnost"
+
+#: arch_z/filters.py:132
 msgid "arch_z.filters.ArchZaznamFilter.pristupnost.label"
 msgstr "Přístupnost"
 
@@ -6331,7 +6335,7 @@ msgstr "Materiál originálu"
 
 #: dokument/filters.py:660
 msgid "dokument.filters.dokumentFilter.uzemniPrislusnost.label"
-msgstr "Region"
+msgstr "Územní příslušnost"
 
 #: dokument/filters.py:662
 msgid "dokument.filters.dokumentFilter.uzemniPrislusnost.M.option"

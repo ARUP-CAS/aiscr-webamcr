@@ -122,12 +122,12 @@ Třídy
 
    .. py:method:: filter_uzemni_prislusnost()
 
-      Filtruje dokumenty podle územní příslušnosti.
+      Filtruje dokumenty podle územní příslušnosti určené úvodním segmentem identifikátoru.
 
       :param queryset: QuerySet dokumentů k filtrování.
       :param name: Jméno pole pro filtrování.
-      :param value: Hodnota pro filtrování.
-      :return: Filtrovaný QuerySet.
+      :param value: Vybrané hodnoty ``C-`` a ``M-``.
+      :return: Dokumenty kterékoli z vybraných oblastí; bez výběru nezměněný QuerySet.
 
    .. py:method:: filter_popisne_udaje()
 
