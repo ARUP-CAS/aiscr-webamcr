@@ -7,8 +7,8 @@ stojí na chování Fedory, které jednotkové testy mockují: ``paradata`` je R
 zdroj vrací 410 (tombstone). Test toto chování ověří na skutečné instanci — právě dotaz na
 ``paradata/fcr:metadata`` dříve způsobil, že se ikona paradat nezobrazila nikdy.
 
-Vyžaduje ``settings.FEDORA_INTEGRATION_TESTS=True``; výchozí hodnota z ``get_secret``
-je False, ve vývojovém ``dev.py`` je True. Zapisuje do Fedory nastavené v ``settings``. Pod vlastním dočasným
+Vyžaduje ``settings.FEDORA_INTEGRATION_TESTS=True`` z ``get_secret``; výchozí hodnota je False
+a žádný settings modul ji nepřepisuje. Zapisuje do Fedory nastavené v ``settings``. Pod vlastním dočasným
 záznamem si postaví soubory s paradaty i bez nich a po testu je smaže i s tombstonem::
 
     docker compose -f docker-compose-dev-local-db-all-containers.yml exec \\
