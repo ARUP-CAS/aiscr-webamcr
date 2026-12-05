@@ -216,8 +216,9 @@ obnovy dokumentace závislostí.
 Běhy vyvolané účtem s příponou `[bot]`, PR autora Dependabot a zdrojové větve
 `dependabot/*`, `pre-commit-fixes/*` a `deps/python-pins-refresh` jsou úspěšné
 no-op běhy s vysvětlením ve workflow summary. Vyloučení platí i při aktualizaci
-nebo opakování běhu člověkem. Zahrnuje push `CITATION.cff` z release App: během
-release nevzniká další opravné PR. Ruční výběr režimu vyloučení neobchází.
+nebo opakování běhu člověkem. Zahrnuje release commit z release App, který nese
+`CITATION.cff`, `package.json` a `package-lock.json`: během release nevzniká další
+opravné PR. Ruční výběr režimu vyloučení neobchází.
 
 Ruční spuštění používá jediný vstup `mode` místo původních `dependencies` a
 `upgrade_python_pins`:
@@ -269,7 +270,7 @@ Cílené regresní testy lze spustit bez Dockeru a GitHub přístupu:
 
 ```bash
 python -m unittest discover -s scripts -p 'test_pre_commit*.py' -v
-python -m unittest discover -s scripts -p 'test_generate_js_libraries.py' -v
+python -m unittest discover -s scripts -p 'test_generate_*.py' -v
 ```
 
 ---
@@ -319,6 +320,28 @@ Před většími změnami si přečtěte:
 
 ---
 
+## OpenSpec workflow
+
+Repozitář verzuje OpenSpec artefakty přímo:
+
+- Specifikace schopností: `openspec/specs/<doména>/spec.md`
+- Artefakty změn: `openspec/changes/<změna>/`
+- Konfigurace a volba schématu: `openspec/config.yaml` (schéma `spec-driven`)
+
+OpenSpec je vrstva požadavků (`co`); `AGENTS.md` a tento dokument zůstávají
+vrstvou `jak` a schvalování. Po úpravě artefaktů spusťte validaci:
+
+```bash
+npm run openspec:validate
+```
+
+Vstupní body příkazů OpenSpec jsou dodány podle nástroje (např.
+`.github/prompts/opsx-*.prompt.md` pro Copilot a skills `openspec-*`
+pod `.claude/skills/` a ve sdíleném stromu `.agents/skills/`). Dodržujte schvalování „plan-first“ a přechody režimů
+explore → plan → implement podle pravidla `aiscr-planning-core`.
+
+---
+
 ## AI agenti
 
 Větve generované AI agenty:
@@ -340,11 +363,11 @@ Technický dluh a auditní výstupy jsou evidovány v `.agents/`.
 Otevřete nový kontext AI agenta a jako první zprávu vložte:
 
 ```text
-Read .agents/prompts/review_codebase.md and continue the review.
+Run the aiscr-review-codebase workflow (mode: full or update) and continue the review.
 ```
 
 Agent si načte `AGENTS.md`, stav z `.agents/config/review_cache.json` a zahájí
-další čekající task dle registru v `.agents/prompts/review_codebase.md`.
+další čekající task podle kanonického workflow `aiscr-review-codebase` (dodaného jako skill v `.claude/skills/` a ve sdíleném stromu `.agents/skills/`).
 
 ---
 
@@ -368,8 +391,8 @@ Pravidla se neopakují — místo toho se používají křížové odkazy.
 | `CONTRIBUTING.md` | Vývojáři (lidé i agenti) | Konvence kódu, větve, PR, testování |
 | `CLAUDE.md` | Claude Code | Prostředí, příkazy, rychlá reference |
 | `AGENTS.md` | AI agenti (obecně) | Governance, chování, scope |
-| `.agents/prompts/review_codebase.md` | Review agent sessions | Instrukce pro review tasky |
-| `.agents/config/review_config.yaml` | Review agent runtime | Konfigurační hodnoty |
+| `aiscr-review-codebase` workflow (skill surfaces) | Review agent sessions | Operační postup review tasků |
+| `.agents/config/review_config.toml` | Review agent runtime | Konfigurační hodnoty |
 
 Pravidla:
 

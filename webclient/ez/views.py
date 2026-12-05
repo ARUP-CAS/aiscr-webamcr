@@ -138,6 +138,7 @@ class ExterniZdrojListView(SearchListView):
         sort_params = self._get_sort_params()
         sort_params = [self.rename_field_for_ordering(x) for x in sort_params]
         qs = super().get_queryset()
+        sort_params = self.filter_valid_sort_params(qs, sort_params)
         qs = qs.order_by(*sort_params)
         qs = qs.distinct("pk", *sort_params)
         qs = (
@@ -777,10 +778,14 @@ class ExterniOdkazOdpojitView(TransakceView):
                 return JsonResponse({"redirect": ez.get_absolute_url()})
         except (DoiWriteError, FedoraError) as err:
             logger.info("ez.views.ExterniOdkazOdpojitView.error", extra={"error": err, "ident_cely": ez.ident_cely})
-            transaction.set_rollback(True)
-            if lokalita_update:
-                lokalita_update.igsn_update(False, True)
-            self.active_transaction.rollback_transaction()
+            try:
+                # Obnova IGSN čte z DB, proto musí proběhnout před ``set_rollback(True)``.
+                if lokalita_update:
+                    lokalita_update.igsn_update(False, True)
+            finally:
+                # Fedora transakce se odroluje i při selhání kompenzace (např. ``DoiConnectionError``).
+                self.active_transaction.rollback_transaction()
+                transaction.set_rollback(True)
         return JsonResponse({"redirect": ez.get_absolute_url()})
 
 
@@ -1069,10 +1074,14 @@ class ExterniOdkazOdpojitAZView(TransakceView):
                 return JsonResponse({"redirect": az.get_absolute_url()})
         except (DoiWriteError, FedoraError) as err:
             logger.info("ez.views.ExterniOdkazOdpojitAZView.error", extra={"error": err, "ident_cely": az.ident_cely})
-            transaction.set_rollback(True)
-            if lokalita_update:
-                lokalita_update.igsn_update(False, True)
-            self.active_transaction.rollback_transaction()
+            try:
+                # Obnova IGSN čte z DB, proto musí proběhnout před ``set_rollback(True)``.
+                if lokalita_update:
+                    lokalita_update.igsn_update(False, True)
+            finally:
+                # Fedora transakce se odroluje i při selhání kompenzace (např. ``DoiConnectionError``).
+                self.active_transaction.rollback_transaction()
+                transaction.set_rollback(True)
         return JsonResponse({"redirect": az.get_absolute_url()})
 
 

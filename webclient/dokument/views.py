@@ -325,6 +325,7 @@ class Model3DListView(SearchListView):
         sort_params = self._get_sort_params()
         sort_params = [self.rename_field_for_ordering(x) for x in sort_params]
         qs = super().get_queryset()
+        sort_params = self.filter_valid_sort_params(qs, sort_params)
         qs = qs.order_by(*sort_params)
         qs = qs.filter(typ_dokumentu__id__in=MODEL_3D_DOKUMENT_TYPES)
         qs = (
@@ -460,6 +461,7 @@ class DokumentListView(SearchListView):
         sort_params = self._get_sort_params()
         sort_params = [self.rename_field_for_ordering(x) for x in sort_params]
         qs = super().get_queryset()
+        sort_params = self.filter_valid_sort_params(qs, sort_params)
         qs = qs.order_by(*sort_params)
         qs = qs.exclude(typ_dokumentu__id__in=MODEL_3D_DOKUMENT_TYPES)
         qs = (
@@ -478,7 +480,7 @@ class DokumentListView(SearchListView):
             .prefetch_related(
                 Prefetch(
                     "soubory__soubory",
-                    queryset=Soubor.objects.only("id", "nazev", "vazba"),
+                    queryset=Soubor.objects.only("id", "nazev", "vazba", "sha_512"),
                     to_attr="soubory_nahled",
                 ),
                 Prefetch(
@@ -856,7 +858,7 @@ class DokumentCastEditView(LoginRequiredMixin, UpdateView):
         self.active_transaction = self.get_object().create_transaction(request.user)
         self.active_transaction.redirect_on_error = False
         super().post(request, *args, **kwargs)
-        self.active_transaction.mark_transaction_as_closed()
+        transaction.on_commit(self.active_transaction.mark_transaction_as_closed)
         return JsonResponse({"redirect": self.get_success_url()})
 
     def form_invalid(self, form):
@@ -1517,8 +1519,10 @@ class DokumentCastOdpojitView(TransakceView):
                 "dokument.views.DokumentCastOdpojitView.post.post_error",
                 extra={"error": err, "ident_cely": cast.ident_cely},
             )
-            transaction.set_rollback(True)
             fedora_transaction.rollback_transaction()
+            # Kompenzace v DataCite čtou z DB (dotazy na FK, ``refresh_from_db``), proto musí proběhnout
+            # před ``set_rollback(True)``; potom by každý dotaz skončil ``TransactionManagementError``.
+            # Savepoint z ``atomic()`` je v tuto chvíli už odrolovaný a spojení je použitelné.
             if (
                 archeologicky_zaznam
                 and archeologicky_zaznam.typ_zaznamu == ArcheologickyZaznam.TYP_ZAZNAMU_LOKALITA
@@ -1528,6 +1532,7 @@ class DokumentCastOdpojitView(TransakceView):
                 archeologicky_zaznam.lokalita.igsn_update(check_status=False)
             if cast.dokument.stav == D_STAV_ARCHIVOVANY and cast.dokument.doi:
                 cast.dokument.doi_update(False, True)
+            transaction.set_rollback(True)
         return JsonResponse({"redirect": cast.get_absolute_url()})
 
 
@@ -1592,10 +1597,11 @@ class DokumentCastSmazatView(TransakceView):
                 "dokument.views.DokumentCastSmazatView.post.post_error",
                 extra={"error": err, "ident_cely": dokument.ident_cely},
             )
-            transaction.set_rollback(True)
             cast.active_transaction.rollback_transaction()
+            # Obnova IGSN čte z DB, proto musí proběhnout před ``set_rollback(True)``.
             if lokalita_update:
                 lokalita_update.igsn_update(False, True)
+            transaction.set_rollback(True)
         return JsonResponse({"redirect": dokument.get_absolute_url()})
 
 
@@ -2240,18 +2246,25 @@ def archivovat(request, ident_cely):
                 return JsonResponse({"redirect": get_detail_json_view(dokument.ident_cely)})
         except (DoiWriteError, FedoraError) as err:
             logger.info("dokument.views.archivovat.post_error", extra={"error": err, "ident_cely": ident_cely})
-            transaction.set_rollback(True)
-            fedora_transaction.rollback_transaction()
-            dokument.doi_hide(False)
-            for item in dokument_casti:
-                item: DokumentCast
-                if (
-                    item.archeologicky_zaznam
-                    and item.archeologicky_zaznam.typ_zaznamu == ArcheologickyZaznam.TYP_ZAZNAMU_LOKALITA
-                    and item.archeologicky_zaznam.stav == AZ_STAV_ARCHIVOVANY
-                    and item.archeologicky_zaznam.lokalita.igsn
-                ):
-                    item.archeologicky_zaznam.lokalita.igsn_update(False, True)
+            try:
+                # Kompenzace čtou z DB (FK ``archeologicky_zaznam``, ``refresh_from_db``), proto musí proběhnout
+                # před ``set_rollback(True)``; savepoint z ``atomic()`` je už odrolovaný a spojení je použitelné.
+                dokument.doi_hide(False)
+                for item in dokument_casti:
+                    item: DokumentCast
+                    if (
+                        item.archeologicky_zaznam
+                        and item.archeologicky_zaznam.typ_zaznamu == ArcheologickyZaznam.TYP_ZAZNAMU_LOKALITA
+                        and item.archeologicky_zaznam.stav == AZ_STAV_ARCHIVOVANY
+                        and item.archeologicky_zaznam.lokalita.igsn
+                    ):
+                        item.archeologicky_zaznam.lokalita.igsn_update(False, True)
+            finally:
+                # Výsledek transakce se do Redis ukládá pod identifikátorem záznamu; po odrolování DB platí
+                # původní identifikátor, pod kterým hlášku o odmítnutí archivace načte middleware na detailu.
+                dokument.ident_cely = old_ident
+                fedora_transaction.rollback_transaction()
+                transaction.set_rollback(True)
         return JsonResponse({"redirect": get_detail_json_view(ident_cely)})
     else:
         warnings = dokument.check_pred_archivaci()
@@ -2295,21 +2308,28 @@ def vratit(request, ident_cely):
         if form.is_valid():
             fedora_transaction = dokument.create_transaction(request.user, DOKUMENT_USPESNE_VRACEN)
             try:
-                if dokument.stav == D_STAV_ARCHIVOVANY:
-                    dokument.doi_hide()
-                duvod = form.cleaned_data["reason"]
-                before_save_state = dokument.stav
-                dokument.set_vraceny(request.user, dokument.stav - 1, duvod)
-                dokument.close_active_transaction_when_finished = True
-                dokument.save()
-                if before_save_state == D_STAV_ODESLANY:
-                    Mailer.send_ek02(document=dokument, reason=duvod)
-                return JsonResponse({"redirect": get_detail_json_view(ident_cely)})
+                with transaction.atomic():
+                    if dokument.stav == D_STAV_ARCHIVOVANY:
+                        dokument.doi_hide()
+                    duvod = form.cleaned_data["reason"]
+                    before_save_state = dokument.stav
+                    dokument.set_vraceny(request.user, dokument.stav - 1, duvod)
+                    dokument.close_active_transaction_when_finished = True
+                    dokument.save()
+                    if before_save_state == D_STAV_ODESLANY:
+                        Mailer.send_ek02(document=dokument, reason=duvod)
+                    return JsonResponse({"redirect": get_detail_json_view(ident_cely)})
             except (DoiWriteError, FedoraError) as err:
                 logger.info("dokument.views.vratit.post_error", extra={"error": err, "ident_cely": ident_cely})
                 fedora_transaction.rollback_transaction()
                 if isinstance(err, FedoraError):
-                    dokument.doi_publish(False)
+                    # Savepoint z ``atomic()`` je odrolovaný, záznam v paměti ale nese stav změněný před chybou
+                    # (``set_vraceny``). Publikace serializuje z DB a musí proběhnout před ``set_rollback(True)``.
+                    # Obnovuje se jen DOI, které před vrácením skrýval ``doi_hide``; ``doi_publish`` stav
+                    # nekontroluje a u nearchivovaného dokumentu by DOI vytvořila a zveřejnila.
+                    dokument.refresh_from_db()
+                    if dokument.stav == D_STAV_ARCHIVOVANY:
+                        dokument.doi_publish(False)
                 transaction.set_rollback(True)
                 return JsonResponse({"redirect": get_detail_json_view(ident_cely)})
         else:
@@ -2362,9 +2382,10 @@ def smazat(request, ident_cely):
                     item.active_transaction = fedora_transaction
                     item.delete()
                 resp1 = dokument.delete()
-                if resp1:
+                # ``delete()`` vrací dvojici (počet smazaných řádků, detail); neprázdná dvojice je vždy pravdivá.
+                if resp1[0]:
                     logger.debug("dokument.views.smazat.deleted", extra={"value": resp1})
-                    fedora_transaction.mark_transaction_as_closed()
+                    transaction.on_commit(fedora_transaction.mark_transaction_as_closed)
                     if "3D" in ident_cely:
                         return JsonResponse({"redirect": reverse("dokument:index-model-3D")})
                     else:
@@ -2373,10 +2394,12 @@ def smazat(request, ident_cely):
                     raise ValueError("dokument.views.smazat.deleted")
         except (DoiWriteError, FedoraError, ValueError) as err:
             logger.info("dokument.views.smazat.post_error", extra={"ident_cely": ident_cely, "error": err})
-            transaction.set_rollback(True)
             fedora_transaction.rollback_transaction()
             if isinstance(err, FedoraError):
                 dokument.doi_update(False, True)
+            # Rollback DB se nastavuje až po kompenzaci DOI, protože ta čte z DB (``refresh_from_db``)
+            # a Django po ``set_rollback(True)`` v téže transakci další dotaz odmítne.
+            transaction.set_rollback(True)
             return JsonResponse({"redirect": get_detail_json_view(ident_cely)})
     else:
         form_check = CheckStavNotChangedForm(initial={"old_stav": dokument.stav})
@@ -2776,16 +2799,18 @@ def odpojit(request, ident_doku, ident_zaznamu, zaznam):
                     lokalita_update.igsn_update()
                 if dokument_update:
                     dokument_update.doi_update()
-                fedora_transaction.mark_transaction_as_closed()
+                transaction.on_commit(fedora_transaction.mark_transaction_as_closed)
                 return JsonResponse({"redirect": zaznam.get_absolute_url()})
         except (DoiWriteError, FedoraError) as err:
             logger.info("dokument.views.odpojit.post_error", extra={"error": err, "ident_cely": zaznam.ident_cely})
-            transaction.set_rollback(True)
             fedora_transaction.rollback_transaction()
             if lokalita_update:
                 lokalita_update.igsn_update(False, True)
             if dokument_update:
                 dokument_update.doi_update(False, True)
+            # Rollback DB se nastavuje až po kompenzaci IGSN/DOI, protože ta čte z DB (``refresh_from_db``)
+            # a Django po ``set_rollback(True)`` v téže transakci další dotaz odmítne.
+            transaction.set_rollback(True)
             return JsonResponse({"redirect": zaznam.get_absolute_url()})
     else:
         warnings = []
@@ -2887,7 +2912,7 @@ def pripojit(request, ident_zaznam, proj_ident_cely, typ):
                 transaction.set_rollback(True)
                 fedora_transaction.rollback_transaction()
             else:
-                fedora_transaction.mark_transaction_as_closed()
+                transaction.on_commit(fedora_transaction.mark_transaction_as_closed)
         return JsonResponse({"redirect": redirect_name})
     else:
         if proj_ident_cely:
@@ -3213,6 +3238,7 @@ class DokumentyAzTableView(LoginRequiredMixin, View):
         :param ident_cely: Parametr ``ident_cely`` se předává do volání ``filter()``, ``get()``.
 
             :return: Vrací výsledek volání ``HttpResponse()``.
+            :raises Http404: Vyvolá se, pokud záznam (akce nebo projekt) s daným ``ident_cely`` neexistuje.
         """
         if typ_vazby == "arch_z":
             qs = (
@@ -3221,7 +3247,7 @@ class DokumentyAzTableView(LoginRequiredMixin, View):
                 .prefetch_related("soubory__soubory")
                 .order_by("ident_cely")
             )
-            zaznam = ArcheologickyZaznam.objects.get(ident_cely=ident_cely)
+            zaznam = get_object_or_404(ArcheologickyZaznam, ident_cely=ident_cely)
             dokument_odpojit = check_permissions(
                 p.actionChoices.archz_odpojit_dokument, request.user, zaznam.ident_cely
             )
@@ -3231,10 +3257,8 @@ class DokumentyAzTableView(LoginRequiredMixin, View):
                 .select_related("soubory")
                 .prefetch_related("soubory__soubory")
             ).order_by("ident_cely")
-            zaznam = Projekt.objects.get(ident_cely=ident_cely)
-            dokument_odpojit = (
-                check_permissions(p.actionChoices.projekt_dok_odpojit, request.user, zaznam.ident_cely),
-            )
+            zaznam = get_object_or_404(Projekt, ident_cely=ident_cely)
+            dokument_odpojit = check_permissions(p.actionChoices.projekt_dok_odpojit, request.user, zaznam.ident_cely)
         context = {
             "dokumenty": qs,
             "show": {"dokument_odpojit": dokument_odpojit},
