@@ -14,8 +14,9 @@ záznamem si postaví soubory s paradaty i bez nich a po testu je smaže i s tom
     docker compose -f docker-compose-dev-local-db-all-containers.yml exec \\
         web python manage.py test core.tests.test_fedora_integration_paradata --debug-mode
 
-Při úplném běhu Selenium testů (``run_tests.py``) jsou součástí výběru testů proti jejich
-testové Fedoře; spustí se pouze při splnění společné kontroly prostředí.
+Spouští se jen tímto ručním příkazem. Úplný běh ``run_tests.py`` obsahuje jen Selenium testy,
+protože běhy neúspěšných a číslovaných testů vybírají z tabulky jejich výsledků a tento modul
+do ní řádky nezapisuje.
 Nespouštět proti produkční Fedoře. Společná pojistka ověřuje SITE_URL a DEBUG před zápisem.
 Při lokálním SITE_URL vyžaduje DEBUG=True; bez něj se test přeskočí.
 """
