@@ -464,6 +464,24 @@ class DistribuceMissingVazbaError(ImportDataError):
 UNSAFE_IMPORT_FILENAME_CHARS = ("/", "\\", '"', "\r", "\n")
 
 
+def validate_import_filename(value: str | None) -> bool:
+    """
+    Ověří, že název souboru z importu je prostý a bezpečný název.
+
+    Jediné pravidlo pro všechny importní cesty (``FileNameImportField`` u souborů i
+    ``DistributionColumnsMixin`` u distribucí a paradat), aby se kontroly nerozcházely.
+    Odmítne prázdný název, název s oddělovačem cesty, uvozovkami nebo koncem řádku
+    (``UNSAFE_IMPORT_FILENAME_CHARS``) a název začínající tečkou – tím vyloučí i ``.`` a ``..``.
+    Výjimku nevyvolává; volající ji obalí výjimkou odpovídající své fázi importu.
+
+    :param value: Název souboru z importu.
+    :return: ``True``, pokud je název bezpečný, jinak ``False``.
+    """
+    if not value or value.startswith("."):
+        return False
+    return not any(char in value for char in UNSAFE_IMPORT_FILENAME_CHARS)
+
+
 class DistribuceUnsafeFilenameError(ImportDataError):
     """
     Výjimka vyvolaná, pokud název souboru z importu (``distribution_nazev`` / ``paradata_nazev``)
@@ -829,21 +847,20 @@ class BaseImportField:
 
 
 class FileNameImportField(BaseImportField):
-    """Importní pole pro název souboru bez adresářových oddělovačů a skrytého prefixu."""
-
-    forbidden_separators = ("/", "\\")
+    """Importní pole pro název souboru bez cesty, skrytého prefixu a znaků poškozujících hlavičky."""
 
     def _process_value(self, value) -> str | None:
         """
         Ověří a normalizuje název souboru pro import.
 
         Hodnotu typu ``bytes`` dekóduje jako UTF-8, ostatní ne-řetězcové typy převede na ``str``.
-        Odmítne názvy obsahující adresářové oddělovače (``/``, ``\\``) nebo začínající tečkou,
-        protože takové hodnoty by mohly vést k průchodu adresáři nebo skrytým souborům.
+        Název ověří funkcí ``validate_import_filename``: odmítne prázdný název, adresářové oddělovače
+        (``/``, ``\\``), uvozovky, konce řádků a úvodní tečku, protože by vedly k průchodu adresáři,
+        skrytým souborům nebo poškozené hlavičce ``Content-Disposition`` ve Fedoře.
 
         :param value: Název souboru k ověření; může být ``str``, ``bytes`` nebo jiný typ.
         :return: Ověřený název souboru jako řetězec, nebo ``None`` pokud je vstup ``None``.
-        :raises ImportDataError: Vyvolá se, pokud název obsahuje ``/`` nebo ``\\``, nebo začíná tečkou.
+        :raises ImportDataError: Vyvolá se, pokud název nevyhoví ``validate_import_filename``.
         """
         if value is None:
             return None
@@ -851,7 +868,7 @@ class FileNameImportField(BaseImportField):
             value = value.decode("utf-8")
         elif not isinstance(value, str):
             value = str(value)
-        if any(separator in value for separator in self.forbidden_separators) or value.startswith("."):
+        if not validate_import_filename(value):
             raise ImportDataError(f"Invalid file name value: {value}")
         return value
 
@@ -5846,13 +5863,15 @@ class DistribuceMapper(DistributionColumnsMixin, ImportModelMapper):
         absolutní cestu. Kontroluje se už při validaci, aby se neplatný řádek označil jako
         neplatný místo pádu celé dávky ve fázi zápisu. Odmítnou se i uvozovky a konce řádků,
         protože se název zapisuje do hlavičky ``Content-Disposition`` ve Fedoře, odkud se pak
-        čte název pro stažení. DELETE se nevyhodnocuje, protože nemaže soubor z importního adresáře.
+        čte název pro stažení. Pravidla sdílí s ``FileNameImportField`` přes ``validate_import_filename``,
+        takže se odmítne i název začínající tečkou. DELETE se nevyhodnocuje, protože nemaže soubor
+        z importního adresáře.
 
-        :raises DistribuceUnsafeFilenameError: Pokud název souboru chybí, obsahuje cestu, ``..``,
-            uvozovky nebo konec řádku.
+        :raises DistribuceUnsafeFilenameError: Pokud název souboru chybí, obsahuje cestu, uvozovky
+            nebo konec řádku, nebo začíná tečkou (včetně ``.`` a ``..``).
         """
         nazev = self.value_dict.get(self.NAZEV_COLUMN)
-        if not nazev or any(char in nazev for char in UNSAFE_IMPORT_FILENAME_CHARS) or nazev in (".", ".."):
+        if not validate_import_filename(nazev):
             raise DistribuceUnsafeFilenameError(nazev)
 
     @classmethod

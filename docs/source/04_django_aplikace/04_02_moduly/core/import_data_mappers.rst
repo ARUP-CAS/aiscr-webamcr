@@ -518,7 +518,7 @@ Třídy
 
 .. py:class:: FileNameImportField
 
-   Importní pole pro název souboru bez adresářových oddělovačů a skrytého prefixu.
+   Importní pole pro název souboru bez cesty, skrytého prefixu a znaků poškozujících hlavičky.
 
    **Metody:**
 
@@ -527,12 +527,13 @@ Třídy
       Ověří a normalizuje název souboru pro import.
 
       Hodnotu typu ``bytes`` dekóduje jako UTF-8, ostatní ne-řetězcové typy převede na ``str``.
-      Odmítne názvy obsahující adresářové oddělovače (``/``, ``\``) nebo začínající tečkou,
-      protože takové hodnoty by mohly vést k průchodu adresáři nebo skrytým souborům.
+      Název ověří funkcí ``validate_import_filename``: odmítne prázdný název, adresářové oddělovače
+      (``/``, ``\``), uvozovky, konce řádků a úvodní tečku, protože by vedly k průchodu adresáři,
+      skrytým souborům nebo poškozené hlavičce ``Content-Disposition`` ve Fedoře.
 
       :param value: Název souboru k ověření; může být ``str``, ``bytes`` nebo jiný typ.
       :return: Ověřený název souboru jako řetězec, nebo ``None`` pokud je vstup ``None``.
-      :raises ImportDataError: Vyvolá se, pokud název obsahuje ``/`` nebo ``\``, nebo začíná tečkou.
+      :raises ImportDataError: Vyvolá se, pokud název nevyhoví ``validate_import_filename``.
 
 
 .. py:class:: IntegerImportField
@@ -2945,10 +2946,12 @@ Třídy
       absolutní cestu. Kontroluje se už při validaci, aby se neplatný řádek označil jako
       neplatný místo pádu celé dávky ve fázi zápisu. Odmítnou se i uvozovky a konce řádků,
       protože se název zapisuje do hlavičky ``Content-Disposition`` ve Fedoře, odkud se pak
-      čte název pro stažení. DELETE se nevyhodnocuje, protože nemaže soubor z importního adresáře.
+      čte název pro stažení. Pravidla sdílí s ``FileNameImportField`` přes ``validate_import_filename``,
+      takže se odmítne i název začínající tečkou. DELETE se nevyhodnocuje, protože nemaže soubor
+      z importního adresáře.
 
-      :raises DistribuceUnsafeFilenameError: Pokud název souboru chybí, obsahuje cestu, ``..``,
-          uvozovky nebo konec řádku.
+      :raises DistribuceUnsafeFilenameError: Pokud název souboru chybí, obsahuje cestu, uvozovky
+          nebo konec řádku, nebo začíná tečkou (včetně ``.`` a ``..``).
 
    .. py:method:: validate_batch_ordering()
 
@@ -3166,6 +3169,19 @@ Třídy
 
 Funkce
 ------
+
+.. py:function:: validate_import_filename(value)
+
+   Ověří, že název souboru z importu je prostý a bezpečný název.
+
+   Jediné pravidlo pro všechny importní cesty (``FileNameImportField`` u souborů i
+   ``DistributionColumnsMixin`` u distribucí a paradat), aby se kontroly nerozcházely.
+   Odmítne prázdný název, název s oddělovačem cesty, uvozovkami nebo koncem řádku
+   (``UNSAFE_IMPORT_FILENAME_CHARS``) a název začínající tečkou – tím vyloučí i ``.`` a ``..``.
+   Výjimku nevyvolává; volající ji obalí výjimkou odpovídající své fázi importu.
+
+   :param value: Název souboru z importu.
+   :return: ``True``, pokud je název bezpečný, jinak ``False``.
 
 .. py:function:: _refresh_snapshots(parent, field_names)
 
