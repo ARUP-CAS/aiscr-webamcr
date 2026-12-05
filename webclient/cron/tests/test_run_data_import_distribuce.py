@@ -375,6 +375,35 @@ class RunDataImportDistribuceTest(RunDataImportDistributionTestBase):
             [([0], "cron.tasks.run_data_import.fedora_target_error")],
         )
 
+    def test_group_metadata_failure_marks_every_row_of_the_group(self):
+        """Selhání metadat záznamu vrátí celou skupinu, proto se chyba zapíše ke všem jejím řádkům."""
+        soubor = self._create_existing_soubor()
+
+        def failing_save_metadata(record, *args, **kwargs):
+            if getattr(record, "ident_cely", None) == self.dokument.ident_cely:
+                raise RuntimeError("Simulované selhání metadat záznamu.")
+
+        fake_redis, _ = self._run_distribution_import(
+            [
+                self._insert_payload(soubor, distribution="ocr", nazev="ocr.txt"),
+                self._insert_payload(soubor, distribution="preview", nazev="preview.txt"),
+            ],
+            save_metadata_side_effect=failing_save_metadata,
+        )
+
+        self.assert_import_failed(fake_redis)
+        row_statuses = [json.loads(status) for status in self.progress_details(fake_redis)]
+        self.assertEqual(len(row_statuses), 2)
+        for status in row_statuses:
+            self.assertIn("Simulované selhání metadat záznamu.", status["params"]["message"])
+        fedora_results = json.loads(fake_redis.get(f"import_fedora_result_tr_{JOB_ID}"))
+        self.assertEqual(fedora_results["0"], fedora_results["1"])
+        self.assertIn("Simulované selhání metadat záznamu.", fedora_results["0"][0])
+        self.assertEqual(
+            [(target["record_ids"], target["result"]) for target in self.fedora_target_results(fake_redis)],
+            [([0, 1], "cron.tasks.run_data_import.fedora_target_error")],
+        )
+
     def test_fedora_write_failure_marks_import_as_failed(self):
         """Selhání ``save_distribution`` ve Fedoře musí import označit jako selhalý."""
         soubor = self._create_existing_soubor()

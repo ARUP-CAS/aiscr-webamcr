@@ -2752,7 +2752,13 @@ def run_data_import(job_id, user_id, lock_token):
                         )
                 except Exception as err:
                     add_fedora_target_result(ident_cely, rows, "cron.tasks.run_data_import.fedora_target_error")
-                    report_file_phase_error(err)
+                    error_result = report_file_phase_error(err)
+                    # The group shares one transaction: every row was rolled back, not only the one being written
+                    # (a failure in save_metadata or the commit has no current row at all).
+                    for row in rows:
+                        if row["record_id"] is not None:
+                            import_fedora_result[row["record_id"]] = [error_result]
+                            mark_row_failed(row["record_id"], error_result)
                     if stop_when_error:
                         break
                     continue
