@@ -256,16 +256,20 @@ class RunParallelTest(SimpleTestCase):
     def test_consumer_exception_sets_abort_event(self):
         """Výjimka v těle smyčky volajícího nastaví ``abort_event`` úloze, která ještě běží."""
         abort_event = threading.Event()
+        second_started = threading.Event()
         saw_abort = []
 
         def task(item):
             if item == 1:
+                second_started.set()
                 saw_abort.append(abort_event.wait(timeout=5))
             return item
 
         with patch("core.fedora_parallel._QUEUED_PER_WORKER", 1):
             with self.assertRaises(RuntimeError):
                 for _ in run_parallel(range(2), task, workers=2, should_stop=lambda: False, abort_event=abort_event):
+                    # A task that hasn't started yet is cancelled instead; wait until item 1 is running.
+                    self.assertTrue(second_started.wait(timeout=5))
                     raise RuntimeError("redis down")
 
         self.assertEqual(saw_abort, [True])

@@ -398,7 +398,7 @@ class RunDataImportDistribuceTest(RunDataImportDistributionTestBase):
             self.assertIn("Simulované selhání metadat záznamu.", status["params"]["message"])
         fedora_results = json.loads(fake_redis.get(f"import_fedora_result_tr_{JOB_ID}"))
         self.assertEqual(fedora_results["0"], fedora_results["1"])
-        self.assertIn("Simulované selhání metadat záznamu.", fedora_results["0"][0])
+        self.assertIn("Simulované selhání metadat záznamu.", json.loads(fedora_results["0"][0])["params"]["message"])
         self.assertEqual(
             [(target["record_ids"], target["result"]) for target in self.fedora_target_results(fake_redis)],
             [([0, 1], "cron.tasks.run_data_import.fedora_target_error")],
