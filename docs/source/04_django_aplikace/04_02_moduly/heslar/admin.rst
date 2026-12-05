@@ -3,6 +3,8 @@ HESLAR admin
 
 Konfigurace Django admin.
 
+.. py:currentmodule:: heslar.admin
+
 Třídy
 ------
 

@@ -3,6 +3,8 @@ NALEZ formuláře
 
 Definice formulářů.
 
+.. py:currentmodule:: nalez.forms
+
 Třídy
 ------
 

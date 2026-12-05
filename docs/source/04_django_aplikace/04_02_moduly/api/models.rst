@@ -3,6 +3,8 @@ API modely
 
 Definice modelů.
 
+.. py:currentmodule:: api.models
+
 Třídy
 ------
 

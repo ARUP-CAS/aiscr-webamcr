@@ -3,6 +3,8 @@ ADB modely
 
 Definice modelů.
 
+.. py:currentmodule:: adb.models
+
 Třídy
 ------
 

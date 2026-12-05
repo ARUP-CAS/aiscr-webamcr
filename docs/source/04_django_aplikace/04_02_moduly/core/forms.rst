@@ -3,6 +3,8 @@ CORE formuláře
 
 Definice formulářů.
 
+.. py:currentmodule:: core.forms
+
 Třídy
 ------
 

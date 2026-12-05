@@ -3,6 +3,8 @@ DJ modely
 
 Definice modelů.
 
+.. py:currentmodule:: dj.models
+
 Třídy
 ------
 

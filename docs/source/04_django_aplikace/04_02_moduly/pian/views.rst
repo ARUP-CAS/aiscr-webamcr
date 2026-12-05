@@ -3,6 +3,8 @@ PIAN views
 
 Definice views.
 
+.. py:currentmodule:: pian.views
+
 Třídy
 ------
 

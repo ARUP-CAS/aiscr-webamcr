@@ -3,6 +3,8 @@ PAS filtry
 
 Definice filtrů.
 
+.. py:currentmodule:: pas.filters
+
 Třídy
 ------
 

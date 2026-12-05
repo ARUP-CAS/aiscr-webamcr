@@ -3,6 +3,8 @@ Skript test_check_static_vendor_manifest.py
 
 Automaticky generovaná dokumentace skriptu ``scripts/test_check_static_vendor_manifest.py``.
 
+.. py:currentmodule:: scripts.test_check_static_vendor_manifest
+
 Funkce
 ------
 

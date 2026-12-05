@@ -3,6 +3,8 @@ ARCH_Z filtry
 
 Definice filtrů.
 
+.. py:currentmodule:: arch_z.filters
+
 Třídy
 ------
 

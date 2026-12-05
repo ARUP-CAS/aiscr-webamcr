@@ -3,6 +3,8 @@ CRON tasks
 
 Modul tasks.
 
+.. py:currentmodule:: cron.tasks
+
 Třídy
 ------
 

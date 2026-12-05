@@ -141,12 +141,12 @@ class DocumentCreator(ABC):
     @classmethod
     def format_date(cls, date_obj: datetime.datetime | None) -> str:
         """
-               Provádí operaci format date.
+        Naformátuje datum do českého zápisu ``d. m. RRRR`` bez úvodních nul (např. ``5. 3. 2026``).
 
-               :param date_obj: Časový údaj ``date_obj`` použitý při filtrování nebo výpočtu.
-        Zpracovaná hodnota po validaci nebo transformaci.
+        Na Windows použije direktivy ``%#d``/``%#m``, jinde ``%-d``/``%-m``.
 
-            :return: Vrací hodnotu typu ``str``; podle větve může jít o: str, výsledek volání ``strftime()``.
+        :param date_obj: Datum nebo čas k vypsání v dokumentu, případně ``None``.
+        :return: Naformátované datum, nebo prázdný řetězec, pokud je ``date_obj`` ``None``.
         """
         if date_obj is None:
             return ""

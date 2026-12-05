@@ -3,6 +3,8 @@ Skript test_pre_commit_deployment_execution.py
 
 Automaticky generovaná dokumentace skriptu ``scripts/test_pre_commit_deployment_execution.py``.
 
+.. py:currentmodule:: scripts.test_pre_commit_deployment_execution
+
 Přehled modulu
 --------------
 

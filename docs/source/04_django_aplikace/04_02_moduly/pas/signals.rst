@@ -3,6 +3,8 @@ PAS signály
 
 Definice signálů.
 
+.. py:currentmodule:: pas.signals
+
 Funkce
 ------
 

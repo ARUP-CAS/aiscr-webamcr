@@ -3,6 +3,8 @@ DJ signály
 
 Definice signálů.
 
+.. py:currentmodule:: dj.signals
+
 Funkce
 ------
 

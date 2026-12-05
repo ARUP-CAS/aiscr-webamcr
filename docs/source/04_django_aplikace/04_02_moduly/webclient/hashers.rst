@@ -3,6 +3,8 @@ WEBCLIENT hashers
 
 Modul hashers.
 
+.. py:currentmodule:: webclient.hashers
+
 Třídy
 ------
 

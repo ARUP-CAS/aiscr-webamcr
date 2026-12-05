@@ -3,6 +3,8 @@ Skript test_shell_utils.py
 
 Automaticky generovaná dokumentace skriptu ``scripts/test_shell_utils.py``.
 
+.. py:currentmodule:: scripts.test_shell_utils
+
 Přehled modulu
 --------------
 

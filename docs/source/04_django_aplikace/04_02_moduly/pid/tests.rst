@@ -3,6 +3,8 @@ PID tests
 
 Modul tests.
 
+.. py:currentmodule:: pid.tests
+
 Přehled modulu
 --------------
 

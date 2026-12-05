@@ -32,7 +32,7 @@ def normalize_distribution_name(name: str) -> str:
     Jediné místo, kde se název distribuce normalizuje; volají ho jak validace importu,
     tak connector, aby obě vrstvy pracovaly se stejnou hodnotou.
 
-    :param name: Název distribuce z importu (např. `` /ocr/alto-xml/ ``).
+    :param name: Název distribuce z importu (např. ``" /ocr/alto-xml/ "``).
     :return: Normalizovaný název, případně prázdný řetězec.
     """
     return (name or "").strip().strip("/")

@@ -3,6 +3,8 @@ Skript test_generate_docker_images.py
 
 Automaticky generovaná dokumentace skriptu ``scripts/test_generate_docker_images.py``.
 
+.. py:currentmodule:: scripts.test_generate_docker_images
+
 Přehled modulu
 --------------
 

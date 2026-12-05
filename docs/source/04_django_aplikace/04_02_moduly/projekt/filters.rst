@@ -3,6 +3,8 @@ PROJEKT filtry
 
 Definice filtrů.
 
+.. py:currentmodule:: projekt.filters
+
 Třídy
 ------
 

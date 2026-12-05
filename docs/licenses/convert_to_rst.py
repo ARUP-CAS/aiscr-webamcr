@@ -1,10 +1,10 @@
-"""Generuje RST dokumentaci závislostí pro Python i Docker image.
+"""Generuje RST dokumentaci závislostí v ``docs/source/12_zavislosti/``.
 
 - Tabulku Python knihoven z výstupu ``pip-licenses`` zapisuje do
   ``docs/source/12_zavislosti/python_knihovny.rst``.
-- Soubor ``docs/source/12_zavislosti/docker_images.rst`` obnoví voláním
-  ``docs/generate_module_docs.py --docker-images-only`` (verze z compose a
-  ``docs/docker_images_meta.yaml``).
+- Stránky ``docker_images.rst``, ``javascript_knihovny.rst`` a
+  ``github_actions.rst`` obnoví voláním
+  ``docs/generate_module_docs.py --dependency-docs-only``.
 """
 
 import json
@@ -49,14 +49,19 @@ def csv_to_rst_table():
 
 
 def main() -> None:
-    """Vygeneruje RST pro Python knihovny a Docker image."""
+    """Vygeneruje RST pro Python knihovny a obnoví ostatní stránky závislostí.
+
+    Kód 1 z ``generate_module_docs.py`` bere jako změněné soubory, přestože jím
+    končí i neodchycená výjimka generátoru; tu znovu ohlásí hook
+    ``generate-module-docs``. Jiný nenulový kód ukončí skript se stejným kódem.
+    """
     csv_to_rst_table()
     repo_root = Path(__file__).resolve().parents[2]
     result = subprocess.run(
         [
             sys.executable,
             str(repo_root / "docs" / "generate_module_docs.py"),
-            "--docker-images-only",
+            "--dependency-docs-only",
         ],
         cwd=str(repo_root),
         text=True,
@@ -64,12 +69,12 @@ def main() -> None:
     if result.returncode == 1:
         # generate_module_docs.py používá návratový kód 1 jako signál „soubory změněny“ (pre-commit).
         print(
-            "Soubor docs/source/12_zavislosti/docker_images.rst byl aktualizován "
+            "Stránky závislostí v docs/source/12_zavislosti/ byly aktualizovány "
             "(generate_module_docs.py skončil kódem 1 — očekávané při změnách).",
         )
     elif result.returncode != 0:
         print(
-            f"generate_module_docs.py --docker-images-only selhal s návratovým kódem {result.returncode}.",
+            f"generate_module_docs.py --dependency-docs-only selhal s návratovým kódem {result.returncode}.",
             file=sys.stderr,
         )
         sys.exit(result.returncode)

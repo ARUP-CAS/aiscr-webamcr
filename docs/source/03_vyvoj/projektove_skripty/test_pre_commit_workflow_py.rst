@@ -3,6 +3,8 @@ Skript test_pre_commit_workflow.py
 
 Automaticky generovaná dokumentace skriptu ``scripts/test_pre_commit_workflow.py``.
 
+.. py:currentmodule:: scripts.test_pre_commit_workflow
+
 Přehled modulu
 --------------
 
@@ -62,6 +64,10 @@ Třídy
    .. py:method:: test_compile_script_receives_upgrade_only_in_refresh_mode()
 
       Ověří skutečný kompilační blok bez spouštění Dockeru či přístupu k PyPI.
+
+   .. py:method:: test_dependency_documentation_refreshes_in_every_mode()
+
+      Stránky závislostí se obnoví v každém režimu; v checks znamená kód 1 změnu, jiná chyba krok shodí.
 
    .. py:method:: test_workflow_order_source_ref_and_publication_guards()
 
