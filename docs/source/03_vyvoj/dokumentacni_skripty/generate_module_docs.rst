@@ -308,8 +308,12 @@ Funkce
 
    Zkontroluje, zda soubor Python obsahuje smysluplný kód (nejen komentáře).
 
+   Soubor, který nejde přečíst nebo naparsovat, se počítá jako smysluplný: generátor se pokusí
+   vytvořit jeho stránku a chybu ohlásí, ale dosavadní stránku zdroje, který dál existuje, nesmaže.
+
    :param source_file: Cesta k souboru.
-   :return: rue, pokud soubor obsahuje smysluplný kód, False v opačném případě.
+   :return: True, pokud soubor obsahuje smysluplný kód nebo ho nejde naparsovat; False, pokud
+       obsahuje jen komentáře a docstringy.
 
 .. py:function:: extract_docstrings(source_file)
 
@@ -323,10 +327,12 @@ Funkce
    Rozpozná setter nebo deleter vlastnosti, jejíž popis nese už getter.
 
    Setter a deleter mají stejný název jako getter; kdyby se vypsaly jako další metody,
-   Sphinx by stejný objekt popsal dvakrát a ohlásil duplicitní popis.
+   Sphinx by stejný objekt popsal dvakrát a ohlásil duplicitní popis. Rozpozná i setter
+   vlastnosti zděděné od předka (``@Predek.<název>.setter``), jejíž getter popisuje předek.
 
    :param function: Uzel definice metody třídy.
-   :return: True, pokud je metoda dekorovaná ``@<název>.setter`` nebo ``@<název>.deleter``.
+   :return: True, pokud je metoda dekorovaná ``@<název>.setter`` nebo ``@<název>.deleter``,
+       případně ``@<předek>.<název>.setter`` nebo ``@<předek>.<název>.deleter``.
 
 .. py:function:: _signature_parameters(arguments)
 
@@ -396,34 +402,47 @@ Funkce
    :param mode: Režim generování (``autodoc`` nebo ``explicit``).
    :return: True v případě úspěchu, False v opačném případě.
 
-.. py:function:: generate_index_rst(module_dir_name, generated_files, output_dir)
+.. py:function:: generate_index_rst(module_dir_name, pages, output_dir)
 
-   Vygeneruje soubor index.rst s toctree všech vygenerovaných modulů.
+   Vygeneruje soubor index.rst s toctree všech stránek modulu.
 
    :param module_dir_name: Název adresáře modulu.
-   :param generated_files: Seznam vygenerovaných názvů souborů Python.
+   :param pages: Názvy stránek modulu bez přípony, které v adresáři zůstaly.
    :param output_dir: Výstupní adresář.
    :return: True v případě úspěchu, False v opačném případě
 
+.. py:function:: _remove_page(page)
+
+   Smaže stránku RST, vypíše to a nastaví ``changes_detected``, takže hook ohlásí změnu jako u nové stránky.
+
+   :param page: Cesta ke stránce, která se smaže.
+
 .. py:function:: remove_stale_pages(output_dir, page_stems)
 
-   Smaže stránky RST, ke kterým už ve zdrojích není soubor.
+   Smaže stránky RST, ke kterým už ve zdrojích není soubor, a vrátí stránky, které zůstaly.
 
    Zachová ``index.rst`` a stránky všech zdrojů, které generátor zpracovává, i když se jejich
    stránku tentokrát nepodařilo vygenerovat. Ostatní soubory ``*.rst`` zbyly po smazaném nebo
-   přeskočeném zdroji: nevede na ně žádný toctree a Sphinx by je hlásil jako osiřelé. Každé
-   smazání vypíše a nastaví ``changes_detected``, takže hook ohlásí změnu jako u nové stránky.
+   přeskočeném zdroji: nevede na ně žádný toctree a Sphinx by je hlásil jako osiřelé.
+
+   Index se pak sestaví z vrácených stránek, ne ze zdrojů, jejichž stránka vznikla v tomto běhu:
+   ponechaná stránka zdroje, jehož generování selhalo, tak v indexu zůstane, a stránka, která
+   nevznikla vůbec, se do indexu nedostane.
 
    :param output_dir: Výstupní adresář jedné skupiny stránek (modul, skripty v ``docs/`` nebo ``scripts/``).
    :param page_stems: Názvy stránek bez přípony, které patří zpracovaným zdrojům.
+   :return: Seřazené názvy stránek bez přípony, které v adresáři zůstaly, kromě ``index``.
 
 .. py:function:: process_module(module_dir_name, mode)
 
    Zpracuje jeden adresář modulu.
 
+   Index modulu vypíše stránky, které po smazání stránek bez zdroje zůstaly. Nezůstane-li žádná,
+   smaže se i ``index.rst``: nadřazený index uvádí jen moduly, které mají stránky, takže by byl osiřelý.
+
    :param module_dir_name: Název adresáře modulu.
    :param mode: Režim generování (``autodoc`` nebo ``explicit``).
-   :return: True, pokud byly vygenerovány nějaké soubory.
+   :return: True, pokud modulu zůstala aspoň jedna stránka; jen takový modul uvede nadřazený index.
 
 .. py:function:: get_all_modules()
 
@@ -437,7 +456,7 @@ Funkce
 
    :param mode: Režim generování (``autodoc`` nebo ``explicit``).
    :param specific_module: Konkrétní modul, který se má zpracovat, nebo None pro všechny.
-   :return: True, pokud byla vygenerována nějaká dokumentace.
+   :return: True, pokud má stránky aspoň jeden zpracovaný modul.
 
 .. py:function:: _update_modules_index_rst(processed_modules)
 
@@ -457,11 +476,11 @@ Funkce
    :param mode: Režim generování (``autodoc`` nebo ``explicit``).
    :return: True v případě úspěchu, False v opačném případě.
 
-.. py:function:: generate_docs_scripts_index_rst(generated_files, output_dir)
+.. py:function:: generate_docs_scripts_index_rst(pages, output_dir)
 
    Vygeneruje index.rst pro dokumentační skripty v docs/.
 
-   :param generated_files: Seznam vygenerovaných názvů souborů Python.
+   :param pages: Názvy stránek skriptů bez přípony, které v adresáři zůstaly.
    :param output_dir: Výstupní adresář.
    :return: True v případě úspěchu, False v opačném případě.
 
@@ -498,7 +517,7 @@ Funkce
 
    Vygeneruje index.rst pro skripty v adresáři scripts/.
 
-   :param toctree_entries: Parametr ``toctree_entries`` předává se do volání ``sorted()``.
+   :param toctree_entries: Názvy stránek souborů bez přípony, které v adresáři zůstaly.
    :param output_dir: Parametr ``output_dir`` slouží jako vstup pro logiku funkce ``generate_project_scripts_index_rst``.
    :return: Vrací hodnotu typu ``bool`` podle vyhodnocení podmínek.
 

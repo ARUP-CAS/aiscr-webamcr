@@ -76,6 +76,25 @@ class DocstringFormatTests(unittest.TestCase):
             [":param prvni: První.", ":param druhy: Druhý."],
         )
 
+    def test_blank_line_ends_a_returns_like_section(self):
+        """Odsazený text za prázdným řádkem v sekci Returns, Raises či Yields není další položka sekce."""
+        sections = {
+            "Returns": (["Returns:", "    dict: Výsledek."], [":return: Výsledek.", ":rtype: dict"]),
+            "Raises": (["Raises:", "    ValueError: Chyba."], [":raises ValueError: Chyba."]),
+            "Yields": (["Yields:", "    str: Řádek."], [":yields: *str*: Řádek."]),
+        }
+        continuations = {
+            "odstavec": ["", "    Podrobnější popis."],
+            "doslovný blok": ["", "    Příklad::", "", "        {'stav': 'ok'}"],
+        }
+        for name, (section, fields) in sections.items():
+            for kind, continuation in continuations.items():
+                with self.subTest(section=name, continuation=kind):
+                    self.assertEqual(
+                        generator.format_docstring_for_rst("\n".join(section + continuation)),
+                        fields + continuation,
+                    )
+
 
 class ModulePageTests(unittest.TestCase):
     """Ověří obsah, který generátor vypisuje o třídách na stránce modulu."""
@@ -95,7 +114,17 @@ class ModulePageTests(unittest.TestCase):
         "    def hodnota(self):\n"
         '        """Smaže hodnotu."""\n\n'
         "    def obnov(self):\n"
-        '        """Obnoví vzorek."""\n'
+        '        """Obnoví vzorek."""\n\n\n'
+        "class Potomek(Vzorek):\n"
+        '    """Potomek vzorku."""\n\n'
+        "    @Vzorek.hodnota.setter\n"
+        "    def hodnota(self, value):\n"
+        '        """Nastaví hodnotu potomka."""\n\n'
+        "    @Vzorek.hodnota.deleter\n"
+        "    def hodnota(self):\n"
+        '        """Smaže hodnotu potomka."""\n\n'
+        "    def vycisti(self):\n"
+        '        """Vyčistí potomka."""\n'
     )
 
     def setUp(self):
@@ -111,6 +140,11 @@ class ModulePageTests(unittest.TestCase):
             [(method["name"], method["docstring"]) for method in classes[0]["methods"]],
             [("hodnota", "Hodnota vzorku."), ("obnov", "Obnoví vzorek.")],
         )
+
+    def test_setter_of_an_inherited_property_is_not_listed(self):
+        """Setter a deleter vlastnosti předka (``@Vzorek.hodnota.setter``) se vynechají také."""
+        _, classes, _ = generator.extract_docstrings(self.path)
+        self.assertEqual([method["name"] for method in classes[1]["methods"]], ["vycisti"])
 
     def test_page_places_its_objects_into_the_module(self):
         """Stránka nastaví modul direktivou ``py:currentmodule`` před první třídou."""
@@ -147,13 +181,27 @@ class StalePageTests(unittest.TestCase):
         """
         return sorted(page.name for page in (self.root / directory).glob("*.rst"))
 
+    def toctree(self, directory):
+        """Vrátí položky toctree z ``index.rst`` v adresáři.
+
+        :param directory: Cesta relativní k dočasnému kořeni.
+        :return: Položky toctree v pořadí, v jakém je index uvádí.
+        """
+        index = (self.root / directory / "index.rst").read_text(encoding="utf-8")
+        entries = index.split(".. toctree::", 1)[1].splitlines()
+        return [line.strip() for line in entries if line.startswith("   ") and not line.strip().startswith(":")]
+
+    def use_module_dirs(self):
+        """Přesměruje zdroje modulů do ``webclient/`` a jejich stránky do ``out/`` v dočasném kořeni."""
+        self.enterContext(patch.object(generator, "webclient_dir", self.root / "webclient"))
+        self.enterContext(patch.object(generator, "output_base_dir", self.root / "out"))
+
     def test_module_page_without_source_is_removed(self):
         """Stránka smazaného modulu zmizí, stránka existujícího modulu a ``index.rst`` zůstanou."""
         self.write("webclient/aplikace/models.py")
         for page in ("models.rst", "smazany.rst", "index.rst"):
             self.write(f"out/aplikace/{page}", "Stránka\n")
-        self.enterContext(patch.object(generator, "webclient_dir", self.root / "webclient"))
-        self.enterContext(patch.object(generator, "output_base_dir", self.root / "out"))
+        self.use_module_dirs()
 
         generator.process_module("aplikace", "explicit")
 
@@ -164,8 +212,7 @@ class StalePageTests(unittest.TestCase):
         self.write("webclient/aplikace/models.py")
         for page in ("models.rst", "smazany.rst", "index.rst"):
             self.write(f"out/aplikace/{page}", "Stránka\n")
-        self.enterContext(patch.object(generator, "webclient_dir", self.root / "webclient"))
-        self.enterContext(patch.object(generator, "output_base_dir", self.root / "out"))
+        self.use_module_dirs()
         self.enterContext(patch.object(generator, "generate_rst_for_file", return_value=False))
 
         generator.process_module("aplikace", "explicit")
@@ -173,8 +220,53 @@ class StalePageTests(unittest.TestCase):
         self.assertEqual(self.remaining("out/aplikace"), ["index.rst", "models.rst"])
         self.assertTrue(generator.changes_detected)
 
+    def test_index_lists_the_pages_that_remain(self):
+        """Index uvede ponechanou stránku zdroje, jehož generování selhalo, ale ne stránku, která nevznikla."""
+        for source in ("models.py", "forms.py", "views.py"):
+            self.write(f"webclient/aplikace/{source}")
+        for page in ("models.rst", "index.rst"):
+            self.write(f"out/aplikace/{page}", "Stránka\n")
+        self.use_module_dirs()
+        generate_page = generator.generate_rst_for_file
+        failing = {"models", "forms"}
+        self.enterContext(
+            patch.object(
+                generator,
+                "generate_rst_for_file",
+                side_effect=lambda source, *args: source.stem not in failing and generate_page(source, *args),
+            )
+        )
+
+        self.assertTrue(generator.process_module("aplikace", "explicit"))
+        self.assertEqual(self.toctree("out/aplikace"), ["models", "views"])
+
+    def test_page_of_an_unparseable_source_is_kept(self):
+        """Zdroj, který nejde naparsovat, si ponechá svou stránku i položku v indexu."""
+        self.write("webclient/aplikace/models.py", "def rozbita(:\n")
+        self.write("webclient/aplikace/views.py")
+        for page in ("models.rst", "index.rst"):
+            self.write(f"out/aplikace/{page}", "Stránka\n")
+        self.use_module_dirs()
+        self.enterContext(contextlib.redirect_stderr(io.StringIO()))
+
+        generator.process_module("aplikace", "explicit")
+
+        self.assertEqual((self.root / "out/aplikace/models.rst").read_text(encoding="utf-8"), "Stránka\n")
+        self.assertEqual(self.toctree("out/aplikace"), ["models", "views"])
+
+    def test_module_without_documented_sources_loses_its_index(self):
+        """Nezbude-li modulu žádná stránka, smaže se i jeho ``index.rst`` a modul se nehlásí jako zpracovaný."""
+        self.write("webclient/aplikace/__init__.py")
+        self.write("webclient/aplikace/prazdny.py", "# Jen komentář.\n")
+        for page in ("models.rst", "index.rst"):
+            self.write(f"out/aplikace/{page}", "Stránka\n")
+        self.use_module_dirs()
+
+        self.assertFalse(generator.process_module("aplikace", "explicit"))
+        self.assertEqual(self.remaining("out/aplikace"), [])
+
     def test_docs_script_page_without_source_is_removed(self):
-        """Stránka smazaného skriptu z ``docs/`` zmizí."""
+        """Stránka smazaného skriptu z ``docs/`` zmizí i z indexu."""
         self.write("docs/generator.py")
         for page in ("generator.rst", "smazany.rst", "index.rst"):
             self.write(f"out/{page}", "Stránka\n")
@@ -184,6 +276,7 @@ class StalePageTests(unittest.TestCase):
         generator.generate_docs_scripts_docs("explicit")
 
         self.assertEqual(self.remaining("out"), ["generator.rst", "index.rst"])
+        self.assertEqual(self.toctree("out"), ["generator"])
 
     def test_project_script_page_without_source_is_removed(self):
         """Stránka smazaného souboru ze ``scripts/`` zmizí, stránky ostatních souborů zůstanou."""
@@ -197,6 +290,7 @@ class StalePageTests(unittest.TestCase):
         generator.generate_project_scripts_docs()
 
         self.assertEqual(self.remaining("out"), ["index.rst", "nastroj_py.rst", "spust_sh.rst"])
+        self.assertEqual(self.toctree("out"), ["nastroj_py", "spust_sh"])
 
 
 if __name__ == "__main__":

@@ -756,14 +756,6 @@ Třídy
 
    Rozšíření LookupImportField pro import dat z RUIAN. Odstraní prefix "ruian-" a převede hodnotu na integer.
 
-   **Metody:**
-
-   .. py:method:: value()
-
-      Provádí operaci value.
-
-      :param value: Parametr ``value`` předává se do volání ``isinstance()``, ``match()``, ovlivňuje větvení podmínek.
-
 
 .. py:class:: VazbaLookupImportField
 

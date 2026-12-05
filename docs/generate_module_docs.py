@@ -1177,8 +1177,12 @@ def generate_export_structure_rst() -> bool:
 def has_meaningful_code(source_file: Path) -> bool:
     """Zkontroluje, zda soubor Python obsahuje smysluplný kód (nejen komentáře).
 
+    Soubor, který nejde přečíst nebo naparsovat, se počítá jako smysluplný: generátor se pokusí
+    vytvořit jeho stránku a chybu ohlásí, ale dosavadní stránku zdroje, který dál existuje, nesmaže.
+
     :param source_file: Cesta k souboru.
-    :return: rue, pokud soubor obsahuje smysluplný kód, False v opačném případě.
+    :return: True, pokud soubor obsahuje smysluplný kód nebo ho nejde naparsovat; False, pokud
+        obsahuje jen komentáře a docstringy.
     """
     try:
         with open(source_file, "r", encoding="utf-8") as f:
@@ -1197,8 +1201,8 @@ def has_meaningful_code(source_file: Path) -> bool:
 
         return has_code
     except Exception as e:
-        print(f"  ⚠ Warning: Could not parse {source_file}: {e}")
-        return False
+        print(f"  ⚠ Warning: Could not parse {source_file}: {e}; its page is kept")
+        return True
 
 
 def extract_docstrings(source_file: Path) -> Tuple[Optional[str], List[Dict[str, Any]], List[Dict[str, Any]]]:
@@ -1248,18 +1252,22 @@ def _is_property_accessor(function: ast.FunctionDef) -> bool:
     """Rozpozná setter nebo deleter vlastnosti, jejíž popis nese už getter.
 
     Setter a deleter mají stejný název jako getter; kdyby se vypsaly jako další metody,
-    Sphinx by stejný objekt popsal dvakrát a ohlásil duplicitní popis.
+    Sphinx by stejný objekt popsal dvakrát a ohlásil duplicitní popis. Rozpozná i setter
+    vlastnosti zděděné od předka (``@Predek.<název>.setter``), jejíž getter popisuje předek.
 
     :param function: Uzel definice metody třídy.
-    :return: True, pokud je metoda dekorovaná ``@<název>.setter`` nebo ``@<název>.deleter``.
+    :return: True, pokud je metoda dekorovaná ``@<název>.setter`` nebo ``@<název>.deleter``,
+        případně ``@<předek>.<název>.setter`` nebo ``@<předek>.<název>.deleter``.
     """
-    return any(
-        isinstance(decorator, ast.Attribute)
-        and decorator.attr in ("setter", "deleter")
-        and isinstance(decorator.value, ast.Name)
-        and decorator.value.id == function.name
-        for decorator in function.decorator_list
-    )
+    for decorator in function.decorator_list:
+        if not isinstance(decorator, ast.Attribute) or decorator.attr not in ("setter", "deleter"):
+            continue
+        prop = decorator.value
+        if isinstance(prop, ast.Name) and prop.id == function.name:
+            return True
+        if isinstance(prop, ast.Attribute) and prop.attr == function.name:
+            return True
+    return False
 
 
 def _signature_parameters(arguments: ast.arguments) -> List[str]:
@@ -1499,8 +1507,10 @@ def format_docstring_for_rst(docstring: str, indent: str = "") -> List[str]:
 
         # Prázdný řádek ukončí sekci, pokud za ním nepokračuje odsazený obsah sekce; následující text,
         # doslovný blok (``Příklad::``) i direktiva se pak zpracují jako běžný text mimo sekci.
-        # Prázdný řádek uvnitř sekce (např. mezi argumenty) se vynechá.
-        if not stripped and in_any_section and not section_continues(i):
+        # Prázdný řádek uvnitř sekce (např. mezi argumenty) se vynechá. Sekce Returns, Raises a Yields
+        # skončí u každého prázdného řádku: odsazený odstavec ani ukázka za ním nejsou další položka
+        # (``typ: popis``), a jako běžný text proto zůstanou pokračováním posledního pole.
+        if not stripped and (in_returns_like or (in_any_section and not section_continues(i))):
             in_args_section = False
             args_variant = ""
             in_returns_like = False
@@ -1853,44 +1863,32 @@ def generate_rst_for_file(source_file: Path, module_dir_name: str, output_dir: P
         return False
 
 
-def generate_index_rst(module_dir_name: str, generated_files: List[str], output_dir: Path) -> bool:
-    """Vygeneruje soubor index.rst s toctree všech vygenerovaných modulů.
+def generate_index_rst(module_dir_name: str, pages: List[str], output_dir: Path) -> bool:
+    """Vygeneruje soubor index.rst s toctree všech stránek modulu.
 
     :param module_dir_name: Název adresáře modulu.
-    :param generated_files: Seznam vygenerovaných názvů souborů Python.
+    :param pages: Názvy stránek modulu bez přípony, které v adresáři zůstaly.
     :param output_dir: Výstupní adresář.
     :return: True v případě úspěchu, False v opačném případě
     """
     global changes_detected
     index_file = output_dir / "index.rst"
 
-    # Sort files in a logical order: models, forms, views, signals, admin, others
+    # Stránky seřadí logicky: models, forms, views, signals, admin, …, ostatní abecedně.
     order = [
-        "models.py",
-        "forms.py",
-        "views.py",
-        "signals.py",
-        "admin.py",
-        "managers.py",
-        "serializers.py",
-        "permissions.py",
-        "filters.py",
-        "widgets.py",
+        "models",
+        "forms",
+        "views",
+        "signals",
+        "admin",
+        "managers",
+        "serializers",
+        "permissions",
+        "filters",
+        "widgets",
     ]
-    sorted_files = []
-
-    # Add files in preferred order
-    for preferred in order:
-        if preferred in generated_files:
-            sorted_files.append(preferred)
-
-    # Add any remaining files
-    for f in sorted(generated_files):
-        if f not in sorted_files:
-            sorted_files.append(f)
-
-    # Vytvoří položky toctree (bez přípony .py)
-    toctree_entries = [f.replace(".py", "") for f in sorted_files]
+    toctree_entries = [page for page in order if page in pages]
+    toctree_entries += [page for page in sorted(pages) if page not in toctree_entries]
 
     # Module display name
     module_display = module_dir_name.upper()
@@ -1923,32 +1921,51 @@ Dokumentace modulu {module_dir_name}.
         return False
 
 
-def remove_stale_pages(output_dir: Path, page_stems: List[str]) -> None:
-    """Smaže stránky RST, ke kterým už ve zdrojích není soubor.
+def _remove_page(page: Path) -> None:
+    """Smaže stránku RST, vypíše to a nastaví ``changes_detected``, takže hook ohlásí změnu jako u nové stránky.
+
+    :param page: Cesta ke stránce, která se smaže.
+    """
+    global changes_detected
+    page.unlink()
+    changes_detected = True
+    print(f"    - Removed page without source: {page.parent.name}/{page.name}")
+
+
+def remove_stale_pages(output_dir: Path, page_stems: List[str]) -> List[str]:
+    """Smaže stránky RST, ke kterým už ve zdrojích není soubor, a vrátí stránky, které zůstaly.
 
     Zachová ``index.rst`` a stránky všech zdrojů, které generátor zpracovává, i když se jejich
     stránku tentokrát nepodařilo vygenerovat. Ostatní soubory ``*.rst`` zbyly po smazaném nebo
-    přeskočeném zdroji: nevede na ně žádný toctree a Sphinx by je hlásil jako osiřelé. Každé
-    smazání vypíše a nastaví ``changes_detected``, takže hook ohlásí změnu jako u nové stránky.
+    přeskočeném zdroji: nevede na ně žádný toctree a Sphinx by je hlásil jako osiřelé.
+
+    Index se pak sestaví z vrácených stránek, ne ze zdrojů, jejichž stránka vznikla v tomto běhu:
+    ponechaná stránka zdroje, jehož generování selhalo, tak v indexu zůstane, a stránka, která
+    nevznikla vůbec, se do indexu nedostane.
 
     :param output_dir: Výstupní adresář jedné skupiny stránek (modul, skripty v ``docs/`` nebo ``scripts/``).
     :param page_stems: Názvy stránek bez přípony, které patří zpracovaným zdrojům.
+    :return: Seřazené názvy stránek bez přípony, které v adresáři zůstaly, kromě ``index``.
     """
-    global changes_detected
     kept = set(page_stems) | {"index"}
+    remaining = []
     for page in sorted(output_dir.glob("*.rst")):
         if page.stem not in kept:
-            page.unlink()
-            changes_detected = True
-            print(f"    - Removed page without source: {output_dir.name}/{page.name}")
+            _remove_page(page)
+        elif page.stem != "index":
+            remaining.append(page.stem)
+    return remaining
 
 
 def process_module(module_dir_name: str, mode: str = "autodoc") -> bool:
     """Zpracuje jeden adresář modulu.
 
+    Index modulu vypíše stránky, které po smazání stránek bez zdroje zůstaly. Nezůstane-li žádná,
+    smaže se i ``index.rst``: nadřazený index uvádí jen moduly, které mají stránky, takže by byl osiřelý.
+
     :param module_dir_name: Název adresáře modulu.
     :param mode: Režim generování (``autodoc`` nebo ``explicit``).
-    :return: True, pokud byly vygenerovány nějaké soubory.
+    :return: True, pokud modulu zůstala aspoň jedna stránka; jen takový modul uvede nadřazený index.
     """
     source_dir = webclient_dir / module_dir_name
     output_dir = output_base_dir / module_dir_name
@@ -1994,15 +2011,16 @@ def process_module(module_dir_name: str, mode: str = "autodoc") -> bool:
         if generate_rst_for_file(source_file, module_dir_name, output_dir, mode):
             generated_files.append(filename)
 
-    remove_stale_pages(output_dir, page_stems)
-
-    # Generate index.rst
-    if generated_files:
-        generate_index_rst(module_dir_name, generated_files, output_dir)
+    pages = remove_stale_pages(output_dir, page_stems)
+    index_file = output_dir / "index.rst"
+    if pages:
+        generate_index_rst(module_dir_name, pages, output_dir)
+    elif index_file.exists():
+        _remove_page(index_file)
 
     vprint(f"    Generated: {len(generated_files)}, Skipped: {len(skipped_files)}")
 
-    return len(generated_files) > 0
+    return bool(pages)
 
 
 def get_all_modules() -> List[str]:
@@ -2024,7 +2042,7 @@ def generate_all_modules(mode: str = "autodoc", specific_module: Optional[str] =
 
     :param mode: Režim generování (``autodoc`` nebo ``explicit``).
     :param specific_module: Konkrétní modul, který se má zpracovat, nebo None pro všechny.
-    :return: True, pokud byla vygenerována nějaká dokumentace.
+    :return: True, pokud má stránky aspoň jeden zpracovaný modul.
     """
     print("Generating documentation for webclient modules")
     vprint(f"Mode: {mode}")
@@ -2215,16 +2233,16 @@ def generate_rst_for_docs_script(source_file: Path, output_dir: Path, mode: str 
         return False
 
 
-def generate_docs_scripts_index_rst(generated_files: List[str], output_dir: Path) -> bool:
+def generate_docs_scripts_index_rst(pages: List[str], output_dir: Path) -> bool:
     """Vygeneruje index.rst pro dokumentační skripty v docs/.
 
-    :param generated_files: Seznam vygenerovaných názvů souborů Python.
+    :param pages: Názvy stránek skriptů bez přípony, které v adresáři zůstaly.
     :param output_dir: Výstupní adresář.
     :return: True v případě úspěchu, False v opačném případě.
     """
     global changes_detected
     index_file = output_dir / "index.rst"
-    toctree_entries = [f.replace(".py", "") for f in sorted(generated_files)]
+    toctree_entries = sorted(pages)
 
     index_content = """Dokumentační skripty
 ====================
@@ -2288,10 +2306,8 @@ def generate_docs_scripts_docs(mode: str = "autodoc") -> bool:
         if generate_rst_for_docs_script(source_file, output_dir, mode):
             generated_files.append(source_file.name)
 
-    remove_stale_pages(output_dir, page_stems)
-
-    if generated_files:
-        generate_docs_scripts_index_rst(generated_files, output_dir)
+    # Index se zapíše vždy, i prázdný: odkazuje na něj ručně psaný ``03_vyvoj/index.rst``.
+    generate_docs_scripts_index_rst(remove_stale_pages(output_dir, page_stems), output_dir)
 
     vprint(f"  Generated: {len(generated_files)}, Skipped: {len(skipped_files)}")
     return len(generated_files) > 0
@@ -2393,7 +2409,7 @@ Automaticky generovaná dokumentace skriptu ``scripts/{source_file.name}``.
 def generate_project_scripts_index_rst(toctree_entries: List[str], output_dir: Path) -> bool:
     """Vygeneruje index.rst pro skripty v adresáři scripts/.
 
-    :param toctree_entries: Parametr ``toctree_entries`` předává se do volání ``sorted()``.
+    :param toctree_entries: Názvy stránek souborů bez přípony, které v adresáři zůstaly.
     :param output_dir: Parametr ``output_dir`` slouží jako vstup pro logiku funkce ``generate_project_scripts_index_rst``.
     :return: Vrací hodnotu typu ``bool`` podle vyhodnocení podmínek.
     """
@@ -2453,10 +2469,8 @@ def generate_project_scripts_docs() -> bool:
         if generate_rst_for_project_script(source_file, output_dir):
             generated_entries.append(doc_name)
 
-    remove_stale_pages(output_dir, page_stems)
-
-    if generated_entries:
-        generate_project_scripts_index_rst(generated_entries, output_dir)
+    # Index se zapíše vždy, i prázdný: odkazuje na něj ručně psaný ``03_vyvoj/index.rst``.
+    generate_project_scripts_index_rst(remove_stale_pages(output_dir, page_stems), output_dir)
 
     vprint(f"  Generated: {len(generated_entries)}, Skipped: {len(script_files) - len(generated_entries)}")
     return len(generated_entries) > 0

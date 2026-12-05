@@ -35,6 +35,10 @@ Třídy
 
       Prázdný řádek, za kterým pokračuje odsazený argument, sekci Args neukončí.
 
+   .. py:method:: test_blank_line_ends_a_returns_like_section()
+
+      Odsazený text za prázdným řádkem v sekci Returns, Raises či Yields není další položka sekce.
+
 
 .. py:class:: ModulePageTests
 
@@ -49,6 +53,10 @@ Třídy
    .. py:method:: test_property_setter_and_deleter_are_not_listed()
 
       Vlastnost se vypíše jednou, s docstringem getteru; setter a deleter se vynechají.
+
+   .. py:method:: test_setter_of_an_inherited_property_is_not_listed()
+
+      Setter a deleter vlastnosti předka (``@Vzorek.hodnota.setter``) se vynechají také.
 
    .. py:method:: test_page_places_its_objects_into_the_module()
 
@@ -80,6 +88,17 @@ Třídy
       :param directory: Cesta relativní k dočasnému kořeni.
       :return: Seřazené názvy souborů ``*.rst``.
 
+   .. py:method:: toctree()
+
+      Vrátí položky toctree z ``index.rst`` v adresáři.
+
+      :param directory: Cesta relativní k dočasnému kořeni.
+      :return: Položky toctree v pořadí, v jakém je index uvádí.
+
+   .. py:method:: use_module_dirs()
+
+      Přesměruje zdroje modulů do ``webclient/`` a jejich stránky do ``out/`` v dočasném kořeni.
+
    .. py:method:: test_module_page_without_source_is_removed()
 
       Stránka smazaného modulu zmizí, stránka existujícího modulu a ``index.rst`` zůstanou.
@@ -88,9 +107,21 @@ Třídy
 
       Selže-li generování stránky, její dosavadní verze zůstane; smaže se jen stránka bez zdroje.
 
+   .. py:method:: test_index_lists_the_pages_that_remain()
+
+      Index uvede ponechanou stránku zdroje, jehož generování selhalo, ale ne stránku, která nevznikla.
+
+   .. py:method:: test_page_of_an_unparseable_source_is_kept()
+
+      Zdroj, který nejde naparsovat, si ponechá svou stránku i položku v indexu.
+
+   .. py:method:: test_module_without_documented_sources_loses_its_index()
+
+      Nezbude-li modulu žádná stránka, smaže se i jeho ``index.rst`` a modul se nehlásí jako zpracovaný.
+
    .. py:method:: test_docs_script_page_without_source_is_removed()
 
-      Stránka smazaného skriptu z ``docs/`` zmizí.
+      Stránka smazaného skriptu z ``docs/`` zmizí i z indexu.
 
    .. py:method:: test_project_script_page_without_source_is_removed()
 
