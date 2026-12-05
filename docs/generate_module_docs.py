@@ -1961,11 +1961,12 @@ def process_module(module_dir_name: str, mode: str = "autodoc") -> bool:
     """Zpracuje jeden adresář modulu.
 
     Index modulu vypíše stránky, které po smazání stránek bez zdroje zůstaly. Nezůstane-li žádná,
-    smaže se i ``index.rst``: nadřazený index uvádí jen moduly, které mají stránky, takže by byl osiřelý.
+    smaže se i ``index.rst``, takže modul vypadne i z nadřazeného indexu, který uvádí adresáře
+    modulů s ``index.rst``.
 
     :param module_dir_name: Název adresáře modulu.
     :param mode: Režim generování (``autodoc`` nebo ``explicit``).
-    :return: True, pokud modulu zůstala aspoň jedna stránka; jen takový modul uvede nadřazený index.
+    :return: True, pokud modulu zůstala aspoň jedna stránka.
     """
     source_dir = webclient_dir / module_dir_name
     output_dir = output_base_dir / module_dir_name
@@ -2037,8 +2038,32 @@ def get_all_modules() -> List[str]:
     return modules
 
 
+def remove_stale_module_dirs(modules: List[str]) -> None:
+    """Smaže stránky RST v adresářích, ke kterým ve webovém klientu není zpracovávaný modul.
+
+    Takový adresář zbyl po smazané nebo přeskočené aplikaci. Nadřazený index se sestavuje z adresářů
+    s ``index.rst``, takže by jeho zastaralé stránky uvedl. Adresář se smaže, pokud v něm po
+    stránkách nic dalšího nezůstalo.
+
+    :param modules: Názvy modulů, jejichž adresáře stránek zůstanou.
+    """
+    if not output_base_dir.is_dir():
+        return
+    for output_dir in sorted(output_base_dir.iterdir()):
+        if not output_dir.is_dir() or output_dir.name in modules:
+            continue
+        for page in sorted(output_dir.glob("*.rst")):
+            _remove_page(page)
+        if not any(output_dir.iterdir()):
+            output_dir.rmdir()
+
+
 def generate_all_modules(mode: str = "autodoc", specific_module: Optional[str] = None) -> bool:
     """Vygeneruje soubory RST pro všechny moduly nebo konkrétní modul.
+
+    V každém běhu pak smaže stránky aplikací, které ze zdrojů zmizely, a přepíše nadřazený index
+    podle adresářů modulů, které mají ``index.rst``. Běh jen pro jeden modul tak nadřazený index
+    nerozbije ani nezúží.
 
     :param mode: Režim generování (``autodoc`` nebo ``explicit``).
     :param specific_module: Konkrétní modul, který se má zpracovat, nebo None pro všechny.
@@ -2082,21 +2107,19 @@ def generate_all_modules(mode: str = "autodoc", specific_module: Optional[str] =
         for m in successful_modules:
             print(f"    - {m}")
 
-    # Update the top-level index only when all modules are (re)processed so the
-    # index stays in sync with whatever modules exist in the webclient tree.
-    if not specific_module:
-        _update_modules_index_rst(successful_modules)
+    # Modul zadaný přes --module zůstane, i když ho get_all_modules nevrací.
+    remove_stale_module_dirs(get_all_modules() + modules)
+    _update_modules_index_rst()
 
     return total_generated > 0
 
 
-def _update_modules_index_rst(processed_modules: List[str]) -> None:
+def _update_modules_index_rst() -> None:
     """Přepíše docs/source/04_django_aplikace/04_02_moduly/index.rst.
 
-    Kategorizuje zpracované moduly na doménové a systémové/integrační.
-    Soubor se zapíše pouze tehdy, pokud se obsah změní.
-
-    :param processed_modules: Seznam názvů modulů úspěšně zpracovaných v tomto běhu.
+    Uvede každý adresář modulu, ve kterém je ``index.rst``, a rozdělí moduly na doménové
+    a systémové/integrační. Index tak odpovídá stránkám, které existují, ať běh zpracoval všechny
+    moduly, nebo jen jeden. Změnu obsahu ohlásí nastavením ``changes_detected``.
     """
     global changes_detected
 
@@ -2131,7 +2154,8 @@ def _update_modules_index_rst(processed_modules: List[str]) -> None:
         "xml_generator",
     }
 
-    module_set = set(processed_modules)
+    module_dirs = output_base_dir.iterdir() if output_base_dir.is_dir() else []
+    module_set = {module_dir.name for module_dir in module_dirs if (module_dir / "index.rst").is_file()}
     domain = sorted(m for m in module_set if m in domain_modules)
     system = sorted(m for m in module_set if m in system_modules)
     other = sorted(m for m in module_set if m not in domain_modules and m not in system_modules)

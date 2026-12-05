@@ -182,14 +182,17 @@ class StalePageTests(unittest.TestCase):
         return sorted(page.name for page in (self.root / directory).glob("*.rst"))
 
     def toctree(self, directory):
-        """Vrátí položky toctree z ``index.rst`` v adresáři.
+        """Vrátí položky všech toctree z ``index.rst`` v adresáři.
 
         :param directory: Cesta relativní k dočasnému kořeni.
         :return: Položky toctree v pořadí, v jakém je index uvádí.
         """
         index = (self.root / directory / "index.rst").read_text(encoding="utf-8")
-        entries = index.split(".. toctree::", 1)[1].splitlines()
-        return [line.strip() for line in entries if line.startswith("   ") and not line.strip().startswith(":")]
+        entries = []
+        for block in index.split(".. toctree::")[1:]:
+            lines = block.splitlines()
+            entries += [line.strip() for line in lines if line.startswith("   ") and not line.strip().startswith(":")]
+        return entries
 
     def use_module_dirs(self):
         """Přesměruje zdroje modulů do ``webclient/`` a jejich stránky do ``out/`` v dočasném kořeni."""
@@ -264,6 +267,42 @@ class StalePageTests(unittest.TestCase):
 
         self.assertFalse(generator.process_module("aplikace", "explicit"))
         self.assertEqual(self.remaining("out/aplikace"), [])
+
+    def test_module_run_drops_a_module_without_pages_from_the_top_level_index(self):
+        """Běh pro jeden modul, kterému nezbyla žádná stránka, ho vyřadí i z nadřazeného indexu."""
+        self.write("webclient/aplikace/models.py")
+        self.write("webclient/prazdna/models.py")
+        self.use_module_dirs()
+        generator.generate_all_modules("explicit")
+        self.write("webclient/prazdna/models.py", "# Jen komentář.\n")
+
+        generator.generate_all_modules("explicit", "prazdna")
+
+        self.assertEqual(self.remaining("out/prazdna"), [])
+        self.assertEqual(self.toctree("out"), ["aplikace/index"])
+
+    def test_module_run_lists_a_new_module_beside_the_others(self):
+        """Běh pro nový modul ho uvede v nadřazeném indexu a ostatní moduly v něm ponechá."""
+        self.write("webclient/aplikace/models.py")
+        self.use_module_dirs()
+        generator.generate_all_modules("explicit")
+        self.write("webclient/nova/models.py")
+
+        generator.generate_all_modules("explicit", "nova")
+
+        self.assertEqual(self.toctree("out"), ["aplikace/index", "nova/index"])
+
+    def test_pages_of_a_removed_module_are_removed(self):
+        """Plný běh smaže stránky i adresář aplikace, která ze zdrojů zmizela, a nadřazený index ji neuvede."""
+        self.write("webclient/aplikace/models.py")
+        for page in ("models.rst", "index.rst"):
+            self.write(f"out/smazana/{page}", "Stránka\n")
+        self.use_module_dirs()
+
+        generator.generate_all_modules("explicit")
+
+        self.assertFalse((self.root / "out/smazana").exists())
+        self.assertEqual(self.toctree("out"), ["aplikace/index"])
 
     def test_docs_script_page_without_source_is_removed(self):
         """Stránka smazaného skriptu z ``docs/`` zmizí i z indexu."""

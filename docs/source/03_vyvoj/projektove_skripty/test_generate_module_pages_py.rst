@@ -90,7 +90,7 @@ Třídy
 
    .. py:method:: toctree()
 
-      Vrátí položky toctree z ``index.rst`` v adresáři.
+      Vrátí položky všech toctree z ``index.rst`` v adresáři.
 
       :param directory: Cesta relativní k dočasnému kořeni.
       :return: Položky toctree v pořadí, v jakém je index uvádí.
@@ -118,6 +118,18 @@ Třídy
    .. py:method:: test_module_without_documented_sources_loses_its_index()
 
       Nezbude-li modulu žádná stránka, smaže se i jeho ``index.rst`` a modul se nehlásí jako zpracovaný.
+
+   .. py:method:: test_module_run_drops_a_module_without_pages_from_the_top_level_index()
+
+      Běh pro jeden modul, kterému nezbyla žádná stránka, ho vyřadí i z nadřazeného indexu.
+
+   .. py:method:: test_module_run_lists_a_new_module_beside_the_others()
+
+      Běh pro nový modul ho uvede v nadřazeném indexu a ostatní moduly v něm ponechá.
+
+   .. py:method:: test_pages_of_a_removed_module_are_removed()
+
+      Plný běh smaže stránky i adresář aplikace, která ze zdrojů zmizela, a nadřazený index ji neuvede.
 
    .. py:method:: test_docs_script_page_without_source_is_removed()
 

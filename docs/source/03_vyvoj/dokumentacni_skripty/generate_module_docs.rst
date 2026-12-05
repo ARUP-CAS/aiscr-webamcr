@@ -438,11 +438,12 @@ Funkce
    Zpracuje jeden adresář modulu.
 
    Index modulu vypíše stránky, které po smazání stránek bez zdroje zůstaly. Nezůstane-li žádná,
-   smaže se i ``index.rst``: nadřazený index uvádí jen moduly, které mají stránky, takže by byl osiřelý.
+   smaže se i ``index.rst``, takže modul vypadne i z nadřazeného indexu, který uvádí adresáře
+   modulů s ``index.rst``.
 
    :param module_dir_name: Název adresáře modulu.
    :param mode: Režim generování (``autodoc`` nebo ``explicit``).
-   :return: True, pokud modulu zůstala aspoň jedna stránka; jen takový modul uvede nadřazený index.
+   :return: True, pokud modulu zůstala aspoň jedna stránka.
 
 .. py:function:: get_all_modules()
 
@@ -450,22 +451,35 @@ Funkce
 
    :return: Seznam názvů adresářů modulů.
 
+.. py:function:: remove_stale_module_dirs(modules)
+
+   Smaže stránky RST v adresářích, ke kterým ve webovém klientu není zpracovávaný modul.
+
+   Takový adresář zbyl po smazané nebo přeskočené aplikaci. Nadřazený index se sestavuje z adresářů
+   s ``index.rst``, takže by jeho zastaralé stránky uvedl. Adresář se smaže, pokud v něm po
+   stránkách nic dalšího nezůstalo.
+
+   :param modules: Názvy modulů, jejichž adresáře stránek zůstanou.
+
 .. py:function:: generate_all_modules(mode, specific_module)
 
    Vygeneruje soubory RST pro všechny moduly nebo konkrétní modul.
+
+   V každém běhu pak smaže stránky aplikací, které ze zdrojů zmizely, a přepíše nadřazený index
+   podle adresářů modulů, které mají ``index.rst``. Běh jen pro jeden modul tak nadřazený index
+   nerozbije ani nezúží.
 
    :param mode: Režim generování (``autodoc`` nebo ``explicit``).
    :param specific_module: Konkrétní modul, který se má zpracovat, nebo None pro všechny.
    :return: True, pokud má stránky aspoň jeden zpracovaný modul.
 
-.. py:function:: _update_modules_index_rst(processed_modules)
+.. py:function:: _update_modules_index_rst()
 
    Přepíše docs/source/04_django_aplikace/04_02_moduly/index.rst.
 
-   Kategorizuje zpracované moduly na doménové a systémové/integrační.
-   Soubor se zapíše pouze tehdy, pokud se obsah změní.
-
-   :param processed_modules: Seznam názvů modulů úspěšně zpracovaných v tomto běhu.
+   Uvede každý adresář modulu, ve kterém je ``index.rst``, a rozdělí moduly na doménové
+   a systémové/integrační. Index tak odpovídá stránkám, které existují, ať běh zpracoval všechny
+   moduly, nebo jen jeden. Změnu obsahu ohlásí nastavením ``changes_detected``.
 
 .. py:function:: generate_rst_for_docs_script(source_file, output_dir, mode)
 
