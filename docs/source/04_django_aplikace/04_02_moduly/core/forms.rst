@@ -305,3 +305,14 @@ Třídy
 
    Implementuje komponentu ``ImportDataAdminForm`` v rámci aplikace.
 
+   **Metody:**
+
+   .. py:method:: clean_null_values()
+
+      Rozdělí text pole ``null_values`` podle čárek na jednotlivé hodnoty pro prázdnou buňku.
+
+      Hodnoty se ořežou o okolní mezery a prázdné položky se vynechají, takže ``"NA, null,"``
+      dá ``["NA", "null"]``.
+
+      :return: Seznam hodnot, které se v CSV načtou jako prázdná hodnota; prázdný, pokud pole není vyplněné.
+

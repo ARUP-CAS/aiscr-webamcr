@@ -432,11 +432,11 @@ class RunDataImportOrganizaceTest(TestCase):
         self.assertIn("0", fedora_result)
         self.assertEqual(len(fedora_result["0"]), 1)
         # Chyba Fedora fáze se ukládá jako ``translation_value`` obálka ``{"id", "params": {...}}``;
-        # traceback je v ``params.message`` (JSON escapuje diakritiku, proto obálku rozbalíme).
+        # zpráva je v ``params.message`` (JSON escapuje diakritiku, proto obálku rozbalíme), traceback jen v logu.
         error_envelope = json.loads(fedora_result["0"][0])
         self.assertEqual(error_envelope["id"], "cron.tasks.run_data_import.fedora_error")
-        self.assertIn("Traceback (most recent call last)", error_envelope["params"]["message"])
-        self.assertIn("RuntimeError: Simulované selhání Fedora repozitáře.", error_envelope["params"]["message"])
+        self.assertIn("Simulované selhání Fedora repozitáře.", error_envelope["params"]["message"])
+        self.assertNotIn("Traceback", error_envelope["params"]["message"])
 
     def _build_multi_record_redis(self, records: list[dict]) -> FakeRedis:
         """Sestaví FakeRedis s několika serializovanými záznamy."""

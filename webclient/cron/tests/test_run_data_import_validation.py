@@ -301,6 +301,37 @@ class RunDataImportValidationTest(TestCase):
         self.assertIsNotNone(failure_reason_raw)
         self.assertEqual(failure_reason_raw.decode("utf-8"), cron_tasks.IMPORT_FAILURE_REASON_ERROR)
 
+    def _run_validation_of_raw_csv(self, content: bytes) -> dict:
+        """
+        Spustí validaci ZIPu s jedním souborem ``uzivatele.csv`` s daným obsahem a vrátí uloženou stavovou zprávu.
+
+        :param content: Bajty CSV souboru.
+        :return: Rozbalená obálka stavové zprávy (``{id, params}``).
+        """
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("uzivatele.csv", content)
+        fake_redis = self._build_redis(blob=archive.getvalue())
+
+        self._run_validation(fake_redis)
+
+        self._assert_phase(fake_redis, cron_tasks.IMPORT_PHASE_FAILED)
+        return json.loads(fake_redis.get(f"import_data_status_message_tr_{JOB_ID}"))
+
+    def test_csv_not_in_utf8_reports_file_and_encoding(self):
+        """CSV v jiném kódování než UTF-8 se ohlásí s názvem souboru jako chyba kódování."""
+        status = self._run_validation_of_raw_csv(",".join(UZIVATEL_COLUMNS).encode() + "\nJiří\n".encode("cp1250"))
+
+        self.assertEqual(status["id"], "core_admin.ImportDataInvalidCsvError.message.encoding")
+        self.assertEqual(status["params"]["file"], "uzivatele.csv")
+
+    def test_empty_csv_file_reports_file_and_reason(self):
+        """Úplně prázdný CSV soubor se ohlásí s názvem souboru jako neplatný CSV."""
+        status = self._run_validation_of_raw_csv(b"")
+
+        self.assertEqual(status["id"], "core_admin.ImportDataInvalidCsvError.message.parse")
+        self.assertEqual(status["params"]["file"], "uzivatele.csv")
+
     @override_settings()
     def test_oversized_zip_sets_failed_error(self):
         """ZIP překračující ``IMPORT_ZIP_MAX_UNCOMPRESSED_SIZE`` nastaví fázi ``failed`` s ``error`` reason."""
@@ -337,6 +368,44 @@ class RunDataImportValidationTest(TestCase):
         progress_raw = fake_redis.get(f"import_data_validation_progress_{JOB_ID}")
         self.assertIsNotNone(progress_raw)
         self.assertEqual(int(progress_raw.decode("utf-8")), 1)
+
+    def _validate_single_row(self, row: dict, null_values: list[str] | None = None) -> dict:
+        """
+        Zvaliduje jeden řádek ``uzivatele.csv`` a vrátí jeho záznam připravený pro import.
+
+        :param row: Řádek CSV.
+        :param null_values: Hodnoty pro prázdnou buňku zvolené ve formuláři importu; ``None`` = nevyplněné.
+        :return: Záznam uložený pro importní fázi.
+        """
+        fake_redis = self._build_redis(blob=_build_zip([row]))
+        if null_values is not None:
+            fake_redis.set(f"import_null_values_{JOB_ID}", json.dumps(null_values))
+
+        self._run_validation(fake_redis)
+
+        self._assert_phase(fake_redis, cron_tasks.IMPORT_PHASE_AWAITING_APPROVAL)
+        return json.loads(fake_redis.get(f"import_data_{JOB_ID}_record_0"))
+
+    def test_text_na_is_kept_without_null_values(self):
+        """Bez zvolených hodnot pro prázdnou buňku se text NA uloží jako text, ne jako prázdná hodnota."""
+        record = self._validate_single_row({**_uzivatel_row(), "last_name": "NA"})
+
+        self.assertEqual(record["last_name"], "NA")
+        self.assertIsNone(record["telefon"])
+
+    def test_each_chosen_null_value_is_read_as_empty_value(self):
+        """Buňka rovná kterékoli ze zvolených hodnot pro prázdnou buňku se načte jako prázdná hodnota."""
+        record = self._validate_single_row({**_uzivatel_row(), "osoba": "NA", "telefon": "-"}, null_values=["NA", "-"])
+
+        self.assertIsNone(record["osoba"])
+        self.assertIsNone(record["telefon"])
+
+    def test_null_values_field_splits_comma_separated_text(self):
+        """Pole formuláře rozdělí text podle čárek, ořeže mezery a vynechá prázdné položky."""
+        form = ImportDataAdminForm(data={"null_values": " NA, null,, -"})
+        form.is_valid()
+
+        self.assertEqual(form.cleaned_data["null_values"], ["NA", "null", "-"])
 
     def test_reset_during_finalization_cannot_publish_awaiting_approval(self):
         """Reset těsně před finalizací zabrání přechodu validace do ``awaiting_approval``."""
@@ -447,6 +516,18 @@ class RunDataImportValidationTest(TestCase):
         self.assertEqual([result["item_order"] for result in persisted_results], [0, 1])
         self.assertGreaterEqual(self.validation_report_save_mock.call_count, 2)
 
+    def test_rejected_row_stores_message_id_for_reader_translation(self):
+        """Chyba řádku se uloží jako překladové ID s parametry a přeloží ji až čtenář."""
+        rows = [_uzivatel_row(ident_cely="U-VAL-BAD", email="bad@example.cz", organizace="ORG-DOES-NOT-EXIST")]
+        fake_redis = self._build_redis(blob=_build_zip(rows))
+
+        self._run_validation(fake_redis)
+
+        result = json.loads(fake_redis.lrange(f"import_data_validation_details_{JOB_ID}", 0, -1)[0])
+        stored = json.loads(result["validation_result"])
+        self.assertTrue(stored["id"].startswith("core_admin.ImportDataMissingReferencedValueError.message"))
+        self.assertEqual(stored["params"]["value"], "ORG-DOES-NOT-EXIST")
+
     def test_nonexistent_user_insert_in_uzivatele_opravneni_is_rejected_per_row(self):
         """INSERT s neexistujícím uživatelem v uzivatele_opravneni.csv odmítne konkrétní řádek.
 
@@ -501,6 +582,9 @@ class RunDataImportValidationTest(TestCase):
 
             def create_records(self, performed_action):
                 return []
+
+            def validate_model_records(self, records, performed_action, batch_state):
+                return None
 
         archive = io.BytesIO()
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:

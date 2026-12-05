@@ -2830,6 +2830,18 @@ msgstr "ZIP file with import"
 msgid "core.forms.ImportDataAdminForm.action.label"
 msgstr "Operation"
 
+msgid "core.forms.ImportDataAdminForm.continue_on_error.label"
+msgstr "Continue the import after an error"
+
+msgid "core.forms.ImportDataAdminForm.null_values.label"
+msgstr "Null values"
+
+msgid "core.forms.ImportDataAdminForm.null_values.help_text"
+msgstr "Comma-separated texts imported as an empty value in all columns (e.g. NA, null). When left blank, only an empty cell is empty."
+
+msgid "core.templates.admin.import_data.null_values_empty_cell"
+msgstr "empty cell only"
+
 #: core/import_data_mappers.py:170
 msgid "core_admin.ImportDataIncorrectStructureError.message"
 msgstr "Incorrect CSV data file format."
@@ -2935,6 +2947,12 @@ msgstr "File {file} does not correspond to any model."
 msgid "core_admin.ImportDataUnsupportedFilesError.message"
 msgstr "Files {files} could not be processed."
 
+msgid "core_admin.ImportDataInvalidCsvError.message.encoding"
+msgstr "File {file} is not UTF-8 encoded."
+
+msgid "core_admin.ImportDataInvalidCsvError.message.parse"
+msgstr "File {file} is not a valid CSV file: {reason}"
+
 #: core/import_data_mappers.py:622
 msgid "core_admin.ImportDataIncorrectPrimaryKeyFormatError.message"
 msgstr "Invalid primary key format."
@@ -3006,6 +3024,12 @@ msgstr "Error in determining the coordinate system."
 #: core/import_data_mappers.py:1468
 msgid "core_admin.GeomImportField.message.invalid_date_value"
 msgstr "Error in processing of a date value."
+
+msgid "core_admin.GeomImportField.message.invalid_geometry_value"
+msgstr "Invalid geometry"
+
+msgid "core_admin.RuianLookupImportField.message.invalid_ruian_value"
+msgstr "Invalid RÚIAN code"
 
 #: core/import_data_mappers.py:1783
 msgid "core.admin.ImportModelMapper.map_field.error"
@@ -3105,6 +3129,21 @@ msgstr "akce_typ"
 msgid ""
 "core_admin.ImportDataError.message.akce_typ_check.typ_n_requires_empty_projekt"
 msgstr "Individual fieldwork event (type N) must not have a project."
+
+msgid "core_admin.ImportDataError.message.adb.target_dokumentacni_jednotka_has_adb"
+msgstr "The target documentation unit already has an ADB"
+
+msgid "core_admin.ImportDataError.message.invalid_model_values"
+msgstr "The values violate the record's rules"
+
+msgid "core_admin.ImportDataError.message.duplicate_in_batch"
+msgstr "A unique value is repeated in the import"
+
+msgid "core_admin.ImportDataError.message.content_type_mismatch"
+msgstr "Object type {supplied} doesn't match the RÚIAN code (expected {derived})."
+
+msgid "core_admin.ImportDataError.message.delete_restricted"
+msgstr "The record can't be deleted because other records reference it"
 
 #: core/import_data_mappers.py:3045
 msgid ""
@@ -5906,6 +5945,15 @@ msgstr "Import failed while saving record data."
 msgid "cron.tasks.run_data_import.importing_record_data"
 msgstr "Importing records {n}/{total}"
 
+msgid "cron.tasks.run_data_import.deleting_files_progress"
+msgstr "Deleting files in Fedora {n}/{total}"
+
+msgid "cron.tasks.run_data_import.saving_report"
+msgstr "Saving the import report"
+
+msgid "cron.tasks.run_data_import.committing_data"
+msgstr "Committing changes to the database"
+
 #: cron/tasks.py:230
 msgid "cron.tasks.run_data_import.success"
 msgstr "Successfully imported"
@@ -5913,6 +5961,9 @@ msgstr "Successfully imported"
 #: cron/tasks.py:231
 msgid "cron.tasks.run_data_import.file"
 msgstr "File imported"
+
+msgid "cron.tasks.run_data_import.file_removed"
+msgstr "Removed from Fedora"
 
 #: cron/tasks.py:232
 msgid "cron.tasks.run_data_import.rolled_back"
@@ -5933,6 +5984,9 @@ msgstr "Skipped"
 #: cron/tasks.py:236
 msgid "cron.tasks.run_data_import.history_record_created"
 msgstr "History record created"
+
+msgid "cron.tasks.run_data_import.history_record_created_for"
+msgstr "History record created ({ident_cely})"
 
 #: cron/tasks.py:237
 msgid "cron.tasks.run_data_import.failed_during_history"
@@ -5974,6 +6028,9 @@ msgstr ""
 #: cron/tasks.py:246
 msgid "cron.tasks.run_data_import.fedora_target_success"
 msgstr "Updated"
+
+msgid "cron.tasks.run_data_import.fedora_target_created"
+msgstr "Created"
 
 #: cron/tasks.py:247
 msgid "cron.tasks.run_data_import.fedora_target_error"
@@ -6051,6 +6108,9 @@ msgstr "Import completed."
 msgid "cron.tasks.run_data_import.finished_with_skipped_files"
 msgstr "Import completed. Skipped files: {skipped}."
 
+msgid "cron.tasks.run_data_import.finished_with_errors"
+msgstr "Import completed with errors. See the report for details."
+
 #: cron/tasks.py:267
 msgid "cron.tasks.run_data_import.cancelled"
 msgstr "Import was cancelled."
@@ -6096,7 +6156,7 @@ msgstr "Generated report path is outside reports directory."
 #: cron/tasks.py:1071 cron/tasks.py:1085
 #: templates/admin/import_data/import_data.html:110
 msgid "core.templates.admin.import_data.import_order"
-msgstr "Operation"
+msgstr "Order"
 
 #: cron/tasks.py:1072 templates/admin/import_data/import_data.html:111
 msgid "core.templates.admin.import_data.fila_name"

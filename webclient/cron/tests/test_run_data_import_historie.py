@@ -1,10 +1,13 @@
 """Jednotkové testy pro ``cron.tasks.run_data_import`` — mapper ``HistorieMapper``."""
 
+import datetime
+import json
 from unittest.mock import patch
 
 from core.constants import IMPORT
 from core.forms import ImportDataAdminForm
 from cron.tests._run_data_import_mapper_base import JOB_ID, RunDataImportMapperTestBase
+from django.utils import timezone
 from historie.models import Historie
 
 HISTORIE_FILE_KEY = "historie"
@@ -36,6 +39,16 @@ class RunDataImportHistorieTest(RunDataImportMapperTestBase):
 
         self.assert_import_success(fake_redis)
         self.assertTrue(Historie.objects.filter(poznamka="Import historie").exists())
+
+    def test_insert_keeps_datum_zmeny_from_file(self):
+        """INSERT uloží datum změny ze souboru, ne čas importu."""
+        fake_redis, _ = self.run_import(HISTORIE_FILE_KEY, self._base_payload())
+
+        self.assert_import_success(fake_redis)
+        historie = Historie.objects.get(poznamka="Import historie")
+        self.assertEqual(
+            timezone.localtime(historie.datum_zmeny).replace(tzinfo=None), datetime.datetime(2024, 1, 2, 10, 0, 0)
+        )
 
     def test_update_modifies_existing_historie(self):
         """Ověřuje, že UPDATE import upraví existující záznam historie."""
@@ -98,6 +111,18 @@ class RunDataImportHistorieTest(RunDataImportMapperTestBase):
         self.assertFalse(
             Historie.objects.filter(poznamka__in=["batch-1", "batch-2", "batch-3"]).exists(),
         )
+
+    def test_primary_keys_of_all_records_are_stored_despite_batched_writes(self):
+        """Mapa importovaných klíčů se zapisuje po dávkách, po importu ale obsahuje všechny záznamy."""
+        fake_redis, _ = self.run_import_records(
+            HISTORIE_FILE_KEY,
+            [{**self._base_payload(), "poznamka": f"batched-{index}"} for index in range(3)],
+            extra_patches=[patch("cron.tasks.VALIDATION_REDIS_UPDATE_INTERVAL", 2)],
+        )
+
+        self.assert_import_success(fake_redis)
+        primary_keys = json.loads(fake_redis.get(f"import_data_primary_keys_{JOB_ID}"))
+        self.assertEqual(sorted(primary_keys), ["0", "1", "2"])
 
     def test_user_stop_during_import_marks_status_as_stopped(self):
         """Ověřuje, že uživatelské zastavení importu záznamu historie nastaví stav zastaveno."""

@@ -2832,6 +2832,18 @@ msgstr "ZIP soubor s importem"
 msgid "core.forms.ImportDataAdminForm.action.label"
 msgstr "Operace"
 
+msgid "core.forms.ImportDataAdminForm.continue_on_error.label"
+msgstr "Pokračovat v importu i po chybě"
+
+msgid "core.forms.ImportDataAdminForm.null_values.label"
+msgstr "Hodnoty pro prázdnou buňku"
+
+msgid "core.forms.ImportDataAdminForm.null_values.help_text"
+msgstr "Texty oddělené čárkou, které se ve všech sloupcích načtou jako prázdná hodnota (např. NA, null). Bez vyplnění je prázdná jen prázdná buňka."
+
+msgid "core.templates.admin.import_data.null_values_empty_cell"
+msgstr "jen prázdná buňka"
+
 #: core/import_data_mappers.py:170
 msgid "core_admin.ImportDataIncorrectStructureError.message"
 msgstr "Chybný formát CSV souboru s daty."
@@ -2938,6 +2950,12 @@ msgstr "Soubor {file} neodpovídá žádnému modelu."
 msgid "core_admin.ImportDataUnsupportedFilesError.message"
 msgstr "Soubory {files} se nepodařilo zpracovat."
 
+msgid "core_admin.ImportDataInvalidCsvError.message.encoding"
+msgstr "Soubor {file} není v kódování UTF-8."
+
+msgid "core_admin.ImportDataInvalidCsvError.message.parse"
+msgstr "Soubor {file} není platný CSV soubor: {reason}"
+
 #: core/import_data_mappers.py:622
 msgid "core_admin.ImportDataIncorrectPrimaryKeyFormatError.message"
 msgstr "Chybný formát primárního klíče."
@@ -3009,6 +3027,12 @@ msgstr "Chyba při stanovení souřadnicového systému."
 #: core/import_data_mappers.py:1468
 msgid "core_admin.GeomImportField.message.invalid_date_value"
 msgstr "Chyba při zpracování hodnoty typu datum."
+
+msgid "core_admin.GeomImportField.message.invalid_geometry_value"
+msgstr "Neplatná geometrie"
+
+msgid "core_admin.RuianLookupImportField.message.invalid_ruian_value"
+msgstr "Neplatný kód RÚIAN"
 
 #: core/import_data_mappers.py:1783
 msgid "core.admin.ImportModelMapper.map_field.error"
@@ -3108,6 +3132,21 @@ msgstr "akce_typ"
 msgid ""
 "core_admin.ImportDataError.message.akce_typ_check.typ_n_requires_empty_projekt"
 msgstr "Samostatná akce (typ N) nesmí mít vyplněný projekt."
+
+msgid "core_admin.ImportDataError.message.adb.target_dokumentacni_jednotka_has_adb"
+msgstr "Cílová dokumentační jednotka už má ADB"
+
+msgid "core_admin.ImportDataError.message.invalid_model_values"
+msgstr "Hodnoty porušují pravidla záznamu"
+
+msgid "core_admin.ImportDataError.message.duplicate_in_batch"
+msgstr "Unikátní hodnota se v importu opakuje"
+
+msgid "core_admin.ImportDataError.message.content_type_mismatch"
+msgstr "Typ objektu {supplied} neodpovídá kódu RÚIAN (očekáváno {derived})."
+
+msgid "core_admin.ImportDataError.message.delete_restricted"
+msgstr "Záznam nelze smazat, odkazují na něj jiné záznamy"
 
 #: core/import_data_mappers.py:3045
 msgid ""
@@ -5881,6 +5920,15 @@ msgstr "Import selhal při ukládání dat záznamů."
 msgid "cron.tasks.run_data_import.importing_record_data"
 msgstr "Import záznamů {n}/{total}"
 
+msgid "cron.tasks.run_data_import.deleting_files_progress"
+msgstr "Mazání souborů ve Fedoře {n}/{total}"
+
+msgid "cron.tasks.run_data_import.saving_report"
+msgstr "Ukládání reportu importu"
+
+msgid "cron.tasks.run_data_import.committing_data"
+msgstr "Potvrzování změn v databázi"
+
 #: cron/tasks.py:230
 msgid "cron.tasks.run_data_import.success"
 msgstr "Úspěšně importován"
@@ -5888,6 +5936,9 @@ msgstr "Úspěšně importován"
 #: cron/tasks.py:231
 msgid "cron.tasks.run_data_import.file"
 msgstr "Soubor importován"
+
+msgid "cron.tasks.run_data_import.file_removed"
+msgstr "Odstraněno z Fedory"
 
 #: cron/tasks.py:232
 msgid "cron.tasks.run_data_import.rolled_back"
@@ -5908,6 +5959,9 @@ msgstr "Přeskočeno"
 #: cron/tasks.py:236
 msgid "cron.tasks.run_data_import.history_record_created"
 msgstr "Vytvořen záznam v historii"
+
+msgid "cron.tasks.run_data_import.history_record_created_for"
+msgstr "Vytvořen záznam v historii ({ident_cely})"
 
 #: cron/tasks.py:237
 msgid "cron.tasks.run_data_import.failed_during_history"
@@ -5949,6 +6003,9 @@ msgstr ""
 #: cron/tasks.py:246
 msgid "cron.tasks.run_data_import.fedora_target_success"
 msgstr "Aktualizováno"
+
+msgid "cron.tasks.run_data_import.fedora_target_created"
+msgstr "Vytvořeno"
 
 #: cron/tasks.py:247
 msgid "cron.tasks.run_data_import.fedora_target_error"
@@ -6027,6 +6084,9 @@ msgstr "Import byl dokončen."
 msgid "cron.tasks.run_data_import.finished_with_skipped_files"
 msgstr "Import byl dokončen. Počet přeskočených souborů: {skipped}."
 
+msgid "cron.tasks.run_data_import.finished_with_errors"
+msgstr "Import byl dokončen s chybami. Podrobnosti jsou v reportu."
+
 #: cron/tasks.py:267
 msgid "cron.tasks.run_data_import.cancelled"
 msgstr "Import byl zrušen."
@@ -6072,7 +6132,7 @@ msgstr "Vygenerovaná cesta k reportu leží mimo adresář reportů."
 #: cron/tasks.py:1071 cron/tasks.py:1085
 #: templates/admin/import_data/import_data.html:110
 msgid "core.templates.admin.import_data.import_order"
-msgstr "Operace"
+msgstr "Pořadí"
 
 #: cron/tasks.py:1072 templates/admin/import_data/import_data.html:111
 msgid "core.templates.admin.import_data.fila_name"

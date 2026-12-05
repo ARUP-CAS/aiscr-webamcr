@@ -282,9 +282,9 @@ Třídy
 
    .. py:method:: _create_container()
 
-      Vytvoří container.
+      Vytvoří kontejner záznamu v ``/record`` a s ním i link v ``/model/{model}/member``.
 
-      :return: Nově vytvořená hodnota připravená touto funkcí.
+      Při ``defer_link`` se link nezakládá; jeho chybění pak zjistí a poznačí ``_check_container``.
 
    .. py:method:: create_link()
 
@@ -313,9 +313,10 @@ Třídy
 
    .. py:method:: _check_container()
 
-      Ověří container.
+      Ověří kontejner záznamu: chybějící založí, smazaný obnoví a doplní chybějící link.
 
-      :return: Vrací výsledek ověření nebo validačního pravidla.
+      Při ``defer_link`` se chybějící link nezakládá, jen se nastaví ``record.fedora_link_missing``;
+      volající ho pak založí v samostatné transakci.
 
    .. py:method:: _create_binary_file_container()
 
@@ -1187,3 +1188,15 @@ Funkce
    :param read_only: ``True`` pro GET mimo transakci (čtení pro zobrazení nebo stažení),
        kde se použije kratší ``FEDORA_GET_READ_TIMEOUT``. Jinak platí ``FEDORA_READ_TIMEOUT``.
    :return: Dvojice ``(connect, read)`` v sekundách pro parametr ``timeout`` knihovny ``requests``.
+
+.. py:function:: defer_digiarchiv_update()
+
+   Odloží aktualizaci DigiArchivu z commitů Fedora transakcí v bloku a po bloku ji spustí jednou.
+
+   Commit se změnou (``FedoraTransaction.mark_transaction_as_closed``) v bloku jen zaznamená, že se něco
+   změnilo, místo aby při každém commitu kontroloval fronty Celery a spouštěl aktualizaci. Používá ho
+   import dat, který provádí tisíce commitů.
+
+   Selhání spuštění aktualizace po bloku (např. nedostupný broker Celery) se jen zaloguje: data bloku
+   jsou už potvrzená a výjimka by nahradila výsledek nebo chybu bloku. Zmeškanou aktualizaci dožene
+   další commit se změnou, protože DigiArchiv aktualizuje všechny změny najednou.

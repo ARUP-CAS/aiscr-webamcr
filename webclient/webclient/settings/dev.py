@@ -10,6 +10,11 @@ ALLOWED_HOSTS = ["*"]
 
 import sys
 
+# Na vývojovém prostředí sdílí Fedora stroj s aplikací, proto méně vláken než výchozích 20.
+FEDORA_IMPORT_WORKERS = int(get_secret("FEDORA_IMPORT_WORKERS", 10))
+if "test" in sys.argv:
+    FEDORA_IMPORT_WORKERS = 1
+
 if "test" not in sys.argv:
     INSTALLED_APPS += [
         "debug_toolbar",

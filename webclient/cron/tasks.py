@@ -1,4 +1,5 @@
 import datetime
+import functools
 import io
 import itertools
 import json
@@ -15,7 +16,7 @@ import pandas as pd
 import requests
 from arch_z.models import Akce
 from cacheops import invalidate_model
-from celery import shared_task
+from celery import current_task, shared_task
 from celery.signals import task_postrun
 from core.connectors import RedisConnector
 from core.constants import (
@@ -35,6 +36,7 @@ from core.constants import (
     UPDATE_DISTRIBUCE,
     ZAPSANI_PROJ,
 )
+from core.fedora_parallel import OutcomeStatus, run_parallel
 from core.forms import ImportDataAdminForm
 from core.ident_cely import get_record_from_ident
 from core.import_data_mappers import (
@@ -44,6 +46,7 @@ from core.import_data_mappers import (
     ImportDataEmptyError,
     ImportDataError,
     ImportDataIntegrityError,
+    ImportDataInvalidCsvError,
     ImportDataMissingFileError,
     ImportDataOrganizationCycleError,
     ImportDataUnsupportedFileError,
@@ -67,6 +70,7 @@ from core.repository_connector import (
     FedoraRepositoryConnector,
     FedoraTransaction,
     FedoraUpdatedByAnotherTransactionError,
+    defer_digiarchiv_update,
 )
 from core.translation import format_message
 from core.utils import (
@@ -86,6 +90,7 @@ from cron.zamek import (
 )
 from django.conf import settings
 from django.contrib.auth.models import Group
+from django.contrib.gis.geos import GEOSGeometry
 from django.core.cache import cache
 from django.db import InterfaceError, OperationalError, connection, transaction
 from django.db.models import F, Min, Model, Q
@@ -108,6 +113,7 @@ from pas.models import SamostatnyNalez, UzivatelSpoluprace
 from projekt.models import Projekt
 from services.mailer import Mailer
 from uzivatel.models import Organizace, User, UserNotificationType
+from xml_generator.generator import sdilena_fk_cache
 from xml_generator.models import ModelWithMetadata
 
 import redis
@@ -182,6 +188,8 @@ IMPORT_DATA_JOB_KEY_SUFFIXES = (
     "import_data_files_total",
     f"import_data_status_message{TRANSLATABLE_KEY_SUFFIX}",
     "import_performed_action",
+    "import_stop_when_error",
+    "import_null_values",
     "import_data_user",
     "import_data_lock_token",
     "import_data_stop",
@@ -238,6 +246,21 @@ def translation_value(message_id: str, raw: bool = False, **params) -> str:
     return json.dumps({"id": message_id, "params": params})
 
 
+def import_error_translation_value(err: Exception) -> str:
+    """Převede chybu importu na hodnotu pro Redis, kterou přeloží až čtenář.
+
+    Chyba s překladovým ID (``ImportDataError.message_id``) se uloží jako ID s parametry, takže se přeloží
+    v jazyce čtenáře a nezávisí na překladech načtených workerem. Ostatní chyby se uloží jako text výjimky.
+
+    :param err: Zachycená výjimka.
+    :return: Hodnota pro Redis (obálka ``{id, params}`` nebo text výjimky).
+    """
+    message_id = getattr(err, "message_id", None)
+    if message_id is None:
+        return str(err)
+    return translation_value(message_id, **{name: str(value) for name, value in err.message_params.items()})
+
+
 # Registry všech překladových ID, která se ukládají do Redis (přes ``translation_value`` nebo jako
 # bare ID do ``_tr`` klíčů / ``validation_result`` / ``additional_info_tr``). Každé ID je zabaleno
 # do ``_()``, aby ho ``makemessages``/``xgettext`` extrahoval do .po souborů — hodnoty se nepoužívají
@@ -252,8 +275,12 @@ TRANSLATABLE_MESSAGE_IDS = (
     _("cron.tasks.run_data_import.failed_lock_acquisition"),
     _("cron.tasks.run_data_import.failed_during_data_import"),
     _("cron.tasks.run_data_import.importing_record_data"),
+    _("cron.tasks.run_data_import.deleting_files_progress"),
+    _("cron.tasks.run_data_import.saving_report"),
+    _("cron.tasks.run_data_import.committing_data"),
     _("cron.tasks.run_data_import.success"),
     _("cron.tasks.run_data_import.file"),
+    _("cron.tasks.run_data_import.file_removed"),
     _("cron.tasks.run_data_import.rolled_back"),
     _("cron.tasks.run_data_import.creating_history_records"),
     _("cron.tasks.run_data_import.creating_history_records_progress"),
@@ -269,6 +296,7 @@ TRANSLATABLE_MESSAGE_IDS = (
     _("cron.tasks.run_data_import.fedora_error"),
     _("cron.tasks.run_data_import.fedora_delete_commit_failed"),
     _("cron.tasks.run_data_import.fedora_target_success"),
+    _("cron.tasks.run_data_import.fedora_target_created"),
     _("cron.tasks.run_data_import.fedora_target_error"),
     _("cron.tasks.run_data_import.fedora_target_skipped"),
     _("cron.tasks.run_data_import.fedora_target_unattempted"),
@@ -389,6 +417,28 @@ class SouborMimeNotAllowedError(RuntimeError):
         )
 
 
+class FedoraTargetWriteError(Exception):
+    """
+    Zápis jednoho cíle Fedora fáze importu selhal.
+
+    Nese původní výjimku, záznam a selhanou transakci, aby hlavní vlákno mohlo chybu zapsat do reportu
+    stejně jako dřívější sériová smyčka.
+    """
+
+    def __init__(self, error, record, fedora_transaction):
+        """
+        Inicializuje výjimku.
+
+        :param error: Původní výjimka zápisu.
+        :param record: Zapisovaný záznam, nebo ``None``, pokud se ho nepodařilo načíst.
+        :param fedora_transaction: Transakce, ve které zápis selhal, nebo ``None``.
+        """
+        super().__init__(str(error))
+        self.error = error
+        self.record = record
+        self.fedora_transaction = fedora_transaction
+
+
 class ImportLockLostError(RuntimeError):
     """Vyvoláno, když ``refresh_import_lock`` zjistí, že importní lock byl ztracen.
 
@@ -451,6 +501,46 @@ def send_notifications_en():
         logger.error(
             "cron.tasks.send_notifications_en.do.error", extra={"error": str(err), "traceback": traceback.format_exc()}
         )
+
+
+#: Za kolik sekund se periodická úloha odložená kvůli běžícímu importu zkusí znovu.
+DATA_IMPORT_GUARD_RETRY_COUNTDOWN_SECONDS = 15 * 60
+#: Kolikrát se periodická úloha během importu nejvýš odloží, než se běh vynechá.
+DATA_IMPORT_GUARD_MAX_RETRIES = 8
+
+
+def skip_while_data_import_running(task_func):
+    """
+    Dekorátor periodické úlohy: během zapisující fáze importu dat se úloha odloží, případně vynechá.
+
+    Spuštěná jako Celery úloha se odloží o ``DATA_IMPORT_GUARD_RETRY_COUNTDOWN_SECONDS``, nejvýš
+    ``DATA_IMPORT_GUARD_MAX_RETRIES``krát; potom (a při přímém volání) se běh jen zaloguje a vynechá.
+    Úlohy vybírají práci podle stavu dat, takže vynechaný běh dohoní další plánovaný běh. Zaseknutý
+    import úlohy neblokuje trvale: ``RedisConnector.is_data_import_running`` platí jen s živým zámkem
+    importu, který má TTL.
+
+    :param task_func: Funkce periodické úlohy.
+    :return: Obalená funkce.
+    """
+
+    @functools.wraps(task_func)
+    def wrapper(*args, **kwargs):
+        """Spustí úlohu, pokud právě nezapisuje import dat; jinak ji odloží nebo vynechá."""
+        if not RedisConnector.is_data_import_running(RedisConnector.get_connection()):
+            return task_func(*args, **kwargs)
+        if (
+            current_task
+            and not current_task.request.called_directly
+            and current_task.request.retries < DATA_IMPORT_GUARD_MAX_RETRIES
+        ):
+            logger.info("cron.tasks.deferred_during_data_import", extra={"task": task_func.__name__})
+            raise current_task.retry(
+                countdown=DATA_IMPORT_GUARD_RETRY_COUNTDOWN_SECONDS, max_retries=DATA_IMPORT_GUARD_MAX_RETRIES
+            )
+        logger.info("cron.tasks.skipped_during_data_import", extra={"task": task_func.__name__})
+        return None
+
+    return wrapper
 
 
 #: Počet pokusů o zpracování jednoho projektu při konfliktu Fedora transakcí (HTTP 409).
@@ -619,6 +709,7 @@ def _rollback_fedora_transaction_quietly(fedora_transaction):
 
 
 @shared_task
+@skip_while_data_import_running
 def delete_personal_data_canceled_projects():
     """
     Rok po zrušení projektu nahradit související údaje v tabulce oznamovatel řetězcem “RRRR-MM-DD: údaj odstraněn”,
@@ -682,6 +773,7 @@ def delete_personal_data_canceled_projects():
 
 
 @shared_task
+@skip_while_data_import_running
 def delete_reporter_data_ten_years():
     """
     Deset let po zápisu projektu smazat související záznam z tabulky oznamovatel + odstranit projektovou dokumentaci
@@ -729,6 +821,7 @@ def delete_reporter_data_ten_years():
 
 
 @shared_task
+@skip_while_data_import_running
 def change_document_accessibility():
     """
     Každý den změnit přístupnost dokumentů, u kterých datum_zverejneni<=[dnes], a to na přístupnost stanovenou
@@ -789,6 +882,7 @@ def change_document_accessibility():
 
 
 @shared_task
+@skip_while_data_import_running
 def delete_unsubmited_projects():
     """
     Každý den smazat projekty ve stavu -1, které vznikly před více než 12 hodinami.
@@ -836,6 +930,7 @@ def delete_unsubmited_projects():
 
 
 @shared_task
+@skip_while_data_import_running
 def cancel_old_projects():
     """
     Každý den převést na P8 projekty v P1 starší tří let, které mají plánované datum zahájení více než rok
@@ -1148,6 +1243,21 @@ def _format_import_primary_key(pk):
     return str(pk)
 
 
+def _model_to_comparable_dict(record) -> dict:
+    """
+    Vrátí hodnoty polí záznamu pro zjištění změny importem.
+
+    Geometrie se převádí na EWKB, protože porovnání ``GEOSGeometry`` ignoruje souřadnici Z.
+
+    :param record: Instance modelu.
+    :return: Slovník ``model_to_dict`` s geometriemi jako EWKB.
+    """
+    return {
+        name: bytes(value.ewkb) if isinstance(value, GEOSGeometry) else value
+        for name, value in model_to_dict(record).items()
+    }
+
+
 def reset_import_job(redis_connector, job_id):
     """Ruční superuživatelský reset zaseklé importní úlohy: uvolní globální lock a úlohu ukončí.
 
@@ -1448,6 +1558,10 @@ def run_data_import_validation(job_id, user_id, lock_token, performed_action):
     Samotný import neprovádí — po úspěšné validaci nechává lock držený a přechází do fáze
     ``awaiting_approval``; při chybě nebo zastavení lock uvolní.
 
+    CSV se čtou bez výchozích prázdných hodnot pandas (``NA``, ``null``, ``nan`` … zůstanou textem).
+    Jako prázdná hodnota (``None``) se načte prázdná buňka a buňka rovná některé z hodnot v Redis klíči
+    ``import_null_values_{job_id}`` (JSON seznam zvolený adminem ve formuláři importu); použité hodnoty se logují.
+
     Kontrakt read-only: ``create_records`` se během validace volá pouze pro serializaci a musí
     zůstat read-only — nesmí volat ``save()``/``delete()`` ani jinak měnit databázi.
 
@@ -1499,15 +1613,14 @@ def run_data_import_validation(job_id, user_id, lock_token, performed_action):
     record_id = 0  # index platných záznamů — sufix Redis klíče a records_count
     row_order = 0  # index každého CSV řádku (platný i neplatný) — item_order ve validačních výsledcích
 
-    def fail_error(message_id, **params):
-        # Store the translation ID (not a translated string); the reader translates it.
+    def fail_with_value(value):
+        # Store the translation value (not a translated string); the reader translates it.
         nonlocal failure_reason
         failure_reason = IMPORT_FAILURE_REASON_ERROR
-        redis_connector.set(
-            job_key("import_data_status_message_tr"),
-            translation_value(message_id, **params),
-            ex=IMPORT_DATA_RUNNING_TTL_SECONDS,
-        )
+        redis_connector.set(job_key("import_data_status_message_tr"), value, ex=IMPORT_DATA_RUNNING_TTL_SECONDS)
+
+    def fail_error(message_id, **params):
+        fail_with_value(translation_value(message_id, **params))
 
     def fail_lock_lost():
         nonlocal failure_reason
@@ -1620,6 +1733,9 @@ def run_data_import_validation(job_id, user_id, lock_token, performed_action):
                 # any real parse error surfaces there, not here.
                 total_rows = 0
                 seen_in_batch_by_mapper: dict[str, set] = {}
+                # Shared across all files of the batch: unique values already used by earlier rows and
+                # records the earlier DELETE rows remove (see ImportModelMapper.validate_model_records).
+                model_validation_state = {"unique_keys": {}, "deleted": set()}
                 for file_name in file_names:
                     try:
                         with zf.open(file_name) as file:
@@ -1630,9 +1746,23 @@ def run_data_import_validation(job_id, user_id, lock_token, performed_action):
                     job_key("import_data_validation_total"), total_rows, ex=IMPORT_DATA_RUNNING_TTL_SECONDS
                 )
 
+                # Pandas would otherwise silently read texts like NA, null or nan as empty values. Only
+                # an empty cell is empty, plus the values the admin chose for this run (e.g. NA, null).
+                null_values_raw = redis_connector.get(job_key("import_null_values"))
+                null_values = json.loads(null_values_raw) if null_values_raw else []
+                na_values = [""] + null_values
+                logger.info(
+                    "cron.tasks.run_data_import_validation.null_values", extra={"job_id": job_id, "value": null_values}
+                )
                 for file_name in file_names:
                     with zf.open(file_name) as file:
-                        sheet = pd.read_csv(file, dtype=str)
+                        try:
+                            sheet = pd.read_csv(file, dtype=str, keep_default_na=False, na_values=na_values)
+                        except UnicodeDecodeError as err:
+                            raise ImportDataInvalidCsvError.encoding(file_name) from err
+                        except (pd.errors.EmptyDataError, pd.errors.ParserError) as err:
+                            raise ImportDataInvalidCsvError.parse(file_name, str(err)) from err
+                    sheet = sheet.astype(object).where(sheet.notna(), None)
                     file_name = _normalize_import_file_name(file_name)
                     mapper_class = ImportModelMapper.get_import_data_mapper(file_name)
                     seen_in_batch = seen_in_batch_by_mapper.setdefault(file_name, set())
@@ -1650,7 +1780,7 @@ def run_data_import_validation(job_id, user_id, lock_token, performed_action):
                             ImportDataValidationResult(
                                 item_order=row_order,
                                 file_name=file_name,
-                                validation_result=str(err),
+                                validation_result=import_error_translation_value(err),
                             )
                         )
                         invalid_records.append(row_order)
@@ -1696,7 +1826,9 @@ def run_data_import_validation(job_id, user_id, lock_token, performed_action):
                                 # create_records is called for serialization only and must remain
                                 # read-only — it must not call save()/delete() or otherwise mutate
                                 # the DB during validation (read-only contract).
-                                records += mapper.create_records(performed_action)
+                                row_records = mapper.create_records(performed_action)
+                                mapper.validate_model_records(row_records, performed_action, model_validation_state)
+                                records += row_records
                                 record["__file_name"] = file_name
                             except ImportDataIntegrityError as err:
                                 push_validation_result(
@@ -1704,7 +1836,7 @@ def run_data_import_validation(job_id, user_id, lock_token, performed_action):
                                         item_order=row_order,
                                         file_name=file_name,
                                         primary_key_import=_format_import_primary_key(err.record_id),
-                                        validation_result=str(err),
+                                        validation_result=import_error_translation_value(err),
                                     )
                                 )
                                 invalid_records.append(row_order)
@@ -1713,7 +1845,7 @@ def run_data_import_validation(job_id, user_id, lock_token, performed_action):
                                     ImportDataValidationResult(
                                         item_order=row_order,
                                         file_name=file_name,
-                                        validation_result=str(err),
+                                        validation_result=import_error_translation_value(err),
                                     )
                                 )
                                 invalid_records.append(row_order)
@@ -1746,8 +1878,8 @@ def run_data_import_validation(job_id, user_id, lock_token, performed_action):
         except zipfile.BadZipFile:
             fail_error("core.admin.import_data.error.bad_zip_file")
             return
-        except (ImportDataUnsupportedFilesError, ImportDataUnsupportedFileError) as err:
-            fail_error("cron.tasks.run_data_import.error.raw", raw=True, message=str(err))
+        except (ImportDataUnsupportedFilesError, ImportDataUnsupportedFileError, ImportDataInvalidCsvError) as err:
+            fail_with_value(import_error_translation_value(err))
             return
         except ImportDataEmptyError as err:
             fail_error("cron.tasks.run_data_import.error.raw", raw=True, message=str(err))
@@ -1902,6 +2034,7 @@ def run_data_import_validation(job_id, user_id, lock_token, performed_action):
 
 
 @shared_task
+@defer_digiarchiv_update()
 def run_data_import(job_id, user_id, lock_token):
     """
     Spustí data import.
@@ -1909,6 +2042,9 @@ def run_data_import(job_id, user_id, lock_token):
     :param job_id: Identifikátor objektu ``job``.
     :param user_id: Identifikátor objektu ``user``.
     :param lock_token: Token pro ověření vlastnictví importního zámku v Redis.
+
+    Import běží v ``defer_digiarchiv_update``: commity Fedora transakcí nespouštějí aktualizaci DigiArchivu
+    jednotlivě, spustí se jednou po importu, pokud se ve Fedoře něco změnilo.
 
     Možné hodnoty Redis klíče ``import_data_status_message_tr_{job_id}`` (ukládá se překladové
     ID, případně obálka ``{id, params}`` pro parametrizované zprávy; překlad provádí až čtenář
@@ -1956,6 +2092,14 @@ def run_data_import(job_id, user_id, lock_token):
           - Při importu souborů nastane chyba čtení z adresáře nebo zpracování souboru.
         * - ``cron.tasks.run_data_import.finished``
           - Import doběhl úspěšně, nebyl zastaven a nebyla nastavena chyba.
+        * - ``cron.tasks.run_data_import.finished_with_errors``
+          - Import pokračoval po chybách (``import_stop_when_error_{job_id}`` = ``0``) a doběhl do konce.
+
+    Redis klíč ``import_stop_when_error_{job_id}`` nese rozhodnutí admina z formuláře. Výchozí ``1``
+    ukončí import po první chybě. Při ``0`` import pokračuje: chybný datový řádek se vrátí na svůj
+    savepoint a vypadne z plánu historie i Fedory, chybný cíl historie, Fedory, soubor nebo skupina
+    distribucí se zapíše do reportu a zpracování pokračuje dalším. Chyby, po kterých pokračovat nelze
+    (uložení reportu, nastavení adresáře, selhání celé datové transakce), import ukončí vždy.
 
     Pokud import zpracovával organizační záznamy, závěrečný blok ``finally`` při úklidu po
     importní fázi zkontroluje celou hierarchii organizací, i když importní transakce selhala
@@ -2056,6 +2200,48 @@ def run_data_import(job_id, user_id, lock_token):
             return
         performed_action_raw = redis_connector.get(job_key("import_performed_action"))
         performed_action = performed_action_raw.decode("utf-8") if performed_action_raw else None
+        # Rozhodnutí admina z formuláře: po chybě záznamu import skončí (výchozí), nebo pokračuje dalšími
+        # záznamy. Chyby, po kterých nemá smysl pokračovat (report, adresář, celá datová transakce),
+        # nastaví ``stop_when_error`` na ``True`` samy.
+        stop_when_error = redis_connector.get(job_key("import_stop_when_error")) != b"0"
+
+        def stop_after_error():
+            """
+            Rozhodne, zda chyba ukončuje import.
+
+            :return: ``True``, pokud nastala chyba a import má po chybě skončit.
+            """
+            return failed and stop_when_error
+
+        lock_lost_error = None
+
+        def should_stop_parallel_phase():
+            """
+            Rozhodne, zda už se v paralelní fázi (``run_parallel``) nemají spouštět další úlohy.
+
+            Sdílí ji zápis metadat do Fedory, nahrávání souborů i obnova metadat po souborech. Zastavení
+            vyžádané uživatelem se tu zaznamená stejně jako dřív v sériové smyčce; ztráta importního zámku
+            se uloží do ``lock_lost_error`` a fáze ji vyvolá až po doběhnutí rozběhnutých úloh.
+
+            :return: ``True`` po chybě, zastavení uživatelem nebo ztrátě importního zámku.
+            """
+            nonlocal stopped, lock_lost_error
+            if stop_after_error() or stopped or lock_lost_error is not None:
+                return True
+            if redis_connector.get(job_key("import_data_stop")) is not None:
+                stopped = True
+                redis_connector.set(
+                    job_key("import_data_status_message_tr"),
+                    translation_value("cron.tasks.run_data_import.stopped_by_user"),
+                )
+                return True
+            try:
+                refresh_import_lock()
+            except ImportLockLostError as err:
+                lock_lost_error = err
+                return True
+            return False
+
         redis_connector.delete(
             job_key("import_data_progress_ids"),
             job_key("import_data_progress_details_tr"),
@@ -2081,7 +2267,25 @@ def run_data_import(job_id, user_id, lock_token):
         stopped = False
         fedora_update_targets_dict: dict = {}
         fedora_update_targets_record_ids_dict = defaultdict(set)
-        updated_history_dict = defaultdict(lambda: {"files": set(), "record_ids": set()})
+        # Fedora targets created by this import (INSERT); the report lists them as created, not updated.
+        created_fedora_targets: set = set()
+
+        def new_history_entry():
+            """
+            Vytvoří prázdný záznam cíle historie.
+
+            ``own_record_ids`` jsou řádky, jejichž vlastní záznam je cílem historie; ostatní řádky
+            (``record_ids`` bez nich) zapisují do historie jiného záznamu, např. část dokumentu do
+            historie dokumentu.
+
+            :return: Slovník s množinami ``files``, ``record_ids`` a ``own_record_ids``.
+            """
+            return {"files": set(), "record_ids": set(), "own_record_ids": set()}
+
+        updated_history_dict = defaultdict(new_history_entry)
+        # Records deleted by this import, (class, pk) -> ident_cely; they must not be targets of the
+        # history or Fedora phases, which run after the commit and would no longer find them.
+        deleted_records: dict = {}
         import_fedora_result = defaultdict(list)
         # One entry per planned deduplicated Fedora target (not per import record) — including
         # targets that remain unattempted after a failure or stop.
@@ -2112,14 +2316,49 @@ def run_data_import(job_id, user_id, lock_token):
             Volá se na každé cestě, která ruší datovou fázi, aby ve Fedoře nezůstaly otevřené transakce
             po záznamech zpracovaných před chybou."""
             for entry in pending_fedora_delete_commits:
-                try:
-                    entry["transaction"].rollback_transaction()
-                except Exception as rollback_err:
-                    logger.error(
-                        "cron.tasks.run_data_import.fedora_delete_rollback.error",
-                        extra={"job_id": job_id, "index": entry["record_id"], "error": rollback_err},
-                    )
+                rollback_fedora_delete_commit(entry)
             pending_fedora_delete_commits.clear()
+
+        def rollback_fedora_delete_commit(entry):
+            """Zruší jednu Fedora transakci mazání z fronty; selhání pouze zaloguje.
+
+            :param entry: Položka fronty ``pending_fedora_delete_commits``."""
+            try:
+                entry["transaction"].rollback_transaction()
+            except Exception as rollback_err:
+                logger.error(
+                    "cron.tasks.run_data_import.fedora_delete_rollback.error",
+                    extra={"job_id": job_id, "index": entry["record_id"], "error": rollback_err},
+                )
+
+        def discard_failed_row(failed_record_id, row_fedora_transaction, deleted_records_before):
+            """Odebere z plánu dalších fází všechno, co přidal řádek vrácený na svůj savepoint.
+
+            Volá se jen při pokračování po chybě. Databázové změny řádku vrátil savepoint; tady se ruší
+            jeho Fedora transakce mazání ve frontě, odložená mazání souborů, smazané záznamy a cíle fáze
+            historie a Fedory, které patří jen tomuto řádku. Cíl sdílený s dřívějším řádkem zůstane.
+
+            :param failed_record_id: Pořadové číslo selhaného řádku.
+            :param row_fedora_transaction: Transakce řádku, kterou už vrátil volající.
+            :param deleted_records_before: Počet smazaných záznamů před zpracováním řádku."""
+            while pending_fedora_delete_commits and pending_fedora_delete_commits[-1]["record_id"] == failed_record_id:
+                entry = pending_fedora_delete_commits.pop()
+                if entry["transaction"] is not row_fedora_transaction:
+                    rollback_fedora_delete_commit(entry)
+            while pending_soubor_fedora_deletes and pending_soubor_fedora_deletes[-1]["record_id"] == failed_record_id:
+                pending_soubor_fedora_deletes.pop()
+            for deleted_key in list(deleted_records)[deleted_records_before:]:
+                del deleted_records[deleted_key]
+            for target_key, target_record_ids in list(fedora_update_targets_record_ids_dict.items()):
+                target_record_ids.discard(failed_record_id)
+                if not target_record_ids:
+                    del fedora_update_targets_record_ids_dict[target_key]
+                    fedora_update_targets_dict.pop(target_key, None)
+            for history_key, entry in list(updated_history_dict.items()):
+                entry["record_ids"].discard(failed_record_id)
+                entry["own_record_ids"].discard(failed_record_id)
+                if not entry["record_ids"]:
+                    del updated_history_dict[history_key]
 
         def commit_pending_fedora_delete_commits():
             """Potvrdí frontu Fedora transakcí mazání po úspěšném commitu databáze.
@@ -2165,11 +2404,27 @@ def run_data_import(job_id, user_id, lock_token):
                         extra={"job_id": job_id, "error": redis_err},
                     )
 
-        def add_updated_history(mapper_class, history_target, record_id):
+        def add_updated_history(mapper_class, history_target, record_id, own_record=False):
             if history_target:
                 entry = updated_history_dict[(history_target.__class__, history_target.pk)]
                 entry["files"].add(mapper_class.get_file_name_for_mapper(mapper_class))
                 entry["record_ids"].add(record_id)
+                if own_record:
+                    entry["own_record_ids"].add(record_id)
+
+        def drop_deleted_record_targets():
+            """Vyřadí záznamy smazané tímto importem z cílů fáze historie a fáze Fedory.
+
+            Smazaný záznam se do cílů dostane z jiného řádku nebo ze signálu mazání (nadřazený záznam
+            jako cíl historie, vlastní ``ident_cely`` z ``save_metadata`` pod
+            ``FedoraDeletionOnlyTransaction``). Obě fáze běží až po commitu, kdy záznam už neexistuje,
+            a jeho smazání zaznamenal signál mazání."""
+            for record_key, ident_cely in deleted_records.items():
+                updated_history_dict.pop(record_key, None)
+                for target_key in (record_key, ident_cely):
+                    if target_key is not None:
+                        fedora_update_targets_dict.pop(target_key, None)
+                        fedora_update_targets_record_ids_dict.pop(target_key, None)
 
         def add_item_fedora_update_target(items, record_id):
             for item in items:
@@ -2196,24 +2451,37 @@ def run_data_import(job_id, user_id, lock_token):
                 return "{}:{}".format(model_label, item_pk)
             return str(item)
 
-        def save_distribution_results():
-            """Zapíše do Redisu celé výsledky historie a Fedory, které čte živý přehled i report.
+        def mark_row_failed(failed_record_id, result):
+            """Přepíše stav řádku importu na chybu, která nastala až v binární fázi.
 
-            Obě struktury pokrývají všechny řádky běhu a zapisují se vcelku, takže fáze distribucí
-            je ukládá jen po dávkách skupin; poslední stav uloží volající v ``finally``.
+            Stav řádku zapisuje datová fáze ještě před zápisem do Fedory, proto ho chyba souboru,
+            distribuce nebo paradat musí přepsat stejně jako relabel na ``rolled_back``.
+
+            :param failed_record_id: Pořadí řádku importu.
+            :param result: Hodnota stavu řádku (ID zprávy nebo JSON obálka z ``translation_value``).
+            """
+            progress_ids = redis_connector.lrange(job_key("import_data_progress_ids"), 0, -1)
+            index = progress_ids.index(str(failed_record_id).encode("utf-8"))
+            redis_connector.lset(job_key("import_data_progress_details_tr"), index, result)
+
+        def save_distribution_results():
+            """Zapíše do Redisu celé výsledky historie a Fedory i cíle listu Fedora, které čte živý přehled i report.
+
+            Struktury pokrývají celý běh a zapisují se vcelku, takže fáze distribucí je ukládá jen po
+            dávkách skupin; poslední stav uloží volající v ``finally``.
             """
             redis_connector.set(
                 job_key("import_data_history_record_result_tr"), json.dumps(import_history_record_result)
             )
             redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
+            redis_connector.set(job_key("import_fedora_target_results_tr"), json.dumps(fedora_target_results))
 
         def import_distributions_and_paradata():
             """Zapíše do Fedory alternativní distribuce a paradata nasbíraná v datové fázi.
 
             Distribuce i paradata pracují s existujícími soubory, takže se neukládají jako
-            databázní záznamy — mění se pouze Fedora, u distribucí navíc historie souboru
-            a metadata navázaného záznamu. Volá se z binární fáze, aby chyby spadly do jejích
-            ošetření; proto se přes ``nonlocal`` udržují ``failed``, ``stopped``, ``record_id``,
+            databázní záznamy — mění se Fedora, historie souboru a metadata navázaného záznamu.
+            Volá se z binární fáze, aby chyby spadly do jejích ošetření; proto se přes ``nonlocal`` udržují ``failed``, ``stopped``, ``record_id``,
             ``filename`` a ``fedora_transaction``, ze kterých ošetření skládají hlášení
             a provádějí rollback.
 
@@ -2229,8 +2497,9 @@ def run_data_import(job_id, user_id, lock_token):
             atomická fáze není — dříve potvrzené záznamy zůstanou zapsané, stejně jako u importu
             binárních souborů; opakovaný import téhož CSV je zamýšlená cesta k dorovnání stavu.
 
-            Historie distribucí se zapisuje pod ``ADMIN_USER``, jak vyžaduje zadání #3527;
-            stejně ji pro náhledy zapisuje ``Soubor.zaznamenej_distribuce()``.
+            Historie distribucí i paradat se zapisuje pod ``ADMIN_USER``, jak vyžaduje zadání #3527;
+            stejně ji pro náhledy zapisuje ``Soubor.zaznamenej_distribuce()``. Paradata mají stejné typy
+            změny jako distribuce a poznámku ``paradata/<distribuce>``.
             """
             nonlocal failed, stopped, record_id, filename, fedora_transaction
 
@@ -2249,6 +2518,26 @@ def run_data_import(job_id, user_id, lock_token):
                     (navazany_objekt.__class__, navazany_objekt.pk), {"record": navazany_objekt, "items": []}
                 )
                 group["items"].append((is_paradata, soubor))
+
+            def add_fedora_target_result(group_ident_cely, group_rows, result_id):
+                """Přidá záznam skupiny distribucí a paradat na list Fedora v reportu.
+
+                Fáze přegeneruje metadata záznamu ve vlastní transakci, proto ho list Fedora musí uvést
+                stejně jako cíle fáze metadat.
+
+                :param group_ident_cely: Identifikátor záznamu, jehož metadata fáze přegenerovala.
+                :param group_rows: Řádky importu skupiny.
+                :param result_id: ID zprávy výsledku (``fedora_target_success`` nebo ``fedora_target_error``).
+                """
+                fedora_target_results.append(
+                    {
+                        "ident_cely": group_ident_cely,
+                        "transaction_uid": getattr(fedora_transaction, "uid", None),
+                        "record_ids": sorted(row["record_id"] for row in group_rows if row["record_id"] is not None),
+                        "result": translation_value(result_id),
+                    }
+                )
+
             # Overall file count for the status message: soubory already imported + this phase.
             total_files = len(import_files_list) + len(import_distributions_list) + len(import_paradata_list)
             processed_files = len(import_files_list)
@@ -2294,7 +2583,8 @@ def run_data_import(job_id, user_id, lock_token):
                     )
                     rows.append(row)
                 # Every binary of the record is read before the transaction is opened, so a missing
-                # file stops the import without leaving a half-written record behind.
+                # file stops the import (or skips the record) without leaving a half-written record behind.
+                missing_file = False
                 for row in rows:
                     if row["action"] == ImportDataAdminForm.PERFORMED_ACTION_DELETE:
                         continue
@@ -2313,7 +2603,14 @@ def run_data_import(job_id, user_id, lock_token):
                                 }
                             ),
                         )
-                        failed = True
+                        mark_row_failed(record_id, "cron.tasks.run_data_import.file_not_found_in_directory")
+                        missing_file = True
+                        break
+                    with open(file_path, "rb") as f:
+                        row["content"] = BytesIO(f.read())
+                if missing_file:
+                    failed = True
+                    if stop_when_error:
                         stopped = True
                         redis_connector.set(job_key("import_data_stop"), 1)
                         redis_connector.set(
@@ -2321,133 +2618,128 @@ def run_data_import(job_id, user_id, lock_token):
                             translation_value("cron.tasks.run_data_import.cannot_read_from_directory"),
                         )
                         break
-                    with open(file_path, "rb") as f:
-                        row["content"] = BytesIO(f.read())
-                if failed:
-                    break
-                fedora_transaction = FedoraTransaction()
-                conn = FedoraRepositoryConnector(group["record"], fedora_transaction, skip_container_check=False)
-                # (soubor pk, distribution) pairs whose paradata delete_distribution already removed.
-                deleted_distributions = set()
-                with transaction.atomic():
-                    for row_index, row in enumerate(rows):
-                        record_id = row["record_id"]
-                        filename = row["filename"]
-                        soubor = row["soubor"]
-                        distribution = row["distribution"]
-                        redis_connector.set(
-                            job_key("import_data_status_message_tr"),
-                            translation_value(
-                                "cron.tasks.run_data_import.importing_distribution",
-                                n=processed_files + row_index + 1,
-                                total=total_files,
-                                filename=distribution,
-                                ident_cely=ident_cely,
-                            ),
-                        )
-                        uuid = soubor.repository_uuid
-                        # The mimetype from the CSV is stored as given, without detection (#3527).
-                        if row["action"] == ImportDataAdminForm.PERFORMED_ACTION_DELETE:
-                            if row["is_paradata"]:
-                                # A second DELETE of the same path would answer 410 and roll back the record.
-                                if (soubor.pk, distribution) not in deleted_distributions:
-                                    conn.delete_paradata(uuid, distribution)
+                    continue
+                try:
+                    fedora_transaction = FedoraTransaction()
+                    conn = FedoraRepositoryConnector(group["record"], fedora_transaction, skip_container_check=False)
+                    # (soubor pk, distribution) pairs whose paradata delete_distribution already removed.
+                    deleted_distributions = set()
+                    with transaction.atomic():
+                        for row_index, row in enumerate(rows):
+                            record_id = row["record_id"]
+                            filename = row["filename"]
+                            soubor = row["soubor"]
+                            distribution = row["distribution"]
+                            redis_connector.set(
+                                job_key("import_data_status_message_tr"),
+                                translation_value(
+                                    "cron.tasks.run_data_import.importing_distribution",
+                                    n=processed_files + row_index + 1,
+                                    total=total_files,
+                                    filename=distribution,
+                                    ident_cely=ident_cely,
+                                ),
+                            )
+                            uuid = soubor.repository_uuid
+                            # The mimetype from the CSV is stored as given, without detection (#3527).
+                            if row["action"] == ImportDataAdminForm.PERFORMED_ACTION_DELETE:
+                                if row["is_paradata"]:
+                                    # A second DELETE of the same path would answer 410 and roll back the record.
+                                    if (soubor.pk, distribution) not in deleted_distributions:
+                                        conn.delete_paradata(uuid, distribution)
+                                else:
+                                    conn.delete_distribution(uuid, distribution)
+                                    deleted_distributions.add((soubor.pk, distribution))
+                                typ_zmeny = SMAZANI_DISTRIBUCE
+                                row["rep_bin_file"] = None
+                            elif row["action"] == ImportDataAdminForm.PERFORMED_ACTION_INSERT:
+                                save = conn.save_paradata if row["is_paradata"] else conn.save_distribution
+                                row["rep_bin_file"] = save(
+                                    uuid, distribution, filename, row["mimetype"], row["content"]
+                                )
+                                typ_zmeny = NAHRANI_DISTRIBUCE
                             else:
-                                conn.delete_distribution(uuid, distribution)
-                                deleted_distributions.add((soubor.pk, distribution))
-                            typ_zmeny = SMAZANI_DISTRIBUCE
-                            row["rep_bin_file"] = None
-                        elif row["action"] == ImportDataAdminForm.PERFORMED_ACTION_INSERT:
-                            save = conn.save_paradata if row["is_paradata"] else conn.save_distribution
-                            row["rep_bin_file"] = save(uuid, distribution, filename, row["mimetype"], row["content"])
-                            typ_zmeny = NAHRANI_DISTRIBUCE
-                        else:
-                            update = conn.update_paradata if row["is_paradata"] else conn.update_distribution
-                            row["rep_bin_file"] = update(uuid, distribution, filename, row["mimetype"], row["content"])
-                            typ_zmeny = UPDATE_DISTRIBUCE
-                        # Paradata leave no trace in the database — no history, no metadata
-                        # refresh — while distributions are recorded in the file history.
-                        if not row["is_paradata"] and soubor.historie is None:
-                            # Each row holds its own instance; an earlier row may have created the link already.
-                            soubor.refresh_from_db(fields=["historie"])
-                        if not row["is_paradata"] and soubor.historie is None:
-                            # Older files may lack a history link; the record metadata is refreshed below.
-                            soubor.suppress_signal = True
-                            soubor.create_soubor_vazby()
-                        row["history_record"] = (
-                            None
-                            if row["is_paradata"]
-                            else Historie.objects.create(
+                                update = conn.update_paradata if row["is_paradata"] else conn.update_distribution
+                                row["rep_bin_file"] = update(
+                                    uuid, distribution, filename, row["mimetype"], row["content"]
+                                )
+                                typ_zmeny = UPDATE_DISTRIBUCE
+                            # Distributions and paradata are both recorded in the file history (F37); the note
+                            # tells paradata apart by their Fedora path under the file.
+                            if soubor.historie is None:
+                                # Each row holds its own instance; an earlier row may have created the link already.
+                                soubor.refresh_from_db(fields=["historie"])
+                            if soubor.historie is None:
+                                # Older files may lack a history link; the record metadata is refreshed below.
+                                soubor.suppress_signal = True
+                                soubor.create_soubor_vazby()
+                            row["history_record"] = Historie.objects.create(
                                 typ_zmeny=typ_zmeny,
                                 uzivatel=admin_user,
                                 vazba=soubor.historie,
-                                poznamka=distribution,
+                                poznamka=f"paradata/{distribution}" if row["is_paradata"] else distribution,
                             )
-                        )
-                    record_id = None
-                    filename = None
-                    has_distribution = any(not row["is_paradata"] for row in rows)
-                    if has_distribution:
+                        record_id = None
+                        filename = None
                         obj = obj_class.objects.get(pk=obj_pk)
                         obj.active_transaction = fedora_transaction
                         obj.save_metadata(fedora_transaction)
-                    # Committed inside atomic(): a failed commit also discards the history rows.
-                    fedora_transaction.mark_transaction_as_closed()
-                for row in rows:
-                    rid = row["record_id"]
-                    distribution = row["distribution"]
-                    # Distribution deletes drop their paradata too, so every written row stales the file table.
-                    row["soubor"].invalidate_paradata_cache()
-                    if rid is not None and row["is_paradata"]:
-                        # Paradata trigger no metadata refresh, so the row would otherwise stay
-                        # labelled as waiting for the data import that never comes.
-                        import_fedora_result[rid] = [
-                            translation_value(
-                                "cron.tasks.run_data_import.paradata_written", raw=True, message=distribution
+                        # Committed inside atomic(): a failed commit also discards the history rows.
+                        fedora_transaction.mark_transaction_as_closed()
+                    add_fedora_target_result(ident_cely, rows, "cron.tasks.run_data_import.fedora_target_success")
+                    for row in rows:
+                        rid = row["record_id"]
+                        distribution = row["distribution"]
+                        # Distribution deletes drop their paradata too, so every written row stales the file table.
+                        row["soubor"].invalidate_paradata_cache()
+                        if rid is not None:
+                            # The history phase labels every unrecognised record_id as "skipped";
+                            # distributions and paradata write their own DIST* record here, so relabel it now.
+                            import_history_record_result[rid] = translation_value(
+                                "cron.tasks.run_data_import.history_record_created", pk=row["history_record"].pk
                             )
-                        ]
-                    elif rid is not None:
-                        # The history phase labels every unrecognised record_id as "skipped";
-                        # distributions write their own DIST* record here, so relabel it now.
-                        import_history_record_result[rid] = translation_value(
-                            "cron.tasks.run_data_import.history_record_created", pk=row["history_record"].pk
-                        )
-                        if import_fedora_result.get(rid) == [fedora_waiting_data_import_id]:
-                            import_fedora_result[rid] = []
-                        import_fedora_result.setdefault(rid, []).append(
-                            translation_value(
-                                "cron.tasks.run_data_import.fedora_record",
-                                raw=True,
-                                message="{} ({})".format(fedora_transaction.uid, ident_cely),
-                            )
-                        )
-                    logger.info(
-                        "cron.tasks.run_data_import.distribution.saved",
-                        extra={
-                            "distribution": distribution,
-                            "option": row["is_paradata"],
-                            "value": row["action"],
-                            "ident_cely": ident_cely,
-                            "transaction": fedora_transaction.uid,
-                            "job_id": job_id,
-                        },
-                    )
-                    rep_bin_file = row["rep_bin_file"]
-                    redis_connector.rpush(
-                        job_key("import_data_files"),
-                        json.dumps(
-                            {
-                                "ident_cely": ident_cely,
-                                "file_name": row["filename"] or distribution,
-                                "size_mb": round(rep_bin_file.size_mb, 3) if rep_bin_file else None,
-                                "additional_info_tr": translation_value(
-                                    "cron.tasks.run_data_import.distribution_written",
+                            if import_fedora_result.get(rid) == [fedora_waiting_data_import_id]:
+                                import_fedora_result[rid] = []
+                            import_fedora_result.setdefault(rid, []).append(
+                                translation_value(
+                                    "cron.tasks.run_data_import.fedora_record",
                                     raw=True,
-                                    message=distribution,
-                                ),
-                            }
-                        ),
-                    )
+                                    message="{} ({})".format(fedora_transaction.uid, ident_cely),
+                                )
+                            )
+                        logger.info(
+                            "cron.tasks.run_data_import.distribution.saved",
+                            extra={
+                                "distribution": distribution,
+                                "option": row["is_paradata"],
+                                "value": row["action"],
+                                "ident_cely": ident_cely,
+                                "transaction": fedora_transaction.uid,
+                                "job_id": job_id,
+                            },
+                        )
+                        rep_bin_file = row["rep_bin_file"]
+                        redis_connector.rpush(
+                            job_key("import_data_files"),
+                            json.dumps(
+                                {
+                                    "ident_cely": ident_cely,
+                                    "file_name": row["filename"] or distribution,
+                                    "size_mb": round(rep_bin_file.size_mb, 3) if rep_bin_file else None,
+                                    "additional_info_tr": translation_value(
+                                        "cron.tasks.run_data_import.distribution_written",
+                                        raw=True,
+                                        message=distribution,
+                                    ),
+                                }
+                            ),
+                        )
+                except Exception as err:
+                    add_fedora_target_result(ident_cely, rows, "cron.tasks.run_data_import.fedora_target_error")
+                    report_file_phase_error(err)
+                    if stop_when_error:
+                        break
+                    continue
                 processed_files += len(rows)
                 # Both dicts cover the whole run and are re-encoded on every write; throttle like validation.
                 if group_index % VALIDATION_REDIS_UPDATE_INTERVAL == 0:
@@ -2508,249 +2800,302 @@ def run_data_import(job_id, user_id, lock_token):
                             total=record_count,
                         ),
                     )
+                    deleted_records_before = len(deleted_records)
                     try:
-                        if performed_action in (
-                            ImportDataAdminForm.PERFORMED_ACTION_INSERT,
-                            ImportDataAdminForm.PERFORMED_ACTION_UPDATE,
-                        ):
-                            fedora_transaction = DryRunFedoraTransaction()
-                        else:
-                            fedora_transaction = FedoraDeletionOnlyTransaction()
-                            fedora_transaction.override_tombstone = True
-                        mapper_class, serialized_record = _decode_staged_import_record(
-                            redis_connector.get(record_key(record_id))
-                        )
-                        mapper_classes[record_id] = mapper_class
-                        records = mapper_class(serialized_record).create_records(performed_action)
-                        if (
-                            performed_action == ImportDataAdminForm.PERFORMED_ACTION_UPDATE
-                            and not mapper_class.allow_update
-                        ):
-                            raise ImportDataError(_("cron.tasks.run_data_import.update_now_allowed"))
-                        if mapper_class == SouborMapper:
-                            if performed_action == ImportDataAdminForm.PERFORMED_ACTION_DELETE:
-                                for record in records:
-                                    record: Soubor
-                                    fedora_update_targets = mapper_class.fedora_update_targets(record)
-                                    related_history_targets = SouborMapper.get_related_history_targets(record)
-                                    for related_target in related_history_targets:
-                                        if getattr(related_target, "ident_cely", None):
-                                            fedora_update_targets.add((related_target.__class__, related_target.pk))
-                                        add_updated_history(mapper_class, related_target, record_id)
-                                    add_item_fedora_update_target(fedora_update_targets, record_id)
-                                    pending_soubor_fedora_deletes.append(
-                                        {
-                                            "record_id": record_id,
-                                            "soubor": record,
-                                            "navazany_objekt": (
-                                                record.vazba.navazany_objekt if record.vazba_id else None
-                                            ),
-                                        }
+                        # Savepoint per row only when the import continues after an error, so a failed row
+                        # is rolled back alone; otherwise the whole data transaction is rolled back below.
+                        with transaction.atomic(savepoint=not stop_when_error):
+                            if performed_action in (
+                                ImportDataAdminForm.PERFORMED_ACTION_INSERT,
+                                ImportDataAdminForm.PERFORMED_ACTION_UPDATE,
+                            ):
+                                fedora_transaction = DryRunFedoraTransaction()
+                            else:
+                                fedora_transaction = FedoraDeletionOnlyTransaction()
+                                fedora_transaction.override_tombstone = True
+                            mapper_class, serialized_record = _decode_staged_import_record(
+                                redis_connector.get(record_key(record_id))
+                            )
+                            mapper_classes[record_id] = mapper_class
+                            records = mapper_class(serialized_record).create_records(performed_action)
+                            if (
+                                performed_action == ImportDataAdminForm.PERFORMED_ACTION_UPDATE
+                                and not mapper_class.allow_update
+                            ):
+                                raise ImportDataError(_("cron.tasks.run_data_import.update_now_allowed"))
+                            if mapper_class == SouborMapper:
+                                if performed_action == ImportDataAdminForm.PERFORMED_ACTION_DELETE:
+                                    for record in records:
+                                        record: Soubor
+                                        fedora_update_targets = mapper_class.fedora_update_targets(record)
+                                        related_history_targets = SouborMapper.get_related_history_targets(record)
+                                        for related_target in related_history_targets:
+                                            if getattr(related_target, "ident_cely", None):
+                                                fedora_update_targets.add((related_target.__class__, related_target.pk))
+                                            add_updated_history(mapper_class, related_target, record_id)
+                                        add_item_fedora_update_target(fedora_update_targets, record_id)
+                                        pending_soubor_fedora_deletes.append(
+                                            {
+                                                "record_id": record_id,
+                                                "soubor": record,
+                                                "navazany_objekt": (
+                                                    record.vazba.navazany_objekt if record.vazba_id else None
+                                                ),
+                                            }
+                                        )
+                                    # This transaction carries no Fedora work (the delete is deferred below),
+                                    # but it is still queued so that nothing commits inside atomic().
+                                    queue_fedora_delete_commit(record_id, fedora_transaction)
+                                    redis_connector.rpush(job_key("import_data_progress_ids"), record_id)
+                                    redis_connector.rpush(
+                                        job_key("import_data_progress_details_tr"), "cron.tasks.run_data_import.success"
                                     )
-                                # This transaction carries no Fedora work (the delete is deferred below),
-                                # but it is still queued so that nothing commits inside atomic().
-                                queue_fedora_delete_commit(record_id, fedora_transaction)
+                                    continue
+                                for record in records:
+                                    record.import_record_id = record_id
+                                import_files_list += records
+                                import_files_record_ids.add(record_id)
+                                record: Soubor = records[0]
                                 redis_connector.rpush(job_key("import_data_progress_ids"), record_id)
                                 redis_connector.rpush(
-                                    job_key("import_data_progress_details_tr"), "cron.tasks.run_data_import.success"
+                                    job_key("import_data_progress_details_tr"), "cron.tasks.run_data_import.file"
+                                )
+                                continue
+                            if mapper_class in (DistribuceMapper, ParadataMapper):
+                                # Distributions and paradata change only Fedora; the returned Soubor is an
+                                # existing row that must not be saved or deleted by the generic branch below.
+                                for record in records:
+                                    record.import_record_id = record_id
+                                if mapper_class is DistribuceMapper:
+                                    import_distributions_list += records
+                                else:
+                                    import_paradata_list += records
+                                import_files_record_ids.add(record_id)
+                                redis_connector.rpush(job_key("import_data_progress_ids"), record_id)
+                                redis_connector.rpush(
+                                    job_key("import_data_progress_details_tr"),
+                                    (
+                                        "cron.tasks.run_data_import.file_removed"
+                                        if performed_action == ImportDataAdminForm.PERFORMED_ACTION_DELETE
+                                        else "cron.tasks.run_data_import.file"
+                                    ),
                                 )
                                 continue
                             for record in records:
-                                record.import_record_id = record_id
-                            import_files_list += records
-                            import_files_record_ids.add(record_id)
-                            record: Soubor = records[0]
-                            redis_connector.rpush(job_key("import_data_progress_ids"), record_id)
-                            redis_connector.rpush(
-                                job_key("import_data_progress_details_tr"), "cron.tasks.run_data_import.file"
-                            )
-                            continue
-                        if mapper_class in (DistribuceMapper, ParadataMapper):
-                            # Distributions and paradata change only Fedora; the returned Soubor is an
-                            # existing row that must not be saved or deleted by the generic branch below.
-                            for record in records:
-                                record.import_record_id = record_id
-                            if mapper_class is DistribuceMapper:
-                                import_distributions_list += records
-                            else:
-                                import_paradata_list += records
-                            import_files_record_ids.add(record_id)
-                            redis_connector.rpush(job_key("import_data_progress_ids"), record_id)
-                            redis_connector.rpush(
-                                job_key("import_data_progress_details_tr"), "cron.tasks.run_data_import.file"
-                            )
-                            continue
-                        for record in records:
-                            record.active_transaction = fedora_transaction
-                            if isinstance(record, ModelWithMetadata):
-                                primary_key_record = record
-                            elif hasattr(record, "ident_cely") and primary_key_record is None:
-                                primary_key_record = record
-                            if mapper_class == UzivatelOpravneniMapper:
-                                record: User
-                                group = Group.objects.get(name=serialized_record["skupina"])
-                                if (
-                                    performed_action
-                                    in (
-                                        ImportDataAdminForm.PERFORMED_ACTION_INSERT,
-                                        ImportDataAdminForm.PERFORMED_ACTION_UPDATE,
-                                    )
-                                    and group not in record.groups.all()
-                                ):
-                                    record.groups.add(group)
-                                elif (
-                                    performed_action == ImportDataAdminForm.PERFORMED_ACTION_DELETE
-                                    and group in record.groups.all()
-                                ):
-                                    record.groups.remove(group)
-                                else:
-                                    continue
-                                pending_fedora_update.append((mapper_class, record))
-                                pending_history_update.append((mapper_class, record))
-                            elif mapper_class == UzivatelNotifikaceMapper:
-                                record: User
-                                group = UserNotificationType.objects.get(ident_cely=serialized_record["notifikace"])
-                                if (
-                                    performed_action
-                                    in (
-                                        ImportDataAdminForm.PERFORMED_ACTION_INSERT,
-                                        ImportDataAdminForm.PERFORMED_ACTION_UPDATE,
-                                    )
-                                    and group not in record.notification_types.all()
-                                ):
-                                    record.notification_types.add(group)
-                                elif (
-                                    performed_action == ImportDataAdminForm.PERFORMED_ACTION_DELETE
-                                    and group in record.notification_types.all()
-                                ):
-                                    record.notification_types.remove(group)
-                                else:
-                                    continue
-                                pending_fedora_update.append((mapper_class, record))
-                                pending_history_update.append((mapper_class, record))
-                            else:
-                                if performed_action in (
-                                    ImportDataAdminForm.PERFORMED_ACTION_INSERT,
-                                    ImportDataAdminForm.PERFORMED_ACTION_UPDATE,
-                                ):
-                                    if isinstance(record, Model):
-                                        record_db = mapper_class.load_record_from_db(record)
-                                        record_db_dict = model_to_dict(record_db) if record_db else None
-                                        mapper_class.create_relations(record)
-                                        mapper_class.record_postprocessing(record, performed_action, fedora_transaction)
-                                        if (
-                                            mapper_class is OrganizaceMapper
-                                            and performed_action == ImportDataAdminForm.PERFORMED_ACTION_UPDATE
-                                        ):
-                                            update_fields = set(serialized_record) - {"ident_cely"}
-                                            if update_fields:
-                                                record.save(update_fields=update_fields)
-                                        else:
-                                            record.save()
-                                        record_saved = mapper_class.load_record_from_db(record)
-                                        pending_fedora_update.append((mapper_class, record_saved or record))
-                                        record_dict = (
-                                            model_to_dict(record_saved) if record_saved else model_to_dict(record)
+                                record.active_transaction = fedora_transaction
+                                if isinstance(record, ModelWithMetadata):
+                                    primary_key_record = record
+                                elif hasattr(record, "ident_cely") and primary_key_record is None:
+                                    primary_key_record = record
+                                if mapper_class == UzivatelOpravneniMapper:
+                                    record: User
+                                    group = Group.objects.get(name=serialized_record["skupina"])
+                                    if (
+                                        performed_action
+                                        in (
+                                            ImportDataAdminForm.PERFORMED_ACTION_INSERT,
+                                            ImportDataAdminForm.PERFORMED_ACTION_UPDATE,
                                         )
-                                        if (
-                                            performed_action == ImportDataAdminForm.PERFORMED_ACTION_INSERT
-                                            or record_dict != record_db_dict
-                                        ) and mapper_class is not SouborMapper:
-                                            pending_history_update.append((mapper_class, record_saved or record))
-
+                                        and group not in record.groups.all()
+                                    ):
+                                        record.groups.add(group)
+                                    elif (
+                                        performed_action == ImportDataAdminForm.PERFORMED_ACTION_DELETE
+                                        and group in record.groups.all()
+                                    ):
+                                        record.groups.remove(group)
                                     else:
-                                        raise ValueError(
-                                            "{} {}".format(_("cron.tasks.run_data_import.error.not_model"), record_id)
+                                        continue
+                                    pending_fedora_update.append((mapper_class, record))
+                                    pending_history_update.append((mapper_class, record))
+                                elif mapper_class == UzivatelNotifikaceMapper:
+                                    record: User
+                                    group = UserNotificationType.objects.get(ident_cely=serialized_record["notifikace"])
+                                    if (
+                                        performed_action
+                                        in (
+                                            ImportDataAdminForm.PERFORMED_ACTION_INSERT,
+                                            ImportDataAdminForm.PERFORMED_ACTION_UPDATE,
                                         )
-                                elif performed_action == ImportDataAdminForm.PERFORMED_ACTION_DELETE:
-                                    fedora_update_targets = mapper_class.fedora_update_targets(record)
-                                    if isinstance(record, Model):
-                                        fedora_update_targets = {
-                                            target
-                                            for target in fedora_update_targets
-                                            if target != (record.__class__, record.pk)
-                                            and target != getattr(record, "ident_cely", None)
-                                        }
-                                    add_item_fedora_update_target(fedora_update_targets, record_id)
-                                    history_target = mapper_class.get_record_history(record)
-                                    if history_target is not None and history_target is not record:
-                                        add_updated_history(mapper_class, history_target, record_id)
-                                    record.active_transaction = fedora_transaction
-                                    record.delete()
-                        # Defer the real commit until the database transaction has committed
-                        # mirrors the Soubor delete deferral below.
-                        if performed_action == ImportDataAdminForm.PERFORMED_ACTION_DELETE:
-                            deleted_record = primary_key_record or (records[0] if records else None)
-                            queue_fedora_delete_commit(
-                                record_id,
-                                fedora_transaction,
-                                {"ident_cely": getattr(deleted_record, "ident_cely", None)},
+                                        and group not in record.notification_types.all()
+                                    ):
+                                        record.notification_types.add(group)
+                                    elif (
+                                        performed_action == ImportDataAdminForm.PERFORMED_ACTION_DELETE
+                                        and group in record.notification_types.all()
+                                    ):
+                                        record.notification_types.remove(group)
+                                    else:
+                                        continue
+                                    pending_fedora_update.append((mapper_class, record))
+                                    pending_history_update.append((mapper_class, record))
+                                else:
+                                    if performed_action in (
+                                        ImportDataAdminForm.PERFORMED_ACTION_INSERT,
+                                        ImportDataAdminForm.PERFORMED_ACTION_UPDATE,
+                                    ):
+                                        if isinstance(record, Model):
+                                            record_db = mapper_class.load_record_from_db(record)
+                                            record_db_dict = _model_to_comparable_dict(record_db) if record_db else None
+                                            mapper_class.create_relations(record)
+                                            mapper_class.record_postprocessing(
+                                                record, performed_action, fedora_transaction
+                                            )
+                                            if (
+                                                mapper_class is OrganizaceMapper
+                                                and performed_action == ImportDataAdminForm.PERFORMED_ACTION_UPDATE
+                                            ):
+                                                update_fields = set(serialized_record) - {"ident_cely"}
+                                                if update_fields:
+                                                    record.save(update_fields=update_fields)
+                                            else:
+                                                record.save()
+                                            mapper_class.after_record_change(record)
+                                            record_saved = mapper_class.load_record_from_db(record)
+                                            if performed_action == ImportDataAdminForm.PERFORMED_ACTION_INSERT:
+                                                created_fedora_targets.add((record.__class__, record.pk))
+                                                if getattr(record, "ident_cely", None):
+                                                    created_fedora_targets.add(record.ident_cely)
+                                            pending_fedora_update.append((mapper_class, record_saved or record))
+                                            for related_target in mapper_class.get_related_update_targets(record):
+                                                add_updated_history(mapper_class, related_target, record_id)
+                                                add_item_fedora_update_target(
+                                                    {(related_target.__class__, related_target.pk)}, record_id
+                                                )
+                                            record_dict = _model_to_comparable_dict(record_saved or record)
+                                            if (
+                                                performed_action == ImportDataAdminForm.PERFORMED_ACTION_INSERT
+                                                or record_dict != record_db_dict
+                                            ) and mapper_class is not SouborMapper:
+                                                pending_history_update.append((mapper_class, record_saved or record))
+
+                                        else:
+                                            raise ValueError(
+                                                "{} {}".format(
+                                                    _("cron.tasks.run_data_import.error.not_model"), record_id
+                                                )
+                                            )
+                                    elif performed_action == ImportDataAdminForm.PERFORMED_ACTION_DELETE:
+                                        fedora_update_targets = mapper_class.fedora_update_targets(record)
+                                        if isinstance(record, Model):
+                                            fedora_update_targets = {
+                                                target
+                                                for target in fedora_update_targets
+                                                if target != (record.__class__, record.pk)
+                                                and target != getattr(record, "ident_cely", None)
+                                            }
+                                        add_item_fedora_update_target(fedora_update_targets, record_id)
+                                        history_target = mapper_class.get_record_history(record)
+                                        if history_target is not None and history_target is not record:
+                                            add_updated_history(mapper_class, history_target, record_id)
+                                        deleted_records[(record.__class__, record.pk)] = getattr(
+                                            record, "ident_cely", None
+                                        )
+                                        mapper_class.before_record_delete(record, fedora_transaction)
+                                        record.active_transaction = fedora_transaction
+                                        record.delete()
+                                        mapper_class.after_record_change(record)
+                            # Defer the real commit until the database transaction has committed
+                            # mirrors the Soubor delete deferral below.
+                            if performed_action == ImportDataAdminForm.PERFORMED_ACTION_DELETE:
+                                deleted_record = primary_key_record or (records[0] if records else None)
+                                queue_fedora_delete_commit(
+                                    record_id,
+                                    fedora_transaction,
+                                    {"ident_cely": getattr(deleted_record, "ident_cely", None)},
+                                )
+                            else:
+                                fedora_transaction.mark_transaction_as_closed()
+
+                            for item in pending_history_update:
+                                mapper_class, record = item
+                                history_target = mapper_class.get_record_history(record)
+                                add_updated_history(
+                                    mapper_class, history_target, record_id, own_record=history_target == record
+                                )
+                            pending_history_update.clear()
+
+                            for item in pending_fedora_update:
+                                mapper_class, record = item
+                                add_item_fedora_update_target(mapper_class.fedora_update_targets(record), record_id)
+                            pending_fedora_update.clear()
+
+                            # Records the signals asked to delete during the row (e.g. an unconfirmed PIAN left
+                            # without DJs); deleted like DELETE rows, with the Fedora part committed after the DB.
+                            for orphan in getattr(fedora_transaction, "pending_deletions", ()):
+                                orphan_transaction = FedoraDeletionOnlyTransaction()
+                                queue_fedora_delete_commit(
+                                    record_id, orphan_transaction, {"ident_cely": getattr(orphan, "ident_cely", None)}
+                                )
+                                deleted_records[(orphan.__class__, orphan.pk)] = getattr(orphan, "ident_cely", None)
+                                orphan.active_transaction = orphan_transaction
+                                orphan.skip_container_check = True
+                                orphan.delete()
+
+                            add_item_fedora_update_target(fedora_transaction.updated_ident_cely, record_id)
+                            logger.info(
+                                "cron.tasks.run_data_import.success", extra={"index": record_id, "job_id": job_id}
                             )
-                        else:
-                            fedora_transaction.mark_transaction_as_closed()
-
-                        for item in pending_history_update:
-                            mapper_class, record = item
-                            add_updated_history(mapper_class, mapper_class.get_record_history(record), record_id)
-                        pending_history_update.clear()
-
-                        for item in pending_fedora_update:
-                            mapper_class, record = item
-                            add_item_fedora_update_target(mapper_class.fedora_update_targets(record), record_id)
-                        pending_fedora_update.clear()
-
-                        add_item_fedora_update_target(fedora_transaction.updated_ident_cely, record_id)
-                        logger.info("cron.tasks.run_data_import.success", extra={"index": record_id, "job_id": job_id})
-                        redis_connector.rpush(job_key("import_data_progress_ids"), record_id)
-                        redis_connector.rpush(
-                            job_key("import_data_progress_details_tr"), "cron.tasks.run_data_import.success"
-                        )
-                        if primary_key_record:
-                            import_primary_keys[record_id] = "ident_cely: {}".format(primary_key_record.ident_cely)
-                        else:
-                            import_primary_keys[record_id] = records[0].pk
-                        redis_connector.set(
-                            job_key("import_data_primary_keys"),
-                            json.dumps(import_primary_keys),
-                            ex=IMPORT_DATA_RUNNING_TTL_SECONDS,
-                        )
+                            redis_connector.rpush(job_key("import_data_progress_ids"), record_id)
+                            redis_connector.rpush(
+                                job_key("import_data_progress_details_tr"), "cron.tasks.run_data_import.success"
+                            )
+                            if primary_key_record:
+                                import_primary_keys[record_id] = "ident_cely: {}".format(primary_key_record.ident_cely)
+                            else:
+                                import_primary_keys[record_id] = records[0].pk
+                            # The whole map is rewritten, so only every VALIDATION_REDIS_UPDATE_INTERVAL records;
+                            # the final state is written after the loop.
+                            if (record_id + 1) % VALIDATION_REDIS_UPDATE_INTERVAL == 0:
+                                redis_connector.set(
+                                    job_key("import_data_primary_keys"),
+                                    json.dumps(import_primary_keys),
+                                    ex=IMPORT_DATA_RUNNING_TTL_SECONDS,
+                                )
                     except Exception as err:
-                        logger.info(
+                        logger.error(
                             "cron.tasks.run_data_import.error",
-                            extra={"error": err, "index": record_id, "job_id": job_id},
+                            extra={
+                                "error": err,
+                                "index": record_id,
+                                "job_id": job_id,
+                                "traceback": traceback.format_exc(),
+                            },
                         )
                         fedora_transaction.rollback_transaction()
-                        transaction.set_rollback(True)
-                        data_rolled_back = True
+                        if stop_when_error:
+                            transaction.set_rollback(True)
+                            data_rolled_back = True
                         redis_connector.rpush(job_key("import_data_progress_ids"), record_id)
                         # Raw error envelope: the row-failure message is composed at raise time from
-                        # a translated sentence + runtime data (err, serialized_record, action, traceback);
-                        # rendered verbatim (carve-out, see translation_value docstring).
+                        # a translated sentence + runtime data (err, serialized_record, action);
+                        # rendered verbatim (carve-out, see translation_value docstring). The traceback
+                        # goes only to the log above.
                         redis_connector.rpush(
                             job_key("import_data_progress_details_tr"),
                             translation_value(
                                 "cron.tasks.run_data_import.error.row",
                                 raw=True,
-                                message=(
-                                    format_message(
-                                        gettext_noop("cron.tasks.run_data_import.error.message"),
-                                        error=err,
-                                        record=serialized_record,
-                                        action=performed_action,
-                                    )
-                                    + "\n"
-                                    + traceback.format_exc()
+                                message=format_message(
+                                    gettext_noop("cron.tasks.run_data_import.error.message"),
+                                    error=err,
+                                    record=serialized_record,
+                                    action=performed_action,
                                 ),
                             ),
                         )
-                        fedora_update_targets_dict = {}
-                        updated_history_dict = defaultdict(lambda: {"files": set(), "record_ids": set()})
+                        if stop_when_error:
+                            fedora_update_targets_dict = {}
+                            updated_history_dict = defaultdict(new_history_entry)
+                            deleted_records.clear()
+                        else:
+                            discard_failed_row(record_id, fedora_transaction, deleted_records_before)
                         pending_fedora_update.clear()
                         pending_history_update.clear()
                         failed = True
-                    stopped = redis_connector.get(job_key("import_data_stop")) is not None or failed
+                    stopped = redis_connector.get(job_key("import_data_stop")) is not None or stop_after_error()
                     if stopped:
-                        if not failed:
+                        if not stop_after_error():
                             # User stop during the data phase: roll back every record committed so far
                             # so the abort leaves nothing persisted — a true abort.
                             transaction.set_rollback(True)
@@ -2767,48 +3112,74 @@ def run_data_import(job_id, user_id, lock_token):
                         redis_connector.set(job_key("import_data_stop"), 1)
                         logger.info("cron.tasks.run_data_import.files.insert.stopped", extra={"job_id": job_id})
                         break
-                if not failed and not stopped and pending_soubor_fedora_deletes:
-                    try:
-                        for entry in pending_soubor_fedora_deletes:
-                            refresh_import_lock()
-                            soubor = entry["soubor"]
-                            navazany_objekt = entry["navazany_objekt"]
-                            delete_fedora_transaction = FedoraDeletionOnlyTransaction()
-                            delete_fedora_transaction.override_tombstone = True
-                            # Identity is captured before delete() — afterwards Django clears the pk and
-                            # the row is gone, so a post-commit failure could not be reported.
-                            queue_fedora_delete_commit(
-                                entry["record_id"],
-                                delete_fedora_transaction,
-                                {
-                                    "soubor": soubor.nazev,
-                                    "path": soubor.path,
-                                    "repository_uuid": soubor.repository_uuid,
-                                },
+                redis_connector.set(
+                    job_key("import_data_primary_keys"),
+                    json.dumps(import_primary_keys),
+                    ex=IMPORT_DATA_RUNNING_TTL_SECONDS,
+                )
+                if not stop_after_error() and not stopped and pending_soubor_fedora_deletes:
+                    for delete_index, entry in enumerate(pending_soubor_fedora_deletes):
+                        refresh_import_lock()
+                        # Status label every VALIDATION_REDIS_UPDATE_INTERVAL files (plus the first one).
+                        if delete_index % VALIDATION_REDIS_UPDATE_INTERVAL == 0:
+                            redis_connector.set(
+                                job_key("import_data_status_message_tr"),
+                                translation_value(
+                                    "cron.tasks.run_data_import.deleting_files_progress",
+                                    n=delete_index + 1,
+                                    total=len(pending_soubor_fedora_deletes),
+                                ),
                             )
-                            soubor.active_transaction = delete_fedora_transaction
-                            soubor.suppress_signal = True
-                            soubor.delete()
-                            if navazany_objekt is not None:
-                                FedoraRepositoryConnector(
-                                    navazany_objekt, delete_fedora_transaction
-                                ).delete_binary_file(soubor)
-                    except ImportLockLostError:
-                        raise
-                    except Exception as err:
-                        logger.error(
-                            "cron.tasks.run_data_import.soubor_delete.error",
-                            extra={"job_id": job_id, "pk": soubor.pk, "error": err},
+                        soubor = entry["soubor"]
+                        navazany_objekt = entry["navazany_objekt"]
+                        delete_fedora_transaction = FedoraDeletionOnlyTransaction()
+                        delete_fedora_transaction.override_tombstone = True
+                        # Identity is captured before delete() — afterwards Django clears the pk and
+                        # the row is gone, so a post-commit failure could not be reported.
+                        queue_fedora_delete_commit(
+                            entry["record_id"],
+                            delete_fedora_transaction,
+                            {
+                                "soubor": soubor.nazev,
+                                "path": soubor.path,
+                                "repository_uuid": soubor.repository_uuid,
+                            },
                         )
-                        transaction.set_rollback(True)
-                        data_rolled_back = True
-                        failed = True
-                        redis_connector.set(
-                            job_key("import_data_status_message_tr"),
-                            translation_value("cron.tasks.run_data_import.failed_during_data_import"),
-                        )
-                        redis_connector.set(job_key("import_data_stop"), 1)
-                if not failed and not stopped:
+                        try:
+                            with transaction.atomic(savepoint=not stop_when_error):
+                                soubor.active_transaction = delete_fedora_transaction
+                                soubor.suppress_signal = True
+                                soubor.delete()
+                                if navazany_objekt is not None:
+                                    FedoraRepositoryConnector(
+                                        navazany_objekt, delete_fedora_transaction
+                                    ).delete_binary_file(soubor)
+                        except Exception as err:
+                            logger.error(
+                                "cron.tasks.run_data_import.soubor_delete.error",
+                                extra={"job_id": job_id, "pk": soubor.pk, "error": err},
+                            )
+                            failed = True
+                            if stop_when_error:
+                                transaction.set_rollback(True)
+                                data_rolled_back = True
+                                redis_connector.set(
+                                    job_key("import_data_status_message_tr"),
+                                    translation_value("cron.tasks.run_data_import.failed_during_data_import"),
+                                )
+                                redis_connector.set(job_key("import_data_stop"), 1)
+                                break
+                            # The file stays in the database and in Fedora; only this delete is dropped.
+                            rollback_fedora_delete_commit(pending_fedora_delete_commits.pop())
+                            import_fedora_result[entry["record_id"]].append(
+                                translation_value(
+                                    "cron.tasks.run_data_import.fedora_error",
+                                    raw=True,
+                                    message="{}: {}".format(_("cron.tasks.run_data_import.fedora_error"), err),
+                                )
+                            )
+                if not stop_after_error() and not stopped:
+                    drop_deleted_record_targets()
                     fedora_target_items = list(fedora_update_targets_dict)
                     fedora_target_results = [
                         {
@@ -2820,6 +3191,10 @@ def run_data_import(job_id, user_id, lock_token):
                         for item in fedora_target_items
                     ]
                     redis_connector.set(job_key("import_fedora_target_results_tr"), json.dumps(fedora_target_results))
+                    redis_connector.set(
+                        job_key("import_data_status_message_tr"),
+                        translation_value("cron.tasks.run_data_import.saving_report"),
+                    )
                     # Fail closed before the data transaction commits. Once the commit succeeds, a
                     # hard worker exit can no longer leave committed database changes without the
                     # complete actionable Fedora plan already present in the durable XLSX report.
@@ -2827,6 +3202,7 @@ def run_data_import(job_id, user_id, lock_token):
                         transaction.set_rollback(True)
                         data_rolled_back = True
                         failed = True
+                        stop_when_error = True
                         redis_connector.set(
                             job_key("import_data_status_message_tr"),
                             translation_value("cron.tasks.run_data_import.failed_during_data_import"),
@@ -2835,7 +3211,7 @@ def run_data_import(job_id, user_id, lock_token):
                         logger.error(
                             "cron.tasks.run_data_import.fedora_plan_report_save_failed", extra={"job_id": job_id}
                         )
-                if not failed and not stopped:
+                if not stop_after_error() and not stopped:
                     # Recheck before committing a batch whose last work unit may have taken a long time.
                     refresh_import_lock()
                     # A stop can arrive while the final work unit or its durable report is being
@@ -2849,15 +3225,21 @@ def run_data_import(job_id, user_id, lock_token):
                             job_key("import_data_status_message_tr"),
                             translation_value("cron.tasks.run_data_import.stopped_by_user"),
                         )
-                if failed or stopped:
+                if stop_after_error() or stopped:
                     # Nothing from this batch will persist — do not leave the queued Fedora
                     # transactions open.
                     rollback_pending_fedora_delete_commits()
-                elif pending_fedora_delete_commits:
-                    # The database is the single commit point: Fedora deletions are committed only
-                    # after the database transaction commits, so a rollback — including a failure of
-                    # the database commit itself — can never leave them committed.
-                    transaction.on_commit(commit_pending_fedora_delete_commits)
+                else:
+                    # The commit runs when atomic() exits and reports no progress of its own.
+                    redis_connector.set(
+                        job_key("import_data_status_message_tr"),
+                        translation_value("cron.tasks.run_data_import.committing_data"),
+                    )
+                    if pending_fedora_delete_commits:
+                        # The database is the single commit point: Fedora deletions are committed only
+                        # after the database transaction commits, so a rollback — including a failure of
+                        # the database commit itself — can never leave them committed.
+                        transaction.on_commit(commit_pending_fedora_delete_commits)
         except Exception as err:
             # An exception propagating out of the atomic() block rolls the data phase back. This also
             # covers a failure of the database commit itself: Django then discards the on_commit
@@ -2882,15 +3264,17 @@ def run_data_import(job_id, user_id, lock_token):
                     ),
                 )
             failed = True
+            stop_when_error = True
             fedora_update_targets_dict = {}
-            updated_history_dict = defaultdict(lambda: {"files": set(), "record_ids": set()})
+            updated_history_dict = defaultdict(new_history_entry)
+            deleted_records.clear()
             fedora_target_items = []
             fedora_target_results = []
             redis_connector.set(job_key("import_fedora_target_results_tr"), json.dumps(fedora_target_results))
             pending_fedora_update.clear()
             pending_history_update.clear()
 
-        if failed:
+        if stop_after_error():
             redis_connector.set(
                 job_key("import_data_progress"),
                 IMPORT_PROGRESS_PHASE_FAILED,
@@ -2902,7 +3286,7 @@ def run_data_import(job_id, user_id, lock_token):
                 IMPORT_PROGRESS_PHASE_DATA_DONE,
                 ex=IMPORT_DATA_RUNNING_TTL_SECONDS,
             )
-        if not failed and not stopped:
+        if not stop_after_error() and not stopped:
             redis_connector.set(
                 job_key("import_data_status_message_tr"),
                 translation_value("cron.tasks.run_data_import.creating_history_records"),
@@ -2933,13 +3317,13 @@ def run_data_import(job_id, user_id, lock_token):
             # Honor a stop — whether set during the data phase (skips history entirely) or arriving
             # now during the history phase. Data is already committed at this point, so
             # this only halts further work; it does not roll back.
-            if not failed and not stopped and redis_connector.get(job_key("import_data_stop")) is not None:
+            if not stop_after_error() and not stopped and redis_connector.get(job_key("import_data_stop")) is not None:
                 stopped = True
                 redis_connector.set(
                     job_key("import_data_status_message_tr"),
                     translation_value("cron.tasks.run_data_import.stopped_by_user"),
                 )
-            if failed or stopped:
+            if stop_after_error() or stopped:
                 break
             try:
                 refresh_import_lock()
@@ -2948,7 +3332,7 @@ def run_data_import(job_id, user_id, lock_token):
                     job_key("import_data_history_record_result_tr"), json.dumps(import_history_record_result)
                 )
                 raise
-            if not failed and not stopped:
+            if not stop_after_error() and not stopped:
                 redis_connector.set(
                     job_key("import_data_status_message_tr"),
                     translation_value(
@@ -2967,25 +3351,39 @@ def run_data_import(job_id, user_id, lock_token):
                     typ_zmeny=IMPORT,
                     uzivatel=transaction_user,
                     vazba=historie_vazba,
-                    poznamka=",".join(sorted(files)),
+                    poznamka=", ".join(sorted(files)),
                 )
                 history_record.save()
                 history_result_value = translation_value(
                     "cron.tasks.run_data_import.history_record_created", pk=history_record.pk
                 )
+                target_ident_cely = getattr(record, "ident_cely", None)
+                # Řádek, jehož změna se zapsala do historie jiného záznamu, ukáže identifikátor toho záznamu.
+                other_record_result_value = (
+                    translation_value(
+                        "cron.tasks.run_data_import.history_record_created_for",
+                        pk=history_record.pk,
+                        ident_cely=target_ident_cely,
+                    )
+                    if target_ident_cely
+                    else history_result_value
+                )
                 for record_id in record_ids:
-                    import_history_record_result[record_id] = history_result_value
+                    import_history_record_result[record_id] = (
+                        history_result_value if record_id in entry["own_record_ids"] else other_record_result_value
+                    )
             except Exception as err:
                 logger.error(
                     "cron.tasks.run_data_import.history.error",
                     extra={"job_id": job_id, "history_target": history_target_key, "error": err},
                 )
                 failed = True
-                redis_connector.set(
-                    job_key("import_data_status_message_tr"),
-                    translation_value("cron.tasks.run_data_import.failed_during_history"),
-                )
-                redis_connector.set(job_key("import_data_stop"), 1)
+                if stop_when_error:
+                    redis_connector.set(
+                        job_key("import_data_status_message_tr"),
+                        translation_value("cron.tasks.run_data_import.failed_during_history"),
+                    )
+                    redis_connector.set(job_key("import_data_stop"), 1)
                 history_error_value = translation_value(
                     "cron.tasks.run_data_import.history_record_error", message=str(err)
                 )
@@ -3002,7 +3400,7 @@ def run_data_import(job_id, user_id, lock_token):
                 )
         redis_connector.set(job_key("import_data_history_record_result_tr"), json.dumps(import_history_record_result))
 
-        if failed:
+        if stop_after_error():
             redis_connector.set(
                 job_key("import_data_progress"),
                 IMPORT_PROGRESS_PHASE_FAILED,
@@ -3014,7 +3412,7 @@ def run_data_import(job_id, user_id, lock_token):
                 IMPORT_PROGRESS_PHASE_HISTORY_DONE,
                 ex=IMPORT_DATA_RUNNING_TTL_SECONDS,
             )
-        if not failed and not stopped:
+        if not stop_after_error() and not stopped:
             redis_connector.set(
                 job_key("import_data_status_message_tr"),
                 translation_value("cron.tasks.run_data_import.updating_fedora_records"),
@@ -3026,7 +3424,7 @@ def run_data_import(job_id, user_id, lock_token):
         fedora_waiting_data_import_id = "cron.tasks.run_data_import.fedora_waiting_data_import"
         if reports_directory_path:
             save_import_report_to_disk(job_id, redis_connector, reports_directory_path)
-        if not failed and not stopped:
+        if not stop_after_error() and not stopped:
             fedora_pending_record_ids = set()
             for affected_ids in fedora_update_targets_record_ids_dict.values():
                 fedora_pending_record_ids.update(affected_ids)
@@ -3039,130 +3437,160 @@ def run_data_import(job_id, user_id, lock_token):
                     else:
                         import_fedora_result[record_id] = [fedora_skipped_id]
             redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
-            for fedora_index, item in enumerate(fedora_target_items):
-                # Honor a stop that first arrives during the Fedora phase. Each Fedora
-                # update is its own committed transaction, so this only halts further work — it does
-                # not (and cannot) roll back the updates already committed.
-                if not failed and not stopped and redis_connector.get(job_key("import_data_stop")) is not None:
-                    stopped = True
-                    redis_connector.set(
-                        job_key("import_data_status_message_tr"),
-                        translation_value("cron.tasks.run_data_import.stopped_by_user"),
-                    )
-                if failed or stopped:
-                    break
-                try:
-                    refresh_import_lock()
-                except ImportLockLostError:
-                    redis_connector.set(
-                        job_key(f"import_fedora_result{TRANSLATABLE_KEY_SUFFIX}"), json.dumps(import_fedora_result)
-                    )
-                    redis_connector.set(
-                        job_key(f"import_fedora_target_results{TRANSLATABLE_KEY_SUFFIX}"),
-                        json.dumps(fedora_target_results),
-                    )
-                    raise
-                if not failed and not stopped:
-                    redis_connector.set(
-                        job_key("import_data_status_message_tr"),
-                        translation_value(
-                            "cron.tasks.run_data_import.updating_fedora_records_progress",
-                            n=fedora_index + 1,
-                            total=fedora_total,
-                        ),
-                    )
-                affected_record_ids = fedora_update_targets_record_ids_dict.get(item, set())
+
+            def write_fedora_target(item):
+                """
+                Zapíše metadata jednoho cíle do Fedory; běží ve vlákně ``run_parallel``.
+
+                Kontejner a metadata se zapíšou v transakci záznamu. Chybějící link v
+                ``/model/{model}/member`` se založí až v samostatné transakci po jejím commitu, aby žádná
+                transakce nezapisovala do dvou sdílených rodičů zároveň; souběžné transakce by se jinak
+                mohly navzájem zamknout (FCREPO-4109).
+
+                :param item: Cíl Fedora fáze, dvojice ``(třída, pk)`` nebo ``ident_cely``.
+                :return: Dvojice ``(záznam, transakce záznamu)``.
+                :raises FedoraTargetWriteError: Pokud zápis selže; nese záznam a selhanou transakci.
+                """
                 record = None
-                fedora_transaction = None
+                current_transaction = None
                 try:
                     if isinstance(item, tuple) and len(item) == 2:
                         item_class, item_pk = item
                         record = item_class.objects.get(pk=item_pk)
                     else:
                         record = get_record_from_ident(item)
+                    record.defer_fedora_link = True
                     fedora_transaction = FedoraTransaction(transaction_user=transaction_user)
+                    current_transaction = fedora_transaction
                     record.save_metadata(fedora_transaction)
                     fedora_transaction.mark_transaction_as_closed()
-                    fedora_target_results[fedora_index].update(
-                        {
-                            "ident_cely": getattr(record, "ident_cely", None)
-                            or fedora_target_results[fedora_index]["ident_cely"],
-                            "transaction_uid": fedora_transaction.uid,
-                            "result": translation_value("cron.tasks.run_data_import.fedora_target_success"),
-                        }
-                    )
-                    for record_id in affected_record_ids:
-                        if hasattr(record, "ident_cely"):
-                            fedora_result_str = "{} ({})".format(fedora_transaction.uid, record.ident_cely)
-                        else:
-                            fedora_result_str = fedora_transaction.uid
-                        # Raw envelope: the fedora transaction UID (+ ident_cely) is pure runtime data,
-                        # not a translation; rendered verbatim.
-                        import_fedora_result[record_id].append(
-                            translation_value(
-                                "cron.tasks.run_data_import.fedora_record", raw=True, message=fedora_result_str
-                            )
-                        )
-                    if (fedora_index + 1) % HISTORY_REDIS_UPDATE_INTERVAL == 0:
-                        redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
-                        redis_connector.set(
-                            job_key("import_fedora_target_results_tr"), json.dumps(fedora_target_results)
-                        )
+                    if record.fedora_link_missing is True:
+                        current_transaction = FedoraTransaction(transaction_user=transaction_user)
+                        FedoraRepositoryConnector(record, current_transaction).create_link()
+                        current_transaction.mark_transaction_as_closed()
+                    return record, fedora_transaction
                 except Exception as err:
-                    if fedora_transaction is not None:
+                    if current_transaction is not None:
                         try:
-                            fedora_transaction.rollback_transaction()
+                            current_transaction.rollback_transaction()
                         except Exception as rollback_err:
                             logger.error(
                                 "cron.tasks.run_data_import.fedora_rollback.error",
                                 extra={"job_id": job_id, "error": rollback_err},
                             )
-                    fedora_error_stack = traceback.format_exc()
-                    logger.error(
-                        "cron.tasks.run_data_import.fedora.error",
-                        extra={
-                            "job_id": job_id,
-                            "list": sorted(affected_record_ids, key=str),
-                            "error": err,
-                            "traceback": fedora_error_stack,
-                        },
-                    )
-                    fedora_error_result = translation_value(
-                        "cron.tasks.run_data_import.fedora_error",
-                        raw=True,
-                        message="{}: {}".format(_("cron.tasks.run_data_import.fedora_error"), fedora_error_stack),
-                    )
-                    for record_id in affected_record_ids:
-                        import_fedora_result[record_id].append(fedora_error_result)
-                    redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
-                    # record may be unset (the exception can occur before it's assigned above), and its
-                    # ident_cely may be missing even when set — fall back to the raw target key.
-                    fedora_target_results[fedora_index].update(
-                        {
-                            "ident_cely": getattr(record, "ident_cely", None)
-                            or fedora_target_results[fedora_index]["ident_cely"],
-                            "transaction_uid": getattr(fedora_transaction, "uid", None),
-                            "result": translation_value("cron.tasks.run_data_import.fedora_target_error"),
-                        }
-                    )
-                    redis_connector.set(job_key("import_fedora_target_results_tr"), json.dumps(fedora_target_results))
-                    failed = True
+                    raise FedoraTargetWriteError(err, record, current_transaction) from err
+
+            completed_targets = 0
+            # Číselníky jsou v tuto chvíli potvrzené, sdílená cache je tedy po zbytek fáze platná.
+            with sdilena_fk_cache():
+                for fedora_index, item, outcome in run_parallel(
+                    fedora_target_items,
+                    write_fedora_target,
+                    workers=settings.FEDORA_IMPORT_WORKERS,
+                    should_stop=should_stop_parallel_phase,
+                ):
+                    if outcome.status is OutcomeStatus.UNATTEMPTED:
+                        continue
+                    completed_targets += 1
+                    affected_record_ids = fedora_update_targets_record_ids_dict.get(item, set())
+                    if outcome.status is OutcomeStatus.SUCCESS:
+                        record, fedora_transaction = outcome.value
+                        fedora_target_results[fedora_index].update(
+                            {
+                                "ident_cely": getattr(record, "ident_cely", None)
+                                or fedora_target_results[fedora_index]["ident_cely"],
+                                "transaction_uid": fedora_transaction.uid,
+                                "result": translation_value(
+                                    "cron.tasks.run_data_import.fedora_target_created"
+                                    if item in created_fedora_targets
+                                    else "cron.tasks.run_data_import.fedora_target_success"
+                                ),
+                            }
+                        )
+                        for record_id in affected_record_ids:
+                            if hasattr(record, "ident_cely"):
+                                fedora_result_str = "{} ({})".format(fedora_transaction.uid, record.ident_cely)
+                            else:
+                                fedora_result_str = fedora_transaction.uid
+                            # Raw envelope: the fedora transaction UID (+ ident_cely) is pure runtime data,
+                            # not a translation; rendered verbatim.
+                            import_fedora_result[record_id].append(
+                                translation_value(
+                                    "cron.tasks.run_data_import.fedora_record", raw=True, message=fedora_result_str
+                                )
+                            )
+                        if completed_targets % HISTORY_REDIS_UPDATE_INTERVAL == 0:
+                            redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
+                            redis_connector.set(
+                                job_key("import_fedora_target_results_tr"), json.dumps(fedora_target_results)
+                            )
+                    else:
+                        target_error = outcome.error
+                        err = target_error.error
+                        logger.error(
+                            "cron.tasks.run_data_import.fedora.error",
+                            extra={
+                                "job_id": job_id,
+                                "list": sorted(affected_record_ids, key=str),
+                                "error": err,
+                                "traceback": outcome.traceback,
+                            },
+                        )
+                        fedora_error_result = translation_value(
+                            "cron.tasks.run_data_import.fedora_error",
+                            raw=True,
+                            message="{}: {}".format(_("cron.tasks.run_data_import.fedora_error"), err),
+                        )
+                        for record_id in affected_record_ids:
+                            import_fedora_result[record_id].append(fedora_error_result)
+                        redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
+                        # The record may be unset (the exception can occur before it's loaded), and its
+                        # ident_cely may be missing even when set — fall back to the raw target key.
+                        fedora_target_results[fedora_index].update(
+                            {
+                                "ident_cely": getattr(target_error.record, "ident_cely", None)
+                                or fedora_target_results[fedora_index]["ident_cely"],
+                                "transaction_uid": getattr(target_error.fedora_transaction, "uid", None),
+                                "result": translation_value("cron.tasks.run_data_import.fedora_target_error"),
+                            }
+                        )
+                        redis_connector.set(
+                            job_key("import_fedora_target_results_tr"), json.dumps(fedora_target_results)
+                        )
+                        if stop_when_error and not failed:
+                            redis_connector.set(
+                                job_key("import_data_status_message_tr"),
+                                translation_value("cron.tasks.run_data_import.failed_during_fedora"),
+                            )
+                            redis_connector.set(job_key("import_data_stop"), 1)
+                        failed = True
+                    if not stop_after_error() and not stopped:
+                        redis_connector.set(
+                            job_key("import_data_status_message_tr"),
+                            translation_value(
+                                "cron.tasks.run_data_import.updating_fedora_records_progress",
+                                n=completed_targets,
+                                total=fedora_total,
+                            ),
+                        )
                     redis_connector.set(
-                        job_key("import_data_status_message_tr"),
-                        translation_value("cron.tasks.run_data_import.failed_during_fedora"),
+                        job_key("import_data_fedora_progress"),
+                        completed_targets,
+                        ex=IMPORT_DATA_RUNNING_TTL_SECONDS,
                     )
-                    redis_connector.set(job_key("import_data_stop"), 1)
+            if lock_lost_error is not None:
                 redis_connector.set(
-                    job_key("import_data_fedora_progress"),
-                    fedora_index + 1,
-                    ex=IMPORT_DATA_RUNNING_TTL_SECONDS,
+                    job_key(f"import_fedora_result{TRANSLATABLE_KEY_SUFFIX}"), json.dumps(import_fedora_result)
                 )
-                if failed:
-                    break
+                redis_connector.set(
+                    job_key(f"import_fedora_target_results{TRANSLATABLE_KEY_SUFFIX}"),
+                    json.dumps(fedora_target_results),
+                )
+                raise lock_lost_error
         redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
         redis_connector.set(job_key("import_fedora_target_results_tr"), json.dumps(fedora_target_results))
 
-        if failed:
+        if stop_after_error():
             redis_connector.set(
                 job_key("import_data_progress"),
                 IMPORT_PROGRESS_PHASE_FAILED,
@@ -3174,7 +3602,7 @@ def run_data_import(job_id, user_id, lock_token):
                 IMPORT_PROGRESS_PHASE_FEDORA_DONE,
                 ex=IMPORT_DATA_RUNNING_TTL_SECONDS,
             )
-        if not failed and not stopped:
+        if not stop_after_error() and not stopped:
             redis_connector.set(
                 job_key("import_data_status_message_tr"),
                 translation_value("cron.tasks.run_data_import.finalizing"),
@@ -3193,7 +3621,7 @@ def run_data_import(job_id, user_id, lock_token):
                 ImportDataAdminForm.PERFORMED_ACTION_UPDATE,
             )
         )
-        if not failed and not stopped and import_binary_phase_needed:
+        if not stop_after_error() and not stopped and import_binary_phase_needed:
             refresh_import_lock()
             redis_connector.set(
                 job_key("import_data_status_message_tr"),
@@ -3216,13 +3644,72 @@ def run_data_import(job_id, user_id, lock_token):
                 )
                 redis_connector.set(job_key("import_data_stop"), 1)
                 failed = True
+                stop_when_error = True
             else:
                 reports_directory_path = revalidated_reports_directory_path
-            if not failed:
+            if not stop_after_error():
                 fedora_transaction = None
                 filename = None
                 record_id = None
                 related_metadata_log_context = {}
+
+                def report_file_phase_error(err, error_traceback=None):
+                    """Zaznamená chybu souboru, distribuce nebo metadat navázaného záznamu ve fázi souborů.
+
+                    Vrátí rozpracovanou Fedora transakci, chybu zaloguje a zapíše k řádku importu. Pokud má
+                    import po chybě skončit, nastaví i stavovou zprávu a příznak zastavení importu.
+
+                    :param err: Výjimka zachycená při zpracování položky.
+                    :param error_traceback: Výpis zásobníku z vlákna ``run_parallel``, kde chyba vznikla; bez něj
+                        se použije výpis právě ošetřované výjimky.
+                    :return: Výsledek chyby pro report Fedory, který lze zapsat i k dalším dotčeným řádkům."""
+                    nonlocal failed
+                    if fedora_transaction is not None:
+                        fedora_transaction.rollback_transaction()
+                    log_extra = {"error": err, "job_id": job_id, "file": filename, **related_metadata_log_context}
+                    error_result = translation_value("cron.tasks.run_data_import.error.raw", raw=True, message=str(err))
+                    if isinstance(err, SouborMissingRepositoryUuidError):
+                        log_event, status_id = "files.missing_repository_uuid", "failed_missing_repository_uuid"
+                        log_extra["pk"] = err.soubor_pk
+                    elif isinstance(err, SouborMimeUnsupportedError):
+                        log_event, status_id = "files.mime_unsupported", "failed_mime_unsupported"
+                        log_extra["mime_type"] = err.mime_type
+                    elif isinstance(err, SouborMimeExtensionMismatchError):
+                        log_event, status_id = "files.mime_extension_mismatch", "failed_mime_extension_mismatch"
+                        log_extra["mime_type"] = err.mime_type
+                    elif isinstance(err, SouborMimeNotAllowedError):
+                        log_event, status_id = "files.mime_not_allowed", "failed_mime_not_allowed"
+                        log_extra.update(mime_type=err.mime_type, info=err.navazany_ident_cely)
+                    elif isinstance(err, FedoraError):
+                        log_event, status_id = "files.fedora_error", "failed_during_fedora"
+                        log_extra["traceback"] = error_traceback or traceback.format_exc()
+                        error_result = translation_value(
+                            "cron.tasks.run_data_import.fedora_error",
+                            raw=True,
+                            message="{}: {}".format(_("cron.tasks.run_data_import.fedora_error"), err),
+                        )
+                    else:
+                        log_event, status_id = "directory_error", "cannot_read_from_directory"
+                        log_extra["traceback"] = error_traceback or traceback.format_exc()
+                        error_result = translation_value(
+                            "cron.tasks.run_data_import.cannot_read_from_directory",
+                            raw=True,
+                            message="{}: {}".format(_("cron.tasks.run_data_import.cannot_read_from_directory"), err),
+                        )
+                    logger.error("cron.tasks.run_data_import.{}".format(log_event), extra=log_extra)
+                    if record_id is not None:
+                        import_fedora_result[record_id] = [error_result]
+                        mark_row_failed(record_id, error_result)
+                        redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
+                    if stop_when_error:
+                        redis_connector.set(job_key("import_data_stop"), 1)
+                        redis_connector.set(
+                            job_key("import_data_status_message_tr"),
+                            translation_value("cron.tasks.run_data_import.{}".format(status_id)),
+                        )
+                    failed = True
+                    return error_result
+
                 try:
                     redis_connector.set(
                         job_key("import_data_status_message_tr"),
@@ -3236,8 +3723,8 @@ def run_data_import(job_id, user_id, lock_token):
                     redis_connector.set(job_key("import_data_files_progress"), 0, ex=IMPORT_DATA_RUNNING_TTL_SECONDS)
                     pending_related_metadata: dict = {}
 
-                    def skip_file(skipped_ident_cely, skipped_filename, reason_tr, skipped_index):
-                        """Zapíše přeskočený soubor do reportu a posune ukazatel průběhu.
+                    def skip_file(skipped_ident_cely, skipped_filename, reason_tr):
+                        """Zapíše přeskočený soubor do reportu.
 
                         Přeskočení se týká pouze deterministických podmínek vázaných na jeden řádek
                         (konflikt názvu, chybějící binární soubor). Zbytek importu pokračuje dál.
@@ -3245,7 +3732,6 @@ def run_data_import(job_id, user_id, lock_token):
                         :param skipped_ident_cely: Identifikátor navázaného záznamu.
                         :param skipped_filename: Název přeskočeného souboru.
                         :param reason_tr: Překladové ID důvodu přeskočení.
-                        :param skipped_index: Pořadí souboru v ``import_files_list``.
                         """
                         skipped_files.append(skipped_filename)
                         redis_connector.rpush(
@@ -3259,11 +3745,6 @@ def run_data_import(job_id, user_id, lock_token):
                                 }
                             ),
                         )
-                        redis_connector.set(
-                            job_key("import_data_files_progress"),
-                            skipped_index + 1,
-                            ex=IMPORT_DATA_RUNNING_TTL_SECONDS,
-                        )
                         logger.info(
                             "cron.tasks.run_data_import.files.skipped",
                             extra={
@@ -3274,197 +3755,305 @@ def run_data_import(job_id, user_id, lock_token):
                             },
                         )
 
-                    for file_index, soubor in enumerate(import_files_list):
-                        fedora_transaction = None
-                        record_id = None
-                        refresh_import_lock()
-                        soubor: Soubor
-                        logger.debug(
-                            "cron.tasks.run_data_import.files.import_started",
-                            extra={"job_id": job_id, "index": file_index, "file": soubor.nazev},
-                        )
-                        if stopped:
-                            break
+                    def upload_soubor(soubor):
+                        """
+                        Nahraje jeden soubor do Fedory a uloží ho do databáze; běží ve vlákně ``run_parallel``.
+
+                        Kroky i kontroly jsou stejné jako v dřívější sériové smyčce. Do Redisu nic nezapisuje,
+                        výsledek vrací hlavnímu vláknu. Při chybě vrátí svou Fedora transakci a chybu vyvolá dál.
+
+                        :param soubor: Importovaný záznam ``Soubor``.
+                        :return: Slovník výsledku se stavem ``uploaded`` nebo ``skipped`` a údaji pro report.
+                        """
                         ident_cely = soubor.vazba.navazany_objekt.ident_cely
                         filename = soubor.nazev
                         file_path = os.path.join(import_directory_path, filename)
-                        stopped = redis_connector.get(job_key("import_data_stop")) is not None
-                        if stopped:
-                            logger.info("cron.tasks.run_data_import.files.insert.stopped", extra={"job_id": job_id})
-                            redis_connector.set(
-                                job_key("import_data_status_message_tr"),
-                                translation_value("cron.tasks.run_data_import.stopped_by_user"),
-                            )
-                            break
+                        result = {"record_id": getattr(soubor, "import_record_id", None), "filename": filename}
                         name_conflict_query = Soubor.objects.filter(nazev=filename, vazba=soubor.vazba)
                         if performed_action == ImportDataAdminForm.PERFORMED_ACTION_INSERT:
                             if name_conflict_query.exists():
-                                skip_file(ident_cely, filename, "cron.tasks.run_data_import.already_exists", file_index)
-                                continue
+                                return {
+                                    **result,
+                                    "status": "skipped",
+                                    "reason_tr": "cron.tasks.run_data_import.already_exists",
+                                }
                         elif performed_action == ImportDataAdminForm.PERFORMED_ACTION_UPDATE:
                             if name_conflict_query.exclude(pk=soubor.pk).exists():
-                                skip_file(ident_cely, filename, "cron.tasks.run_data_import.already_exists", file_index)
-                                continue
+                                return {
+                                    **result,
+                                    "status": "skipped",
+                                    "reason_tr": "cron.tasks.run_data_import.already_exists",
+                                }
                         if not os.path.isfile(file_path):
-                            skip_file(
-                                ident_cely,
-                                filename,
-                                "cron.tasks.run_data_import.file_not_found_in_directory",
-                                file_index,
-                            )
-                            continue
-                        record_id = getattr(soubor, "import_record_id", None)
-                        if performed_action == ImportDataAdminForm.PERFORMED_ACTION_INSERT:
-                            soubor = name_conflict_query.first() or soubor
-                        redis_connector.set(
-                            job_key("import_data_status_message_tr"),
-                            translation_value(
-                                "cron.tasks.run_data_import.importing_file",
-                                n=file_index + 1,
-                                total=len(import_files_list),
-                                filename=filename,
-                                ident_cely=ident_cely,
-                            ),
-                        )
-                        fedora_transaction = FedoraTransaction()
-                        conn = FedoraRepositoryConnector(
-                            soubor.vazba.navazany_objekt, fedora_transaction, skip_container_check=False
-                        )
-                        with open(file_path, "rb") as f:
-                            bio = BytesIO(f.read())
-                        mimetype = Soubor.get_mime_types(bio)
-                        mime_extensions = Soubor.extensions_for_mime(mimetype)
-                        if not mime_extensions:
-                            raise SouborMimeUnsupportedError(filename, mimetype)
-                        file_extension = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
-                        if file_extension not in mime_extensions:
-                            raise SouborMimeExtensionMismatchError(filename, file_extension, mimetype)
-                        if mimetype not in Soubor.allowed_mimes_for_record(soubor.vazba.navazany_objekt):
-                            raise SouborMimeNotAllowedError(filename, mimetype, ident_cely)
-                        if mimetype in ["image/png", "image/jpeg", "image/tiff"] and isinstance(
-                            soubor.vazba.navazany_objekt, SamostatnyNalez
-                        ):
-                            bio = Soubor.remove_gps_data(bio)
-                        if performed_action == ImportDataAdminForm.PERFORMED_ACTION_INSERT:
-                            rep_bin_file = conn.save_binary_file(filename, mimetype, bio)
-                        elif not soubor.repository_uuid:
-                            raise SouborMissingRepositoryUuidError(soubor.pk, filename)
-                        else:
-                            rep_bin_file = conn.update_binary_file(
-                                filename, mimetype, bio, soubor.repository_uuid, save_thumbs=True
-                            )
-
-                        # Commit Fedora before touching the DB: a failed commit here leaves nothing
-                        # to roll back (no DB write happened yet), while committing first and saving
-                        # second means a later DB failure only leaves an orphaned Fedora binary that
-                        # no DB row points to — harmless and acceptable, unlike a DB row pointing at
-                        # content Fedora never actually committed. Not deleting it back out avoids a
-                        # second fallible operation on top of the one that already failed.
-                        fedora_transaction.mark_transaction_as_closed()
-
-                        soubor.mimetype = mimetype
-                        soubor.size_mb = rep_bin_file.size_mb
-                        soubor.sha_512 = rep_bin_file.sha_512
-                        soubor.path = rep_bin_file.url_without_domain
-                        soubor.rozsah = soubor.calculate_rozsah(bio, filename)
-                        soubor.suppress_signal = True
-                        soubor.save()
-                        if performed_action == ImportDataAdminForm.PERFORMED_ACTION_INSERT:
-                            soubor.create_soubor_vazby()
-                        # Až tady má soubor vazbu na historii — u INSERTu vzniká řádek i vazba
-                        # teprve po zápisu do Fedory, takže náhledy se do historie doplňují zde.
-                        soubor.zaznamenej_distribuce(rep_bin_file.thumb_writes)
-                        history_record = Historie(
-                            typ_zmeny=IMPORT,
-                            uzivatel=transaction_user,
-                            vazba=soubor.historie,
-                            poznamka="{} {}/{}/{}".format(
-                                _("cron.tasks.run_data_import.imported_file"),
-                                import_directory_path,
-                                ident_cely,
-                                filename,
-                            ),
-                        )
-                        history_record.save()
-                        if record_id is not None:
-                            import_history_record_result[record_id] = translation_value(
-                                "cron.tasks.run_data_import.history_record_created", pk=history_record.pk
-                            )
-                            redis_connector.set(
-                                job_key("import_data_history_record_result_tr"),
-                                json.dumps(import_history_record_result),
-                            )
-                        for related_history_target in SouborMapper.get_related_history_targets(soubor):
-                            if not getattr(related_history_target, "ident_cely", None):
-                                continue
-                            rht_key = (related_history_target.__class__, related_history_target.pk)
-                            if rht_key not in pending_related_metadata:
-                                pending_related_metadata[rht_key] = {
-                                    "ident_cely": related_history_target.ident_cely,
-                                    "record_ids": set(),
-                                }
-                            if record_id is not None:
-                                pending_related_metadata[rht_key]["record_ids"].add(record_id)
-                        logger.info(
-                            "cron.tasks.run_data_import.files.insert.saved",
-                            extra={
-                                "file": filename,
-                                "ident_cely": ident_cely,
-                                "job_id": job_id,
-                            },
-                        )
-                        soubor.active_transaction = fedora_transaction
-                        soubor.save()
-                        navazany = soubor.vazba.navazany_objekt
-                        nav_key = (navazany.__class__, navazany.pk)
-                        if nav_key not in pending_related_metadata:
-                            pending_related_metadata[nav_key] = {
-                                "ident_cely": navazany.ident_cely,
-                                "record_ids": set(),
+                            return {
+                                **result,
+                                "status": "skipped",
+                                "reason_tr": "cron.tasks.run_data_import.file_not_found_in_directory",
                             }
-                        if record_id is not None:
-                            pending_related_metadata[nav_key]["record_ids"].add(record_id)
-                        redis_connector.rpush(
-                            job_key("import_data_files"),
-                            json.dumps(
-                                {
-                                    "ident_cely": ident_cely,
-                                    "file_name": filename,
-                                    "size_mb": round(rep_bin_file.size_mb, 3),
-                                    "additional_info_tr": translation_value(
-                                        "cron.tasks.run_data_import.file_mime_type", message=mimetype
-                                    ),
-                                }
-                            ),
-                        )
-                        redis_connector.set(
-                            job_key("import_data_files_progress"),
-                            file_index + 1,
-                            ex=IMPORT_DATA_RUNNING_TTL_SECONDS,
-                        )
-                    if not failed and not stopped:
-                        record_id = None
-                        filename = None
-                        for (obj_class, obj_pk), entry in pending_related_metadata.items():
-                            related_metadata_log_context = {
-                                "related_metadata_model": obj_class._meta.label,
-                                "related_metadata_pk": obj_pk,
-                                "related_metadata_ident_cely": entry["ident_cely"],
-                            }
-                            fedora_transaction = None
-                            refresh_import_lock()
-                            fedora_transaction = FedoraTransaction()
-                            obj = obj_class.objects.get(pk=obj_pk)
-                            obj.active_transaction = fedora_transaction
-                            obj.save_metadata(fedora_transaction)
-                            fedora_transaction.mark_transaction_as_closed()
-                            related_history_vazba = obj.history_vazba if isinstance(obj, User) else obj.historie
-                            Historie(
+                        upload_transaction = None
+                        try:
+                            if performed_action == ImportDataAdminForm.PERFORMED_ACTION_INSERT:
+                                soubor = name_conflict_query.first() or soubor
+                            upload_transaction = FedoraTransaction()
+                            conn = FedoraRepositoryConnector(
+                                soubor.vazba.navazany_objekt, upload_transaction, skip_container_check=False
+                            )
+                            with open(file_path, "rb") as f:
+                                bio = BytesIO(f.read())
+                            mimetype = Soubor.get_mime_types(bio)
+                            mime_extensions = Soubor.extensions_for_mime(mimetype)
+                            if not mime_extensions:
+                                raise SouborMimeUnsupportedError(filename, mimetype)
+                            file_extension = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+                            if file_extension not in mime_extensions:
+                                raise SouborMimeExtensionMismatchError(filename, file_extension, mimetype)
+                            if mimetype not in Soubor.allowed_mimes_for_record(soubor.vazba.navazany_objekt):
+                                raise SouborMimeNotAllowedError(filename, mimetype, ident_cely)
+                            if mimetype in ["image/png", "image/jpeg", "image/tiff"] and isinstance(
+                                soubor.vazba.navazany_objekt, SamostatnyNalez
+                            ):
+                                bio = Soubor.remove_gps_data(bio)
+                            if performed_action == ImportDataAdminForm.PERFORMED_ACTION_INSERT:
+                                rep_bin_file = conn.save_binary_file(filename, mimetype, bio)
+                            elif not soubor.repository_uuid:
+                                raise SouborMissingRepositoryUuidError(soubor.pk, filename)
+                            else:
+                                rep_bin_file = conn.update_binary_file(
+                                    filename, mimetype, bio, soubor.repository_uuid, save_thumbs=True
+                                )
+
+                            # Commit Fedora before touching the DB: a failed commit here leaves nothing
+                            # to roll back (no DB write happened yet), while committing first and saving
+                            # second means a later DB failure only leaves an orphaned Fedora binary that
+                            # no DB row points to — harmless and acceptable, unlike a DB row pointing at
+                            # content Fedora never actually committed. Not deleting it back out avoids a
+                            # second fallible operation on top of the one that already failed.
+                            upload_transaction.mark_transaction_as_closed()
+
+                            soubor.mimetype = mimetype
+                            soubor.size_mb = rep_bin_file.size_mb
+                            soubor.sha_512 = rep_bin_file.sha_512
+                            soubor.path = rep_bin_file.url_without_domain
+                            soubor.rozsah = soubor.calculate_rozsah(bio, filename)
+                            soubor.suppress_signal = True
+                            soubor.save()
+                            if performed_action == ImportDataAdminForm.PERFORMED_ACTION_INSERT:
+                                soubor.create_soubor_vazby()
+                            # Až tady má soubor vazbu na historii — u INSERTu vzniká řádek i vazba
+                            # teprve po zápisu do Fedory, takže náhledy se do historie doplňují zde.
+                            soubor.zaznamenej_distribuce(rep_bin_file.thumb_writes)
+                            history_record = Historie(
                                 typ_zmeny=IMPORT,
                                 uzivatel=transaction_user,
-                                vazba=related_history_vazba,
-                                poznamka=SouborMapper.get_file_name_for_mapper(SouborMapper),
-                            ).save()
+                                vazba=soubor.historie,
+                                poznamka="{} {}".format(_("cron.tasks.run_data_import.imported_file"), filename),
+                            )
+                            history_record.save()
+                            related_metadata = [
+                                (target.__class__, target.pk, target.ident_cely)
+                                for target in SouborMapper.get_related_history_targets(soubor)
+                                if getattr(target, "ident_cely", None)
+                            ]
+                            logger.info(
+                                "cron.tasks.run_data_import.files.insert.saved",
+                                extra={
+                                    "file": filename,
+                                    "ident_cely": ident_cely,
+                                    "job_id": job_id,
+                                },
+                            )
+                            soubor.active_transaction = upload_transaction
+                            soubor.save()
+                            navazany = soubor.vazba.navazany_objekt
+                            related_metadata.append((navazany.__class__, navazany.pk, navazany.ident_cely))
+                        except Exception:
+                            if upload_transaction is not None:
+                                upload_transaction.rollback_transaction()
+                            raise
+                        return {
+                            **result,
+                            "status": "uploaded",
+                            "size_mb": rep_bin_file.size_mb,
+                            "mimetype": mimetype,
+                            "history_pk": history_record.pk,
+                            "related_metadata": related_metadata,
+                        }
+
+                    def upload_owner_files(owner_group):
+                        """
+                        Nahraje postupně všechny soubory jednoho vlastníka; běží ve vlákně ``run_parallel``.
+
+                        Soubory jednoho vlastníka tak nikdy nezapisují do Fedory souběžně. Před každým souborem
+                        ověří zastavení uživatelem; po chybě souboru při volbě „zastavit po chybě“ další soubory
+                        vlastníka už nenahraje.
+
+                        :param owner_group: Slovník vlastníka s ``ident_cely`` a ``files``, seznamem dvojic
+                            ``(pořadí souboru v importu, Soubor)`` v pořadí importu.
+                        :return: Seznam výsledků zpracovaných souborů ve stejném pořadí; chyba souboru je
+                            výsledek se stavem ``failed``, výjimkou a výpisem zásobníku.
+                        """
+                        results = []
+                        for file_index, soubor in owner_group["files"]:
+                            if redis_connector.get(job_key("import_data_stop")) is not None:
+                                break
+                            logger.debug(
+                                "cron.tasks.run_data_import.files.import_started",
+                                extra={"job_id": job_id, "index": file_index, "file": soubor.nazev},
+                            )
+                            try:
+                                result = upload_soubor(soubor)
+                            except Exception as err:
+                                result = {
+                                    "status": "failed",
+                                    "record_id": getattr(soubor, "import_record_id", None),
+                                    "filename": soubor.nazev,
+                                    "error": err,
+                                    "traceback": traceback.format_exc(),
+                                }
+                            results.append(result)
+                            if result["status"] == "failed" and stop_when_error:
+                                break
+                        return results
+
+                    owner_groups: dict = {}
+                    for file_index, soubor in enumerate(import_files_list):
+                        owner = soubor.vazba.navazany_objekt
+                        owner_group = owner_groups.setdefault(
+                            (owner.__class__, owner.pk), {"ident_cely": owner.ident_cely, "files": []}
+                        )
+                        owner_group["files"].append((file_index, soubor))
+                    files_done = 0
+                    files_done_saved = 0
+                    for _owner_index, owner_group, outcome in run_parallel(
+                        list(owner_groups.values()),
+                        upload_owner_files,
+                        workers=settings.FEDORA_IMPORT_FILE_WORKERS,
+                        should_stop=should_stop_parallel_phase,
+                    ):
+                        if outcome.status is OutcomeStatus.UNATTEMPTED:
+                            continue
+                        if outcome.status is OutcomeStatus.FAILED:
+                            # An error outside a single file always stops the import.
+                            stop_when_error = True
+                            fedora_transaction = record_id = filename = None
+                            report_file_phase_error(outcome.error, outcome.traceback)
+                            continue
+                        ident_cely = owner_group["ident_cely"]
+                        for result in outcome.value:
+                            files_done += 1
+                            record_id = result["record_id"]
+                            filename = result["filename"]
+                            if result["status"] == "skipped":
+                                skip_file(ident_cely, filename, result["reason_tr"])
+                            elif result["status"] == "failed":
+                                # The worker has already rolled back the file's Fedora transaction.
+                                fedora_transaction = None
+                                report_file_phase_error(result["error"], result["traceback"])
+                            else:
+                                if record_id is not None:
+                                    import_history_record_result[record_id] = translation_value(
+                                        "cron.tasks.run_data_import.history_record_created", pk=result["history_pk"]
+                                    )
+                                for related_class, related_pk, related_ident_cely in result["related_metadata"]:
+                                    related_entry = pending_related_metadata.setdefault(
+                                        (related_class, related_pk),
+                                        {"ident_cely": related_ident_cely, "record_ids": set()},
+                                    )
+                                    if record_id is not None:
+                                        related_entry["record_ids"].add(record_id)
+                                redis_connector.rpush(
+                                    job_key("import_data_files"),
+                                    json.dumps(
+                                        {
+                                            "ident_cely": ident_cely,
+                                            "file_name": filename,
+                                            "size_mb": round(result["size_mb"], 3),
+                                            "additional_info_tr": translation_value(
+                                                "cron.tasks.run_data_import.file_mime_type",
+                                                message=result["mimetype"],
+                                            ),
+                                        }
+                                    ),
+                                )
+                        if outcome.value:
+                            redis_connector.set(
+                                job_key("import_data_status_message_tr"),
+                                translation_value(
+                                    "cron.tasks.run_data_import.importing_file",
+                                    n=files_done,
+                                    total=len(import_files_list),
+                                    filename=filename,
+                                    ident_cely=ident_cely,
+                                ),
+                            )
+                        redis_connector.set(
+                            job_key("import_data_files_progress"), files_done, ex=IMPORT_DATA_RUNNING_TTL_SECONDS
+                        )
+                        # Both result maps are rewritten whole, so only every HISTORY_REDIS_UPDATE_INTERVAL files;
+                        # the final state is written after the file phase.
+                        if files_done - files_done_saved >= HISTORY_REDIS_UPDATE_INTERVAL:
+                            save_distribution_results()
+                            files_done_saved = files_done
+                    if lock_lost_error is not None:
+                        raise lock_lost_error
+                    if stopped:
+                        logger.info("cron.tasks.run_data_import.files.insert.stopped", extra={"job_id": job_id})
+                    if not stop_after_error() and not stopped:
+                        record_id = None
+                        filename = None
+                        fedora_transaction = None
+
+                        def refresh_related_metadata(related_item):
+                            """
+                            Obnoví metadata záznamu dotčeného nahranými soubory; běží ve vlákně ``run_parallel``.
+
+                            Metadata zapíše ve vlastní Fedora transakci a do historie záznamu přidá záznam
+                            o importu souborů. Při chybě transakci vrátí a chybu vyvolá dál.
+
+                            :param related_item: Dvojice ``((třída, pk), údaje záznamu)`` z
+                                ``pending_related_metadata``.
+                            :return: UID potvrzené Fedora transakce.
+                            """
+                            obj_class, obj_pk = related_item[0]
+                            refresh_transaction = None
+                            try:
+                                refresh_transaction = FedoraTransaction()
+                                obj = obj_class.objects.get(pk=obj_pk)
+                                obj.active_transaction = refresh_transaction
+                                obj.save_metadata(refresh_transaction)
+                                refresh_transaction.mark_transaction_as_closed()
+                                related_history_vazba = obj.history_vazba if isinstance(obj, User) else obj.historie
+                                Historie(
+                                    typ_zmeny=IMPORT,
+                                    uzivatel=transaction_user,
+                                    vazba=related_history_vazba,
+                                    poznamka=SouborMapper.get_file_name_for_mapper(SouborMapper),
+                                ).save()
+                            except Exception:
+                                if refresh_transaction is not None:
+                                    refresh_transaction.rollback_transaction()
+                                raise
+                            return refresh_transaction.uid
+
+                        for _related_index, ((obj_class, obj_pk), entry), outcome in run_parallel(
+                            list(pending_related_metadata.items()),
+                            refresh_related_metadata,
+                            workers=settings.FEDORA_IMPORT_FILE_WORKERS,
+                            should_stop=should_stop_parallel_phase,
+                        ):
+                            if outcome.status is OutcomeStatus.UNATTEMPTED:
+                                continue
+                            if outcome.status is OutcomeStatus.FAILED:
+                                related_metadata_log_context = {
+                                    "related_metadata_model": obj_class._meta.label,
+                                    "related_metadata_pk": obj_pk,
+                                    "related_metadata_ident_cely": entry["ident_cely"],
+                                }
+                                error_result = report_file_phase_error(outcome.error, outcome.traceback)
+                                for rid in entry["record_ids"]:
+                                    if import_fedora_result.get(rid) == [fedora_waiting_data_import_id]:
+                                        import_fedora_result[rid] = [error_result]
+                                continue
                             for rid in entry["record_ids"]:
                                 if import_fedora_result.get(rid) == [fedora_waiting_data_import_id]:
                                     import_fedora_result[rid] = []
@@ -3472,181 +4061,48 @@ def run_data_import(job_id, user_id, lock_token):
                                     translation_value(
                                         "cron.tasks.run_data_import.fedora_record",
                                         raw=True,
-                                        message="{} ({})".format(fedora_transaction.uid, entry["ident_cely"]),
+                                        message="{} ({})".format(outcome.value, entry["ident_cely"]),
                                     )
                                 )
-                            redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
-                    if not failed and not stopped and (import_distributions_list or import_paradata_list):
+                        related_metadata_log_context = {}
+                        if lock_lost_error is not None:
+                            raise lock_lost_error
+                    if not stop_after_error() and not stopped and (import_distributions_list or import_paradata_list):
                         try:
                             import_distributions_and_paradata()
                         finally:
                             # Throttled writes may lag; the last state must reach the report on every exit.
                             save_distribution_results()
-                except SouborMissingRepositoryUuidError as err:
-                    if fedora_transaction is not None:
-                        fedora_transaction.rollback_transaction()
-                    logger.error(
-                        "cron.tasks.run_data_import.files.missing_repository_uuid",
-                        extra={
-                            "error": err,
-                            "job_id": job_id,
-                            "file": filename,
-                            "pk": err.soubor_pk,
-                            **related_metadata_log_context,
-                        },
-                    )
-                    if record_id is not None:
-                        import_fedora_result[record_id] = [
-                            translation_value("cron.tasks.run_data_import.error.raw", raw=True, message=str(err))
-                        ]
-                        redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
-                    redis_connector.set(job_key("import_data_stop"), 1)
-                    redis_connector.set(
-                        job_key("import_data_status_message_tr"),
-                        translation_value("cron.tasks.run_data_import.failed_missing_repository_uuid"),
-                    )
-                    failed = True
-                except SouborMimeUnsupportedError as err:
-                    if fedora_transaction is not None:
-                        fedora_transaction.rollback_transaction()
-                    logger.error(
-                        "cron.tasks.run_data_import.files.mime_unsupported",
-                        extra={
-                            "error": err,
-                            "job_id": job_id,
-                            "file": filename,
-                            **related_metadata_log_context,
-                            "mime_type": err.mime_type,
-                        },
-                    )
-                    if record_id is not None:
-                        import_fedora_result[record_id] = [
-                            translation_value("cron.tasks.run_data_import.error.raw", raw=True, message=str(err))
-                        ]
-                        redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
-                    redis_connector.set(job_key("import_data_stop"), 1)
-                    redis_connector.set(
-                        job_key("import_data_status_message_tr"),
-                        translation_value("cron.tasks.run_data_import.failed_mime_unsupported"),
-                    )
-                    failed = True
-                except SouborMimeExtensionMismatchError as err:
-                    if fedora_transaction is not None:
-                        fedora_transaction.rollback_transaction()
-                    logger.error(
-                        "cron.tasks.run_data_import.files.mime_extension_mismatch",
-                        extra={
-                            "error": err,
-                            "job_id": job_id,
-                            "file": filename,
-                            **related_metadata_log_context,
-                            "mime_type": err.mime_type,
-                        },
-                    )
-                    if record_id is not None:
-                        import_fedora_result[record_id] = [
-                            translation_value("cron.tasks.run_data_import.error.raw", raw=True, message=str(err))
-                        ]
-                        redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
-                    redis_connector.set(job_key("import_data_stop"), 1)
-                    redis_connector.set(
-                        job_key("import_data_status_message_tr"),
-                        translation_value("cron.tasks.run_data_import.failed_mime_extension_mismatch"),
-                    )
-                    failed = True
-                except SouborMimeNotAllowedError as err:
-                    if fedora_transaction is not None:
-                        fedora_transaction.rollback_transaction()
-                    logger.error(
-                        "cron.tasks.run_data_import.files.mime_not_allowed",
-                        extra={
-                            "error": err,
-                            "job_id": job_id,
-                            "file": filename,
-                            **related_metadata_log_context,
-                            "mime_type": err.mime_type,
-                            "info": err.navazany_ident_cely,
-                        },
-                    )
-                    if record_id is not None:
-                        import_fedora_result[record_id] = [
-                            translation_value("cron.tasks.run_data_import.error.raw", raw=True, message=str(err))
-                        ]
-                        redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
-                    redis_connector.set(job_key("import_data_stop"), 1)
-                    redis_connector.set(
-                        job_key("import_data_status_message_tr"),
-                        translation_value("cron.tasks.run_data_import.failed_mime_not_allowed"),
-                    )
-                    failed = True
-                except FedoraError as err:
-                    if fedora_transaction is not None:
-                        fedora_transaction.rollback_transaction()
-                    fedora_error_stack = traceback.format_exc()
-                    logger.error(
-                        "cron.tasks.run_data_import.files.fedora_error",
-                        extra={
-                            "error": err,
-                            "job_id": job_id,
-                            "file": filename,
-                            "traceback": fedora_error_stack,
-                            **related_metadata_log_context,
-                        },
-                    )
-                    fedora_error_result = translation_value(
-                        "cron.tasks.run_data_import.fedora_error",
-                        raw=True,
-                        message="{}: {}".format(_("cron.tasks.run_data_import.fedora_error"), fedora_error_stack),
-                    )
-                    if record_id is not None:
-                        import_fedora_result[record_id] = [fedora_error_result]
-                        redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
-                    redis_connector.set(job_key("import_data_stop"), 1)
-                    redis_connector.set(
-                        job_key("import_data_status_message_tr"),
-                        translation_value("cron.tasks.run_data_import.failed_during_fedora"),
-                    )
-                    failed = True
                 except ImportLockLostError:
                     if fedora_transaction is not None:
                         fedora_transaction.rollback_transaction()
                     raise
                 except Exception as err:
-                    if fedora_transaction is not None:
-                        fedora_transaction.rollback_transaction()
-                    error_stack = traceback.format_exc()
-                    logger.error(
-                        "cron.tasks.run_data_import.directory_error",
-                        extra={
-                            "error": err,
-                            "job_id": job_id,
-                            "file": filename,
-                            "traceback": error_stack,
-                            **related_metadata_log_context,
-                        },
-                    )
-                    error_result = translation_value(
-                        "cron.tasks.run_data_import.cannot_read_from_directory",
-                        raw=True,
-                        message="{}: {}".format(
-                            _("cron.tasks.run_data_import.cannot_read_from_directory"), error_stack
-                        ),
-                    )
-                    if record_id is not None:
-                        import_fedora_result[record_id] = [error_result]
-                        redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
-                    redis_connector.set(job_key("import_data_stop"), 1)
-                    redis_connector.set(
-                        job_key("import_data_status_message_tr"),
-                        translation_value("cron.tasks.run_data_import.cannot_read_from_directory"),
-                    )
-                    failed = True
+                    # An error outside a single file (e.g. a Redis write) always stops the import.
+                    stop_when_error = True
+                    report_file_phase_error(err)
+                finally:
+                    # The file phase writes its results only every HISTORY_REDIS_UPDATE_INTERVAL files; the final
+                    # state must reach the report on every exit.
+                    save_distribution_results()
 
-        if failed:
+        if failed and (stop_when_error or stopped):
             redis_connector.set(
                 job_key("import_data_progress"),
                 IMPORT_PROGRESS_PHASE_FAILED,
                 ex=IMPORT_DATA_RUNNING_TTL_SECONDS,
+            )
+        elif failed:
+            # Import pokračoval po chybách až do konce: průběh je úplný, terminální fáze zůstane ``failed``
+            # (stránka ji ukáže červeným ukazatelem) a jednotlivé chyby jsou u řádků v reportu.
+            redis_connector.set(
+                job_key("import_data_progress"),
+                IMPORT_PROGRESS_PHASE_FINISHED,
+                ex=IMPORT_DATA_RUNNING_TTL_SECONDS,
+            )
+            redis_connector.set(
+                job_key("import_data_status_message_tr"),
+                translation_value("cron.tasks.run_data_import.finished_with_errors"),
             )
         elif not stopped:
             redis_connector.set(
@@ -3900,6 +4356,7 @@ _ruian_sync_lock = ruian_sync_lock
 
 
 @shared_task
+@skip_while_data_import_running
 def sync_ruian_changes(reassign_records: bool = True):
     """
     Periodická aktualizace heslářů RÚIAN podle denních změnových VFR souborů.

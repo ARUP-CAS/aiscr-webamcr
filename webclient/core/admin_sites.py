@@ -391,19 +391,38 @@ class AmcrCustomAdminSite(admin.AdminSite):
             ImportDataAdminForm.PERFORMED_ACTION_DELETE: _("core.forms.ImportDataAdminForm.delete"),
         }
 
+    @staticmethod
+    def _import_directory_settings():
+        """
+        Načte nastavení importu z ``CustomAdminSettings`` (``import_directory_settings``).
+
+        :return: Slovník nastavení; prázdný, pokud nastavení chybí nebo není platný JSON.
+        """
+        try:
+            import_directory_settings_obj = CustomAdminSettings.objects.get(item_id="import_directory_settings")
+            return json.loads(import_directory_settings_obj.value)
+        except (CustomAdminSettings.DoesNotExist, json.JSONDecodeError, ValueError):
+            return {}
+
     def _import_directory_configured(self):
         """
         Zjistí, zda je nakonfigurovaný a dostupný adresář pro import binárních souborů.
 
         :return: ``True``, pokud je ``DIRECTORY_PATH`` nastavený a ukazuje na existující adresář.
         """
-        try:
-            import_directory_settings_obj = CustomAdminSettings.objects.get(item_id="import_directory_settings")
-            import_directory_settings = json.loads(import_directory_settings_obj.value)
-            import_directory_path = import_directory_settings.get("DIRECTORY_PATH")
-            return bool(import_directory_path and os.path.isdir(import_directory_path))
-        except (CustomAdminSettings.DoesNotExist, json.JSONDecodeError, ValueError, KeyError):
-            return False
+        import_directory_path = self._import_directory_settings().get("DIRECTORY_PATH")
+        return bool(import_directory_path and os.path.isdir(import_directory_path))
+
+    def _import_data_form(self):
+        """
+        Vytvoří prázdný formulář importu s výchozími hodnotami pro prázdné buňky z nastavení importu.
+
+        Výchozí hodnoty jsou v klíči ``NULL_VALUES`` v ``import_directory_settings`` jako text oddělený
+        čárkou (např. ``"NA, null"``); bez něj je pole prázdné a jako prázdná hodnota se načte jen prázdná buňka.
+
+        :return: Instance ``ImportDataAdminForm``.
+        """
+        return ImportDataAdminForm(initial={"null_values": self._import_directory_settings().get("NULL_VALUES", "")})
 
     def _render_lock_busy(self, request, context):
         """
@@ -427,7 +446,8 @@ class AmcrCustomAdminSite(admin.AdminSite):
         """
         Vykreslí polling UI navázané na běžící nebo terminální importní úlohu ``job_id``.
 
-        Do kontextu vkládá pouze ne-datové položky (URL, popisek akce, konfigurace adresáře);
+        Do kontextu vkládá pouze ne-datové položky (URL, popisek akce, volbu pokračování po chybě,
+        hodnotu pro prázdné buňky, konfigurace adresáře);
         veškerá importní a validační data si stránka tahá z progress endpointu.
 
         :param request: HTTP požadavek.
@@ -447,6 +467,9 @@ class AmcrCustomAdminSite(admin.AdminSite):
         context["performed_action_label"] = self._import_performed_action_labels().get(
             performed_action, performed_action
         )
+        # Volba z formuláře, aby admin viděl, zda import po chybě pokračuje; bez klíče import končí.
+        context["continue_on_error"] = self.redis_connector.get(f"import_stop_when_error_{job_id}") == "0"
+        context["null_values"] = json.loads(self.redis_connector.get(f"import_null_values_{job_id}") or "[]")
         context["import_directory_configured"] = self._import_directory_configured()
         return TemplateResponse(request, "admin/import_data/import_data.html", context)
 
@@ -510,7 +533,7 @@ class AmcrCustomAdminSite(admin.AdminSite):
 
         # Maintenance gate: reject uploads outside maintenance mode.
         if not maintenance:
-            context["form"] = ImportDataAdminForm()
+            context["form"] = self._import_data_form()
             return TemplateResponse(request, "admin/import_data/import_data.html", context)
 
         # Report-directory gate: the XLSX report is the durable record of every run (customer
@@ -534,6 +557,8 @@ class AmcrCustomAdminSite(admin.AdminSite):
                 return TemplateResponse(request, "admin/import_data/import_data.html", context)
             context["form"] = form
             performed_action = form.cleaned_data["performed_action"]
+            stop_when_error = not form.cleaned_data["continue_on_error"]
+            null_values = form.cleaned_data["null_values"]
             data_file = form.cleaned_data.get("data_file")
             if not data_file:
                 context["error_message"] = _("core.admin.import_data.error.import_error")
@@ -570,6 +595,8 @@ class AmcrCustomAdminSite(admin.AdminSite):
                 ex=ttl,
             )
             self.redis_connector.set(f"import_performed_action_{job_id}", performed_action, ex=ttl)
+            self.redis_connector.set(f"import_stop_when_error_{job_id}", int(stop_when_error), ex=ttl)
+            self.redis_connector.set(f"import_null_values_{job_id}", json.dumps(null_values), ex=ttl)
 
             chunk_count = 0
             try:
@@ -622,7 +649,7 @@ class AmcrCustomAdminSite(admin.AdminSite):
             )
             return self._render_import_polling_ui(request, context, job_id)
 
-        context["form"] = ImportDataAdminForm()
+        context["form"] = self._import_data_form()
         return TemplateResponse(request, "admin/import_data/import_data.html", context)
 
     def import_reports(self, request):
