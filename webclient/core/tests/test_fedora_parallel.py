@@ -198,6 +198,52 @@ class RunParallelTest(SimpleTestCase):
             [OutcomeStatus.SUCCESS] * 2 + [OutcomeStatus.UNATTEMPTED] * 4,
         )
 
+    def test_early_exit_cancels_queued_tasks_and_sets_abort_event(self):
+        """Výjimka uvnitř fáze nespustí úlohy z fronty a nastaví ``abort_event`` rozběhnutým úlohám."""
+        started = []
+        saw_abort = []
+        abort_event = threading.Event()
+        both_running = threading.Barrier(2, timeout=5)
+        calls = 0
+
+        def task(item):
+            started.append(item)
+            # Items 0 and 1 occupy both workers, so items 2 and 3 stay queued until the failure.
+            both_running.wait()
+            saw_abort.append(abort_event.wait(timeout=5))
+            return item
+
+        def should_stop():
+            nonlocal calls
+            calls += 1
+            if calls > 1:
+                raise RuntimeError("redis down")
+            return False
+
+        with patch("core.fedora_parallel._WAIT_TIMEOUT", 0.01):
+            with self.assertRaises(RuntimeError):
+                list(run_parallel(range(6), task, workers=2, should_stop=should_stop, abort_event=abort_event))
+
+        self.assertEqual(sorted(started), [0, 1])
+        self.assertEqual(saw_abort, [True, True])
+
+    def test_consumer_exception_sets_abort_event(self):
+        """Výjimka v těle smyčky volajícího nastaví ``abort_event`` úloze, která ještě běží."""
+        abort_event = threading.Event()
+        saw_abort = []
+
+        def task(item):
+            if item == 1:
+                saw_abort.append(abort_event.wait(timeout=5))
+            return item
+
+        with patch("core.fedora_parallel._QUEUED_PER_WORKER", 1):
+            with self.assertRaises(RuntimeError):
+                for _ in run_parallel(range(2), task, workers=2, should_stop=lambda: False, abort_event=abort_event):
+                    raise RuntimeError("redis down")
+
+        self.assertEqual(saw_abort, [True])
+
     def test_should_stop_before_start_runs_nothing(self):
         """Požadavek na zastavení před první položkou nic nespustí."""
         started = []

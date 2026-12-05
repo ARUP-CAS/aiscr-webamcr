@@ -135,7 +135,12 @@ def _run_task(task: Callable[[Any], Any], item: Any, worker_connections: _Worker
 
 
 def run_parallel(
-    items: Iterable[Any], task: Callable[[Any], Any], *, workers: int, should_stop: Callable[[], bool]
+    items: Iterable[Any],
+    task: Callable[[Any], Any],
+    *,
+    workers: int,
+    should_stop: Callable[[], bool],
+    abort_event: threading.Event | None = None,
 ) -> Iterator[tuple[int, Any, Outcome]]:
     """
     Zpracuje položky souběžně v nejvýš ``workers`` vláknech a vrací výsledky, jak dobíhají.
@@ -147,6 +152,10 @@ def run_parallel(
     ``should_stop`` se volá v hlavním vlákně před první položkou, po převzetí výsledků a pak nejméně
     jednou za ``_WAIT_TIMEOUT`` sekund.
 
+    Když fáze skončí předčasně – volající přestane číst výsledky (výjimka v těle jeho smyčky, ``break``)
+    nebo výjimku vyvolá ``should_stop`` –, úlohy čekající ve frontě se zruší bez spuštění a nastaví se
+    ``abort_event``, aby rozběhnuté úlohy mohly skončit dřív; jejich výsledky už nikdo nepřevezme.
+
     Úlohy běží v kopii kontextu volajícího (``contextvars``), aby se ve vláknech uplatnily
     kontextové proměnné, např. odložení aktualizace DigiArchivu během importu.
 
@@ -157,6 +166,9 @@ def run_parallel(
     :param task: Funkce zpracovávající jednu položku; její výjimka znamená neúspěch položky.
     :param workers: Nejvyšší počet souběžně zpracovávaných položek.
     :param should_stop: Funkce vracející ``True``, když se už nemají spouštět další položky.
+    :param abort_event: Událost nastavená při předčasném ukončení fáze; úloha zpracovávající více kroků
+        ji může ověřovat mezi kroky. Při ``workers <= 1`` se nenastavuje, protože úloha běží v hlavním
+        vlákně a mezi položkami nic rozběhnutého nezůstává.
     :return: Iterátor trojic ``(index položky, položka, Outcome)``, každá položka právě jednou.
     """
     items = list(items)
@@ -164,6 +176,7 @@ def run_parallel(
         yield from _run_inline(items, task, should_stop)
         return
     stopped = False
+    finished = False
     next_index = 0
     running = {}
     worker_connections = _WorkerConnections()
@@ -187,7 +200,15 @@ def run_parallel(
             for future in done:
                 index = running.pop(future)
                 yield index, items[index], future.result()
+        finished = True
     finally:
+        if not finished:
+            # Cancel the queued items before signalling the running ones, so a worker freed by the abort
+            # cannot pick up a queued item; cancel() leaves running and finished futures untouched.
+            for future in running:
+                future.cancel()
+            if abort_event is not None:
+                abort_event.set()
         executor.shutdown(wait=True)
         worker_connections.close_all()
     for index in range(next_index, len(items)):

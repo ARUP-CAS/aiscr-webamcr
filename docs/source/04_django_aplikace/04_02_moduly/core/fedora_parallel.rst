@@ -74,7 +74,7 @@ Funkce
        nepoužitelná, zbytek až po fázi. V hlavním vlákně ``None``, spojení se nezavírají.
    :return: ``SUCCESS`` s návratovou hodnotou úlohy, nebo ``FAILED`` s výjimkou a výpisem zásobníku.
 
-.. py:function:: run_parallel(items, task, *, workers, should_stop)
+.. py:function:: run_parallel(items, task, *, workers, should_stop, abort_event)
 
    Zpracuje položky souběžně v nejvýš ``workers`` vláknech a vrací výsledky, jak dobíhají.
 
@@ -84,6 +84,10 @@ Funkce
    položky sám nic nezastaví; zda se po chybě pokračuje, rozhoduje volající přes ``should_stop``.
    ``should_stop`` se volá v hlavním vlákně před první položkou, po převzetí výsledků a pak nejméně
    jednou za ``_WAIT_TIMEOUT`` sekund.
+
+   Když fáze skončí předčasně – volající přestane číst výsledky (výjimka v těle jeho smyčky, ``break``)
+   nebo výjimku vyvolá ``should_stop`` –, úlohy čekající ve frontě se zruší bez spuštění a nastaví se
+   ``abort_event``, aby rozběhnuté úlohy mohly skončit dřív; jejich výsledky už nikdo nepřevezme.
 
    Úlohy běží v kopii kontextu volajícího (``contextvars``), aby se ve vláknech uplatnily
    kontextové proměnné, např. odložení aktualizace DigiArchivu během importu.
@@ -95,6 +99,9 @@ Funkce
    :param task: Funkce zpracovávající jednu položku; její výjimka znamená neúspěch položky.
    :param workers: Nejvyšší počet souběžně zpracovávaných položek.
    :param should_stop: Funkce vracející ``True``, když se už nemají spouštět další položky.
+   :param abort_event: Událost nastavená při předčasném ukončení fáze; úloha zpracovávající více kroků
+       ji může ověřovat mezi kroky. Při ``workers <= 1`` se nenastavuje, protože úloha běží v hlavním
+       vlákně a mezi položkami nic rozběhnutého nezůstává.
    :return: Iterátor trojic ``(index položky, položka, Outcome)``, každá položka právě jednou.
 
 .. py:function:: _run_inline(items, task, should_stop)

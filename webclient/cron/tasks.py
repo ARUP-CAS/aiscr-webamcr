@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import subprocess
+import threading
 import time
 import traceback
 import zipfile
@@ -3884,8 +3885,9 @@ def run_data_import(job_id, user_id, lock_token):
                         Nahraje postupně všechny soubory jednoho vlastníka; běží ve vlákně ``run_parallel``.
 
                         Soubory jednoho vlastníka tak nikdy nezapisují do Fedory souběžně. Před každým souborem
-                        ověří zastavení uživatelem; po chybě souboru při volbě „zastavit po chybě“ další soubory
-                        vlastníka už nenahraje.
+                        ověří zastavení uživatelem a předčasné ukončení fáze (``files_abort``, např. po chybě
+                        zápisu do Redisu v hlavním vlákně), jejíž výsledky by už nikdo nepřevzal; po chybě
+                        souboru při volbě „zastavit po chybě“ další soubory vlastníka už nenahraje.
 
                         :param owner_group: Slovník vlastníka s ``ident_cely`` a ``files``, seznamem dvojic
                             ``(pořadí souboru v importu, Soubor)`` v pořadí importu.
@@ -3894,7 +3896,7 @@ def run_data_import(job_id, user_id, lock_token):
                         """
                         results = []
                         for file_index, soubor in owner_group["files"]:
-                            if redis_connector.get(job_key("import_data_stop")) is not None:
+                            if files_abort.is_set() or redis_connector.get(job_key("import_data_stop")) is not None:
                                 break
                             logger.debug(
                                 "cron.tasks.run_data_import.files.import_started",
@@ -3924,11 +3926,13 @@ def run_data_import(job_id, user_id, lock_token):
                         owner_group["files"].append((file_index, soubor))
                     files_done = 0
                     files_done_saved = 0
+                    files_abort = threading.Event()
                     for _owner_index, owner_group, outcome in run_parallel(
                         list(owner_groups.values()),
                         upload_owner_files,
                         workers=settings.FEDORA_IMPORT_FILE_WORKERS,
                         should_stop=should_stop_parallel_phase,
+                        abort_event=files_abort,
                     ):
                         if outcome.status is OutcomeStatus.UNATTEMPTED:
                             continue
