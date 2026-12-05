@@ -69,7 +69,7 @@ Then it advances file progress by the owner's file count and saves the throttled
 
 ### D5. Parallel metadata refresh
 
-The refresh loop over `pending_related_metadata` becomes `run_parallel` with one record per task and `FEDORA_IMPORT_FILE_WORKERS`. The task loads the record, writes its metadata in its own transaction (rolling it back on an error), saves the `Historie` entry and returns the transaction `uid`. The main thread fills `import_fedora_result` for the affected rows and reports errors as today.
+The refresh loop over `pending_related_metadata` becomes `run_parallel` with one record per task and `FEDORA_IMPORT_FILE_WORKERS`. The task loads the record, writes its metadata through `save_metadata_with_deferred_link`, the same helper the metadata phase's task uses, saves the `Historie` entry and returns the record transaction's `uid`. The helper sets `defer_fedora_link`, so a missing `/model/{model}/member` link is created in a second transaction after the record transaction commits, as in the metadata phase (FCREPO-4109), and it rolls back whichever transaction is open on an error. The main thread fills `import_fedora_result` for the affected rows and reports errors as today.
 
 ### D6. Settings
 

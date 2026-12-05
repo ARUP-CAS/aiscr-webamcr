@@ -283,8 +283,11 @@ class RunDataImportSouborTest(RunDataImportMapperTestBase):
         from dokument.models import Dokument
 
         def failing_refresh(instance, *args, **kwargs):
-            # The metadata phase sets defer_fedora_link; the refresh loads the record fresh without it.
-            if isinstance(instance, Dokument) and not instance.defer_fedora_link:
+            # Only the refresh runs after the file phase has created the Soubor; the metadata phase runs before it.
+            if (
+                isinstance(instance, Dokument)
+                and Soubor.objects.filter(vazba=instance.soubory, nazev="refresh-failure.txt").exists()
+            ):
                 raise FedoraError("http://fedora.test", "Simulované selhání obnovy metadat.", 500)
 
         fake_redis, _ = self._run_soubor_import(
@@ -298,6 +301,36 @@ class RunDataImportSouborTest(RunDataImportMapperTestBase):
         (error,) = [json.loads(item) for item in reported]
         self.assertEqual(error["id"], "cron.tasks.run_data_import.fedora_error")
         self.assertIn("Simulované selhání obnovy metadat.", error["params"]["message"])
+
+    def test_related_metadata_refresh_creates_missing_link_in_separate_transaction(self):
+        """Obnova metadat navázaného záznamu založí chybějící link až v samostatné transakci po commitu."""
+        from dokument.models import Dokument
+
+        refresh_transactions = []
+
+        def refresh_without_link(instance, fedora_transaction, *args, **kwargs):
+            # Only the refresh runs after the file phase has created the Soubor; the metadata phase runs before it.
+            if (
+                isinstance(instance, Dokument)
+                and Soubor.objects.filter(vazba=instance.soubory, nazev="refresh-link.txt").exists()
+            ):
+                self.assertTrue(instance.defer_fedora_link)
+                instance.fedora_link_missing = True
+                refresh_transactions.append(fedora_transaction)
+
+        fake_redis, _ = self._run_soubor_import(
+            [{"vazba": self.dokument.ident_cely, "nazev": "refresh-link.txt"}],
+            save_metadata_side_effect=refresh_without_link,
+        )
+
+        self.assert_import_success(fake_redis)
+        (refresh_transaction,) = refresh_transactions
+        (link_connector,) = [c for c in self.connector_instances if c.create_link.called]
+        link_record, link_transaction = link_connector.init_args
+        self.assertEqual(link_record.pk, self.dokument.pk)
+        self.assertIsNot(link_transaction, refresh_transaction)
+        refresh_transaction.mark_transaction_as_closed.assert_called_once_with()
+        link_transaction.mark_transaction_as_closed.assert_called_once_with()
 
     def test_insert_soubor_history_note_contains_only_file_name(self):
         """Poznámka historie importovaného souboru obsahuje jen název souboru, ne cestu na svazku."""
