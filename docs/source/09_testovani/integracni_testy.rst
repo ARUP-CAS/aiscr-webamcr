@@ -108,17 +108,20 @@ selže s ``AttributeError`` na chybějícím ``settings.FEDORA_INTEGRATION_TESTS
        --settings=webclient.settings.dev \
        --testrunner django.test.runner.DiscoverRunner
 
-Ve vývojovém Dockeru lze použít stejný tvar jako u testů Fedory; kontejner settings modul
+Pro lokální cíl přidejte ``--debug-mode``. Standardní Django test runner totiž jinak
+přepne ``DEBUG`` na ``False``; test sám DEBUG nezapíná. Pro vzdálenou testovací aplikaci
+není ``--debug-mode`` potřeba a DEBUG může zůstat vypnutý.
+
+Ve vývojovém Dockeru lze PAS test spustit jen proti vzdálené testovací aplikaci
+``https://amcr-test.aiscr.cz``. Compose soubor neobsahuje nginx a ``127.0.0.1`` v kontejneru
+``web`` je jeho vlastní loopback: na portu ``8080`` nic neposlouchá a port ``8000`` vede
+přímo na ``runserver_plus`` mimo limit nginx, který test ověřuje. Kontejner settings modul
 nastavuje sám a vstupy PAS testu se předají přes ``-e``::
 
    docker compose -f docker-compose-dev-local-db-all-containers.yml exec \
        -e PAS_UPLOAD_BASE_URL -e PAS_UPLOAD_IDENT_CELY \
        web python manage.py test api.tests.test_upload_foto_integration \
-       --testrunner django.test.runner.DiscoverRunner --debug-mode
-
-Pro lokální cíl přidejte ``--debug-mode``. Standardní Django test runner totiž jinak
-přepne ``DEBUG`` na ``False``; test sám DEBUG nezapíná. Pro vzdálenou testovací aplikaci
-není ``--debug-mode`` potřeba a DEBUG může zůstat vypnutý.
+       --testrunner django.test.runner.DiscoverRunner
 
 Fedora — spuštění v Dockeru
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
