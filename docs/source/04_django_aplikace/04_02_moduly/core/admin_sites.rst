@@ -123,6 +123,29 @@ Třídy
       :return: ``TemplateResponse`` se seznamem reportů a odkazy ke stažení.
       :raises PermissionDenied: Pokud přihlášený uživatel není superuživatel.
 
+   .. py:method:: db_copy()
+
+      Stránka kopie DB: stav průběžné kopie, poslední selhání, snapshoty, schémata čekající na smazání a akce.
+
+      Schémata čekající na smazání (pracovní a vyřazená) mají velikost a stav: pracovní schéma běžící
+      úlohy, schéma držené jiným spojením, nebo schéma, které smaže příští úloha; smazat je ze stránky
+      nelze. Akce ``refresh`` a ``snapshot`` zařadí Celery úlohu, ``delete`` smaže snapshot hned. Žádná akce
+      nezačne, když zámek importu drží hromadný import nebo jiná úloha kopie; heslo zapisujícího účtu
+      se nikde nezobrazuje.
+
+      :param request: HTTP požadavek; ``POST`` s polem ``action`` provede akci.
+      :return: ``TemplateResponse`` stránky kopie DB.
+      :raises PermissionDenied: Pokud přihlášený uživatel není superuživatel.
+
+   .. py:method:: _db_copy_action()
+
+      Provede akci stránky kopie DB.
+
+      :param request: ``POST`` požadavek s polem ``action`` (``refresh``, ``snapshot``, ``delete``)
+          a u snapshotu polem ``name``.
+      :param db_copy_jobs: Modul ``core.db_copy.jobs``.
+      :return: Dvojice ``(důvod {"id", "params"}, je_chyba)`` pro zprávu na stránce.
+
    .. py:method:: get_urls()
 
       Vrátí vlastní URL cesty admin site pro hromadné operace.

@@ -311,6 +311,44 @@ Funkce
    postavit alert v monitoringu. Výsledek se neukládá, aby nepřibývaly záznamy
    v ``django_celery_results``.
 
+.. py:function:: _db_copy_outcome(outcome)
+
+   Převede výsledek úlohy kopie DB na serializovatelný slovník pro výsledek Celery úlohy.
+
+   :param outcome: Výsledek :class:`core.db_copy.jobs.JobOutcome`.
+   :return: Slovník ``started``, ``succeeded``, ``reason`` a ``warnings``.
+
+.. py:function:: db_copy_refresh(trigger)
+
+   Obnoví průběžnou kopii DB (schéma ``aktualni``) z jednoho snapshotu produkce.
+
+   Spouští ji superadmin tlačítkem „Obnovit nyní“ na stránce kopie DB; úloha nezačne, když běží hromadný
+   import nebo jiná úloha kopie (sdílený zámek importu).
+
+   :param trigger: Původ spuštění pro log (``manual`` nebo ``schedule``).
+   :return: Výsledek úlohy, viz :func:`_db_copy_outcome`.
+
+.. py:function:: db_copy_snapshot(name)
+
+   Vytvoří pojmenovaný snapshot kopie DB jako samostatné schéma.
+
+   :param name: Název snapshotu zadaný superadminem.
+   :return: Výsledek úlohy, viz :func:`_db_copy_outcome`.
+
+.. py:function:: db_copy_delete_snapshot(name)
+
+   Smaže pojmenovaný snapshot kopie DB; snapshoty se jinak nemažou.
+
+   :param name: Název snapshotu.
+   :return: Výsledek úlohy, viz :func:`_db_copy_outcome`.
+
+.. py:function:: db_copy_schedule_tick()
+
+   Plánovač kopie DB, který beat spouští každých 15 minut (``CELERY_BEAT_SCHEDULE``).
+
+   Spustí obnovu průběžné kopie, jakmile dnes uplynul čas z nastavení kopie a poslední úspěšná obnova
+   skončila před ním; když obnova nemůže začít (běží import), zkusí to další tik.
+
 .. py:function:: _normalize_import_file_name(name)
 
    Normalizuje název souboru ze ZIP archivu na formát pro porovnání s mapery.
