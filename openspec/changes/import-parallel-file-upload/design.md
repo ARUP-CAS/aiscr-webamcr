@@ -96,4 +96,4 @@ The existing `test_run_data_import_soubor.py` tests run unchanged with workers f
 ## Migration Plan
 
 - **Deploy:** no migration. The default is 4 workers.
-- **Rollback without a deploy:** set `FEDORA_IMPORT_FILE_WORKERS=1`. Files are then uploaded inline and in order as before.
+- **Rollback without a deploy:** set `FEDORA_IMPORT_FILE_WORKERS=1`. Files are then uploaded inline, one at a time, in owner-group order.

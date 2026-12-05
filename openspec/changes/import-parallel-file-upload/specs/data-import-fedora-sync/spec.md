@@ -24,7 +24,7 @@ The import SHALL upload the binary files of different owners concurrently, with 
 - **AND** the owner's other files are still processed
 
 ### Requirement: Configurable file worker count
-The number of owners processed at once in the file phase, and the number of records refreshed at once after it, SHALL come from the `FEDORA_IMPORT_FILE_WORKERS` setting. Its default SHALL be 4. A deployment SHALL be able to override it. A value of 1 SHALL give the serial behavior.
+The number of owners processed at once in the file phase, and the number of records refreshed at once after it, SHALL come from the `FEDORA_IMPORT_FILE_WORKERS` setting. Its default SHALL be 4. A deployment SHALL be able to override it. A value of 1 SHALL upload the files one at a time in the main thread.
 
 #### Scenario: Default
 - **WHEN** the import runs with no override
@@ -33,7 +33,8 @@ The number of owners processed at once in the file phase, and the number of reco
 #### Scenario: Serial fallback
 - **GIVEN** `FEDORA_IMPORT_FILE_WORKERS = 1`
 - **WHEN** the file phase runs
-- **THEN** files are uploaded one after another in import order, as before this change
+- **THEN** files are uploaded one after another in the main thread
+- **AND** owners are processed in the order of their first file, and each owner's files in their import order
 
 ### Requirement: Error handling in the parallel file phase
 A failed file SHALL be reported with the same error result as in a serial run. With "stop after error", the owner's remaining files SHALL NOT be processed, no further owner SHALL start, running owners SHALL finish their current file, and files of owners that never started SHALL be left out of the files report, as in a serial run that stops. With "continue after error", the owner's remaining files and all other owners SHALL still be processed.
