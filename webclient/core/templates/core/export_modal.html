@@ -54,7 +54,7 @@
           document.addEventListener('downloadComplete', () => {
               updateProgressBar(100,"");
               clearInterval(intervalId);
-              fetch(`{% url 'core:delete_temp_value' %}?temp_name=${redis_variable_name}`)
+              fetch(`{% url 'core:delete_temp_value' %}?temp_name=${encodeURIComponent(redis_variable_name)}`)
                   .catch(error => console.error('Error in Check Value Function:', error));
               setTimeout(() => {
                   $('#export-progress-modal').modal('hide')
@@ -78,7 +78,7 @@
           const file_name = getFileName(downloadUrl)
 
           const checkDownloadStatus = () => {
-              fetch(`{% url 'core:read_temp_value' %}?temp_name=${redis_variable_name}`)
+              fetch(`{% url 'core:read_temp_value' %}?temp_name=${encodeURIComponent(redis_variable_name)}`)
                   .then(response => response.json())
                   .then(data => {
                       updateProgressBar(data.percent,data.text);
@@ -87,7 +87,7 @@
           }
           
           const updateRedisDownloadAbort = () => {
-              fetch(`{% url 'core:abort_download_update_temp_value' %}?temp_name=${redis_variable_name}`)
+              fetch(`{% url 'core:abort_download_update_temp_value' %}?temp_name=${encodeURIComponent(redis_variable_name)}`)
                   .catch(error => console.error('Error in reset function:', error));
           }
 

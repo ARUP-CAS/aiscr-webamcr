@@ -559,6 +559,29 @@ Třídy
       :return: Vrací výsledek volání ``JsonResponse()``.
 
 
+.. py:class:: ExportTempValueMixin
+
+   Společný základ pohledů pracujících s dočasnými hodnotami exportu v Redis.
+
+   Vyžaduje přihlášení (anonym je přesměrován na přihlášení) a povoluje jen klíče
+   ``export_<e-mail>_<suffix>`` patřící přihlášenému uživateli, tj. stejný tvar jména,
+   jaký vytváří ``SearchListView.create_export``.
+
+   **Metody:**
+
+   .. py:method:: get_temp_name()
+
+      Vrací ``temp_name`` z GET parametrů, pokud patří přihlášenému uživateli.
+
+      :return: Jméno dočasné hodnoty, nebo ``None`` pokud nemá prefix ``export_<e-mail>_``.
+
+   .. py:method:: forbidden_response()
+
+      Vrací JSON odpověď se stavem 403 pro cizí nebo neplatné jméno dočasné hodnoty.
+
+      :return: ``JsonResponse`` se stavem 403.
+
+
 .. py:class:: ReadTempValueView
 
    Implementuje komponentu ``ReadTempValueView`` v rámci aplikace.

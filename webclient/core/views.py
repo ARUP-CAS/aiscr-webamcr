@@ -2410,7 +2410,38 @@ def check_soubor_vazba(typ_vazby, ident, id_zaznamu):
         raise ZaznamSouborNotmatching
 
 
-class ReadTempValueView(View):
+class ExportTempValueMixin(LoginRequiredMixin):
+    """
+    Společný základ pohledů pracujících s dočasnými hodnotami exportu v Redis.
+
+    Vyžaduje přihlášení (anonym je přesměrován na přihlášení) a povoluje jen klíče
+    ``export_<e-mail>_<suffix>`` patřící přihlášenému uživateli, tj. stejný tvar jména,
+    jaký vytváří ``SearchListView.create_export``.
+    """
+
+    def get_temp_name(self):
+        """
+        Vrací ``temp_name`` z GET parametrů, pokud patří přihlášenému uživateli.
+
+        :return: Jméno dočasné hodnoty, nebo ``None`` pokud nemá prefix ``export_<e-mail>_``.
+        """
+        temp_name = self.request.GET.get("temp_name", "")
+        prefix = f"export_{self.request.user.email.replace('@', '(at)')}_"
+        if temp_name.startswith(prefix):
+            return temp_name
+        return None
+
+    @staticmethod
+    def forbidden_response():
+        """
+        Vrací JSON odpověď se stavem 403 pro cizí nebo neplatné jméno dočasné hodnoty.
+
+        :return: ``JsonResponse`` se stavem 403.
+        """
+        return JsonResponse({"error": "Access to this temporary value is forbidden"}, status=403)
+
+
+class ReadTempValueView(ExportTempValueMixin, View):
     """Implementuje komponentu ``ReadTempValueView`` v rámci aplikace."""
 
     def get(self, request):
@@ -2422,8 +2453,8 @@ class ReadTempValueView(View):
             :return: Vrací výsledek volání ``JsonResponse()``.
         """
         r = RedisConnector.get_connection_decode()
-        temp_name = request.GET.get("temp_name", "")
-        if temp_name.startswith("export_"):
+        temp_name = self.get_temp_name()
+        if temp_name:
             value = r.get(temp_name)
             try:
                 return JsonResponse(json.loads(value))
@@ -2431,11 +2462,10 @@ class ReadTempValueView(View):
                 # Ošetření případu, kdy klíč v Redis neexistuje.
                 return JsonResponse({"percent": 0, "text": _("core.templates.core.export_modal.file_being_generated")})
         else:
-            # Vrátí JSON odpověď se stavem 403 (zakázáno).
-            return JsonResponse({"error": "Access to 'export_' prefixed keys is forbidden"}, status=403)
+            return self.forbidden_response()
 
 
-class DeleteTempValueView(View):
+class DeleteTempValueView(ExportTempValueMixin, View):
     """Implementuje komponentu ``DeleteTempValueView`` v rámci aplikace."""
 
     def get(self, request):
@@ -2447,17 +2477,16 @@ class DeleteTempValueView(View):
             :return: Vrací výsledek volání ``JsonResponse()``.
         """
         r = RedisConnector.get_connection()
-        temp_name = request.GET.get("temp_name", "")
-        if temp_name.startswith("export_"):
+        temp_name = self.get_temp_name()
+        if temp_name:
             r.delete(temp_name)
             logger.debug("core.views.ResetTempValueView.get.result", extra={"value": temp_name})
             return JsonResponse({"result": "success"})
         else:
-            # Vrátí JSON odpověď se stavem 403 (zakázáno).
-            return JsonResponse({"error": "Access to 'export_' prefixed keys is forbidden"}, status=403)
+            return self.forbidden_response()
 
 
-class AbortDownloadUpdateTempValueView(View):
+class AbortDownloadUpdateTempValueView(ExportTempValueMixin, View):
     """Implementuje komponentu ``AbortDownloadUpdateTempValueView`` v rámci aplikace."""
 
     def get(self, request):
@@ -2469,14 +2498,13 @@ class AbortDownloadUpdateTempValueView(View):
             :return: Vrací výsledek volání ``JsonResponse()``.
         """
         r = RedisConnector.get_connection()
-        temp_name = request.GET.get("temp_name", "")
-        if temp_name.startswith("export_"):
+        temp_name = self.get_temp_name()
+        if temp_name:
             r.set(temp_name + "_stat", -1, ex=3500)
             logger.debug("core.views.AbortDownloadUpdateTempValueView.get.result", extra={"value": temp_name})
             return JsonResponse({"result": "success"})
         else:
-            # Vrátí JSON odpověď se stavem 403 (zakázáno).
-            return JsonResponse({"error": "Access to 'export_' prefixed keys is forbidden"}, status=403)
+            return self.forbidden_response()
 
 
 class RosettaFileLevelMixinWithBackup(RosettaFileLevelMixin):
