@@ -198,6 +198,32 @@ class RunParallelTest(SimpleTestCase):
             [OutcomeStatus.SUCCESS] * 2 + [OutcomeStatus.UNATTEMPTED] * 4,
         )
 
+    def test_should_stop_is_called_while_running_tasks_drain(self):
+        """Po zastavení se ``should_stop`` volá dál, dokud rozběhnutá úloha nedoběhne (obnova zámku)."""
+        started = threading.Event()
+        stopped_calls = threading.Event()
+        calls_after_start = 0
+
+        def should_stop():
+            nonlocal calls_after_start
+            if not started.is_set():
+                return False
+            calls_after_start += 1
+            if calls_after_start >= 3:
+                stopped_calls.set()
+            return True
+
+        def task(item):
+            started.set()
+            # Finishes only after the stopped phase has called should_stop at least twice more.
+            return stopped_calls.wait(timeout=5)
+
+        with patch("core.fedora_parallel._WAIT_TIMEOUT", 0.01):
+            outcomes = [outcome for _, _, outcome in run_parallel([0], task, workers=2, should_stop=should_stop)]
+
+        self.assertEqual([outcome.status for outcome in outcomes], [OutcomeStatus.SUCCESS])
+        self.assertIs(outcomes[0].value, True)
+
     def test_early_exit_cancels_queued_tasks_and_sets_abort_event(self):
         """Výjimka uvnitř fáze nespustí úlohy z fronty a nastaví ``abort_event`` rozběhnutým úlohám."""
         started = []

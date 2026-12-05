@@ -2224,10 +2224,20 @@ def run_data_import(job_id, user_id, lock_token):
             vyžádané uživatelem se tu zaznamená stejně jako dřív v sériové smyčce; ztráta importního zámku
             se uloží do ``lock_lost_error`` a fáze ji vyvolá až po doběhnutí rozběhnutých úloh.
 
+            ``run_parallel`` ji volá i po zastavení, dokud rozběhnuté úlohy dobíhají; zámek se pak dál
+            obnovuje, aby reset importu (povolený až po pěti minutách bez obnovy) neuvolnil zámek, zatímco
+            úlohy ještě zapisují do Fedory a databáze.
+
             :return: ``True`` po chybě, zastavení uživatelem nebo ztrátě importního zámku.
             """
             nonlocal stopped, lock_lost_error
-            if stop_after_error() or stopped or lock_lost_error is not None:
+            if lock_lost_error is not None:
+                return True
+            if stop_after_error() or stopped:
+                try:
+                    refresh_import_lock()
+                except ImportLockLostError as err:
+                    lock_lost_error = err
                 return True
             if redis_connector.get(job_key("import_data_stop")) is not None:
                 stopped = True

@@ -150,7 +150,8 @@ def run_parallel(
     vrátí, neodeslané položky se nakonec vrátí také jako ``UNATTEMPTED``. Neúspěch
     položky sám nic nezastaví; zda se po chybě pokračuje, rozhoduje volající přes ``should_stop``.
     ``should_stop`` se volá v hlavním vlákně před první položkou, po převzetí výsledků a pak nejméně
-    jednou za ``_WAIT_TIMEOUT`` sekund.
+    jednou za ``_WAIT_TIMEOUT`` sekund, a to i po zastavení, dokud rozběhnuté úlohy dobíhají – volající
+    tak může dál obnovovat svůj zámek. Po prvním ``True`` už jeho návratová hodnota nic nemění.
 
     Když fáze skončí předčasně – volající přestane číst výsledky (výjimka v těle jeho smyčky, ``break``)
     nebo výjimku vyvolá ``should_stop`` –, úlohy čekající ve frontě se zruší bez spuštění a nastaví se
@@ -183,7 +184,8 @@ def run_parallel(
     executor = ThreadPoolExecutor(max_workers=workers)
     try:
         while True:
-            if not stopped and should_stop():
+            # Called also while running items drain after a stop, so the caller can keep its lock alive.
+            if should_stop() and not stopped:
                 stopped = True
                 for future in [future for future in running if future.cancel()]:
                     index = running.pop(future)
