@@ -213,36 +213,30 @@
   const datum_ukonceni = document.getElementById("id_datum_ukonceni")
 
   const specifikace = document.getElementById("id_specifikace_data");
-  if (specifikace.value == {{ heslar_specifikace_v_letech_presne }} || specifikace.value == {{ heslar_specifikace_v_letech_priblizne }}){
+  const nastavKalendare = (poLetech) => {
     $(".dateinput").datepicker('destroy')
-    datum_zahajeni.value = datum_zahajeni.value.slice(-4)
-    datum_ukonceni.value = datum_ukonceni.value.slice(-4)
     $(".dateinput").datepicker({
-      format: "yyyy",
-      viewMode: "years",
-        minViewMode: "years",
-      language: 'cs',
+      format: poLetech ? "yyyy" : "d.m.yyyy",
+      viewMode: poLetech ? "years" : "days",
+      minViewMode: poLetech ? "years" : "days",
       todayHighlight: true,
       endDate: new Date(2100,12,31)
-  })
-} 
+    })
+  }
+  const poLetech = specifikace.value == {{ heslar_specifikace_v_letech_presne }} || specifikace.value == {{ heslar_specifikace_v_letech_priblizne }};
+  if (poLetech){
+    datum_zahajeni.value = datum_zahajeni.value.slice(-4)
+    datum_ukonceni.value = datum_ukonceni.value.slice(-4)
+  }
+  nastavKalendare(poLetech)
 
   specifikace.addEventListener('change', function (event) {
     if (specifikace.value == {{ heslar_specifikace_v_letech_presne }} || specifikace.value == {{ heslar_specifikace_v_letech_priblizne }}){
-      $(".dateinput").datepicker('destroy')
       datum_zahajeni.value = datum_zahajeni.value.slice(-4)
       datum_ukonceni.value = datum_ukonceni.value.slice(-4)
-      $(".dateinput").datepicker({
-        format: "yyyy",
-        viewMode: "years",
-          minViewMode: "years",
-        language: 'cs',
-        todayHighlight: true,
-        endDate: new Date(2100,12,31)
-    })
+      nastavKalendare(true)
     }
     else {
-      $(".dateinput").datepicker('destroy')
       if (datum_zahajeni.value.length >= 4){
         datum_zahajeni.value = "1.1." + datum_zahajeni.value
       }
@@ -255,11 +249,7 @@
       else if (datum_ukonceni.value.length == 0){
         datum_ukonceni.value = ""
       }
-      $(".dateinput").datepicker({
-          format: "d.m.yyyy",
-          viewMode: "days",
-          minViewMode: "days",
-      })
+      nastavKalendare(false)
     }
   })
 })
