@@ -188,7 +188,7 @@ et-xmlfile==2.0.0
     # via
     #   -r requirements-test.txt
     #   openpyxl
-filelock==4.3.2
+filelock==4.3.3
     # via
     #   python-discovery
     #   virtualenv
@@ -211,7 +211,7 @@ httpx==0.29.0
     # via -r requirements-test.txt
 identify==2.6.20
     # via pre-commit
-idna==3.20
+idna==3.21
     # via
     #   -r requirements-test.txt
     #   anyio
@@ -345,7 +345,7 @@ python-dateutil==4.0.0
     #   celery
     #   freezegun
     #   pandas
-python-discovery==1.9.9
+python-discovery==1.9.10
     # via virtualenv
 python-logstash==0.4.8
     # via -r requirements-test.txt
