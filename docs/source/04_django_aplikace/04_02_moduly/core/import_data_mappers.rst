@@ -3036,10 +3036,10 @@ Třídy
 
    Mapovač pro paradata existujících souborů (``paradata.csv``).
 
-   Paradata jsou čistě fedorovská operace – ukládají se jako kontejner
-   ``…/file/{uuid}/paradata/{distribution}`` a nemění databázi ani metadatové XML. Mapper proto
-   nezapisuje historii ani neoznačuje záznam k aktualizaci metadat; pouze ověří vstup a předá
-   hodnoty fázi importu.
+   Paradata se ukládají do Fedory jako kontejner ``…/file/{uuid}/paradata/{distribution}`` a nemají
+   vlastní řádek v databázi. Mapper sám nic nezapisuje, jen ověří vstup a předá hodnoty fázi importu;
+   ta zapíše paradata do historie souboru (poznámka ``paradata/{distribution}``, F37) a ve stejné
+   transakci přegeneruje metadata navázaného záznamu.
 
    Oproti ``DistribuceMapper`` se soubor dohledává podle ``path`` (nikoli ``id``) a sloupec
    ``distribution`` neoznačuje zakládanou distribuci, ale distribuci, ke které paradata patří.
