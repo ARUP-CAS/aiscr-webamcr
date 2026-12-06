@@ -110,6 +110,15 @@ delivery, delivered in [ARUP-CAS/aiscr-webamcr#4602](https://github.com/ARUP-CAS
 - [x] 9.3 Extend `scripts/test_pre_commit_execution.py` and `scripts/test_pre_commit_execution_pipeline.py` to cover a numbered test missing from a stale workbook and a first numbered run without a workbook. Check the selection errors and the verified result bundle. Run both regression suites and confirm that selection on `bugfix/4545` resolves `166` to `AkceSamostatneAkce.test_166_kalendar_akce_jazyk_a_specifikace_data_p_001`.
 - [x] 9.4 Update the authored test instructions in `docs/source/09_testovani/selenium_testy.rst` and `docs/source/09_testovani/integracni_testy.rst`. Run `npm run openspec:validate` and update the rolling usage entry with the verification results.
 
+## 10. Numbered Selenium review follow-up
+
+Source: [PR #4609 review](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4609#pullrequestreview-6213261236).
+
+- [x] 10.1 Move the ordered DEV Selenium module list and method-number parser into the standard-library `webclient/selenium_test_catalog.py` helper. Use them for full and numbered selection in `webclient/run_tests.py`. Verify that `166` and `0166` resolve to the calendar test and that unknown or ambiguous numbers still fail before migration.
+- [x] 10.2 Use the same module list and numbering rules in `docs/generate_selenium_test_docs.py`. Validate tracked files against the list before regenerating. Add focused regressions for `1000`, duplicate numbers with different padding, an invalid method number, a mismatched docstring number, a missing source file, and a newly tracked module both before and after it is added to the DEV list.
+- [x] 10.3 Revise the authored error and results sections of `docs/source/12_zavislosti/github_actions.rst` to explain that `neuspesne` reads recorded results and `konkretni` selects from the deployed suite. Document how a completed numbered run creates or updates the root workbook while preserving other results.
+- [x] 10.4 Run the runner and documentation regression tests, verify idempotent Selenium catalog generation through the hook, and run `npm run openspec:validate`. Update the rolling usage entry with the verification results.
+
 ## Workflow follow-up
 
 These steps are outside this change's completion and each needs its own approval.

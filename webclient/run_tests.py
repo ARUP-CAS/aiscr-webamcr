@@ -1,7 +1,6 @@
 """Spustí zvolené testy a ověří jejich skutečný výsledek před zveřejněním."""
 
 import argparse
-import ast
 import logging
 import os
 import re
@@ -11,24 +10,11 @@ from io import BytesIO
 from pathlib import Path
 from threading import Lock, Thread
 
+from selenium_test_catalog import DEFAULT_TESTS, iter_test_methods, method_test_number, module_source
+
 SETTINGS = "webclient.settings.dev_test"
 RESULT_COLUMNS = ["index", "date", "test name", "result"]
 logger = logging.getLogger("webamcr.test_runner")
-# DEV spouští jen Selenium testy a každý zapíše řádek tabulky pro výběr
-# neúspěšných testů. Ostatní testy patří do samostatného Django CI.
-DEFAULT_TESTS = [
-    "core.tests.test_selenium",
-    "core.tests.test_selenium_distribuce",
-    "projekt.tests.test_selenium",
-    "dokument.tests.test_selenium",
-    "lokalita.tests.test_selenium",
-    "arch_z.tests.test_selenium",
-    "pas.tests.test_selenium",
-    "oznameni.tests.test_selenium",
-    "ez.tests.test_selenium",
-    "uzivatel.tests.test_selenium",
-    "heslar.tests.test_selenium",
-]
 
 
 def configure_logging():
@@ -50,17 +36,10 @@ def select_numbered_test(number):
     source_root = Path(__file__).resolve().parent
     labels = []
     for module in DEFAULT_TESTS:
-        source = source_root.joinpath(*module.split(".")).with_suffix(".py")
-        tree = ast.parse(source.read_bytes(), filename=str(source))
-        for test_class in tree.body:
-            if not isinstance(test_class, ast.ClassDef):
-                continue
-            for method in test_class.body:
-                if not isinstance(method, ast.FunctionDef):
-                    continue
-                match = re.match(r"test_([0-9]+)_", method.name)
-                if match and int(match[1]) == requested:
-                    labels.append(f"{module}.{test_class.name}.{method.name}")
+        source = module_source(source_root, module)
+        for class_name, method in iter_test_methods(source):
+            if method_test_number(method.name) == requested:
+                labels.append(f"{module}.{class_name}.{method.name}")
     if len(labels) != 1:
         raise ValueError(f"Test {requested} nebyl jednoznačně nalezen v nasazené sadě Selenium")
     return labels[0]

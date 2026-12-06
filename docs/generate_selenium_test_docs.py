@@ -4,6 +4,7 @@
 Pravidla:
 
 - Každá testovací metoda Selenium (funkce začínající na `test_`) musí mít docstring.
+- Číslo v názvu metody a první větě docstringu musí označovat stejné kladné celé číslo.
 - Docstring musí obsahovat alespoň sekce `Steps:` a `Expected:` (neprázdné).
 - Testy se grupují podle Django appky (adresář před `/tests/`) a řadí podle čísla testu.
 - Výstup do RST:
@@ -59,14 +60,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-sys.stdout.reconfigure(encoding="utf-8")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "webclient"))
+from selenium_test_catalog import (  # noqa: E402
+    DEFAULT_TESTS,
+    TEST_NUMBER_PATTERN,
+    iter_test_methods,
+    method_test_number,
+    module_source,
+)
 
 START_MARKER = ".. AUTO-GENERATED-SELENIUM-TESTS-START"
 END_MARKER = ".. AUTO-GENERATED-SELENIUM-TESTS-END"
 
-RE_TEST_NO = re.compile(r"^test_(\d{3})_")
 RE_SECTION = re.compile(r"^(?P<name>[A-Za-z][A-Za-z0-9_ ]*):\s*$")
-RE_SUMMARY_PREFIX = re.compile(r"^Test\s+(\d{3})\b\s*(.*)$")
+RE_SUMMARY_PREFIX = re.compile(rf"^Test\s+({TEST_NUMBER_PATTERN})\b\s*(.*)$")
 
 SECTION_MAP = {
     "role": "Uživatelská role",
@@ -141,22 +148,32 @@ def _find_rst_file(root: Path) -> Path:
 
 
 def _iter_test_files(root: Path) -> List[Path]:
-    """Vyhledá Python soubory se Selenium testy v repozitáři.
+    """Ověří soubory Selenium testů vůči sdílenému seznamu DEV.
 
-    Hledá `test_selenium.py` a `test_selenium_*.py` (např. `test_selenium_distribuce.py`)
-    v adresářích obsahujících segment `tests`.
+    Git vyhledá sledované soubory v adresářích ``tests`` pod ``webclient/``.
+    V exportu bez Gitu se soubory vyhledají přímo ve zdrojovém stromu.
 
-    Primárně se ptá gitu (`git ls-files`), který zná jen sledované soubory a
-    odpoví okamžitě. Když git selže (skript běží mimo git repozitář), spadne se
-    na rekurzivní procházení (`rglob`).
-
-        :param root: Parametr ``root`` slouží jako vstup pro hledání souborů.
-        :return: Vrací hodnotu typu ``List[Path]`` (výsledek volání ``sorted()``).
+    :param root: Kořen repozitáře.
+    :return: Seřazené cesty k modulům ze seznamu DEV.
+    :raises ValueError: Pokud soubor ze seznamu chybí nebo nalezený soubor není v seznamu.
     """
-    files = _git_tracked_test_files(root)
-    if files is None:
-        files = _walk_test_files(root)
-    return sorted(set(files))
+    source_root = root / "webclient"
+    listed = sorted(module_source(source_root, module) for module in DEFAULT_TESTS)
+    discovered = _git_tracked_test_files(source_root)
+    if discovered is None:
+        discovered = _walk_test_files(source_root)
+    errors = [
+        f"{path.relative_to(root).as_posix()}: chybí v seznamu Selenium modulů pro DEV."
+        for path in sorted(set(discovered).difference(listed))
+    ]
+    errors.extend(
+        f"{path.relative_to(root).as_posix()}: zdroj modulu ze seznamu Selenium testů pro DEV chybí."
+        for path in listed
+        if not path.is_file()
+    )
+    if errors:
+        raise ValueError("\n".join(errors))
+    return listed
 
 
 def _git_tracked_test_files(root: Path) -> Optional[List[Path]]:
@@ -186,10 +203,10 @@ def _git_tracked_test_files(root: Path) -> Optional[List[Path]]:
         line = line.strip()
         if not line:
             continue
-        p = root / Path(line)
-        if "tests" not in p.parts:
+        p = Path(line)
+        if "tests" not in p.parts[:-1]:
             continue
-        files.append(p)
+        files.append(root / p)
     return files
 
 
@@ -205,7 +222,7 @@ def _walk_test_files(root: Path) -> List[Path]:
     for p in root.rglob("test_selenium*.py"):
         if _is_ignored_path(p):
             continue
-        if "tests" not in p.parts:
+        if "tests" not in p.relative_to(root).parts[:-1]:
             continue
         files.append(p)
     return files
@@ -239,18 +256,6 @@ def _module_dotted(root: Path, file_path: Path) -> str:
     """
     rel = file_path.relative_to(root).with_suffix("")
     return ".".join(rel.parts)
-
-
-def _extract_test_no(name: str) -> Optional[int]:
-    """Vytáhne číslo testu z názvu funkce `test_###_...`.
-
-    Vrací int (např. 24) nebo None, pokud název neodpovídá vzoru.
-
-        :param name: Parametr ``name`` předává se do volání ``match()``.
-        :return: Vrací hodnotu typu ``Optional[int]`` (hodnotu podle větve zpracování).
-    """
-    m = RE_TEST_NO.match(name)
-    return int(m.group(1)) if m else None
 
 
 def _split_summary_and_rest(doc: str) -> Tuple[str, str]:
@@ -351,10 +356,9 @@ def _parse_description_and_sections(rest: str) -> Tuple[str, Dict[str, str]]:
 
 
 def _summary_title_or_error(summary: str, test_no: Optional[int], origin: str) -> str:
-    """Vrátí 'čistý' title bez 'Test XXX'.
+    """Vrátí název scénáře bez úvodního ``Test <číslo>``.
 
-    Současně validuje, že summary začíná 'Test XXX' a že XXX odpovídá
-    test_no (pokud je známé).
+    Ověří, že číslo v první větě docstringu odpovídá číslu metody.
 
         :param summary: Parametr ``summary`` předává se do volání ``match()``.
         :param test_no: Parametr ``test_no`` předává se do volání ``ValueError()``, ovlivňuje větvení podmínek.
@@ -364,7 +368,7 @@ def _summary_title_or_error(summary: str, test_no: Optional[int], origin: str) -
     """
     m = RE_SUMMARY_PREFIX.match((summary or "").strip())
     if not m:
-        raise ValueError(f"{origin}: summary musí začínat 'Test XXX ...' (např. 'Test 024 ...').")
+        raise ValueError(f"{origin}: summary musí začínat 'Test <číslo> ...' (např. 'Test 024 ...').")
 
     summary_no = int(m.group(1))
     rest = (m.group(2) or "").strip()
@@ -404,13 +408,15 @@ def _validate_unique_test_numbers(all_docs: List[TestDoc]) -> List[str]:
     return errs
 
 
-def _validate(origin: str, summary: str, sections: Dict[str, str], has_docstring: bool, test_no: int) -> List[str]:
+def _validate(
+    origin: str, summary: str, sections: Dict[str, str], has_docstring: bool, test_no: Optional[int]
+) -> List[str]:
     """Zkontroluje, že test splňuje povinná pravidla dokumentace.
 
     Kontroluje:
     - existenci docstringu,
     - existenci summary,
-    - že summary začíná `Test XXX ...` a číslo sedí s názvem funkce,
+    - kladné číslo v názvu metody a jeho shodu s číslem v summary,
     - povinné sekce `Steps:` a `Expected:`.
 
     Vrací seznam chybových hlášek.
@@ -423,6 +429,8 @@ def _validate(origin: str, summary: str, sections: Dict[str, str], has_docstring
         :return: Vrací hodnotu typu ``List[str]`` (proměnná ``errs``).
     """
     errs: List[str] = []
+    if test_no is None:
+        errs.append(f"{origin}: název metody musí mít tvar 'test_<kladné číslo>_...'.")
     if not has_docstring:
         errs.append(f"{origin}: test nemá dokumentaci (docstring).")
         return errs
@@ -764,7 +772,11 @@ def main() -> int:
     """
     root = _repo_root_from_script()
     rst_file = _find_rst_file(root)
-    test_files = _iter_test_files(root)
+    try:
+        test_files = _iter_test_files(root)
+    except ValueError as exc:
+        print(f"✗ Selenium dokumentace: {exc}")
+        return 1
 
     if not test_files:
         print("✗ Nenalezeny žádné soubory test_selenium*.py v repozitáři.")
@@ -774,51 +786,41 @@ def main() -> int:
     all_errors: List[str] = []
 
     for f in test_files:
-        src = f.read_text(encoding="utf-8")
-        tree = ast.parse(src)
         app = _get_app_name(f)
         module = _module_dotted(root, f)
 
-        for node in tree.body:
-            if not isinstance(node, ast.ClassDef):
+        for class_name, method in iter_test_methods(f):
+            origin = f"{f}:{class_name}.{method.name}"
+            raw_doc = ast.get_docstring(method)
+            has_doc = raw_doc is not None and raw_doc.strip() != ""
+
+            summary = ""
+            description = ""
+            sections: Dict[str, str] = {}
+
+            if has_doc:
+                summary, rest = _split_summary_and_rest(raw_doc or "")
+                description, sections = _parse_description_and_sections(rest)
+
+            test_no = method_test_number(method.name)
+            all_errors.extend(_validate(origin, summary, sections, has_doc, test_no))
+            if not has_doc:
                 continue
-            for item in node.body:
-                if not isinstance(item, ast.FunctionDef):
-                    continue
-                if not item.name.startswith("test_"):
-                    continue
 
-                origin = f"{f}:{node.name}.{item.name}"
-                raw_doc = ast.get_docstring(item)
-                has_doc = raw_doc is not None and raw_doc.strip() != ""
+            impl = f"{module}.{class_name}.{method.name}"
+            anchor = _test_anchor(app, test_no, summary or method.name)
 
-                summary = ""
-                description = ""
-                sections: Dict[str, str] = {}
-
-                if has_doc:
-                    summary, rest = _split_summary_and_rest(raw_doc or "")
-                    description, sections = _parse_description_and_sections(rest)
-
-                test_no = _extract_test_no(item.name)
-                all_errors.extend(_validate(origin, summary, sections, has_doc, test_no))
-                if not has_doc:
-                    continue
-
-                impl = f"{module}.{node.name}.{item.name}"
-                anchor = _test_anchor(app, test_no, summary or item.name)
-
-                all_docs.append(
-                    TestDoc(
-                        app=app,
-                        test_no=test_no,
-                        summary=summary,
-                        description=description,
-                        sections=sections,
-                        impl_path=impl,
-                        anchor=anchor,
-                    )
+            all_docs.append(
+                TestDoc(
+                    app=app,
+                    test_no=test_no,
+                    summary=summary,
+                    description=description,
+                    sections=sections,
+                    impl_path=impl,
+                    anchor=anchor,
                 )
+            )
     all_errors.extend(_validate_unique_test_numbers(all_docs))
 
     if all_errors:
@@ -842,4 +844,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
     raise SystemExit(main())

@@ -41,6 +41,7 @@ Tato sekce obsahuje automaticky generovanou dokumentaci souborů v adresáři ``
    test_generate_js_libraries_py
    test_generate_module_pages_py
    test_generate_script_signatures_py
+   test_generate_selenium_test_docs_py
    test_pre_commit_actions_trust_py
    test_pre_commit_deployment_execution_py
    test_pre_commit_execution_pipeline_py

@@ -180,13 +180,14 @@ Files from the old base layout in the results root are left untouched.
 ### Numbered Selenium runs
 
 For `konkretni`, the workflow passes `test_cislo` through `start_selenium_tests.sh`
-as `run_tests.py -t`. The runner reads the modules in `DEFAULT_TESTS` relative
-to its deployed location and parses their Python source. It inspects numbered
-methods declared on module-level classes and compares the decimal part of
-`test_<number>_...` with the requested number as an integer. It passes the
-single matching module, class and method as a dotted Django test label. Zero
-or multiple matches produce a selection error before migration. Parsing the
-source lets the runner select a test before importing Django test modules.
+as `run_tests.py -t`. Full runs and numbered selection use the same ordered
+DEV module list in `webclient/selenium_test_catalog.py`. The helper uses the
+standard library and ships with the deployed application. For numbered runs,
+the runner parses the listed modules relative to the deployed application
+root and matches the requested integer against methods on module-level
+classes. It passes the single matching module, class and method as a dotted
+Django label. Zero or multiple matches produce a selection error before
+migration or import of the Django test modules.
 
 The root workbook supplies test labels for failed-only selection. When a
 numbered test completes, the runner validates its result workbook and merges
@@ -195,6 +196,27 @@ label for the requested number and preserves the other rows. If the root
 workbook is absent, the runner publishes the current validated workbook as
 the initial root workbook. An unreadable or invalid root workbook causes a
 publication error and is preserved for diagnosis.
+
+#### Selenium documentation and DEV module list
+
+The runner and `docs/generate_selenium_test_docs.py` use the shared helper
+to read positive ASCII decimal numbers from `test_<number>_...` method names.
+The generator applies the same decimal rule to `Test <number> <title>` in
+the docstring and checks that the two numbers agree. It formats catalog
+numbers with at least three digits, so `001` and `1000` both display in full.
+Duplicate checks compare integers and detect identifiers that differ only
+in zero padding.
+
+The generator builds the catalog from the shared DEV module list. Its Git
+file discovery checks for tracked `test_selenium*.py` files in `tests`
+directories under `webclient/` that are missing from the list. A missing
+entry or a listed module without a source file fails the hook before it
+writes the catalog. For a source export, the existing filesystem fallback
+checks the Selenium files present in that export.
+
+The Actions guide describes missing prior results as a selection error for
+`neuspesne`. It explains how `konkretni` can select a new test and create the
+root workbook after a completed run. [PR #4609 review](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4609#pullrequestreview-6213261236).
 
 ### Runner outcomes and counts
 

@@ -226,6 +226,57 @@ tests outside Selenium SHALL NOT run in the DEV test workflow.
 - **WHEN** the regression suite runs
 - **THEN** it fails and names the module
 
+### Requirement: The Selenium catalog and DEV runs use the same module list
+
+Full DEV runs, numbered DEV runs and the generated Selenium catalog SHALL
+use the same Selenium module list. The documentation hook SHALL report
+tracked Selenium test files under `webclient/` missing from the list and
+listed modules without a source file before updating the catalog.
+
+#### Scenario: A new tracked module is missing from the DEV list
+
+- **GIVEN** a tracked `test_selenium*.py` file under a `tests` directory within `webclient/` is absent from the shared module list
+- **WHEN** the Selenium documentation hook runs
+- **THEN** it fails and identifies the file that must be added to the list
+
+#### Scenario: A new module is added to the DEV list
+
+- **GIVEN** a new workbook-writing Selenium module is listed and contains a documented numbered test
+- **WHEN** the catalog is generated and the runner selects that number
+- **THEN** the catalog entry and Django test label identify the same test
+
+#### Scenario: A listed module's source file is missing
+
+- **GIVEN** the shared module list names a Selenium module whose source file is absent
+- **WHEN** the Selenium documentation hook runs
+- **THEN** it fails and identifies the missing source file before updating the catalog
+
+### Requirement: Selenium selection and documentation agree on test numbers
+
+The runner and documentation hook SHALL interpret the number in
+`test_<number>_...` as a positive ASCII decimal integer, regardless of digit
+count or zero padding. The hook SHALL require the same number in the
+`Test <number> <title>` docstring summary and reject duplicate numbers after
+normalizing them to integers.
+
+#### Scenario: A test uses a four-digit number
+
+- **GIVEN** a listed module defines `test_1000_example` with a `Test 1000 Example` summary and the required sections
+- **WHEN** the documentation hook validates it and a numbered run requests `1000`
+- **THEN** the catalog shows test `1000` and the runner selects that method
+
+#### Scenario: Different zero padding identifies the same number
+
+- **GIVEN** two methods use the number `1` as `001` and `1` in their names
+- **WHEN** the documentation hook validates the suite and the runner attempts to select test `1`
+- **THEN** the hook reports the duplicate and the runner rejects the ambiguous selection before migration
+
+#### Scenario: A test's name and summary fail to identify the same number
+
+- **GIVEN** a test method lacks a valid number or its docstring summary gives a different number
+- **WHEN** the documentation hook validates the test
+- **THEN** it reports the method and fails before updating the catalog
+
 ### Requirement: Every failed test of a completed run has a workbook row
 
 A Selenium test whose setup fails SHALL record an ERROR workbook row without

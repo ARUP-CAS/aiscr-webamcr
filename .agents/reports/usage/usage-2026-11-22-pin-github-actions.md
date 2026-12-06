@@ -30,3 +30,16 @@ It replaces nine per-round entries, whose full text remains in git history up to
 - **Verification:** Both local runner and workflow regression suites passed on Windows (37 tests). After the final fixture edits, the 34 runner tests passed again and the workflow fixture AST matched the one that passed. The deployed-source selector resolved `166` and `0166` to the calendar test on `bugfix/4545`. Black, isort, flake8 and the docstring check passed for the changed Python files. The execution-test reference regenerated idempotently and the generated Selenium catalog matched HEAD. `npm run openspec:validate` passed all four changes and `git diff --check` passed.
 - **Corrections:** The user chose the current `bugfix/4545` branch for this follow-up.
 - **Close-out:** Implemented and locally verified group 9 on `bugfix/4545`. Live DEV validation remains pending deployment of the branch.
+
+## 2026-12-06 Selenium catalog review follow-up
+
+- **When:** 2026-12-06.
+- **Agent / runtime:** Codex (API tool runtime).
+- **Model / backend:** The runtime did not expose a backend model ID.
+- **What:** Applied the review follow-up on `bugfix/4545`. The DEV runner and documentation generator share the module list, source discovery and number parser. The generator checks tracked modules against the list and validates test numbers against the docstring. The Actions guide now describes selection by mode and first-workbook creation. [PR #4609 review](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4609#pullrequestreview-6213261236).
+- **Impacted:** `webclient/selenium_test_catalog.py`, `webclient/run_tests.py`, `docs/generate_selenium_test_docs.py`, `scripts/test_generate_selenium_test_docs.py`, the Actions guide, the generated script references and index, the `pin-github-actions` design, CI test results spec and tasks, and this entry.
+- **Subagents used:** None.
+- **MCP servers used:** GitHub for the linked PR review during exploration.
+- **Workflow context used:** `openspec-explore` and `openspec-apply-change`.
+- **Verification:** All 37 runner and workflow fixture tests and all 45 documentation regression tests passed on Windows. The real suite had 11 modules and 163 unique test numbers. Both `166` and `0166` resolved to the calendar test. The module reference hook passed after regeneration, and two runs of the Selenium documentation hook produced identical catalog bytes. Black, isort, flake8, the docstring check, OpenSpec validation and `git diff --check` passed.
+- **Close-out:** Implemented and locally verified group 10 on `bugfix/4545`.
