@@ -103,6 +103,18 @@ Třídy
 
       No-op má novou identitu a stará tabulka zůstane vstupem výběru.
 
+   .. py:method:: test_numbered_selection_rejects_unknown_and_duplicate_numbers()
+
+      Neznámé nebo nejednoznačné číslo selže před migrací a zachová tabulku.
+
+   .. py:method:: test_numbered_run_creates_or_updates_root_workbook()
+
+      Číslovaný test doplní chybějící výsledek nebo nahradí dřívější záznam.
+
+   .. py:method:: test_numbered_publication_preserves_unreadable_or_invalid_workbook()
+
+      Poškozenou nebo nečitelnou předchozí tabulku číslovaný běh nezmění.
+
    .. py:method:: test_missing_and_malformed_selection_fail()
 
       Chybějící nebo neplatný vstup výběru není no-op.

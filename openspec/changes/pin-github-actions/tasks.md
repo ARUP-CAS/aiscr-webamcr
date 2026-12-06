@@ -103,6 +103,13 @@ delivery, delivered in [ARUP-CAS/aiscr-webamcr#4602](https://github.com/ARUP-CAS
 - [x] 8.4 In a scratch copy of the branch with one action pin changed and the inventory left stale, confirm that the hook entry exits 1 without the refresh, and exits 0 with the inventory updated after the step's checks-mode command.
 - [x] 8.5 Repeat the 6.1 checks, with the pull request's pre-commit job as the Linux run of the `scripts` suites, and update the rolling usage entry.
 
+## 9. Numbered Selenium runs on `bugfix/4545`
+
+- [x] 9.1 Resolve `konkretni` in `webclient/run_tests.py` from numbered methods in `DEFAULT_TESTS` as described in [design.md](design.md#numbered-selenium-runs). Verify that the requested number produces exactly one dotted Django label, that zero padding is accepted, and that unknown and duplicate numbers produce selection errors before migration.
+- [x] 9.2 Update workbook publication in `webclient/run_tests.py` so a completed numbered run can create the first root workbook. Verify that publication merges into a valid workbook by index, preserves unrelated rows, replaces a stale label, and reports a publication error while preserving an unreadable or invalid root workbook. Confirm that failed-only selection uses the recorded result.
+- [x] 9.3 Extend `scripts/test_pre_commit_execution.py` and `scripts/test_pre_commit_execution_pipeline.py` to cover a numbered test missing from a stale workbook and a first numbered run without a workbook. Check the selection errors and the verified result bundle. Run both regression suites and confirm that selection on `bugfix/4545` resolves `166` to `AkceSamostatneAkce.test_166_kalendar_akce_jazyk_a_specifikace_data_p_001`.
+- [x] 9.4 Update the authored test instructions in `docs/source/09_testovani/selenium_testy.rst` and `docs/source/09_testovani/integracni_testy.rst`. Run `npm run openspec:validate` and update the rolling usage entry with the verification results.
+
 ## Workflow follow-up
 
 These steps are outside this change's completion and each needs its own approval.

@@ -18,7 +18,7 @@ Skript podporuje tyto volby.
 
 * ``-a`` spustí všechny testy (výchozí volba).
 * ``-f`` spustí neúspěšné testy podle výběrové tabulky.
-* ``-t <číslo>`` spustí test se zadaným číslem.
+* ``-t <číslo>`` spustí jeden test se zadaným číslem z nasazené sady Selenium.
 * ``-b`` spustí všechny testy na pozadí. Spouštěcí skript přidává výstup
   do ``/opt/selenium_test/run.log`` a nečeká na dokončení běhu.
 * ``-h`` zobrazí nápovědu.
@@ -29,7 +29,8 @@ Na začátku každého běhu se tento adresář přesune do
 testů se zapisuje do ``test_output.log``. Tabulka výsledků ``results.xlsx``
 a snímky obrazovky se ukládají do stejného adresáře, pokud je testy vytvoří.
 Kořenová tabulka ``/opt/selenium_test/results.xlsx`` průběžně uchovává
-výsledky pro výběr testů v dalších bězích.
+výsledky pro opakování neúspěšných testů. Dokončený běh jednoho testu
+doplní nebo aktualizuje jeho řádek a v případě potřeby tabulku založí.
 
 Nespouštějte testy na serveru ručně, zatímco běží testy z Github Actions.
 Oba běhy by zapisovaly do stejného adresáře ``current/``.
@@ -51,7 +52,9 @@ Tlačítkem Run workflow otevřeme dialog, kde nahoře vybereme větev (Branch),
 
 * `vsechny`     Spustí všechny testy
 * `neuspesne`   Spustí pouze testy, které nebyly při minulém testování úspěšné
-* `konkretni`   Spustí jeden konkrétní test, jehož číslo se zapíše do textového rámečku pod výběrem
+* ``konkretni`` Spustí jeden test podle hodnoty zadané do pole **Číslo testu**.
+  Číslo se vyhledá v nasazené verzi, takže lze spustit i nově přidaný test
+  bez předchozího výsledku.
 
 Ve spodní části je ještě zaškrtávací políčko Nasadit aktuální verzi před testováním. 
 Tato volba způsobí, že se před začátkem testování nasadí větev, kterou uživatel zvolil, jinak se testování spustí rovnou, bez nasazení.

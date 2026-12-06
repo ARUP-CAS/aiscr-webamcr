@@ -134,7 +134,7 @@ the helper stay deployable. Deployment and test commands on the server get
 
 ```text
 /opt/selenium_test/                (TEST_SCREENSHOT_PATH, results root)
-  results.xlsx    selection input; replaced only after a completed run
+  results.xlsx    failed-only selection input, replaced after completed runs
   current/        emptied when a run starts; output of this run
     outcome.json      written last: run id, mode, number, state, counts, file hashes
     test_summary.env  PASSED / FAILED
@@ -176,6 +176,25 @@ Alternatives considered:
   history and is left to a separate issue.
 
 Files from the old base layout in the results root are left untouched.
+
+### Numbered Selenium runs
+
+For `konkretni`, the workflow passes `test_cislo` through `start_selenium_tests.sh`
+as `run_tests.py -t`. The runner reads the modules in `DEFAULT_TESTS` relative
+to its deployed location and parses their Python source. It inspects numbered
+methods declared on module-level classes and compares the decimal part of
+`test_<number>_...` with the requested number as an integer. It passes the
+single matching module, class and method as a dotted Django test label. Zero
+or multiple matches produce a selection error before migration. Parsing the
+source lets the runner select a test before importing Django test modules.
+
+The root workbook supplies test labels for failed-only selection. When a
+numbered test completes, the runner validates its result workbook and merges
+the new row by index into a valid root workbook. This replaces any older
+label for the requested number and preserves the other rows. If the root
+workbook is absent, the runner publishes the current validated workbook as
+the initial root workbook. An unreadable or invalid root workbook causes a
+publication error and is preserved for diagnosis.
 
 ### Runner outcomes and counts
 
@@ -227,10 +246,10 @@ Alternatives considered:
 
 The DEV default selection holds only the 11 Selenium modules. Their test
 classes derive from `BaseSeleniumTestClass`, which records a workbook row for
-each test, so failed-only and numbered selection see every DEV result
-([next section](#every-failed-test-keeps-a-workbook-row) covers tests whose
-setup fails). This
-matches the split in
+each test so failed-only selection sees every DEV failure. The row-writing
+behavior includes tests whose setup fails. [Failed test workbook rows](#every-failed-test-keeps-a-workbook-row).
+
+This matches the split in
 [ARUP-CAS/aiscr-webamcr#4465](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4465):
 its inventory excludes the Selenium modules as the DEV workflow's and assigns
 unit and import modules to its `fast` and `database` jobs, each with its own
@@ -375,7 +394,7 @@ PRs red on drift they did not cause; and removing the three pages from the
 hook, which loses the local refresh and moves the Docker metadata validation.
 Delivered in [ARUP-CAS/aiscr-webamcr#4602](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4602).
 
-### Scope freeze
+### Original PR scope freeze
 
 From this revision on, a review finding is fixed in this PR only if this PR
 introduced it and it is Critical or High. Everything else goes to a

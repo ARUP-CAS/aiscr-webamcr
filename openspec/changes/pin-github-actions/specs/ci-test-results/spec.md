@@ -124,20 +124,20 @@ selection workbook and SHALL NOT delete anything outside the results root.
 - **WHEN** a run starts
 - **THEN** the run fails before producing output and deletes nothing behind the link
 
-### Requirement: Previous results remain selection input
+### Requirement: Failed-only runs select from previous results
 
-Failed-only and numbered runs SHALL select tests from the previous root
-workbook, independently of the current run's output. A failed-only run with
-no remaining failures SHALL publish an explicit successful no-op. Missing or
-unreadable input and an unknown test number SHALL fail the run. Selection
-and publication SHALL accept a test name when every dotted part is a Python
-identifier, including identifiers with non-ASCII letters.
+Failed-only runs SHALL select tests from the previous root workbook,
+independently of the current run's output. A failed-only run with no recorded
+failures SHALL publish an explicit successful no-op. Missing, unreadable or
+invalid input SHALL fail selection. Workbook selection and publication SHALL
+accept a test name when every dotted part is a Python identifier, including
+identifiers with non-ASCII letters.
 
-#### Scenario: Previous results select a new run
+#### Scenario: Previous results select a failed-only run
 
-- **GIVEN** a readable root workbook and a failed-only or numbered selection
+- **GIVEN** a readable root workbook with failures and a failed-only selection
 - **WHEN** the run is prepared
-- **THEN** tests are selected from that workbook and preparing the new output does not remove it
+- **THEN** failed tests are selected from that workbook and preparing the new output preserves it
 
 #### Scenario: No failed tests remain
 
@@ -145,10 +145,10 @@ identifier, including identifiers with non-ASCII letters.
 - **WHEN** selection completes
 - **THEN** the run publishes a successful no-op without presenting old output as new
 
-#### Scenario: Selection cannot identify the tests
+#### Scenario: Previous results are unavailable or invalid
 
-- **GIVEN** a missing or unreadable workbook, or a numbered test absent from it
-- **WHEN** selection is attempted
+- **GIVEN** a missing, unreadable or invalid root workbook
+- **WHEN** a failed-only run attempts selection
 - **THEN** the run publishes an error outcome and fails
 
 #### Scenario: Test names contain non-ASCII letters
@@ -156,6 +156,51 @@ identifier, including identifiers with non-ASCII letters.
 - **GIVEN** a previous or newly written workbook with test names such as `ez.tests.test_selenium.AkceExterniZdroj.test_117_zapsani_externího_zdroje_p_001`
 - **WHEN** selection or publication validates the workbook
 - **THEN** the names are accepted, and a name with a dotted part that is not an identifier is still rejected
+
+### Requirement: Numbered runs select one test from the deployed Selenium suite
+
+A numbered run SHALL resolve the requested decimal number to exactly one
+method in the deployed DEV Selenium suite using the number in its test
+method name. Leading zeroes SHALL be accepted. Selection SHALL be independent
+of the root workbook. An unknown or ambiguous number SHALL fail before
+migration or test execution.
+
+#### Scenario: The root workbook predates a new or renamed numbered test
+
+- **GIVEN** the deployed suite contains exactly one test numbered `166` and the root workbook has no entry or an outdated label for it
+- **WHEN** the workflow requests `166` or `0166` in numbered mode
+- **THEN** the deployed test is the only one selected and run
+
+#### Scenario: The number does not identify a unique test
+
+- **GIVEN** the requested number has zero or multiple matching methods in the deployed suite
+- **WHEN** numbered selection is attempted
+- **THEN** the runner publishes a selection error before migration or test execution and preserves any root workbook
+
+### Requirement: Numbered results update the root workbook
+
+The runner SHALL merge a validated numbered result into the root workbook
+by test number, preserving other rows. It SHALL create the root workbook when
+it is absent. If the existing root workbook is unreadable or invalid,
+publication SHALL fail and preserve it.
+
+#### Scenario: A numbered run adds or updates one workbook row
+
+- **GIVEN** the runner has a validated result and the root workbook has rows for other tests
+- **WHEN** the runner publishes the numbered result
+- **THEN** the new result is stored at the requested number and the other rows are preserved
+
+#### Scenario: The first run selects a numbered test
+
+- **GIVEN** a unique numbered test exists in the deployed suite and the root workbook is absent
+- **WHEN** the numbered test runs and produces a validated result
+- **THEN** the runner creates the root workbook with that result and publishes the completed outcome
+
+#### Scenario: An existing workbook cannot be merged
+
+- **GIVEN** numbered selection succeeds and the existing root workbook is unreadable or invalid
+- **WHEN** the runner tries to publish the result
+- **THEN** it publishes a publication error and preserves the existing workbook
 
 ### Requirement: DEV test runs contain only workbook-tracked Selenium tests
 
