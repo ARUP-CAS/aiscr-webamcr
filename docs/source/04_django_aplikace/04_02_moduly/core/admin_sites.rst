@@ -62,11 +62,26 @@ Třídy
 
       :return: Slovník ``{kód akce: přeložený popisek}`` pro zobrazení ve stavu importu.
 
+   .. py:method:: _import_directory_settings()
+
+      Načte nastavení importu z ``CustomAdminSettings`` (``import_directory_settings``).
+
+      :return: Slovník nastavení; prázdný, pokud nastavení chybí nebo není platný JSON.
+
    .. py:method:: _import_directory_configured()
 
       Zjistí, zda je nakonfigurovaný a dostupný adresář pro import binárních souborů.
 
       :return: ``True``, pokud je ``DIRECTORY_PATH`` nastavený a ukazuje na existující adresář.
+
+   .. py:method:: _import_data_form()
+
+      Vytvoří prázdný formulář importu s výchozími hodnotami pro prázdné buňky z nastavení importu.
+
+      Výchozí hodnoty jsou v klíči ``NULL_VALUES`` v ``import_directory_settings`` jako text oddělený
+      čárkou (např. ``"NA, null"``); bez něj je pole prázdné a jako prázdná hodnota se načte jen prázdná buňka.
+
+      :return: Instance ``ImportDataAdminForm``.
 
    .. py:method:: _render_lock_busy()
 
@@ -83,7 +98,8 @@ Třídy
 
       Vykreslí polling UI navázané na běžící nebo terminální importní úlohu ``job_id``.
 
-      Do kontextu vkládá pouze ne-datové položky (URL, popisek akce, konfigurace adresáře);
+      Do kontextu vkládá pouze ne-datové položky (URL, popisek akce, volbu pokračování po chybě,
+      hodnotu pro prázdné buňky, konfigurace adresáře);
       veškerá importní a validační data si stránka tahá z progress endpointu.
 
       :param request: HTTP požadavek.

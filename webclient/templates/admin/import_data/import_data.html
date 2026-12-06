@@ -29,6 +29,10 @@
           overflow: visible;
       }
 
+      .progressBar.progressBarError {
+          background-color: #ba2121;
+      }
+
       .progressBar span {
           white-space: nowrap;
       }
@@ -82,6 +86,14 @@
         <p style="width: 100%;">
           <b>{% trans "core.forms.ImportDataAdminForm.action.label" %}:</b>
           <span id="performedAction">{{ performed_action_label }}</span>
+        </p>
+        <p style="width: 100%;">
+          <b>{% trans "core.forms.ImportDataAdminForm.continue_on_error.label" %}:</b>
+          <span id="continueOnError">{% if continue_on_error %}{% trans "Yes" %}{% else %}{% trans "No" %}{% endif %}</span>
+        </p>
+        <p style="width: 100%;">
+          <b>{% trans "core.forms.ImportDataAdminForm.null_values.label" %}:</b>
+          <span id="nullValues">{% for value in null_values %}{% if not forloop.first %}, {% endif %}<code>{{ value }}</code>{% empty %}{% trans "core.templates.admin.import_data.null_values_empty_cell" %}{% endfor %}</span>
         </p>
         <p id="reportSavedNotice" style="display: none; width: 100%;">
           <b>{% trans "core.templates.admin.import_data.report_saved_label" %}:</b>
@@ -198,6 +210,19 @@
               </label>
               <input type="file" id="id_data_file" name="data_file" required accept=".zip">
             </div>
+            <div class="form-group">
+              <label for="id_null_values" class="form-label">
+                {{ form.null_values.label }}
+              </label>
+              {{ form.null_values }}
+              <div class="help">{{ form.null_values.help_text }}</div>
+            </div>
+            <div class="form-group">
+              <label for="id_continue_on_error" class="form-label">
+                {{ form.continue_on_error.label }}
+              </label>
+              {{ form.continue_on_error }}
+            </div>
           </fieldset>
           <div class="submit-row">
             <input type="submit" value="{% trans 'Save' %}" class="default" name="_save">
@@ -305,6 +330,8 @@
           const progressBarData = document.getElementById("progressBarData")
           if (progressBarData) {
               progressBarData.style.width = maxProgressData + "%"
+              // A failed job keeps its progress (100 % when the import continued after errors) but turns red.
+              progressBarData.classList.toggle("progressBarError", phase === "failed")
               const progressPercentData = document.getElementById("progressPercentData")
               progressPercentData.style.left = `${document.getElementById("progressBarBoxData").offsetWidth / 2}px`
               if (maxProgressData > 0) {
