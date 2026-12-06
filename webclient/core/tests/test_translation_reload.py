@@ -20,16 +20,31 @@ from core.translation import (
 )
 from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import transaction
 from django.http import HttpResponse
-from django.middleware.locale import LocaleMiddleware
 from django.template.loader import render_to_string
 from django.test import RequestFactory, SimpleTestCase, override_settings
+from django.urls import path
 from django.utils import translation
 from django.utils.translation import trans_real
 
 TEST_KEY = "core.tests.translationReload.key"
 FOOTER_AUTOMATIC = "templates.emailFooter.automatic"
 FOOTER_SENT_FROM = "templates.emailFooter.sentFrom"
+
+
+@transaction.non_atomic_requests
+def catalog_probe(request):
+    """
+    Vrátí aktuální překlad z pohledu bez závislosti na databázi.
+
+    :param request: HTTP požadavek s jazykem zvoleným v middleware.
+    :return: Odpověď s překladem testovacího hesla.
+    """
+    return HttpResponse(translation.gettext(TEST_KEY))
+
+
+urlpatterns = [path("catalog-probe/", catalog_probe)]
 
 
 class RuntimeCatalogTestMixin:
@@ -614,8 +629,29 @@ class CatalogFailureRetryTest(RuntimeCatalogTestMixin, SimpleTestCase):
         self.assertEqual(self.translated("cs"), "Obnovený překlad")
 
     @override_settings(TRANSLATION_CATALOG_CHECK_INTERVAL=60)
+    def test_revision_record_metadata_error_keeps_new_revision_eligible(self):
+        """Při nečitelné revizi ponechá překlady a novou revizi převezme hned po obnovení čtení."""
+        self.write_catalog("cs", {TEST_KEY: "Opravený překlad"})
+        with (
+            patch.object(catalog_reload, "_catalog_revision_metadata", side_effect=PermissionError) as metadata,
+            patch.object(catalog_reload, "_catalog_fingerprint") as fingerprint,
+            patch.object(catalog_reload.logger, "warning") as warning,
+        ):
+            for now in (100.0, 160.0):
+                self.clock.return_value = now
+                self.assertFalse(reload_translation_catalogs_if_changed(throttle=False))
+                self.assertEqual(self.translated("cs"), "Původní")
+            self.assertEqual(metadata.call_count, 2)
+            fingerprint.assert_not_called()
+            warning.assert_called_once()
+
+        self.clock.return_value = 161.0
+        self.assertTrue(reload_translation_catalogs_if_changed(throttle=False))
+        self.assertEqual(self.translated("cs"), "Opravený překlad")
+
+    @override_settings(TRANSLATION_CATALOG_CHECK_INTERVAL=60)
     def test_normal_check_interval_can_delay_retry_after_cooldown(self):
-        """I způsobilý opakovaný pokus čeká na běžný interval kontroly požadavků nebo úloh."""
+        """I způsobilý opakovaný pokus v Celery čeká na běžný interval kontroly před úlohou."""
         self.clock.return_value = 160.0
         self.write_catalog("cs", {TEST_KEY: "Obnovený překlad"})
         with (
@@ -672,30 +708,28 @@ class DjangoTranslationInternalsTest(SimpleTestCase):
         self.assertIsInstance(gettext_module._translations, dict)
 
 
+@override_settings(ROOT_URLCONF=__name__, ALLOWED_HOSTS=["testserver"])
 class WebCatalogRequestTest(RuntimeCatalogTestMixin, SimpleTestCase):
     """Ověří, že webový požadavek používá aktuálně načtené katalogy."""
 
     def test_requests_keep_selected_language_without_checking_a_new_revision(self):
         """Volba jazyka z cookie nevolá kontrolu nové revize, ani když čeká na převzetí."""
-        self.assertIn("django.middleware.locale.LocaleMiddleware", settings.MIDDLEWARE)
-        self.assertNotIn("core.middleware.TranslationCatalogReloadMiddleware", settings.MIDDLEWARE)
-
         self.write_catalogs({TEST_KEY: "Původní"}, {TEST_KEY: "Original"})
         self.assertTrue(reload_translation_catalogs_if_changed(throttle=False))
         self.write_catalogs({TEST_KEY: "Opravený překlad"}, {TEST_KEY: "Corrected translation"})
 
-        chain = LocaleMiddleware(lambda request: HttpResponse(translation.gettext(TEST_KEY)))
-        factory = RequestFactory()
         with (
+            patch("core.middleware.RedisConnector.get_connection_decode"),
+            patch("core.log_middleware._get_anonymous", return_value="anonymous"),
             patch.object(catalog_reload, "reload_translation_catalogs_if_changed") as reload_spy,
             patch.object(catalog_reload, "_catalog_revision_metadata") as metadata_spy,
             patch.object(catalog_reload, "_catalog_lock") as lock_spy,
         ):
             for language_code, text in (("cs", "Původní"), ("en", "Original")):
                 with self.subTest(language=language_code):
-                    request = factory.get("/")
-                    request.COOKIES[settings.LANGUAGE_COOKIE_NAME] = language_code
-                    response = chain(request)
+                    self.client.cookies[settings.LANGUAGE_COOKIE_NAME] = language_code
+                    response = self.client.get("/catalog-probe/", secure=True)
+                    self.assertEqual(response.status_code, 200)
                     self.assertEqual(response.headers["Content-Language"], language_code)
                     self.assertEqual(response.content.decode(), text)
 
@@ -997,7 +1031,7 @@ class AtomicCatalogImportTest(CatalogImportTestMixin, SimpleTestCase):
         """Chyba zveřejnění revize se předá volajícímu po nahrazení katalogů."""
         with (
             patch.object(catalog_reload, "publish_catalog_revision", side_effect=OSError("revision failed")),
-            self.assertRaisesRegex(OSError, "revision failed"),
+            self.assertRaisesRegex(catalog_reload.CatalogRevisionPublicationError, "revision failed"),
         ):
             import_translation_catalog(self.po_path, self.uploaded())
         self.assertEqual(self.mo_text(), "Importovaný")

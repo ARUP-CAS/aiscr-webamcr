@@ -144,7 +144,10 @@ import sys
 
 from core.translation import publish_catalog_revision
 
-publish_catalog_revision(sys.argv[1])
+try:
+    publish_catalog_revision(sys.argv[1])
+except OSError as error:
+    print(f"Warning: translation catalog revision publication failed after installation ({error})", file=sys.stderr)
 PY
 
 python3 manage.py send_test_emails

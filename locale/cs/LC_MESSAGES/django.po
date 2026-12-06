@@ -4478,18 +4478,18 @@ msgstr ""
 #: core/message_constants.py:266
 msgid "core.message_constants.translationCatalogRevisionError.text"
 msgstr ""
-"Katalog se uložil. Zveřejnění změny pro běžící procesy selhalo. Zkuste překlad "
-"uložit znovu."
+"Katalog se uložil. Zveřejnění změny pro běžící procesy selhalo. Po odstranění "
+"příčiny uložený katalog vyexportujte a znovu importujte."
 
-#: core/message_constants.py:268
+#: core/message_constants.py:269
 msgid "core.message_constants.applicationRestartError.text"
 msgstr "Při restartu aplikace došlo k chybě."
 
-#: core/message_constants.py:269
+#: core/message_constants.py:270
 msgid "core.message_constants.applicationRestartSuccess.text"
 msgstr "Aplikace úspěšně restartována."
 
-#: core/message_constants.py:272
+#: core/message_constants.py:273
 msgid "core.message.ZADOST_SMAZANI_UZIVATELE_SUCCESS.text"
 msgstr "Žádost o odstranění uživatelského účtu úspěšně odeslána."
 

@@ -19,8 +19,14 @@ With automatic reload enabled, each running web worker SHALL adopt valid runtime
 #### Scenario: Saving one translation becomes visible across processes
 
 - **GIVEN** multiple running web processes and a running Celery process have loaded the previous catalogs
-- **WHEN** a translator changes and successfully saves an individual entry in Rosetta
+- **WHEN** a translator successfully saves an individual edit that changes the compiled translations in Rosetta
 - **THEN** web workers adopt the revision through their publication notification and the next eligible Celery notification uses the changed entry
+
+#### Scenario: An unchanged Rosetta save leaves the current revision in place
+
+- **GIVEN** the selected runtime catalog has valid compiled translations
+- **WHEN** Rosetta saves and recompiles it and the effective translations remain equivalent
+- **THEN** the save completes and the publication record retains its current revision
 
 #### Scenario: A running process adopts the catalogs produced by a deployment
 
@@ -33,6 +39,23 @@ With automatic reload enabled, each running web worker SHALL adopt valid runtime
 - **GIVEN** multiple idle web workers have loaded an earlier revision
 - **WHEN** two supported publications complete in succession and each notification is processed
 - **THEN** each worker adopts both revisions outside HTTP request handling and keeps its process identity
+
+### Requirement: Catalog writers report revision publication failures
+
+After both compiled catalogs have been installed, a filesystem failure confined to writing the revision record SHALL produce a deployment warning and allow the web service to start with the installed catalogs. Rosetta SHALL distinguish a revision publication failure from a failed catalog write and retain the saved catalog. A successful re-import of the saved catalog SHALL publish a revision even if the translations are identical.
+
+#### Scenario: Startup installs both catalogs and cannot write the revision
+
+- **GIVEN** startup has installed the compiled Czech and English catalogs
+- **WHEN** writing the revision record fails with a filesystem error
+- **THEN** startup logs the publication failure and starts the web service with the installed catalogs
+
+#### Scenario: Rosetta saves a catalog and cannot write the revision
+
+- **GIVEN** Rosetta has written and compiled a catalog through an import or individual edit
+- **WHEN** writing the revision record fails
+- **THEN** Rosetta reports that the catalog was saved and publication failed, and the saved catalog is available for export
+- **AND** a successful re-import after the problem is resolved publishes a new revision for running processes
 
 ### Requirement: Ordinary HTTP requests incur zero translation reload work
 
@@ -76,12 +99,24 @@ A process that has loaded a valid catalog set SHALL continue to serve requests o
 - **WHEN** reading succeeds again and the retry becomes eligible
 - **THEN** the process adopts the published catalogs without requiring a second catalog write
 
+#### Scenario: A revision record becomes readable again with a newer revision
+
+- **GIVEN** a running process retained its catalogs after a metadata lookup error on the revision record
+- **WHEN** the record is readable and contains a newer valid revision
+- **THEN** the process can adopt it at its next web notification or reconciliation, or its next eligible Celery task
+
 ### Requirement: Operators have a documented deployment route for manual replacements
 
-The operator documentation SHALL describe when Rosetta and deployment publications become visible to running processes. It SHALL direct operators to redeploy AMČR after a manual replacement of a compiled catalog on the shared volume and explain how to retain a desired change in the repository's source catalog.
+The operator documentation SHALL describe when Rosetta and deployment publications become visible to running processes and how to recover from a revision write failure. It SHALL explain how to roll back web and Celery together to a version with compatible publication and adoption behavior. It SHALL direct operators to redeploy AMČR after a manual replacement of a compiled catalog on the shared volume and explain how to retain a desired change in the repository's source catalog.
 
 #### Scenario: An operator needs to retain a manually applied translation change
 
 - **GIVEN** an operator has replaced a compiled catalog directly on the shared volume
 - **WHEN** the operator follows the documented recovery procedure
 - **THEN** the guidance directs them to put the desired translation in the corresponding repository `.po` before redeploying AMČR to rebuild the runtime catalogs
+
+#### Scenario: An operator recovers a saved Rosetta change after publication failed
+
+- **GIVEN** Rosetta saved the catalog and reported that publication failed
+- **WHEN** the operator follows the documented recovery procedure after addressing the cause
+- **THEN** the guidance directs them to export and re-import the saved runtime `.po` in Rosetta

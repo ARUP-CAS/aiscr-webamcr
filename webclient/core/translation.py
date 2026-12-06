@@ -3,6 +3,7 @@ import gettext as gettext_module
 import logging
 import os
 import shutil
+import struct
 import tempfile
 import threading
 import time
@@ -24,6 +25,10 @@ _UNKNOWN_REVISION = object()
 _CATALOG_DEFAULT_CHECK_INTERVAL = 60
 _CATALOG_RETRY_COOLDOWN = 300
 CATALOG_REVISION_FILENAME = ".amcr-catalog-revision"
+
+
+class CatalogRevisionPublicationError(OSError):
+    """Zveřejnění revize po uložení katalogu selhalo."""
 
 
 def format_message(message_id, **params) -> str:
@@ -337,6 +342,26 @@ def _prepare_temporary_file(target_path, write_content, mode_source=None):
     return temp_path
 
 
+def compiled_catalog_content(po_file_path):
+    """
+    Vrátí skutečné překlady z binárního katalogu pro porovnání před uložením a po něm.
+
+    Gettext načte i kontexty a množná čísla. Jeho záznam s prázdným klíčem obsahuje záhlaví
+    jako autora nebo datum uložení. Pro porovnání ze záhlaví stačí pravidlo pro množná čísla.
+
+    :param po_file_path: Cesta ke zdrojovému katalogu vybranému v Rosettě.
+    :return: Dvojice mapy překladů a pravidla pro množná čísla, nebo ``None`` u nečitelného katalogu.
+    """
+    try:
+        with Path(po_file_path).with_suffix(".mo").open("rb") as source:
+            catalog = gettext_module.GNUTranslations(source)
+    except (OSError, ValueError, LookupError, struct.error):
+        return None
+
+    catalog._catalog.pop("", None)
+    return catalog._catalog, catalog.info().get("plural-forms")
+
+
 def publish_catalog_revision(locale_root):
     """
     Zveřejní novou revizi úspěšně zapsaných runtime katalogů.
@@ -384,6 +409,7 @@ def import_translation_catalog(po_file_path, uploaded_file):
     :param po_file_path: Cesta ke katalogu ``<kořen>/<jazyk>/LC_MESSAGES/django.po``.
     :param uploaded_file: Nahraný soubor (``UploadedFile``), jehož obsah se zapíše do ``.po``.
     :return: Cesta k vytvořené záloze ``.po``.
+    :raises CatalogRevisionPublicationError: Chyba zveřejnění revize po náhradě obou souborů.
     :raises Exception: Chyba načtení nahraného souboru, kompilace ``.mo`` nebo zápisu na disk;
         katalog zůstane beze změny, pokud chyba nastala před přejmenováním.
     """
@@ -426,7 +452,10 @@ def import_translation_catalog(po_file_path, uploaded_file):
         for temp_path in prepared:
             with contextlib.suppress(OSError):
                 os.unlink(temp_path)
-    publish_catalog_revision(path.parents[2])
+    try:
+        publish_catalog_revision(path.parents[2])
+    except OSError as error:
+        raise CatalogRevisionPublicationError(str(error)) from error
     return str(backup_path)
 
 

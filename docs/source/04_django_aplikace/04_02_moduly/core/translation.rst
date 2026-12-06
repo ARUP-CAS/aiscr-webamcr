@@ -5,6 +5,14 @@ Modul translation.
 
 .. py:currentmodule:: core.translation
 
+Třídy
+------
+
+.. py:class:: CatalogRevisionPublicationError
+
+   Zveřejnění revize po uložení katalogu selhalo.
+
+
 Funkce
 ------
 
@@ -141,6 +149,16 @@ Funkce
    :param mode_source: Soubor, jehož práva dočasný soubor převezme; ``None`` = cílový soubor.
    :return: Cesta k připravenému dočasnému souboru.
 
+.. py:function:: compiled_catalog_content(po_file_path)
+
+   Vrátí skutečné překlady z binárního katalogu pro porovnání před uložením a po něm.
+
+   Gettext načte i kontexty a množná čísla. Jeho záznam s prázdným klíčem obsahuje záhlaví
+   jako autora nebo datum uložení. Pro porovnání ze záhlaví stačí pravidlo pro množná čísla.
+
+   :param po_file_path: Cesta ke zdrojovému katalogu vybranému v Rosettě.
+   :return: Dvojice mapy překladů a pravidla pro množná čísla, nebo ``None`` u nečitelného katalogu.
+
 .. py:function:: publish_catalog_revision(locale_root)
 
    Zveřejní novou revizi úspěšně zapsaných runtime katalogů.
@@ -175,6 +193,7 @@ Funkce
    :param po_file_path: Cesta ke katalogu ``<kořen>/<jazyk>/LC_MESSAGES/django.po``.
    :param uploaded_file: Nahraný soubor (``UploadedFile``), jehož obsah se zapíše do ``.po``.
    :return: Cesta k vytvořené záloze ``.po``.
+   :raises CatalogRevisionPublicationError: Chyba zveřejnění revize po náhradě obou souborů.
    :raises Exception: Chyba načtení nahraného souboru, kompilace ``.mo`` nebo zápisu na disk;
        katalog zůstane beze změny, pokud chyba nastala před přejmenováním.
 
