@@ -19,7 +19,8 @@ Třídy
       Ověří konzistenci hodnoty nastavení před validací formuláře a uložením.
 
       Pro skupinu ``pas_api`` deleguje validaci na helper v aplikaci PAS, aby se stejná
-      pravidla používala v administraci i za běhu API.
+      pravidla používala v administraci i za běhu API. Nastavení importu ověřuje
+      ``core.import_settings.validate_import_setting``.
 
       :raises ValidationError: Pokud hodnota nastavení neodpovídá očekávanému formátu.
 

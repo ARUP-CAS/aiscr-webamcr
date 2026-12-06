@@ -3314,6 +3314,14 @@ msgid ""
 "core.import_data_mappers.ExterniZdrojMapper.typ_dokumentu.limit_choices"
 msgstr "dokument_typ"
 
+#: core/import_settings.py:45 core/import_settings.py:47
+msgid "core.import_settings.validate_import_setting.invalid_json"
+msgstr "The import setting value must be a JSON object."
+
+#: core/import_settings.py:27
+msgid "core.import_settings.validate_import_setting.positive_integer_required"
+msgstr "The {key} value in the import settings must be a positive integer."
+
 #: core/import_maintenance.py:56
 msgid "core.import_maintenance.import_is_protected.status_unverifiable"
 msgstr ""

@@ -117,7 +117,7 @@ class RunDataImportHistorieTest(RunDataImportMapperTestBase):
         fake_redis, _ = self.run_import_records(
             HISTORIE_FILE_KEY,
             [{**self._base_payload(), "poznamka": f"batched-{index}"} for index in range(3)],
-            extra_patches=[patch("cron.tasks.VALIDATION_REDIS_UPDATE_INTERVAL", 2)],
+            extra_patches=[patch("cron.tasks.get_redis_result_flush_seconds", return_value=0)],
         )
 
         self.assert_import_success(fake_redis)

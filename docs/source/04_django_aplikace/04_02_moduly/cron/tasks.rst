@@ -8,6 +8,31 @@ Modul tasks.
 Třídy
 ------
 
+.. py:class:: RedisResultFlushThrottle
+
+   Časové omezení průběžných zápisů celých map výsledků importu do Redisu.
+
+   Mapy výsledků celého běhu se zapisují vcelku, proto se průběžně přepisují nejvýš jednou za interval,
+   aby jejich serializace nerostla s kvadrátem počtu řádků. Konečný stav zapisuje každá fáze po svém
+   dokončení. Interval nastavuje ``REDIS_RESULT_FLUSH_SECONDS`` v nastavení importu.
+
+   **Metody:**
+
+   .. py:method:: __init__()
+
+      Začne měřit interval od okamžiku vytvoření.
+
+      :param interval_seconds: Nejkratší doba mezi dvěma průběžnými zápisy v sekundách.
+
+   .. py:method:: should_flush()
+
+      Vrátí, zda od posledního zápisu uplynul nastavený interval.
+
+      Při kladné odpovědi si zaznamená aktuální čas jako okamžik zápisu, volající pak mapu zapíše.
+
+      :return: ``True``, pokud má volající mapu zapsat; jinak ``False``.
+
+
 .. py:class:: SouborMissingRepositoryUuidError
 
    Vyvoláno při pokusu o UPDATE binárního souboru, jehož ``repository_uuid`` je None.

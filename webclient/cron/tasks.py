@@ -61,6 +61,7 @@ from core.import_data_mappers import (
     UzivatelNotifikaceMapper,
     UzivatelOpravneniMapper,
 )
+from core.import_settings import get_redis_result_flush_seconds
 from core.models import AntivirusCheckResult, Soubor, SouborVazby
 from core.news_feed import _parse_feed
 from core.news_feed_config import fetch_configuration_fingerprint, get_news_feed_cache_keys, get_news_feed_config
@@ -202,6 +203,36 @@ IMPORT_DATA_JOB_KEY_SUFFIXES = (
 # ``import_data_validation_details`` a report je rekonstruuje až při čtení.
 VALIDATION_REDIS_UPDATE_INTERVAL = 50
 IMPORT_DATA_RECORD_READ_BATCH_SIZE = 500
+
+
+class RedisResultFlushThrottle:
+    """Časové omezení průběžných zápisů celých map výsledků importu do Redisu.
+
+    Mapy výsledků celého běhu se zapisují vcelku, proto se průběžně přepisují nejvýš jednou za interval,
+    aby jejich serializace nerostla s kvadrátem počtu řádků. Konečný stav zapisuje každá fáze po svém
+    dokončení. Interval nastavuje ``REDIS_RESULT_FLUSH_SECONDS`` v nastavení importu.
+    """
+
+    def __init__(self, interval_seconds):
+        """Začne měřit interval od okamžiku vytvoření.
+
+        :param interval_seconds: Nejkratší doba mezi dvěma průběžnými zápisy v sekundách.
+        """
+        self.interval_seconds = interval_seconds
+        self.flushed_at = time.monotonic()
+
+    def should_flush(self):
+        """Vrátí, zda od posledního zápisu uplynul nastavený interval.
+
+        Při kladné odpovědi si zaznamená aktuální čas jako okamžik zápisu, volající pak mapu zapíše.
+
+        :return: ``True``, pokud má volající mapu zapsat; jinak ``False``.
+        """
+        now = time.monotonic()
+        if now - self.flushed_at < self.interval_seconds:
+            return False
+        self.flushed_at = now
+        return True
 
 
 def _decode_staged_import_record(serialized_record):
@@ -2157,6 +2188,9 @@ def run_data_import(job_id, user_id, lock_token):
             logger.warning("cron.tasks.run_data_import.lock_not_owned", extra={"job_id": job_id})
             return
 
+        # Read once per run: every phase throttles its whole-map Redis writes with the same interval.
+        result_flush_seconds = get_redis_result_flush_seconds()
+
         # Gate the whole run on a usable report directory (defense in depth — core.admin_sites
         # already checks this before accepting the upload, but settings can change between the
         # upload and this async task running).
@@ -2590,7 +2624,8 @@ def run_data_import(job_id, user_id, lock_token):
             # Overall file count for the status message: soubory already imported + this phase.
             total_files = len(import_files_list) + len(import_distributions_list) + len(import_paradata_list)
             processed_files = len(import_files_list)
-            for group_index, ((obj_class, obj_pk), group) in enumerate(record_groups.items()):
+            results_flush = RedisResultFlushThrottle(result_flush_seconds)
+            for (obj_class, obj_pk), group in record_groups.items():
                 fedora_transaction = None
                 record_id = None
                 filename = None
@@ -2807,8 +2842,8 @@ def run_data_import(job_id, user_id, lock_token):
                         break
                     continue
                 processed_files += len(rows)
-                # Both dicts cover the whole run and are re-encoded on every write; throttle like validation.
-                if group_index % VALIDATION_REDIS_UPDATE_INTERVAL == 0:
+                # Both dicts cover the whole run and are re-encoded on every write, so they are written on a timer.
+                if results_flush.should_flush():
                     save_distribution_results()
                 redis_connector.set(
                     job_key("import_data_files_progress"),
@@ -2855,6 +2890,7 @@ def run_data_import(job_id, user_id, lock_token):
                     organization_payloads.clear()
                     organization_payloads = None
 
+                primary_keys_flush = RedisResultFlushThrottle(result_flush_seconds)
                 for record_id in range(record_count):
                     refresh_import_lock()
                     primary_key_record = None
@@ -3110,9 +3146,8 @@ def run_data_import(job_id, user_id, lock_token):
                                 import_primary_keys[record_id] = "ident_cely: {}".format(primary_key_record.ident_cely)
                             else:
                                 import_primary_keys[record_id] = records[0].pk
-                            # The whole map is rewritten, so only every VALIDATION_REDIS_UPDATE_INTERVAL records;
-                            # the final state is written after the loop.
-                            if (record_id + 1) % VALIDATION_REDIS_UPDATE_INTERVAL == 0:
+                            # The whole map is rewritten, so only on a timer; the final state is written after the loop.
+                            if primary_keys_flush.should_flush():
                                 redis_connector.set(
                                     job_key("import_data_primary_keys"),
                                     json.dumps(import_primary_keys),
@@ -3370,7 +3405,6 @@ def run_data_import(job_id, user_id, lock_token):
                 if detail == success_marker:
                     redis_connector.lset(job_key("import_data_progress_details_tr"), index, rollback_marker)
 
-        HISTORY_REDIS_UPDATE_INTERVAL = 10
         history_total = len(updated_history_dict)
         redis_connector.set(job_key("import_data_history_total"), history_total, ex=IMPORT_DATA_RUNNING_TTL_SECONDS)
         redis_connector.set(job_key("import_data_history_progress"), 0, ex=IMPORT_DATA_RUNNING_TTL_SECONDS)
@@ -3379,6 +3413,7 @@ def run_data_import(job_id, user_id, lock_token):
             if record_id not in import_history_record_result:
                 import_history_record_result[record_id] = history_skipped_id
         redis_connector.set(job_key("import_data_history_record_result_tr"), json.dumps(import_history_record_result))
+        history_results_flush = RedisResultFlushThrottle(result_flush_seconds)
         for history_index, (history_target_key, entry) in enumerate(updated_history_dict.items()):
             # Honor a stop — whether set during the data phase (skips history entirely) or arriving
             # now during the history phase. Data is already committed at this point, so
@@ -3460,7 +3495,7 @@ def run_data_import(job_id, user_id, lock_token):
                 history_index + 1,
                 ex=IMPORT_DATA_RUNNING_TTL_SECONDS,
             )
-            if (history_index + 1) % HISTORY_REDIS_UPDATE_INTERVAL == 0:
+            if history_results_flush.should_flush():
                 redis_connector.set(
                     job_key("import_data_history_record_result_tr"), json.dumps(import_history_record_result)
                 )
@@ -3525,6 +3560,7 @@ def run_data_import(job_id, user_id, lock_token):
                 return record, save_metadata_with_deferred_link(record, transaction_user)
 
             completed_targets = 0
+            fedora_results_flush = RedisResultFlushThrottle(result_flush_seconds)
             # Číselníky jsou v tuto chvíli potvrzené, sdílená cache je tedy po zbytek fáze platná.
             with sdilena_fk_cache():
                 for fedora_index, item, outcome in run_parallel(
@@ -3563,7 +3599,7 @@ def run_data_import(job_id, user_id, lock_token):
                                     "cron.tasks.run_data_import.fedora_record", raw=True, message=fedora_result_str
                                 )
                             )
-                        if completed_targets % HISTORY_REDIS_UPDATE_INTERVAL == 0:
+                        if fedora_results_flush.should_flush():
                             redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
                             redis_connector.set(
                                 job_key("import_fedora_target_results_tr"), json.dumps(fedora_target_results)
@@ -3968,7 +4004,7 @@ def run_data_import(job_id, user_id, lock_token):
                         )
                         owner_group["files"].append((file_index, soubor))
                     files_done = 0
-                    files_done_saved = 0
+                    file_results_flush = RedisResultFlushThrottle(result_flush_seconds)
                     files_abort = threading.Event()
                     for _owner_index, owner_group, outcome in run_parallel(
                         list(owner_groups.values()),
@@ -4036,11 +4072,10 @@ def run_data_import(job_id, user_id, lock_token):
                         redis_connector.set(
                             job_key("import_data_files_progress"), files_done, ex=IMPORT_DATA_RUNNING_TTL_SECONDS
                         )
-                        # Both result maps are rewritten whole, so only every HISTORY_REDIS_UPDATE_INTERVAL files;
-                        # the final state is written after the file phase.
-                        if files_done - files_done_saved >= HISTORY_REDIS_UPDATE_INTERVAL:
+                        # Both result maps are rewritten whole, so only on a timer; the final state is written
+                        # after the file phase.
+                        if file_results_flush.should_flush():
                             save_distribution_results()
-                            files_done_saved = files_done
                     if lock_lost_error is not None:
                         raise lock_lost_error
                     if stopped:
@@ -4124,7 +4159,7 @@ def run_data_import(job_id, user_id, lock_token):
                     stop_when_error = True
                     report_file_phase_error(err)
                 finally:
-                    # The file phase writes its results only every HISTORY_REDIS_UPDATE_INTERVAL files; the final
+                    # The file phase writes its results only on the flush timer; the final
                     # state must reach the report on every exit.
                     save_distribution_results()
 

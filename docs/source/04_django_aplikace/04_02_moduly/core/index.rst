@@ -27,6 +27,7 @@ Dokumentace modulu core.
    ident_cely
    import_data_mappers
    import_maintenance
+   import_settings
    log_middleware
    logging_filters
    message_constants

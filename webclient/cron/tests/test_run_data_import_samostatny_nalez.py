@@ -288,7 +288,7 @@ class RunDataImportSamostatnyNalezTest(RunDataImportMapperTestBase):
         self.assertEqual(len(dataframe.index), 4)
 
     def test_fedora_target_result_writes_are_throttled(self):
-        """Průběžný seznam Fedora cílů se zapisuje po intervalech, ne po každém cíli."""
+        """Průběžný seznam Fedora cílů se zapisuje nejvýš jednou za výchozích 30 s, ne po každém cíli."""
         target_result_writes = []
 
         def observe_redis_set(key):
@@ -298,13 +298,12 @@ class RunDataImportSamostatnyNalezTest(RunDataImportMapperTestBase):
         fake_redis, _ = self.run_import_records(
             FILE_KEY,
             self._three_fedora_payloads(),
-            extra_patches=[patch("cron.tasks.HISTORY_REDIS_UPDATE_INTERVAL", 2)],
             redis_set_observer=observe_redis_set,
         )
 
         self.assert_import_success(fake_redis)
-        # Durable plan, the two-target checkpoint, and the terminal snapshot.
-        self.assertEqual(len(target_result_writes), 3)
+        # Durable plan and the terminal snapshot; the three targets finish well within the flush interval.
+        self.assertEqual(len(target_result_writes), 2)
 
     def test_fedora_plan_report_failure_prevents_first_fedora_mutation(self):
         """Selhání durabilního snapshotu úplného plánu ukončí fázi před první Fedora transakcí."""
