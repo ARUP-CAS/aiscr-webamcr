@@ -3,6 +3,8 @@ HESLAR formuláře
 
 Definice formulářů.
 
+.. py:currentmodule:: heslar.forms
+
 Třídy
 ------
 
@@ -78,4 +80,8 @@ Třídy
 
       :param args: Parametr ``args`` se předává do volání ``__init__()``.
       :param kwargs: Parametr ``kwargs`` se předává do volání ``__init__()``.
+
+   .. py:method:: clean_soucast()
+
+      Odmítne přiřadit organizaci samu sobě nebo některému z jejích potomků.
 

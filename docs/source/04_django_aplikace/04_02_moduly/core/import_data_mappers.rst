@@ -3,6 +3,8 @@ CORE import_data_mappers
 
 Modul import_data_mappers.
 
+.. py:currentmodule:: core.import_data_mappers
+
 Třídy
 ------
 
@@ -399,6 +401,20 @@ Třídy
       :param field_name: Název pole, přes které je reference definována.
 
 
+.. py:class:: ImportDataOrganizationCycleError
+
+   Výjimka vyvolaná při vytvoření cyklu v hierarchii organizací.
+
+   **Metody:**
+
+   .. py:method:: __init__()
+
+      Inicializuje výjimku s identifikátory organizací tvořících cyklus.
+
+      :param cycle: Identifikátory organizací v pořadí průchodu po vazbě
+          ``soucast``; první uzel je zopakován na konci.
+
+
 .. py:class:: BaseImportField
 
    Základní třída pro importní pole. Neprovádí žádnou validaci ani zpracování hodnoty.
@@ -424,12 +440,6 @@ Třídy
       Provádí operaci value.
 
       :return: Vrací atribut objektu.
-
-   .. py:method:: value()
-
-      Provádí operaci value.
-
-      :param value: Parametr ``value`` předává se do volání ``str()``, ``_process_value()``, pracuje se s atributy ``setter``, ovlivňuje větvení podmínek.
 
    .. py:method:: is_null()
 
@@ -554,12 +564,6 @@ Třídy
 
       :return: Vrací hodnotu podle větve zpracování.
 
-   .. py:method:: value()
-
-      Provádí operaci value.
-
-      :param value: Parametr ``value`` předává se do volání ``_process_value()``, pracuje se s atributy ``setter``.
-
    .. py:method:: serialized_value()
 
       Provádí operaci serialized value.
@@ -588,21 +592,21 @@ Třídy
    Podporované formáty vstupu:
 
    .. list-table::
-   :header-rows: 1
-   :widths: 30 35 35
+      :header-rows: 1
+      :widths: 30 35 35
 
-   * - Formát
-   - Příklad
-   - Výstup
-   * - ``YYYY-MM-DD HH:MM:SS``
-   - ``2026-05-31 13:45:59``
-   - ``2026-05-31 13:45:59``
-   * - ``YYYY.MM.DD HH:MM:SS``
-   - ``2026.05.31 13:45:59``
-   - ``2026-05-31 13:45:59``
-   * - ``DD.MM.YYYY HH:MM:SS``
-   - ``31.05.2026 13:45:59``
-   - ``2026-05-31 13:45:59``
+      * - Formát
+        - Příklad
+        - Výstup
+      * - ``YYYY-MM-DD HH:MM:SS``
+        - ``2026-05-31 13:45:59``
+        - ``2026-05-31 13:45:59``
+      * - ``YYYY.MM.DD HH:MM:SS``
+        - ``2026.05.31 13:45:59``
+        - ``2026-05-31 13:45:59``
+      * - ``DD.MM.YYYY HH:MM:SS``
+        - ``31.05.2026 13:45:59``
+        - ``2026-05-31 13:45:59``
 
    **Metody:**
 
@@ -611,12 +615,6 @@ Třídy
       Provádí operaci value.
 
       :return: Vrací hodnotu podle větve zpracování.
-
-   .. py:method:: value()
-
-      Provádí operaci value.
-
-      :param value: Parametr ``value`` předává se do volání ``_process_value()``, pracuje se s atributy ``setter``.
 
    .. py:method:: serialized_value()
 
@@ -757,14 +755,6 @@ Třídy
 .. py:class:: RuianLookupImportField
 
    Rozšíření LookupImportField pro import dat z RUIAN. Odstraní prefix "ruian-" a převede hodnotu na integer.
-
-   **Metody:**
-
-   .. py:method:: value()
-
-      Provádí operaci value.
-
-      :param value: Parametr ``value`` předává se do volání ``isinstance()``, ``match()``, ovlivňuje větvení podmínek.
 
 
 .. py:class:: VazbaLookupImportField
@@ -1286,6 +1276,14 @@ Třídy
 
    **Metody:**
 
+   .. py:method:: _normalize_organization_identifier()
+
+      Vrátí prázdné identifikátory organizací jako ``None`` bez úpravy platného textu.
+
+   .. py:method:: __init__()
+
+      Normalizuje explicitní prázdnou vazbu ``soucast`` před zpracováním lookup pole.
+
    .. py:method:: get_mapping()
 
       Vrací mapping. v aplikaci.
@@ -1296,13 +1294,17 @@ Třídy
 
    .. py:method:: validate_batch_ordering()
 
-      Ověří, že záznamy neobsahují dopřednou referenci v poli ``soucast`` (self-join FK na Organizace).
+      Ověří dopředné reference a cykly na cestách dotčených změnami v dávce.
 
-      Pokud záznam odkazuje přes ``soucast`` na jinou organizaci, která se v CSV vyskytuje
-      až za ním a zároveň v databázi dosud neexistuje, vyvolá výjimku.
+      Pro kontrolu cyklů se sestaví výsledný graf z databáze a importovaných řádků, ale
+      procházejí se pouze změněné vztahy a jejich dosažitelní předci. Nesouvisející
+      historický cyklus proto import neblokuje. Prázdná hodnota ``soucast`` při
+      aktualizaci vztah výslovně odstraní.
 
       :param payloads: Seznam surových řádkových slovníků ze CSV souboru v původním pořadí.
+      :param performed_action: Akce importu; při ``DELETE`` se hierarchie nemění.
       :raises ImportDataBatchOrderingError: Vyvolá se, pokud je ``soucast`` dopředná reference.
+      :raises ImportDataOrganizationCycleError: Vyvolá se, pokud výsledný graf obsahuje cyklus.
 
    .. py:method:: _get_updated_ident_cely_record_list()
 

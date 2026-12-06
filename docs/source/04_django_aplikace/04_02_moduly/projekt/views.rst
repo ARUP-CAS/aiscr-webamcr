@@ -3,6 +3,8 @@ PROJEKT views
 
 Definice views.
 
+.. py:currentmodule:: projekt.views
+
 Třídy
 ------
 
@@ -34,6 +36,11 @@ Třídy
       :param request: Parametr ``request`` předává se do volání ``loads()``, pracuje se s atributy ``body``.
 
       :return: Vrací výsledek volání ``JsonResponse()``.
+
+
+.. py:class:: _ProjektNedostupnyError
+
+   Projekt právě mění jiná transakce nebo mu mezitím jiný uživatel či cron změnil stav.
 
 
 .. py:class:: ProjektPermissionFilterMixin
@@ -166,13 +173,14 @@ Třídy
 
       Vrací výsledek operace.
 
-      Archeologové vidí pouze projekty průzkumového typu ze své organizace
-      v aktivním stavu (zahájený nebo ukončený v terénu).
+      Archeologové vidí projekty průzkumového typu ze své organizace a jejích
+      podřízených organizací v aktivním stavu (zahájený nebo ukončený v terénu).
 
       :param request: Parametr ``request`` předává se do volání ``get()``, pracuje se s atributy ``GET``, ``user``.
 
       :return: Vrací výsledek volání ``HttpResponse()``.
-      :raises PermissionDenied: Pokud archeolog žádá projekt mimo svou organizaci nebo mimo povolené stavy.
+      :raises PermissionDenied: Pokud archeolog žádá projekt mimo svou organizaci a její podřízené organizace
+              nebo mimo povolené stavy.
 
 
 .. py:class:: UpravitDatumOznameniView
@@ -368,6 +376,31 @@ Funkce
    :param ident_cely: Parametr ``ident_cely`` se předává do volání ``get_object_or_404()``, ``redirect()``, vstupuje do návratové hodnoty.
 
    :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``redirect()``, výsledek volání ``render()``.
+
+.. py:function:: _lock_projekt_nowait(projekt, check_stav)
+
+   Načte projekt znovu se zámkem řádku, na který se nečeká.
+
+   Cron úlohy (např. anonymizace zrušených projektů) drží zámek řádku projektu po dobu volání do Fedory.
+   Čekání by skončilo po ``statement_timeout`` a Fedora transakce otevřená před zápisem by zůstala viset,
+   proto se zámek bere před vytvořením Fedora transakce a bez čekání.
+
+   Zamykací dotaz běží ve vlastním savepointu: při ``ATOMIC_REQUESTS`` by jeho selhání (``55P03``) jinak
+   nechalo transakci celého požadavku přerušenou a další přístup do DB by selhal.
+
+   :param projekt: Projekt načtený dříve v požadavku; z něj se použije ``pk``, ``ident_cely`` a ``stav``.
+   :param check_stav: Pokud je ``True``, ověří se, že stav projektu pod zámkem odpovídá stavu načtenému dříve.
+   :return: Čerstvě načtený projekt zamčený do konce transakce požadavku.
+   :raises _ProjektNedostupnyError: Pokud řádek drží jiná transakce, projekt mezitím někdo smazal
+       nebo se jeho stav změnil.
+
+.. py:function:: _projekt_nedostupny_response(request, ident_cely)
+
+   Vytvoří odpověď pro projekt, který je právě zpracováván nebo změnil stav.
+
+   :param request: Požadavek, do jehož zpráv se přidá chybová hláška.
+   :param ident_cely: Identifikátor projektu pro přesměrování na detail.
+   :return: ``JsonResponse`` se stavem 403 a adresou detailu projektu.
 
 .. py:function:: smazat(request, ident_cely)
 

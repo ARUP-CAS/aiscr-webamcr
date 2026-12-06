@@ -3,6 +3,8 @@ NOTIFIKACE_PROJEKTY modely
 
 Definice modelů.
 
+.. py:currentmodule:: notifikace_projekty.models
+
 Třídy
 ------
 

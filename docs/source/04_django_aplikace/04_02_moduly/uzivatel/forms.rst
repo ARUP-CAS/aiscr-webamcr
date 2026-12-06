@@ -3,6 +3,8 @@ UZIVATEL formuláře
 
 Definice formulářů.
 
+.. py:currentmodule:: uzivatel.forms
+
 Třídy
 ------
 

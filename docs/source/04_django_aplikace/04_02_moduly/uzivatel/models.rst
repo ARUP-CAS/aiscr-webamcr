@@ -3,6 +3,8 @@ UZIVATEL modely
 
 Definice modelů.
 
+.. py:currentmodule:: uzivatel.models
+
 Třídy
 ------
 
@@ -44,6 +46,10 @@ Třídy
       Textová reprezentace objektu.
 
       :return: Vrací atribut objektu.
+
+   .. py:method:: organizace_podstrom_ids()
+
+      Vrátí ID vlastní organizace a potomků; výsledek se cacheuje v instanci uživatele.
 
    .. py:method:: display_name()
 
@@ -173,6 +179,27 @@ Třídy
    Databázový model organizace.
 
    **Metody:**
+
+   .. py:method:: find_cycles()
+
+      Najde cykly v grafu rodičů bez rekurze a vrátí uzavřené cesty.
+
+      :param parent_graph: Slovník uzel → rodič; chybějící rodič ukončí cestu.
+      :param roots: Výchozí uzly pro kontrolu; ``None`` znamená celý graf.
+      :return: Seznam cyklů v pořadí průchodu, s prvním uzlem zopakovaným na konci.
+
+   .. py:method:: get_hierarchy_cycles()
+
+      Načte celou hierarchii a vrátí cykly označené identifikátory organizací.
+
+      :return: Uzavřené cesty cyklů; prázdný seznam pro hierarchii bez cyklů.
+
+   .. py:method:: get_subtree_ids()
+
+      Vrátí ID organizace a všech jejích přímých i nepřímých součástí.
+
+      :param root_id: ID organizace, od které se prohledávají potomci směrem dolů.
+      :return: ID kořene a bezpečně dosažitelných potomků; pro chybějící kořen prázdný seznam.
 
    .. py:method:: save()
 

@@ -3,6 +3,8 @@ UZIVATEL views
 
 Definice views.
 
+.. py:currentmodule:: uzivatel.views
+
 Třídy
 ------
 

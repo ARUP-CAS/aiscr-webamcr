@@ -3,6 +3,8 @@ OZNAMENI admin
 
 Konfigurace Django admin.
 
+.. py:currentmodule:: oznameni.admin
+
 Třídy
 ------
 

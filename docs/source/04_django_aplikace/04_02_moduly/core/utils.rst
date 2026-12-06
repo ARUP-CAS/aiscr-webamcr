@@ -3,6 +3,8 @@ CORE utils
 
 Modul utils.
 
+.. py:currentmodule:: core.utils
+
 Třídy
 ------
 
@@ -78,7 +80,7 @@ Třídy
       Metoda pro správně zobrazení náhledu souboru.
 
       :param value: Parametr ``value`` slouží jako vstup pro logiku funkce ``render_nahled``.
-      :param record: Parametr ``record`` předává se do volání ``reverse()``, pracuje se s atributy ``soubory``, ``ident_cely``, ovlivňuje větvení podmínek.
+      :param record: Parametr ``record`` pracuje se s atributy ``soubory``, ``ident_cely``, ovlivňuje větvení podmínek.
 
       :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``format_html()``, str.
 
@@ -183,6 +185,13 @@ Třídy
 
 Funkce
 ------
+
+.. py:function:: is_lock_not_available(err)
+
+   Určí, zda chyba DB znamená, že řádek zamkla jiná transakce.
+
+   :param err: Zachycená chyba ``OperationalError`` z ``select_for_update(nowait=True)``.
+   :return: ``True``, pokud původní chyba ovladače nese kód ``55P03``; jiné chyby (např. ztráta spojení) ne.
 
 .. py:function:: file_validate_epsg(epsg)
 

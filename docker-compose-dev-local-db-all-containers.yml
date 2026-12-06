@@ -92,7 +92,7 @@ services:
 
   redis:
     build: ./redis
-    image: redis:8.10.2
+    image: redis:8.10.3
     ports:
       - "6379:6379"
     secrets:
@@ -100,7 +100,7 @@ services:
     command: sh -c 'redis-server /home/redis/redis.conf'
 
   redis-exporter:
-    image: oliver006/redis_exporter:v1.96.0-alpine
+    image: oliver006/redis_exporter:v1.97.0-alpine@sha256:ae30be386ab25600a8b222538a868d1b156b7e411073f7d2d5208fe79cc98d81
     ports:
       - "9121:9121"
     secrets:
@@ -113,7 +113,7 @@ services:
     entrypoint: ["/bin/sh", "/docker-entrypoint.d/redis_exporter_entrypoint.sh"]
 
   grafana:
-    image: grafana/grafana-enterprise:13.2
+    image: grafana/grafana-enterprise:13.3@sha256:dbaedd1c24b184e4e2cb3838a6da6b0d6800df7b5c7e5314b7ebdf144f8a9f14
     restart: always
     depends_on:
       - prometheus
@@ -128,7 +128,7 @@ services:
       - "3000:3000"
 
   prometheus:
-    image: prom/prometheus:v3.15.1
+    image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
     volumes:
       - ./prometheus:/etc/prometheus
     ports:
@@ -178,7 +178,7 @@ services:
         condition: service_started
 
   celery_exporter:
-    image: danihodovic/celery-exporter:0.10.14
+    image: danihodovic/celery-exporter:0.10.14@sha256:7e4622746e7d07eca0040a476ba4d904383f70ef7f90ef2db68a49bdf4c1b203
     secrets:
       - redis_pass
       - redis_host
@@ -191,14 +191,14 @@ services:
     entrypoint: ["/bin/sh", "/docker-entrypoint.d/celery_exporter_entrypoint.sh"]
 
   selenium:
-    image: selenium/standalone-chromium:155.0
+    image: selenium/standalone-chromium:156.0@sha256:63b48b7cfab51ae3604bd11f83d62146961f707bebbce4f98ac542e0be29b645
     ports:
       - 4444:4444
       - 5900:5900
     shm_size: '2gb'
 
   logstash:
-    image: docker.elastic.co/logstash/logstash:9.5.5
+    image: docker.elastic.co/logstash/logstash:9.5.6@sha256:1c121727d99978dd119c7c748cff53b76508263618785bb1fa03f17c5ef31d32
     depends_on:
       - elasticsearch
     ports:
@@ -212,7 +212,7 @@ services:
       - ./logstash/logstash.conf:/usr/share/logstash/pipeline/logstash.conf
 
   elasticsearch:
-    image: docker.elastic.co/elasticsearch/elasticsearch:9.5.5
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.5.6@sha256:79b4f1de4c15e6eca824723086a51e5934406d614d410cc11be77748cafac537
     environment:
       - discovery.type=single-node
       - http.host=0.0.0.0
@@ -224,7 +224,7 @@ services:
       - elasticsearch_volume:/usr/share/elasticsearch/data
 
   kibana:
-    image: docker.elastic.co/kibana/kibana:9.5.5
+    image: docker.elastic.co/kibana/kibana:9.5.6@sha256:c7ed45da5c3cfea020fc6c99ce027f4d21d19dab330379c5115d5eb95f6ecebc
     restart: always
     ports:
       - 5601:5601

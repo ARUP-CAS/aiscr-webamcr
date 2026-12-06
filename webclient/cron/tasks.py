@@ -45,37 +45,49 @@ from core.import_data_mappers import (
     ImportDataError,
     ImportDataIntegrityError,
     ImportDataMissingFileError,
+    ImportDataOrganizationCycleError,
     ImportDataUnsupportedFileError,
     ImportDataUnsupportedFilesError,
     ImportDataValidationResult,
     ImportModelMapper,
     LookupImportField,
+    OrganizaceMapper,
     ParadataMapper,
     SouborMapper,
     UzivatelNotifikaceMapper,
     UzivatelOpravneniMapper,
 )
 from core.models import AntivirusCheckResult, Soubor, SouborVazby
-from core.news_feed import _parse_feed, get_news_feed_cache_keys
+from core.news_feed import _parse_feed
+from core.news_feed_config import fetch_configuration_fingerprint, get_news_feed_cache_keys, get_news_feed_config
 from core.repository_connector import (
     DryRunFedoraTransaction,
     FedoraDeletionOnlyTransaction,
     FedoraError,
     FedoraRepositoryConnector,
     FedoraTransaction,
+    FedoraUpdatedByAnotherTransactionError,
 )
 from core.translation import format_message
 from core.utils import (
     check_import_report_directory,
     hodnota_pro_log,
+    is_lock_not_available,
     iter_pk_chunks,
     translate_status_value,
     upsert_import_report_index_entry,
 )
+from cron.zamek import (
+    LOCK_CANCEL_OLD_PROJECTS,
+    LOCK_DELETE_PERSONAL_DATA_CANCELED_PROJECTS,
+    LOCK_DELETE_REPORTER_DATA_TEN_YEARS,
+    LOCK_DELETE_UNSUBMITED_PROJECTS,
+    cron_task_lock,
+)
 from django.conf import settings
 from django.contrib.auth.models import Group
 from django.core.cache import cache
-from django.db import connection, transaction
+from django.db import InterfaceError, OperationalError, connection, transaction
 from django.db.models import F, Min, Model, Q
 from django.db.models.functions import Coalesce, Upper
 from django.forms.models import model_to_dict
@@ -88,13 +100,14 @@ from heslar import hesla_dynamicka
 from heslar.hesla import HESLAR_PRISTUPNOST
 from heslar.hesla_dynamicka import DOKUMENT_LICENCE_NEZNAMA, TYP_PROJEKTU_ZACHRANNY_ID
 from heslar.models import Heslar
+from heslar.ruian_sync.vfr_download import RUIAN_RETENCE_ZDROJE_DNU, kotva_mimo_retenci
 from heslar.ruian_sync.zamek import RUIAN_SYNC_LOCK_KEY, ruian_sync_lock  # noqa: F401 – reexport
 from historie.models import Historie
 from lokalita.models import Lokalita
 from pas.models import SamostatnyNalez, UzivatelSpoluprace
 from projekt.models import Projekt
 from services.mailer import Mailer
-from uzivatel.models import User, UserNotificationType
+from uzivatel.models import Organizace, User, UserNotificationType
 from xml_generator.models import ModelWithMetadata
 
 import redis
@@ -151,6 +164,7 @@ IMPORT_DATA_JOB_KEY_SUFFIXES = (
     "import_data_failure_reason",
     "import_data_count",
     "import_data_valid",
+    "import_data_organization_record_ids",
     "import_data_phase",
     "import_data_primary_keys",
     "import_data_files",
@@ -178,6 +192,17 @@ IMPORT_DATA_JOB_KEY_SUFFIXES = (
 # Jak často validační task aktualizuje textový stav průběhu. Výsledky se přidávají po řádcích do
 # ``import_data_validation_details`` a report je rekonstruuje až při čtení.
 VALIDATION_REDIS_UPDATE_INTERVAL = 50
+IMPORT_DATA_RECORD_READ_BATCH_SIZE = 500
+
+
+def _decode_staged_import_record(serialized_record):
+    """Vrátí mapper a datovou část obálky importního záznamu uloženého v Redis."""
+    envelope = json.loads(serialized_record)
+    mapper_class = ImportModelMapper.get_import_data_mapper(envelope["__file_name"])
+    payload = dict(envelope)
+    payload.pop("__file_name")
+    return mapper_class, payload
+
 
 # Standardizační pravidlo: do Redis se ukládají pouze ID překladových řetězců (nikoli přeložené
 # texty); překlad se provádí až na straně čtenáře (``DataImportProgress`` /
@@ -428,46 +453,232 @@ def send_notifications_en():
         )
 
 
+#: Počet pokusů o zpracování jednoho projektu při konfliktu Fedora transakcí (HTTP 409).
+FEDORA_CONFLICT_MAX_ATTEMPTS = 3
+#: Základní prodleva mezi pokusy v sekundách; před n-tým opakováním se čeká ``n`` násobek.
+FEDORA_CONFLICT_RETRY_DELAY_SECONDS = 5
+
+
+class _ProjectLockedError(Exception):
+    """Řádek projektu drží jiná transakce, takže ho cron v tomto běhu přeskočí."""
+
+
+def _last_cancellation_date(projekt):
+    """
+    Vrátí datum posledního zrušení projektu z jeho historie.
+
+    :param projekt: Projekt, jehož historie se prohledává.
+    :return: Datum a čas nejnovější změny typu ``RUSENI_PROJ`` nebo ``RUSENI_STARE_PROJ``; ``None``, pokud projekt
+        nemá historii nebo v ní zrušení není.
+    """
+    if projekt.historie is None:
+        return None
+    return (
+        projekt.historie.historie_set.filter(typ_zmeny__in=(RUSENI_PROJ, RUSENI_STARE_PROJ))
+        .order_by("-datum_zmeny")
+        .values_list("datum_zmeny", flat=True)
+        .first()
+    )
+
+
+def _process_project_in_fedora_transaction(projekt_pk, is_pending, apply_changes, log_prefix):
+    """
+    Zpracuje jeden projekt jako jednu transakci DB a Fedory a při konfliktu Fedory ji zopakuje.
+
+    Změny v DB a požadavky na Fedoru (včetně uložení metadat projektu) probíhají uvnitř
+    ``transaction.atomic()``. Metadata se proto ukládají přímo, ne přes ``transaction.on_commit``:
+    chyba Fedory tak vrátí zpět i DB a projekt zůstane nezměněný a vybere se při dalším běhu.
+    Fedora transakce se uzavře až po commitu DB. Při chybě konektor Fedora transakci vrací zpět sám.
+
+    Projekt se načítá s ``select_for_update()`` až uvnitř atomic bloku a stav ověřuje ``is_pending``
+    pod zámkem řádku. Souběžná změna projektu (např. vrácení zrušeného projektu) tak buď proběhne
+    před ověřením, nebo počká na commit; mezi ověřením a zápisem se nemůže vklínit.
+    Zámek řádku se drží po dobu požadavků do Fedory (u souborů a metadat jsou limity až stovky sekund
+    na jedno volání). Je to záměrná cena za atomicitu: dávka zpracovává projekty jeden po druhém a zámek
+    se týká jen aktuálního projektu. Zámek se bere s ``nowait``: pokud řádek drží jiná transakce
+    (např. uživatel právě vrací projekt), projekt se v tomto běhu přeskočí s logem ``locked_skipped``
+    a vybere se při dalším běhu, takže cron ani požadavek uživatele na sebe nečekají do ``statement_timeout``.
+
+    Snapshot projektu v Redis se po commitu obnoví znovu, protože úloha zařazená signálem při
+    ``item.save()`` mohla číst ještě nepotvrzený stav.
+
+    Ztráta spojení s DB ukončí celý běh (výjimka se nechá propadnout): se spojením zaniká i advisory zámek
+    úlohy a pokračování bez zámku by umožnilo souběh dvou běhů.
+
+    Při HTTP 409 (záznam mění jiná transakce) se projekt načte znovu a zkusí se až
+    ``FEDORA_CONFLICT_MAX_ATTEMPTS`` krát. Každá jiná chyba se zaloguje a vrátí ``False``,
+    takže se nepřeruší zpracování dalších projektů.
+
+    :param projekt_pk: Primární klíč zpracovávaného projektu.
+    :param is_pending: Funkce ``is_pending(projekt) -> bool``, která na čerstvě načteném projektu ověří,
+        že ještě čeká na zpracování (jiný běh ho mohl mezitím zpracovat).
+    :param apply_changes: Funkce ``apply_changes(projekt)``, která provede změny dat projektu a jeho souborů.
+    :param log_prefix: Prefix logovacích zpráv úlohy.
+    :return: ``True``, pokud byl projekt zpracován; ``False``, pokud byl přeskočen nebo zpracování selhalo.
+    """
+    for attempt in range(1, FEDORA_CONFLICT_MAX_ATTEMPTS + 1):
+        fedora_transaction = None
+        db_committed = False
+        try:
+            with transaction.atomic():
+                try:
+                    item: Projekt = Projekt.objects.select_for_update(nowait=True).get(pk=projekt_pk)
+                except OperationalError as err:
+                    if is_lock_not_available(err):
+                        raise _ProjectLockedError(projekt_pk) from err
+                    raise
+                if not is_pending(item):
+                    logger.debug(f"{log_prefix}.do.project.skipped", extra={"projekt": item.ident_cely})
+                    return False
+                fedora_transaction = FedoraTransaction()
+                item.active_transaction = fedora_transaction
+                logger.debug(
+                    f"{log_prefix}.do.project",
+                    extra={"projekt": item.ident_cely, "transaction": fedora_transaction.uid, "attempt": attempt},
+                )
+                apply_changes(item)
+                # Metadata ukládáme sami uvnitř atomic bloku, viz docstring; signál je proto potlačen.
+                item.suppress_signal = True
+                item.save()
+                if item.hlavni_katastr in item.katastry.all():
+                    item.katastry.remove(item.hlavni_katastr)
+                item.save_metadata(fedora_transaction)
+            db_committed = True
+            _refresh_projekt_redis_snapshot(projekt_pk, log_prefix)
+            fedora_transaction.mark_transaction_as_closed()
+            return True
+        except _ProjectLockedError:
+            logger.warning(f"{log_prefix}.do.project.locked_skipped", extra={"projekt_pk": projekt_pk})
+            return False
+        except FedoraUpdatedByAnotherTransactionError as err:
+            _rollback_fedora_transaction_quietly(fedora_transaction)
+            if attempt < FEDORA_CONFLICT_MAX_ATTEMPTS:
+                logger.warning(
+                    f"{log_prefix}.do.project.conflict_retry",
+                    extra={"projekt_pk": projekt_pk, "attempt": attempt, "error": str(err)},
+                )
+                time.sleep(FEDORA_CONFLICT_RETRY_DELAY_SECONDS * attempt)
+                continue
+            logger.error(
+                f"{log_prefix}.do.project.error",
+                extra={"projekt_pk": projekt_pk, "error": str(err), "attempts": attempt, "db_committed": db_committed},
+            )
+            return False
+        except Exception as err:
+            _rollback_fedora_transaction_quietly(fedora_transaction)
+            if isinstance(err, (OperationalError, InterfaceError)) and not connection.is_usable():
+                # Se spojením zaniká i session advisory zámek úlohy, takže v běhu bez zámku se nepokračuje.
+                logger.error(f"{log_prefix}.do.project.connection_lost", extra={"projekt_pk": projekt_pk})
+                raise
+            logger.error(
+                f"{log_prefix}.do.project.error",
+                extra={
+                    "projekt_pk": projekt_pk,
+                    "error": str(err),
+                    "traceback": traceback.format_exc(),
+                    "db_committed": db_committed,
+                },
+            )
+            return False
+    return False
+
+
+def _refresh_projekt_redis_snapshot(projekt_pk, log_prefix):
+    """
+    Zařadí obnovu Redis snapshotu projektu po commitu DB transakce.
+
+    Úloha zařazená signálem při ``item.save()`` uvnitř atomic bloku mohla přečíst ještě nepotvrzený stav
+    a zapsat do Redis starou hodnotu. Chyba při zařazení se jen zaloguje, protože DB změna je už potvrzená.
+
+    :param projekt_pk: Primární klíč projektu, jehož snapshot se má obnovit.
+    :param log_prefix: Prefix logovacích zpráv úlohy.
+    """
+    try:
+        update_single_redis_snapshot.delay("Projekt", projekt_pk)
+    except Exception as err:
+        logger.warning(
+            f"{log_prefix}.do.project.snapshot_refresh_failed", extra={"projekt_pk": projekt_pk, "error": str(err)}
+        )
+
+
+def _rollback_fedora_transaction_quietly(fedora_transaction):
+    """
+    Vrátí zpět Fedora transakci, pokud ještě běží, a případnou chybu jen zaloguje.
+
+    Konektor transakci při chybě požadavku vrací sám; opakované volání je neškodné, protože
+    ``rollback_transaction`` už zrušenou ani potvrzenou transakci neodesílá znovu.
+
+    :param fedora_transaction: Transakce k vrácení zpět nebo ``None``, když ještě nevznikla.
+    """
+    if fedora_transaction is None:
+        return
+    try:
+        fedora_transaction.rollback_transaction()
+    except Exception as err:
+        logger.warning("cron.tasks.rollback_fedora_transaction_quietly.failed", extra={"error": str(err)})
+
+
 @shared_task
 def delete_personal_data_canceled_projects():
     """
     Rok po zrušení projektu nahradit související údaje v tabulce oznamovatel řetězcem “RRRR-MM-DD: údaj odstraněn”,
 
     kromě pole projekt.oznamovatel + odstranit projektovou dokumentaci a vytvořit log (jako při archivaci projektu).
+
+    Pole ``Oznamovatel.oznamovatel`` (jméno nebo označení oznamovatele) se záměrně nepřepisuje: základní údaje
+    mají zůstat k dispozici i po anonymizaci ostatních osobních údajů.
+
+    Projekt, který byl po zrušení vrácen a znovu zrušen, se zpracuje až rok po posledním zrušení.
+
+    Úloha trvá hodiny, proto běží pod zámkem ``cron.zamek.cron_task_lock``; druhá instance se přeskočí.
+    Každý projekt se zpracovává samostatně v :func:`_process_project_in_fedora_transaction`.
     """
+    log_prefix = "core.cron.delete_personal_data_canceled_projects"
     try:
-        logger.debug("core.cron.delete_personal_data_canceled_projects.do.start")
-        deleted_string = UDAJ_ODSTRANEN
-        today = datetime.datetime.now().date()
-        year_ago = today - datetime.timedelta(days=365)
-        projects = (
-            Projekt.objects.filter(stav=PROJEKT_STAV_ZRUSENY)
-            .filter(~Q(oznamovatel__email__icontains=deleted_string))
-            .filter(
-                Q(historie__historie__typ_zmeny__in=(RUSENI_PROJ, RUSENI_STARE_PROJ))
-                & Q(historie__historie__datum_zmeny__lt=year_ago)
-            )
-            .distinct()
-        )
-        for item in projects:
-            item: Projekt
-            if item.has_oznamovatel():
-                item.active_transaction = FedoraTransaction()
-                logger.debug(
-                    "core.cron.delete_personal_data_canceled_projects.do.project", extra={"projekt": item.ident_cely}
+        with cron_task_lock(LOCK_DELETE_PERSONAL_DATA_CANCELED_PROJECTS) as lock_acquired:
+            if not lock_acquired:
+                logger.warning(f"{log_prefix}.do.already_running")
+                return
+            logger.debug(f"{log_prefix}.do.start")
+            deleted_string = UDAJ_ODSTRANEN
+            today = datetime.datetime.now().date()
+            year_ago = today - datetime.timedelta(days=365)
+            deleted_value = f"{today.strftime('%Y-%m-%d')}: {deleted_string}"
+            project_pks = list(
+                Projekt.objects.filter(stav=PROJEKT_STAV_ZRUSENY)
+                .filter(~Q(oznamovatel__email__icontains=deleted_string))
+                .filter(
+                    Q(historie__historie__typ_zmeny__in=(RUSENI_PROJ, RUSENI_STARE_PROJ))
+                    & Q(historie__historie__datum_zmeny__lt=year_ago)
                 )
-                item.oznamovatel.email = f"{today.strftime('%Y-%m-%d')}: {deleted_string}"
-                item.oznamovatel.adresa = f"{today.strftime('%Y-%m-%d')}: {deleted_string}"
-                item.oznamovatel.odpovedna_osoba = f"{today.strftime('%Y-%m-%d')}: {deleted_string}"
-                item.oznamovatel.telefon = f"{today.strftime('%Y-%m-%d')}: {deleted_string}"
-                item.oznamovatel.poznamka = f"{today.strftime('%Y-%m-%d')}: {deleted_string}"
+                .distinct()
+                .values_list("pk", flat=True)
+            )
+
+            def is_pending(item: Projekt) -> bool:
+                """Ověří, že projekt je zrušený naposledy před více než rokem a jeho oznamovatel ještě nebyl anonymizován."""
+                if item.stav != PROJEKT_STAV_ZRUSENY or not item.has_oznamovatel():
+                    return False
+                if deleted_string in (item.oznamovatel.email or ""):
+                    return False
+                last_cancel = _last_cancellation_date(item)
+                return last_cancel is not None and last_cancel.date() < year_ago
+
+            def apply_changes(item: Projekt):
+                """Přepíše údaje oznamovatele a odstraní projektovou dokumentaci."""
+                item.oznamovatel.email = deleted_value
+                item.oznamovatel.adresa = deleted_value
+                item.oznamovatel.odpovedna_osoba = deleted_value
+                item.oznamovatel.telefon = deleted_value
+                item.oznamovatel.poznamka = deleted_value
                 item.oznamovatel.save()
                 item.archive_project_documentation()
-                item.close_active_transaction_when_finished = True
-                item.save()
-        logger.debug("core.cron.delete_personal_data_canceled_projects.do.end")
+
+            for projekt_pk in project_pks:
+                _process_project_in_fedora_transaction(projekt_pk, is_pending, apply_changes, log_prefix)
+            logger.debug(f"{log_prefix}.do.end")
     except Exception as err:
-        logger.error("core.cron.delete_personal_data_canceled_projects.do.error", extra={"error": err})
+        logger.error(f"{log_prefix}.do.error", extra={"error": str(err), "traceback": traceback.format_exc()})
 
 
 @shared_task
@@ -476,39 +687,45 @@ def delete_reporter_data_ten_years():
     Deset let po zápisu projektu smazat související záznam z tabulky oznamovatel + odstranit projektovou dokumentaci
 
     a vytvořit log (jako při archivaci projektu).
+
+    Úloha běží pod zámkem ``cron.zamek.cron_task_lock``; druhá instance se přeskočí.
+    Každý projekt se zpracovává samostatně v :func:`_process_project_in_fedora_transaction`.
     """
-    logger.debug("core.cron.delete_reporter_data_canceled_projects.do.start")
-    today = datetime.datetime.now().date()
-    ten_years_ago = today - datetime.timedelta(days=365 * 10)
-    projects = (
-        Projekt.objects.filter(oznamovatel__isnull=False)
-        .filter(typ_projektu=TYP_PROJEKTU_ZACHRANNY_ID)
-        .filter(
-            Q(historie__historie__typ_zmeny__in=(ZAPSANI_PROJ, SCHVALENI_OZNAMENI_PROJ))
-            & Q(historie__historie__datum_zmeny__lt=ten_years_ago)
-        )
-        .distinct()
-    )
-    for item in projects:
-        try:
-            item.active_transaction = FedoraTransaction()
-            logger.debug(
-                "core.cron.delete_reporter_data_canceled_projects.do.project.start",
-                extra={"ident_cely": item.ident_cely, "transaction": item.active_transaction.uid},
+    log_prefix = "core.cron.delete_reporter_data_canceled_projects"
+    try:
+        with cron_task_lock(LOCK_DELETE_REPORTER_DATA_TEN_YEARS) as lock_acquired:
+            if not lock_acquired:
+                logger.warning(f"{log_prefix}.do.already_running")
+                return
+            logger.debug(f"{log_prefix}.do.start")
+            today = datetime.datetime.now().date()
+            ten_years_ago = today - datetime.timedelta(days=365 * 10)
+            project_pks = list(
+                Projekt.objects.filter(oznamovatel__isnull=False)
+                .filter(typ_projektu=TYP_PROJEKTU_ZACHRANNY_ID)
+                .filter(
+                    Q(historie__historie__typ_zmeny__in=(ZAPSANI_PROJ, SCHVALENI_OZNAMENI_PROJ))
+                    & Q(historie__historie__datum_zmeny__lt=ten_years_ago)
+                )
+                .distinct()
+                .values_list("pk", flat=True)
             )
-            item.oznamovatel.delete()
-            item.archive_project_documentation()
-            item.oznamovatel = None
-            item.save()
-            item.close_active_transaction_when_finished = True
-            item.save()
-            logger.debug(
-                "core.cron.delete_reporter_data_canceled_projects.do.end",
-                extra={"ident_cely": item.ident_cely, "transaction": item.active_transaction.uid},
-            )
-        except Exception as err:
-            logger.error("core.cron.delete_reporter_data_canceled_projects.do.error", extra={"error": err})
-    logger.debug("core.cron.delete_reporter_data_canceled_projects.do.end")
+
+            def is_pending(item: Projekt) -> bool:
+                """Ověří, že projekt je stále záchranný a oznamovatele ještě nemá smazaného."""
+                return item.typ_projektu_id == TYP_PROJEKTU_ZACHRANNY_ID and item.has_oznamovatel()
+
+            def apply_changes(item: Projekt):
+                """Smaže oznamovatele a odstraní projektovou dokumentaci."""
+                item.oznamovatel.delete()
+                item.archive_project_documentation()
+                item.oznamovatel = None
+
+            for projekt_pk in project_pks:
+                _process_project_in_fedora_transaction(projekt_pk, is_pending, apply_changes, log_prefix)
+            logger.debug(f"{log_prefix}.do.end")
+    except Exception as err:
+        logger.error(f"{log_prefix}.do.error", extra={"error": str(err), "traceback": traceback.format_exc()})
 
 
 @shared_task
@@ -573,41 +790,49 @@ def change_document_accessibility():
 
 @shared_task
 def delete_unsubmited_projects():
-    """Každý den smazat projekty ve stavu -1, které vznikly před více než 12 hodinami."""
-    logger.debug("core.cron.delete_unsubmited_projects.do.start")
-    now_minus_12_hours = timezone.now() - datetime.timedelta(hours=12)
-    projekt_query = (
-        Projekt.objects.filter(stav=PROJEKT_STAV_VYTVORENY)
-        .filter(historie__historie__datum_zmeny__lt=now_minus_12_hours)
-        .distinct("id")
-    )
-    admin_user = User.objects.filter(pk=hesla_dynamicka.ADMIN_USER).first()
-    for item in projekt_query:
-        item: Projekt
-        logger.debug("core.cron.delete_unsubmited_projects.delete_projekt", extra={"ident_cely": item.ident_cely})
-        fedora_transaction = FedoraTransaction(main_record=item, transaction_user=admin_user, suppress_message=True)
-        item.active_transaction = fedora_transaction
-        item.deleted_by_user = admin_user
-        try:
-            con = FedoraRepositoryConnector(item, fedora_transaction)
-            if con.container_exists():
-                # Vytvoří proxy /model/deleted/member/X-... ukazující na record/X-...
-                con.record_deletion()
-                # Tombstone record/X-...; /model/projekt/member/X-... zůstává nedotčen.
-                con.delete_container(delete_tombstone=False, delete_link=False)
-            if isinstance(item.soubory, SouborVazby):
-                for item_file in item.soubory.soubory.all():
-                    item_file.suppress_signal = True
-                    item_file.delete()
-                item.soubory.delete()
-                item.soubory = None
-            item.suppress_signal = True
-            item.delete()
-            fedora_transaction.mark_transaction_as_closed()
-        except Exception as err:
-            fedora_transaction.rollback_transaction()
-            logger.error("core.cron.delete_unsubmited_projects.do.error", extra={"error": err})
-    logger.debug("core.cron.delete_unsubmited_projects.do.end")
+    """
+    Každý den smazat projekty ve stavu -1, které vznikly před více než 12 hodinami.
+
+    Běží pod zámkem ``cron.zamek.cron_task_lock``; souběžná druhá instance se přeskočí.
+    """
+    with cron_task_lock(LOCK_DELETE_UNSUBMITED_PROJECTS) as lock_acquired:
+        if not lock_acquired:
+            logger.warning("core.cron.delete_unsubmited_projects.do.already_running")
+            return
+        logger.debug("core.cron.delete_unsubmited_projects.do.start")
+        now_minus_12_hours = timezone.now() - datetime.timedelta(hours=12)
+        projekt_query = (
+            Projekt.objects.filter(stav=PROJEKT_STAV_VYTVORENY)
+            .filter(historie__historie__datum_zmeny__lt=now_minus_12_hours)
+            .distinct("id")
+        )
+        admin_user = User.objects.filter(pk=hesla_dynamicka.ADMIN_USER).first()
+        for item in projekt_query:
+            item: Projekt
+            logger.debug("core.cron.delete_unsubmited_projects.delete_projekt", extra={"ident_cely": item.ident_cely})
+            fedora_transaction = FedoraTransaction(main_record=item, transaction_user=admin_user, suppress_message=True)
+            item.active_transaction = fedora_transaction
+            item.deleted_by_user = admin_user
+            try:
+                con = FedoraRepositoryConnector(item, fedora_transaction)
+                if con.container_exists():
+                    # Vytvoří proxy /model/deleted/member/X-... ukazující na record/X-...
+                    con.record_deletion()
+                    # Tombstone record/X-...; /model/projekt/member/X-... zůstává nedotčen.
+                    con.delete_container(delete_tombstone=False, delete_link=False)
+                if isinstance(item.soubory, SouborVazby):
+                    for item_file in item.soubory.soubory.all():
+                        item_file.suppress_signal = True
+                        item_file.delete()
+                    item.soubory.delete()
+                    item.soubory = None
+                item.suppress_signal = True
+                item.delete()
+                fedora_transaction.mark_transaction_as_closed()
+            except Exception as err:
+                fedora_transaction.rollback_transaction()
+                logger.error("core.cron.delete_unsubmited_projects.do.error", extra={"error": err})
+        logger.debug("core.cron.delete_unsubmited_projects.do.end")
 
 
 @shared_task
@@ -617,42 +842,50 @@ def cancel_old_projects():
 
     v minulosti. Do poznámky ke zrušení uvést “Automatické zrušení projektů starších tří let, u kterých již
     nelze očekávat zahájení.”
+
+    Běží pod zámkem ``cron.zamek.cron_task_lock``; souběžná druhá instance se přeskočí.
     """
     try:
-        logger.debug("core.cron.cancel_old_projects.do.start")
-        today_minus_3_years = timezone.now() - datetime.timedelta(days=365 * 3)
-        today_minus_1_year = timezone.now() - datetime.timedelta(days=365)
-        projects = (
-            Projekt.objects.filter(stav=PROJEKT_STAV_ZAPSANY)
-            .filter(typ_projektu=TYP_PROJEKTU_ZACHRANNY_ID)
-            .filter(
-                Q(historie__historie__typ_zmeny__in=(ZAPSANI_PROJ, SCHVALENI_OZNAMENI_PROJ))
-                & Q(historie__historie__datum_zmeny__lt=today_minus_3_years)
-            )
-            .annotate(upper=Upper("planovane_zahajeni"))
-            .filter(upper__lte=today_minus_1_year)
-            .distinct()
-        )
-        cancelled_string = STARY_PROJEKT_ZRUSEN
-        for project in projects:
-            project: Projekt
-            project.active_transaction = FedoraTransaction()
-            project.set_zruseny(User.objects.get(pk=hesla_dynamicka.ADMIN_USER), cancelled_string, RUSENI_STARE_PROJ)
-            if project.typ_projektu.pk == TYP_PROJEKTU_ZACHRANNY_ID and project.has_oznamovatel():
-                rep_bin_file = project.create_cancel_confirmation_document(
-                    User.objects.get(pk=hesla_dynamicka.ADMIN_USER)
+        with cron_task_lock(LOCK_CANCEL_OLD_PROJECTS) as lock_acquired:
+            if not lock_acquired:
+                logger.warning("core.cron.cancel_old_projects.do.already_running")
+                return
+            logger.debug("core.cron.cancel_old_projects.do.start")
+            today_minus_3_years = timezone.now() - datetime.timedelta(days=365 * 3)
+            today_minus_1_year = timezone.now() - datetime.timedelta(days=365)
+            projects = (
+                Projekt.objects.filter(stav=PROJEKT_STAV_ZAPSANY)
+                .filter(typ_projektu=TYP_PROJEKTU_ZACHRANNY_ID)
+                .filter(
+                    Q(historie__historie__typ_zmeny__in=(ZAPSANI_PROJ, SCHVALENI_OZNAMENI_PROJ))
+                    & Q(historie__historie__datum_zmeny__lt=today_minus_3_years)
                 )
-            else:
-                rep_bin_file = None
-            project.close_active_transaction_when_finished = True
-            project.save()
-            reason = STARY_PROJEKT_ZRUSEN
-            if project.ident_cely[0] == OBLAST_CECHY:
-                Mailer.send_ep06a(project=project, reason=reason, rep_bin_file=rep_bin_file)
-            else:
-                Mailer.send_ep06b(project=project, reason=reason, rep_bin_file=rep_bin_file)
-            logger.debug("core.cron.cancel_old_projects.do.project", extra={"ident_cely": project.ident_cely})
-        logger.debug("core.cron.cancel_old_projects.do.end")
+                .annotate(upper=Upper("planovane_zahajeni"))
+                .filter(upper__lte=today_minus_1_year)
+                .distinct()
+            )
+            cancelled_string = STARY_PROJEKT_ZRUSEN
+            for project in projects:
+                project: Projekt
+                project.active_transaction = FedoraTransaction()
+                project.set_zruseny(
+                    User.objects.get(pk=hesla_dynamicka.ADMIN_USER), cancelled_string, RUSENI_STARE_PROJ
+                )
+                if project.typ_projektu.pk == TYP_PROJEKTU_ZACHRANNY_ID and project.has_oznamovatel():
+                    rep_bin_file = project.create_cancel_confirmation_document(
+                        User.objects.get(pk=hesla_dynamicka.ADMIN_USER)
+                    )
+                else:
+                    rep_bin_file = None
+                project.close_active_transaction_when_finished = True
+                project.save()
+                reason = STARY_PROJEKT_ZRUSEN
+                if project.ident_cely[0] == OBLAST_CECHY:
+                    Mailer.send_ep06a(project=project, reason=reason, rep_bin_file=rep_bin_file)
+                else:
+                    Mailer.send_ep06b(project=project, reason=reason, rep_bin_file=rep_bin_file)
+                logger.debug("core.cron.cancel_old_projects.do.project", extra={"ident_cely": project.ident_cely})
+            logger.debug("core.cron.cancel_old_projects.do.end")
     except Exception as err:
         logger.error("core.cron.cancel_old_projects.do.error", extra={"error": err})
 
@@ -1261,6 +1494,7 @@ def run_data_import_validation(job_id, user_id, lock_token, performed_action):
     chunk_count_raw = redis_connector.get(job_key("import_data_file_chunks"))
     chunk_count = int(chunk_count_raw) if chunk_count_raw else 0
     records: list = []
+    organization_record_ids: list[int] = []
     invalid_records: list = []
     record_id = 0  # index platných záznamů — sufix Redis klíče a records_count
     row_order = 0  # index každého CSV řádku (platný i neplatný) — item_order ve validačních výsledcích
@@ -1403,8 +1637,15 @@ def run_data_import_validation(job_id, user_id, lock_token, performed_action):
                     mapper_class = ImportModelMapper.get_import_data_mapper(file_name)
                     seen_in_batch = seen_in_batch_by_mapper.setdefault(file_name, set())
                     try:
-                        mapper_class.validate_batch_ordering(sheet.to_dict("records"))
-                    except (ImportDataBatchOrderingError, ImportDataDistributionPrefixCollisionError) as err:
+                        if mapper_class is OrganizaceMapper:
+                            mapper_class.validate_batch_ordering(sheet.to_dict("records"), performed_action)
+                        else:
+                            mapper_class.validate_batch_ordering(sheet.to_dict("records"))
+                    except (
+                        ImportDataBatchOrderingError,
+                        ImportDataDistributionPrefixCollisionError,
+                        ImportDataOrganizationCycleError,
+                    ) as err:
                         push_validation_result(
                             ImportDataValidationResult(
                                 item_order=row_order,
@@ -1491,6 +1732,8 @@ def run_data_import_validation(job_id, user_id, lock_token, performed_action):
                                     json.dumps(record),
                                     ex=IMPORT_DATA_RUNNING_TTL_SECONDS,
                                 )
+                                if mapper_class is OrganizaceMapper:
+                                    organization_record_ids.append(record_id)
                                 record_id += 1
                             row_order += 1
                         else:
@@ -1524,6 +1767,11 @@ def run_data_import_validation(job_id, user_id, lock_token, performed_action):
         # Success path: all files parsed. Finalize the per-job keys the import phase/report consume.
         record_count = record_id
         redis_connector.set(job_key("import_data_count"), record_count, ex=IMPORT_DATA_RUNNING_TTL_SECONDS)
+        redis_connector.set(
+            job_key("import_data_organization_record_ids"),
+            json.dumps(organization_record_ids),
+            ex=IMPORT_DATA_RUNNING_TTL_SECONDS,
+        )
         redis_connector.set(
             job_key("import_data_valid"), "1" if not invalid_records else "0", ex=IMPORT_DATA_RUNNING_TTL_SECONDS
         )
@@ -1709,6 +1957,13 @@ def run_data_import(job_id, user_id, lock_token):
         * - ``cron.tasks.run_data_import.finished``
           - Import doběhl úspěšně, nebyl zastaven a nebyla nastavena chyba.
 
+    Pokud import zpracovával organizační záznamy, závěrečný blok ``finally`` při úklidu po
+    importní fázi zkontroluje celou hierarchii organizací, i když importní transakce selhala
+    nebo byla vrácena zpět. Nalezené cykly pouze zaloguje spolu s ID úlohy; tato diagnostika
+    nemění výsledek importu ani jeho terminální fázi. Stejně se pouze zaznamená chyba samotné
+    kontroly a pokračuje úklid. Jde o kontrolu celé databáze, odlišnou od preimportní validace,
+    která kontroluje jen změněné vztahy a jejich dosažitelné předky.
+
     :raises ValueError: Vyvolá se při splnění podmínky ``isinstance(record, Model)``; nebo s textem
         "Missing required DIRECTORY_PATH setting".
     """
@@ -1716,6 +1971,8 @@ def run_data_import(job_id, user_id, lock_token):
 
     redis_connector = RedisConnector().get_connection()
     record_count = 0
+    organization_payloads = []
+    has_organization_records = False
     failed = True
     stopped = False  # initialized up front so the terminal finally can set the phase safely
     # None until the reports directory check below succeeds; guards the except/finally blocks,
@@ -2206,7 +2463,40 @@ def run_data_import(job_id, user_id, lock_token):
         # propagating exception). Drives the success -> rolled_back relabel.
         data_rolled_back = False
         try:
+            organization_record_ids_raw = redis_connector.get(job_key("import_data_organization_record_ids"))
+            # Existing approval jobs may predate this index; scan once to keep them importable.
+            organization_record_ids = (
+                json.loads(organization_record_ids_raw.decode("utf-8"))
+                if organization_record_ids_raw is not None
+                else range(record_count)
+            )
+            organization_payloads = []
+            for batch_start in range(0, len(organization_record_ids), IMPORT_DATA_RECORD_READ_BATCH_SIZE):
+                refresh_import_lock()
+                batch_ids = organization_record_ids[batch_start : batch_start + IMPORT_DATA_RECORD_READ_BATCH_SIZE]
+                pipeline = redis_connector.pipeline()
+                for staged_record_id in batch_ids:
+                    pipeline.get(record_key(staged_record_id))
+                serialized_records = pipeline.execute()
+                for serialized_record in serialized_records:
+                    mapper_class, payload = _decode_staged_import_record(serialized_record)
+                    if mapper_class is OrganizaceMapper:
+                        has_organization_records = True
+                        organization_payloads.append(
+                            {key: payload[key] for key in ("ident_cely", "soucast") if key in payload}
+                        )
+                serialized_records = None
+                serialized_record = mapper_class = payload = None
+                del batch_ids, pipeline
+
             with transaction.atomic():
+                try:
+                    if has_organization_records and performed_action != ImportDataAdminForm.PERFORMED_ACTION_DELETE:
+                        OrganizaceMapper.validate_batch_ordering(organization_payloads, performed_action)
+                finally:
+                    organization_payloads.clear()
+                    organization_payloads = None
+
                 for record_id in range(record_count):
                     refresh_import_lock()
                     primary_key_record = None
@@ -2227,8 +2517,9 @@ def run_data_import(job_id, user_id, lock_token):
                         else:
                             fedora_transaction = FedoraDeletionOnlyTransaction()
                             fedora_transaction.override_tombstone = True
-                        serialized_record = json.loads(redis_connector.get(record_key(record_id)).decode("utf-8"))
-                        mapper_class = ImportModelMapper.get_import_data_mapper(serialized_record.pop("__file_name"))
+                        mapper_class, serialized_record = _decode_staged_import_record(
+                            redis_connector.get(record_key(record_id))
+                        )
                         mapper_classes[record_id] = mapper_class
                         records = mapper_class(serialized_record).create_records(performed_action)
                         if (
@@ -2347,7 +2638,15 @@ def run_data_import(job_id, user_id, lock_token):
                                         record_db_dict = model_to_dict(record_db) if record_db else None
                                         mapper_class.create_relations(record)
                                         mapper_class.record_postprocessing(record, performed_action, fedora_transaction)
-                                        record.save()
+                                        if (
+                                            mapper_class is OrganizaceMapper
+                                            and performed_action == ImportDataAdminForm.PERFORMED_ACTION_UPDATE
+                                        ):
+                                            update_fields = set(serialized_record) - {"ident_cely"}
+                                            if update_fields:
+                                                record.save(update_fields=update_fields)
+                                        else:
+                                            record.save()
                                         record_saved = mapper_class.load_record_from_db(record)
                                         pending_fedora_update.append((mapper_class, record_saved or record))
                                         record_dict = (
@@ -3387,6 +3686,20 @@ def run_data_import(job_id, user_id, lock_token):
         if reports_directory_path:
             save_import_report_to_disk(job_id, redis_connector, reports_directory_path)
     finally:
+        if organization_payloads is not None:
+            organization_payloads.clear()
+        if has_organization_records:
+            try:
+                cycles = Organizace.get_hierarchy_cycles()
+                if cycles:
+                    logger.error(
+                        "cron.tasks.run_data_import.organization_hierarchy_cycles",
+                        extra={"job_id": job_id, "cycles": cycles},
+                    )
+            except Exception:
+                logger.exception(
+                    "cron.tasks.run_data_import.organization_hierarchy_check_failed", extra={"job_id": job_id}
+                )
         LookupImportField.clear_cache()
         LookupImportField.clear_records()
         for suffix in IMPORT_DATA_JOB_KEY_SUFFIXES:
@@ -3499,16 +3812,6 @@ ERROR_PRERUSENY_BEH = "Běh byl přerušen zvenčí (zabití procesu nebo restar
 #: 10 dnů je bezpečně nad běžným provozem včetně svátků.
 RUIAN_NO_DOWNLOAD_ERROR_DAYS = 10
 
-#: Jak dlouho ČÚZK drží denní změnové soubory ke stažení. Změřeno 8. 9. 2026
-#: proti ``https://vdp.cuzk.gov.cz/vymenny_format/soucasna/``: ``-92 dní``
-#: ještě vrací HTTP 200, ``-93 dní`` už 404 – tedy klouzavé okno 3 měsíců.
-#:
-#: Po překročení téhle hranice přestává platit záruka, na které stojí zotavení
-#: z výpadku (nepotvrzené dny se po opravě URL stáhnou znovu): zameškané dny
-#: na serveru prostě nejsou. Denní sync už mezeru nedožene a jediná cesta zpět
-#: je plný sync ze SHP.
-RUIAN_RETENCE_ZDROJE_DNU = 92
-
 
 def _zkontroluj_stari_poslednich_dat(today: datetime.date) -> None:
     """
@@ -3519,7 +3822,9 @@ def _zkontroluj_stari_poslednich_dat(today: datetime.date) -> None:
 
     * od :data:`RUIAN_NO_DOWNLOAD_ERROR_DAYS` dnů – ``dlouho_bez_dat``, tedy
       „něco je špatně, ověřte URL“; zameškané dny jsou pořád ke stažení,
-    * od :data:`RUIAN_RETENCE_ZDROJE_DNU` dnů – ``mimo_retenci_zdroje``:
+    * jakmile první zameškaný den vypadne z retence zdroje
+      (:func:`~heslar.ruian_sync.vfr_download.kotva_mimo_retenci`, stejné
+      pravidlo jako u ``--valid-to`` plného synchu) – ``mimo_retenci_zdroje``:
       soubory už ze serveru zmizely, denní sync mezeru nedožene a operátor
       musí spustit plný sync ``manage.py aktualizuj_ruian_shp``.
 
@@ -3548,7 +3853,7 @@ def _zkontroluj_stari_poslednich_dat(today: datetime.date) -> None:
         return
 
     stari = (today - posledni_s_daty.data_valid_to).days
-    if stari >= RUIAN_RETENCE_ZDROJE_DNU:
+    if kotva_mimo_retenci(posledni_s_daty.data_valid_to, today):
         # Nejstarší zameškané dny už ČÚZK nenabízí – denní sync je nedožene
         # ani po opravě URL. Tady už nestačí hlásit „dlouho bez dat“, operátor
         # musí vědět, že se z toho dostane výhradně plným syncem.
@@ -3635,7 +3940,9 @@ def sync_ruian_changes(reassign_records: bool = True):
             # hustěji, než stíhá doběhnout – obojí je potřeba vidět.
             logger.error(
                 "cron.tasks.sync_ruian_changes.lock_not_acquired",
-                extra={"info": "Jiný běh sync_ruian_changes stále drží advisory lock, přeskakuji."},
+                extra={
+                    "info": "Zámek synchronizace RÚIAN drží jiný proces (sync RÚIAN nebo anonymizace_dat), přeskakuji."
+                },
             )
             return
         _sync_ruian_changes_locked(reassign_records)
@@ -3963,6 +4270,7 @@ def _sync_ruian_changes_locked(reassign_records: bool = True):
 
 NEWS_FEED_MAX_RETRIES = 3
 NEWS_FEED_RETRY_DELAY = 60
+NEWS_FEED_LAST_GOOD_TTL = 30 * 24 * 60 * 60
 
 
 @shared_task(bind=True, max_retries=NEWS_FEED_MAX_RETRIES, default_retry_delay=NEWS_FEED_RETRY_DELAY)
@@ -3970,33 +4278,56 @@ def load_news_feed(self, languages=None):
     """
     Načte a uloží novinkový kanál do cache.
 
-    Tato úloha je volána při startu aplikace a periodicky v intervalu
-    definovaném v settings (cache_ttl - 60 sekund).
+    Úloha se spouští při startu aplikace, po změně konfigurace a podle plánu
+    Celery Beat. Spravovaný interval vychází z cache_ttl - 60 sekund, vlastní
+    plán může mít přednost. Před načítáním se pokusí sladit plán; chyba sladění
+    nezabrání samotnému načítání.
 
+    HTTP přesměrování se nenásledují a odpovědi 3xx jsou považovány za chybu.
     Při chybě se opakují pouze jazyky, které se nepodařilo načíst.
 
     :param languages: Seznam jazykových kódů ke zpracování; pokud není zadán,
         použije se seznam z nastavení aplikace.
+    :return: ``True``, pokud zpracování skončilo bez vyžádání opakování úlohy;
+        výsledek nepotvrzuje zveřejnění dat vyřazených kvůli změně konfigurace.
     """
-    cache_ttl = settings.NEWS_FEED_CACHE_TTL
-    base_url = settings.NEWS_FEED_BASE_URL
-    languages = settings.NEWS_FEED_LANGUAGES if languages is None else languages
+    try:
+        from core.news_feed_scheduler import reconcile_news_feed_schedule
+
+        reconcile_news_feed_schedule()
+    except Exception:
+        logger.exception("Could not reconcile the news-feed schedule before refresh.")
+
+    config = get_news_feed_config(force_refresh=True)
+    cache_ttl = config.cache_ttl
+    base_url = config.base_url
+    languages = (
+        config.languages if languages is None else [language for language in languages if language in config.languages]
+    )
     failed_languages = []
 
     for language in languages:
         feed_url = f"{base_url}/{language}.json"
         try:
-            response = requests.get(feed_url, timeout=settings.NEWS_FEED_TIMEOUT)
+            response = requests.get(feed_url, timeout=config.timeout, allow_redirects=False)
+            if 300 <= response.status_code < 400:
+                raise requests.exceptions.HTTPError("News-feed redirects are not permitted.", response=response)
             response.raise_for_status()
             with override(language):
                 feed = _parse_feed(response.json())
-            cache_key, stale_key = get_news_feed_cache_keys(language)
+            current_config = get_news_feed_config(force_refresh=True)
+            if fetch_configuration_fingerprint(current_config) != fetch_configuration_fingerprint(config):
+                logger.info(
+                    "Discarding news feed result for %s because its configuration changed during fetch.", language
+                )
+                continue
+            cache_key, last_good_key = get_news_feed_cache_keys(language, config)
             cache.set(cache_key, feed, cache_ttl)
 
             if feed:
-                cache.set(stale_key, feed, None)
+                cache.set(last_good_key, feed, NEWS_FEED_LAST_GOOD_TTL)
             else:
-                logger.info("News feed for %s is valid but empty; preserving stale copy.", language)
+                logger.info("News feed for %s is valid but empty; preserving last-good copy.", language)
 
             logger.info("Successfully loaded news feed for %s", language)
         except Exception:
@@ -4027,7 +4358,15 @@ def run_news_feed_warmup():
     """
     logger.info("Starting background news feed warm-up")
 
-    # Spustit úlohu jako nezávislý Celery worker proces
+    # Repair a schedule left stale by a transient post-commit database failure.
+    try:
+        from core.news_feed_scheduler import reconcile_news_feed_schedule
+
+        reconcile_news_feed_schedule()
+    except Exception:
+        logger.exception("Could not reconcile the news-feed schedule during startup.")
+
+    # Spustit úlohu přímo v samostatném procesu.
     warmup_command = 'python manage.py shell -c "from cron.tasks import load_news_feed; load_news_feed()"'
     # nohup zajistí, že proces přežije i po ukončení entrypointu
     background_command = f"nohup {warmup_command} >/proc/1/fd/1 2>&1 </dev/null &"

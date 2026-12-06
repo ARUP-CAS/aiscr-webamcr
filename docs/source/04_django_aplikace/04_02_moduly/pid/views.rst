@@ -3,6 +3,8 @@ PID views
 
 Definice views.
 
+.. py:currentmodule:: pid.views
+
 Třídy
 ------
 

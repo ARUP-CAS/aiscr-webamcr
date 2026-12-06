@@ -3,6 +3,8 @@ CORE admin
 
 Konfigurace Django admin.
 
+.. py:currentmodule:: core.admin
+
 Třídy
 ------
 

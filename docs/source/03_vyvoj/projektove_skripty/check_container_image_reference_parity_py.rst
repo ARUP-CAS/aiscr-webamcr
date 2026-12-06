@@ -3,6 +3,8 @@ Skript check_container_image_reference_parity.py
 
 Automaticky generovaná dokumentace skriptu ``scripts/check_container_image_reference_parity.py``.
 
+.. py:currentmodule:: scripts.check_container_image_reference_parity
+
 Přehled modulu
 --------------
 
@@ -24,7 +26,7 @@ Třídy
 Funkce
 ------
 
-.. py:function:: log_msg(message)
+.. py:function:: log_msg(message, *, verbose_only, verbose)
 
    Vypíše jeden řádek na stderr s prefixem pro grep v CI.
 

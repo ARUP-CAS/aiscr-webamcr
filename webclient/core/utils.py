@@ -1,3 +1,4 @@
+import contextlib
 import glob
 import json
 import logging
@@ -28,9 +29,8 @@ from django.conf import ENVIRONMENT_VARIABLE, settings
 from django.contrib.gis.db.models.functions import AsGeoJSON, PointOnSurface
 from django.core.cache import caches
 from django.core.paginator import Paginator
-from django.db import connection, connections
+from django.db import OperationalError, connection, connections
 from django.db.models import QuerySet
-from django.urls import reverse
 from django.utils import timezone
 from django.utils.functional import cached_property
 from django.utils.html import format_html
@@ -44,6 +44,20 @@ from rosetta.conf import settings as rosetta_settings
 
 logger = logging.getLogger(__name__)
 cache = caches[rosetta_settings.ROSETTA_CACHE_NAME]
+
+
+#: Kód chyby PostgreSQL ``lock_not_available`` vracený při ``SELECT ... FOR UPDATE NOWAIT``.
+PG_LOCK_NOT_AVAILABLE = "55P03"
+
+
+def is_lock_not_available(err: OperationalError) -> bool:
+    """
+    Určí, zda chyba DB znamená, že řádek zamkla jiná transakce.
+
+    :param err: Zachycená chyba ``OperationalError`` z ``select_for_update(nowait=True)``.
+    :return: ``True``, pokud původní chyba ovladače nese kód ``55P03``; jiné chyby (např. ztráta spojení) ne.
+    """
+    return getattr(err.__cause__, "pgcode", None) == PG_LOCK_NOT_AVAILABLE
 
 
 class CannotFindCadasterCentre(Exception):
@@ -938,17 +952,7 @@ def get_pian_from_envelope(bounds, zoom, request):
         bounds["bottomLeft"]["lng"],
         bounds["bottomLeft"]["lat"],
     ]
-    presnost = Heslar.objects.filter(nazev_heslare__id=HESLAR_PIAN_PRESNOST).first().id - 1
-
     querysum = f"""select sum(p.count) from amcr_heat_pian_l2 p where "p"."st_centroid" && ST_GeomFromText('{bbox}', {EPSG_WGS84})"""
-
-    query = f"""select  p.ident_cely as "ident_cely", p.presnost-{presnost} as "presnost",'pian' as "type", ST_AsText(p.geom) as "geom",ST_AsText(ST_PointOnSurface(p.geom)) as "centroid" from pian p where ST_Intersects("p"."geom",ST_GeomFromText('{bbox}', {EPSG_WGS84}))"""
-    if request.user.hlavni_role.id == ROLE_BADATEL_ID:
-        query1 = f""" and (exists (select 1 from historie h where h.vazba = p.historie and h.uzivatel = {request.user.id} and h.typ_zmeny = 'PI01') or exists (select 1 from dokumentacni_jednotka dj where dj.pian = p.id and exists (select 1 from archeologicky_zaznam az where az.id = dj.archeologicky_zaznam and exists (select 1 from historie h2 where h2.vazba = az.historie and h2.uzivatel = {request.user.id} and h2.typ_zmeny = 'AZ01'))) or (exists (select 1 from dokumentacni_jednotka dj1 where dj1.pian = p.id and exists (select 1 from archeologicky_zaznam az where az.id = dj1.archeologicky_zaznam and az.pristupnost in ({PRISTUPNOST_ANONYM_ID}, {PRISTUPNOST_BADATEL_ID}))) and p.stav ={PIAN_POTVRZEN})) """
-        query += query1
-    elif request.user.hlavni_role.id == ROLE_ARCHEOLOG_ID:
-        query2 = f""" and (exists (select 1 from historie h where h.vazba = p.historie and h.organizace_snapshot_id = {request.user.organizace_id} and h.typ_zmeny = 'PI01') or exists (select 1 from dokumentacni_jednotka dj where dj.pian = p.id and exists (select 1 from archeologicky_zaznam az where az.id = dj.archeologicky_zaznam and exists (select 1 from historie h2 where h2.vazba = az.historie and h2.organizace_snapshot_id = {request.user.organizace_id} and h2.typ_zmeny = 'AZ01'))) or exists (select 1 from dokumentacni_jednotka dj where dj.pian = p.id and exists (select 1 from archeologicky_zaznam az where az.id = dj.archeologicky_zaznam and exists (select 1 from akce a1 where a1.archeologicky_zaznam = az.id and exists (select 1 from projekt p1 where p1.id = a1.projekt and p1.organizace = {request.user.organizace_id})))) or (exists (select 1 from dokumentacni_jednotka dj1 where dj1.pian = p.id and exists (select 1 from archeologicky_zaznam az where az.id = dj1.archeologicky_zaznam and az.pristupnost in ({PRISTUPNOST_ANONYM_ID}, {PRISTUPNOST_BADATEL_ID}, {PRISTUPNOST_ARCHEOLOG_ID}))) and p.stav = {PIAN_POTVRZEN}))"""
-        query += query2
 
     pians = None
     with connection.cursor() as cursor:
@@ -956,7 +960,16 @@ def get_pian_from_envelope(bounds, zoom, request):
         result = cursor.fetchone()
         count = int(result[0]) if result[0] is not None else 0
         if count < LIMIT_PRVKU_ZOBRAZENI_HEATMAP * 2 or zoom > 7:
-            cursor.execute(query, bbox_query_params)
+            presnost = Heslar.objects.filter(nazev_heslare__id=HESLAR_PIAN_PRESNOST).first().id - 1
+            query = f"""select  p.ident_cely as "ident_cely", p.presnost-{presnost} as "presnost",'pian' as "type", ST_AsText(p.geom) as "geom",ST_AsText(ST_PointOnSurface(p.geom)) as "centroid" from pian p where ST_Intersects("p"."geom",ST_GeomFromText('{bbox}', {EPSG_WGS84}))"""
+            query_params = list(bbox_query_params)
+            if request.user.hlavni_role.id == ROLE_BADATEL_ID:
+                query += f""" and (exists (select 1 from historie h where h.vazba = p.historie and h.uzivatel = {request.user.id} and h.typ_zmeny = 'PI01') or exists (select 1 from dokumentacni_jednotka dj where dj.pian = p.id and exists (select 1 from archeologicky_zaznam az where az.id = dj.archeologicky_zaznam and exists (select 1 from historie h2 where h2.vazba = az.historie and h2.uzivatel = {request.user.id} and h2.typ_zmeny = 'AZ01'))) or (exists (select 1 from dokumentacni_jednotka dj1 where dj1.pian = p.id and exists (select 1 from archeologicky_zaznam az where az.id = dj1.archeologicky_zaznam and az.pristupnost in ({PRISTUPNOST_ANONYM_ID}, {PRISTUPNOST_BADATEL_ID}))) and p.stav ={PIAN_POTVRZEN})) """
+            elif request.user.hlavni_role.id == ROLE_ARCHEOLOG_ID:
+                organization_ids = request.user.organizace_podstrom_ids
+                query += f""" and (exists (select 1 from historie h where h.vazba = p.historie and h.organizace_snapshot_id = ANY(%s) and h.typ_zmeny = 'PI01') or exists (select 1 from dokumentacni_jednotka dj where dj.pian = p.id and exists (select 1 from archeologicky_zaznam az where az.id = dj.archeologicky_zaznam and exists (select 1 from historie h2 where h2.vazba = az.historie and h2.organizace_snapshot_id = ANY(%s) and h2.typ_zmeny = 'AZ01'))) or exists (select 1 from dokumentacni_jednotka dj where dj.pian = p.id and exists (select 1 from archeologicky_zaznam az where az.id = dj.archeologicky_zaznam and exists (select 1 from akce a1 where a1.archeologicky_zaznam = az.id and exists (select 1 from projekt p1 where p1.id = a1.projekt and p1.organizace = ANY(%s))))) or (exists (select 1 from dokumentacni_jednotka dj1 where dj1.pian = p.id and exists (select 1 from archeologicky_zaznam az where az.id = dj1.archeologicky_zaznam and az.pristupnost in ({PRISTUPNOST_ANONYM_ID}, {PRISTUPNOST_BADATEL_ID}, {PRISTUPNOST_ARCHEOLOG_ID}))) and p.stav = {PIAN_POTVRZEN}))"""
+                query_params.extend([organization_ids] * 3)
+            cursor.execute(query, query_params)
             pians = dictfetchall(cursor)
             count = len(pians)
 
@@ -1366,7 +1379,7 @@ class SearchTable(ColumnShiftTableBootstrap4):
         Metoda pro správně zobrazení náhledu souboru.
 
         :param value: Parametr ``value`` slouží jako vstup pro logiku funkce ``render_nahled``.
-        :param record: Parametr ``record`` předává se do volání ``reverse()``, pracuje se s atributy ``soubory``, ``ident_cely``, ovlivňuje větvení podmínek.
+        :param record: Parametr ``record`` pracuje se s atributy ``soubory``, ``ident_cely``, ovlivňuje větvení podmínek.
 
             :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``format_html()``, str.
         """
@@ -1379,14 +1392,7 @@ class SearchTable(ColumnShiftTableBootstrap4):
             from core.models import Soubor
 
             soubor: Soubor
-            soubor_url = reverse(
-                "core:download_thumbnail",
-                args=(
-                    "pas",
-                    record.ident_cely,
-                    soubor.id,
-                ),
-            )
+            soubor_url = soubor.thumbnail_url("pas", record.ident_cely)
             return format_html(
                 '<img src="{}" class="image-nahled" data-bs-toggle="modal" data-bs-target="#soubor-modal" '
                 'style="opacity:0" onload="this.style.opacity=100">',
@@ -1435,11 +1441,15 @@ def find_pos_with_backup(lang, project_apps=True, django_apps=False, third_party
         if os.path.exists(os.path.abspath(os.path.join(os.path.dirname(project.__file__), "..", "locale"))):
             paths.append(os.path.abspath(os.path.join(os.path.dirname(project.__file__), "..", "locale")))
 
-    case_sensitive_file_system = True
+    # Dočasný soubor slouží jen k ověření, zda souborový systém rozlišuje velikost písmen;
+    # deskriptor se hned zavře a soubor smaže, aby se při každém volání nehromadily.
     tmphandle, tmppath = tempfile.mkstemp()
-    if os.path.exists(tmppath.upper()):
-        # Souborový systém nerozlišuje velikost písmen.
-        case_sensitive_file_system = False
+    try:
+        case_sensitive_file_system = not os.path.exists(tmppath.upper())
+    finally:
+        os.close(tmphandle)
+        with contextlib.suppress(OSError):
+            os.unlink(tmppath)
 
     # django/locale
     if django_apps:

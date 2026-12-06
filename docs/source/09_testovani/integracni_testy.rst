@@ -14,14 +14,14 @@ Spuštění testů
 Všechny zde popsané integrační testy povoluje společné Django nastavení
 ``FEDORA_INTEGRATION_TESTS``. Načítá se přes ``get_secret("FEDORA_INTEGRATION_TESTS", False)``
 a povolí testy při hodnotě ``true``, ``"true"``, ``1`` nebo ``"1"`` v JSON konfiguraci. Výchozí stav je
-``False``; v ``webclient.settings.dev`` je explicitně nastaven na ``True``. Testy čtou
+``False`` a žádný settings modul ho nepřepisuje, ani vývojový ``dev`` či ``dev_test``. Testy čtou
 ``settings.FEDORA_INTEGRATION_TESTS``, nikoli proměnnou prostředí. Přepínač nenahrazuje
 kontrolu cílové adresy ani další potřebné vstupy jednotlivých testů. Nahrazuje původní
 přímé čtení přepínače testů Fedory z prostředí. Název ``FEDORA_INTEGRATION_TESTS``
 se používá společně i pro PAS integrační test.
 
-Pro vývojové settings není další zapnutí potřeba. Pro ostatní prostředí
-v konfiguraci načítané funkcí ``get_secret`` nastavte ``"FEDORA_INTEGRATION_TESTS": true``.
+Zápis do Fedory musí být vždy výslovně povolen. V každém prostředí včetně vývojového
+nastavte v konfiguraci načítané funkcí ``get_secret`` ``"FEDORA_INTEGRATION_TESTS": true``.
 V Dockeru jde o připojený secret ``/run/secrets/db_conf``, lokálně se používá
 ``webclient/webclient/settings/sample_secrets_db.json``. Konfiguraci s přihlašovacími údaji
 nevkládejte do Git. Nastavení se načítá při startu procesu; po změně spusťte nový testovací
@@ -89,7 +89,7 @@ V Django konfiguraci povolte společný přepínač a v prostředí nastavte vst
    * - Proměnná
      - Hodnota
    * - ``FEDORA_INTEGRATION_TESTS``
-     - ``true`` v JSON konfiguraci přes ``get_secret``; v ``dev.py`` je vždy ``True``
+     - ``true`` v JSON konfiguraci přes ``get_secret``
    * - ``PAS_UPLOAD_BASE_URL``
      - ``https://amcr-test.aiscr.cz`` nebo povolená lokální adresa nginx
    * - ``INTEGRATION_API_TEST_USERNAME``
@@ -99,14 +99,29 @@ V Django konfiguraci povolte společný přepínač a v prostředí nastavte vst
    * - ``PAS_UPLOAD_IDENT_CELY``
      - Identifikátor existujícího vyhrazeného testovacího nálezu
 
-Z adresáře ``webclient/`` spusťte se settings modulem nastaveným pro testovací proces::
+Z adresáře ``webclient/`` spusťte s explicitně zvoleným settings modulem. Pokud není nastavena
+proměnná ``DJANGO_SETTINGS_MODULE`` ani parametr ``--settings``, použije ``manage.py`` modul
+``webclient.settings``, který sám nic nenastavuje. Django se spustí, ale ``setUpClass`` testu
+selže s ``AttributeError`` na chybějícím ``settings.FEDORA_INTEGRATION_TESTS``::
 
    python manage.py test api.tests.test_upload_foto_integration \
+       --settings=webclient.settings.dev \
        --testrunner django.test.runner.DiscoverRunner
 
 Pro lokální cíl přidejte ``--debug-mode``. Standardní Django test runner totiž jinak
 přepne ``DEBUG`` na ``False``; test sám DEBUG nezapíná. Pro vzdálenou testovací aplikaci
 není ``--debug-mode`` potřeba a DEBUG může zůstat vypnutý.
+
+Ve vývojovém Dockeru lze PAS test spustit jen proti vzdálené testovací aplikaci
+``https://amcr-test.aiscr.cz``. Compose soubor neobsahuje nginx a ``127.0.0.1`` v kontejneru
+``web`` je jeho vlastní loopback: na portu ``8080`` nic neposlouchá a port ``8000`` vede
+přímo na ``runserver_plus`` mimo limit nginx, který test ověřuje. Kontejner settings modul
+nastavuje sám a vstupy PAS testu se předají přes ``-e``::
+
+   docker compose -f docker-compose-dev-local-db-all-containers.yml exec \
+       -e PAS_UPLOAD_BASE_URL -e PAS_UPLOAD_IDENT_CELY \
+       web python manage.py test api.tests.test_upload_foto_integration \
+       --testrunner django.test.runner.DiscoverRunner
 
 Fedora — spuštění v Dockeru
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -132,12 +147,12 @@ V běžícím vývojovém Dockeru spusťte oba moduly::
        --testrunner django.test.runner.DiscoverRunner --verbosity=2 --debug-mode
 
 Před příkazem povolte přepínač v připojené konfiguraci přes ``get_secret``.
-Při úplném Selenium běhu přes ``webclient/run_tests.py`` jsou oba moduly součástí výběru
-testů proti Fedoře z ``webclient.settings.dev_test``. Runner přepínač nepřepisuje; používá
-jeho hodnotu z Django settings. I v tomto běhu platí
-společná kontrola prostředí: pokud je ``SITE_URL`` lokální a testovací proces má
-``DEBUG=False``, Fedora testy se přeskočí. Pro jejich ruční lokální spuštění použijte
-uvedený příkaz s ``--debug-mode``. Samotný přepínač pravidla adresy a DEBUG neobchází.
+Oba moduly se spouštějí jen tímto ručním příkazem. Úplný běh přes
+``webclient/run_tests.py`` na DEV obsahuje jen Selenium testy, protože běhy neúspěšných
+a číslovaných testů vybírají z tabulky jejich výsledků a tyto moduly do ní řádky
+nezapisují. Společná kontrola prostředí platí i při ručním spuštění: pokud je ``SITE_URL``
+lokální a testovací proces má ``DEBUG=False``, Fedora testy se přeskočí, proto příkaz
+používá ``--debug-mode``. Samotný přepínač pravidla adresy a DEBUG neobchází.
 
 Vyhodnocení výsledků testu
 --------------------------

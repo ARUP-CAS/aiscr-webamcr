@@ -3,6 +3,8 @@ CORE validators
 
 Modul validators.
 
+.. py:currentmodule:: core.validators
+
 Funkce
 ------
 

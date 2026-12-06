@@ -3,6 +3,8 @@ PROJEKT filtry
 
 Definice filtrů.
 
+.. py:currentmodule:: projekt.filters
+
 Třídy
 ------
 
@@ -114,13 +116,13 @@ Třídy
 
    .. py:method:: filter_by_oblast()
 
-      Metoda pro filtrování podle oblasti projektu.
+      Filtruje projekty podle územní příslušnosti určené úvodním segmentem identifikátoru.
 
-      :param queryset: Parametr ``queryset`` pracuje se s atributy ``filter``, vstupuje do návratové hodnoty.
-      :param name: Parametr ``name`` slouží jako vstup pro logiku funkce ``filter_by_oblast``.
-      :param value: Parametr ``value`` ovlivňuje větvení podmínek.
+      :param queryset: QuerySet projektů k filtrování.
+      :param name: Jméno pole filtru, nepoužívá se.
+      :param value: Vybrané oblasti (``OBLAST_CECHY``, ``OBLAST_MORAVA``).
 
-      :return: Vrací hodnotu podle větve zpracování, typicky: proměnná ``queryset``, výsledek volání ``filter()``.
+      :return: Projekty kterékoli z vybraných oblastí; bez výběru nezměněný ``queryset``.
 
    .. py:method:: filter_announced_after()
 

@@ -29,10 +29,10 @@ class Command(BaseCommand):
 
     Příklady použití::
 
-    python manage.py generate_thumbs --pks 1 2 3
-    python manage.py generate_thumbs --range 100 200
-    python manage.py generate_thumbs --range 1 1000
-    python manage.py generate_thumbs --csv /tmp/missing_thumbs.csv
+        python manage.py generate_thumbs --pks 1 2 3
+        python manage.py generate_thumbs --range 100 200
+        python manage.py generate_thumbs --range 1 1000
+        python manage.py generate_thumbs --csv /tmp/missing_thumbs.csv
     """
 
     help = _("core.management.commands.generate_thumbs.Command.help")

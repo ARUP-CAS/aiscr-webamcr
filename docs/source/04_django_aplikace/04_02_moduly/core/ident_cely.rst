@@ -3,6 +3,8 @@ CORE ident_cely
 
 Modul ident_cely.
 
+.. py:currentmodule:: core.ident_cely
+
 Funkce
 ------
 
@@ -12,6 +14,18 @@ Funkce
 
    :param sequence_name: Textový název nebo klíč ``sequence_name`` používaný v rámci operace.
    :return: Načtená data odpovídající zadaným vstupům.
+
+.. py:function:: get_uzemni_prislusnost_q(oblasti, lookup)
+
+   Sestaví podmínku pro filtrování podle územní příslušnosti.
+
+   Příslušnost určuje pouze úvodní segment identifikátoru: ``C-`` nebo ``X-C-`` pro Čechy,
+   ``M-`` nebo ``X-M-`` pro Moravu a Slezsko. Pozdější výskyty a úvodní ``3D-`` se neberou v úvahu.
+
+   :param oblasti: Vybrané oblasti (``OBLAST_CECHY``, ``OBLAST_MORAVA``).
+   :param lookup: Cesta v ORM k poli s identifikátorem.
+
+   :return: Sjednocení prefixových podmínek; pro prázdný výběr prázdný objekt ``Q``.
 
 .. py:function:: get_temporary_project_ident(region)
 

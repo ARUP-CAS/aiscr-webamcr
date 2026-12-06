@@ -3,6 +3,8 @@ CORE services
 
 Modul services.
 
+.. py:currentmodule:: core.services
+
 Třídy
 ------
 

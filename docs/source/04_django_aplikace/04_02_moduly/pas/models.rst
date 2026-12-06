@@ -3,6 +3,8 @@ PAS modely
 
 Definice modelů.
 
+.. py:currentmodule:: pas.models
+
 Třídy
 ------
 
@@ -17,12 +19,6 @@ Třídy
       Vrací výchozí hodnotu dostupnosti.
 
       :return: Vrací atribut objektu.
-
-   .. py:method:: initial_pristupnost()
-
-      Provádí operaci initial pristupnost.
-
-      :param value: Parametr ``value`` slouží jako vstup pro logiku funkce ``initial_pristupnost``.
 
    .. py:method:: save()
 
@@ -148,6 +144,16 @@ Třídy
       Zahrnuje organizaci projektu i cílovou organizaci nálezu (``predano_organizace``), pokud je nastavena.
 
       :return: Vrací n-tici.
+
+   .. py:method:: navrh_predano_organizace()
+
+      Vrátí organizaci projektu navrženou k předvyplnění pole „Předáno organizaci“.
+
+      Návrh vznikne jen tehdy, když nález nemá uloženou organizaci uložení (``predano_organizace``),
+      jeho projekt má organizaci a typ této organizace je muzeum (``TYP_ORGANIZACE_MUZEUM_ID``).
+      Metoda nic neukládá; zda návrh použít jako počáteční hodnotu formuláře, rozhoduje volající.
+
+      :return: Organizace projektu, nebo ``None``, pokud návrh nevznikne.
 
    .. py:method:: redis_snapshot_id()
 

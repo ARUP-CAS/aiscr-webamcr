@@ -52,7 +52,7 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - Licence
      - Odkaz
    * - Django
-     - 6.0.10
+     - 6.0.11
      - BSD-3-Clause
      - https://www.djangoproject.com/
    * - Jinja2
@@ -65,22 +65,22 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - https://github.com/pallets/markupsafe/
    * - PyRTF3
      - 0.47.5
-     - GNU General Public License (GPL)
+     - GNU General Public License (GPL); http://www.gnu.org/licenses/gpl.html
      - https://github.com/xoviat/pyrtf
    * - PySocks
      - 1.7.1
      - BSD
      - https://github.com/Anorov/PySocks
    * - PyYAML
-     - 6.0.3
-     - MIT License
+     - 6.0.4
+     - MIT; MIT License
      - https://pyyaml.org/
    * - Pygments
      - 2.21.0
      - BSD-2-Clause
      - https://pygments.org
    * - Sphinx
-     - 9.1.0
+     - 9.2.0
      - BSD-2-Clause
      - https://www.sphinx-doc.org/
    * - Werkzeug
@@ -93,7 +93,7 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - https://alabaster.readthedocs.io/
    * - amqp
      - 5.4.2
-     - BSD License
+     - BSD; BSD License
      - http://github.com/celery/py-amqp
    * - anyio
      - 4.16.0
@@ -108,11 +108,11 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - MIT
      - https://www.attrs.org/en/stable/changelog.html
    * - babel
-     - 2.18.0
-     - BSD License
+     - 2.19.0
+     - BSD-3-Clause
      - https://babel.pocoo.org/
    * - backports.zstd
-     - 1.8.0
+     - 1.8.1
      - PSF-2.0
      - https://github.com/rogdham/backports.zstd
    * - beautifulsoup4
@@ -121,7 +121,7 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - https://www.crummy.com/software/BeautifulSoup/bs4/
    * - billiard
      - 4.3.2
-     - BSD License
+     - BSD; BSD License
      - https://github.com/celery/billiard
    * - bleach
      - 6.4.0
@@ -140,8 +140,8 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - BSD-3-Clause
      - https://docs.celeryq.dev/
    * - certifi
-     - 2026.10.23
-     - Mozilla Public License 2.0 (MPL 2.0)
+     - 2026.11.20
+     - MPL-2.0; Mozilla Public License 2.0 (MPL 2.0)
      - https://github.com/certifi/python-certifi
    * - cffi
      - 2.1.1
@@ -152,20 +152,20 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - MIT
      - https://github.com/asottile/cfgv
    * - charset-normalizer
-     - 3.5.2
+     - 3.5.3
      - MIT
      - https://github.com/jawah/charset_normalizer/blob/master/CHANGELOG.md
    * - click
-     - 8.5.0
+     - 8.5.1
      - BSD-3-Clause
      - https://github.com/pallets/click/
    * - click-didyoumean
      - 0.3.1
-     - MIT License
+     - MIT; MIT License
      - https://github.com/click-contrib/click-didyoumean
    * - click-plugins
      - 1.1.1.2
-     - BSD License
+     - BSD License; New BSD
      - https://github.com/click-contrib/click-plugins
    * - click-repl
      - 0.4.1
@@ -173,7 +173,7 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - https://github.com/click-contrib/click-repl
    * - confusable-homoglyphs
      - 3.3.1
-     - MIT License
+     - MIT; MIT License
      - https://github.com/vhf/confusable_homoglyphs
    * - crispy-bootstrap5
      - 2026.9
@@ -189,35 +189,35 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - https://github.com/pyca/cryptography
    * - defusedxml
      - 0.7.1
-     - Python Software Foundation License
+     - PSFL; Python Software Foundation License
      - https://github.com/tiran/defusedxml
    * - distlib
      - 0.4.4
-     - Python Software Foundation License
+     - PSF-2.0; Python Software Foundation License
      - https://github.com/pypa/distlib
    * - django-add-default-value
      - 0.10.0
-     - Apache Software License
+     - Apache Software License; Apache-2.0
      - https://github.com/3YOURMIND/django-add-default-value
    * - django-appconf
      - 1.2.0
-     - BSD License
+     - BSD; BSD License
      - https://django-appconf.readthedocs.io/
    * - django-auto-logout
      - 0.5.1
-     - BSD License
+     - BSD; BSD License
      - https://github.com/bugov/django-auto-logout
    * - django-autocomplete-light
      - 5.0.0
-     - MIT License
+     - MIT; MIT License
      - http://django-autocomplete-light.rtfd.org
    * - django-cacheops
      - 7.2
-     - BSD License
+     - BSD; BSD License
      - http://github.com/Suor/django-cacheops
    * - django-celery-beat
      - 2.9.0
-     - BSD License
+     - BSD; BSD License
      - https://github.com/celery/django-celery-beat
    * - django-crispy-forms
      - 2.7
@@ -225,7 +225,7 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - https://github.com/django-crispy-forms/django-crispy-forms
    * - django-debug-toolbar
      - 8.0.0
-     - BSD License
+     - BSD License; BSD-3-Clause
      - https://github.com/django-commons/django-debug-toolbar
    * - django-extensions
      - 4.1
@@ -237,7 +237,7 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - https://github.com/carltongibson/django-filter/tree/main
    * - django-libsass
      - 0.9
-     - BSD License
+     - BSD; BSD License
      - https://github.com/torchbox/django-libsass
    * - django-livereload-server
      - 0.5.1
@@ -245,50 +245,85 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - https://github.com/tjwalch/django-livereload-server
    * - django-model-utils
      - 5.0.0
-     - BSD License
+     - BSD; BSD License
      - https://github.com/jazzband/django-model-utils
    * - django-object-actions
      - 5.1.2
-     - Apache Software License
+     - Apache Software License; Apache-2.0
      - https://github.com/crccheck/django-object-actions
    * - django-prometheus
      - 2.5.0
-     - Apache Software License
+     - Apache; Apache Software License
      - http://github.com/korfuri/django-prometheus
    * - django-recaptcha
      - 4.1.0
-     - BSD License
+     - BSD; BSD License
      - https://github.com/django-recaptcha/django-recaptcha
    * - django-registration
      - 5.2.1
-     - BSD License
+     - BSD License; BSD-3-Clause
      - https://django-registration.readthedocs.io/
    * - django-rosetta
-     - 0.10.3
-     - MIT License
+     - 0.10.4
+     - MIT; MIT License
      - https://github.com/mbi/django-rosetta
    * - django-tables2
      - 3.0.1
-     - BSD License
+     - All changes made to django-tables2 since forking from django-tables
+are Copyright (c) 2011, Bradley Ayers <http://bradleyayers.com>
+All rights reserved.
+
+Redistribution is permitted under the same terms as the original
+django-tables license. The original django-tables license is included
+below.
+
+
+Copyright (c) 2008, Michael Elsdörfer <http://elsdoerfer.name>
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+    1. Redistributions of source code must retain the above copyright
+       notice, this list of conditions and the following disclaimer.
+
+    2. Redistributions in binary form must reproduce the above
+       copyright notice, this list of conditions and the following
+       disclaimer in the documentation and/or other materials
+       provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.; BSD License
      - https://github.com/jieter/django-tables2/
    * - django-tables2-column-shifter
      - 2.2.0
-     - BSD License
+     - BSD; BSD License
      - https://github.com/djk2/django-tables2-column-shifter
    * - django-timezone-field
      - 7.2.2
-     - BSD License
+     - BSD License; BSD-2-Clause
      - https://github.com/mfogel/django-timezone-field/
    * - django-widget-tweaks
      - 1.5.1
-     - MIT License
+     - MIT License; MIT license
      - https://github.com/jazzband/django-widget-tweaks
    * - django_celery_results
      - 2.6.0
-     - BSD License
+     - BSD; BSD License
      - https://github.com/celery/django-celery-results
    * - django_compressor
-     - 4.6.0
+     - 4.7.0
      - MIT
      - https://django-compressor.readthedocs.io/en/latest/
    * - djangorestframework
@@ -301,10 +336,10 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - https://docutils.sourceforge.io
    * - et_xmlfile
      - 2.0.0
-     - MIT License
+     - MIT; MIT License
      - https://foss.heptapod.net/openpyxl/et_xmlfile
    * - filelock
-     - 4.2.9
+     - 4.3.3
      - MIT
      - https://github.com/tox-dev/filelock
    * - freezegun
@@ -313,26 +348,26 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - https://github.com/spulec/freezegun
    * - funcy
      - 2.1
-     - BSD License
+     - BSD; BSD License
      - https://github.com/Suor/funcy
    * - h11
      - 0.16.0
-     - MIT License
+     - MIT; MIT License
      - https://github.com/python-hyper/h11
    * - httpcore
      - 1.0.9
      - BSD-3-Clause
      - https://www.encode.io/httpcore/
    * - httpx
-     - 0.28.1
-     - BSD License
+     - 0.29.0
+     - BSD-3-Clause
      - https://github.com/encode/httpx
    * - identify
      - 2.6.20
      - MIT
      - https://github.com/pre-commit/identify
    * - idna
-     - 3.20
+     - 3.21
      - BSD-3-Clause
      - https://github.com/kjd/idna
    * - imagesize
@@ -341,7 +376,7 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - https://github.com/shibukawa/imagesize_py
    * - inflate64
      - 1.0.4
-     - GNU Lesser General Public License v2 or later (LGPLv2+)
+     - GNU Lesser General Public License v2 or later (LGPLv2+); LGPL-2.1-or-later
      - https://inflate64.readthedocs.io/
    * - kombu
      - 5.7.0
@@ -349,22 +384,22 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - https://kombu.readthedocs.io
    * - libsass
      - 0.23.0
-     - MIT License
+     - MIT; MIT License
      - https://sass.github.io/libsass-python/
    * - lxml
-     - 6.1.3
+     - 6.2.1
      - BSD-3-Clause
      - https://lxml.de/
    * - multivolumefile
      - 0.2.3
-     - GNU Lesser General Public License v2 or later (LGPLv2+)
+     - GNU Lesser General Public License v2 or later (LGPLv2+); LGPL-2.1+
      - https://github.com/miurahr/multivolume
    * - nodeenv
      - 1.12.0
-     - BSD License
+     - BSD; BSD License
      - https://github.com/ekalinin/nodeenv
    * - numpy
-     - 2.5.4
+     - 2.5.5
      - BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0
      - https://numpy.org
    * - odfpy
@@ -373,31 +408,31 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - https://github.com/eea/odfpy
    * - openpyxl
      - 3.1.5
-     - MIT License
+     - MIT; MIT License
      - https://openpyxl.readthedocs.io
    * - outcome
-     - 1.3.0.post0
-     - Apache Software License; MIT License
+     - 1.3.0post0
+     - Apache Software License; MIT License; MIT OR Apache-2.0
      - https://github.com/python-trio/outcome
    * - packaging
-     - 26.3
+     - 26.4
      - Apache-2.0 OR BSD-2-Clause
      - https://github.com/pypa/packaging
    * - pandas
-     - 3.1.0
+     - 3.1.1
      - BSD-3-Clause
      - https://pandas.pydata.org
    * - pdf2image
-     - 1.17.0
-     - MIT License
+     - 1.17.1
+     - MIT; MIT License
      - https://github.com/Belval/pdf2image
    * - phonenumbers
-     - 9.0.42
+     - 9.0.44
      - Apache-2.0
      - https://github.com/daviddrysdale/python-phonenumbers
    * - piexif
      - 1.1.3
-     - MIT License
+     - MIT; MIT License
      - https://github.com/hMatoba/Piexif
    * - pillow
      - 13.0.0
@@ -408,7 +443,7 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - MIT
      - https://pip.pypa.io/
    * - pip-licenses
-     - 5.5.5
+     - 6.0.1
      - MIT
      - https://github.com/raimon49/pip-licenses
    * - pip-tools
@@ -416,19 +451,19 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - BSD-3-Clause
      - https://github.com/jazzband/pip-tools/
    * - platformdirs
-     - 4.14.5
+     - 4.14.9
      - MIT
      - https://github.com/tox-dev/platformdirs
    * - polib
      - 1.2.0
-     - MIT License
+     - MIT; MIT License
      - https://github.com/izimobil/polib/
    * - pre_commit
      - 4.7.0
      - MIT
      - https://github.com/pre-commit/pre-commit
    * - prettytable
-     - 3.18.0
+     - 3.19.0
      - BSD-3-Clause
      - https://github.com/prettytable/prettytable
    * - prometheus_client
@@ -445,7 +480,7 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - https://github.com/giampaolo/psutil
    * - psycopg2-binary
      - 2.9.13
-     - GNU Library or Lesser General Public License (LGPL)
+     - GNU Library or Lesser General Public License (LGPL); LGPL with exceptions
      - https://psycopg.org/
    * - py7zr
      - 1.1.4
@@ -453,7 +488,7 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - https://py7zr.readthedocs.io/
    * - pyOpenSSL
      - 26.4.0
-     - Apache Software License
+     - Apache License, Version 2.0; Apache Software License
      - https://pyopenssl.org/
    * - pybcj
      - 1.0.8
@@ -465,18 +500,18 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - https://github.com/eliben/pycparser
    * - pycryptodomex
      - 3.24.2
-     - BSD License; Public Domain
+     - BSD License; BSD, Public Domain; Public Domain
      - https://www.pycryptodome.org
    * - pyparsing
      - 3.3.3
      - MIT
      - https://github.com/pyparsing/pyparsing/
    * - pypdf
-     - 6.21.4
+     - 7.1.1
      - BSD-3-Clause
      - https://github.com/py-pdf/pypdf
    * - pyppmd
-     - 1.3.1
+     - 1.3.3
      - LGPL-2.1-or-later
      - https://pyppmd.readthedocs.io/
    * - pyproject_hooks
@@ -488,28 +523,28 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - LGPLv3
      - https://gitlab.com/doctormo/python-crontab/
    * - python-dateutil
-     - 3.0.0
-     - Apache Software License; BSD License
+     - 4.0.0
+     - BSD-3-Clause
      - https://github.com/dateutil/dateutil
    * - python-discovery
-     - 1.9.4
+     - 1.9.10
      - MIT
      - https://github.com/tox-dev/python-discovery
    * - python-logstash
      - 0.4.8
-     - MIT License
+     - MIT; MIT License
      - https://github.com/vklochan/python-logstash
    * - python-magic
      - 0.4.27
-     - MIT License
+     - MIT; MIT License
      - http://github.com/ahupp/python-magic
    * - pytz
-     - 2026.5
-     - MIT License
+     - 2026.6
+     - MIT; MIT License
      - http://pythonhosted.org/pytz
    * - rarfile
      - 4.5
-     - ISC License (ISCL)
+     - ISC; ISC License (ISCL)
      - https://github.com/markokr/rarfile
    * - rcssmin
      - 1.3.0
@@ -517,7 +552,7 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - https://opensource.perlig.de/rcssmin/
    * - rdflib
      - 7.6.0
-     - BSD License
+     - BSD License; BSD-3-Clause
      - https://github.com/RDFLib/rdflib
    * - redis
      - 8.1.0
@@ -525,11 +560,11 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - https://github.com/redis/redis-py
    * - reportlab
      - 5.1.0
-     - BSD License
+     - BSD License; BSD license (see license.txt for details), Copyright (c) 2000-2025, ReportLab Inc.
      - https://www.reportlab.com/
    * - requests
      - 2.34.2
-     - Apache Software License
+     - Apache Software License; Apache-2.0
      - https://github.com/psf/requests
    * - rjsmin
      - 1.3.0
@@ -541,10 +576,10 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - https://github.com/AA-Turner/roman-numerals/blob/master/CHANGES.rst
    * - ruamel.yaml
      - 0.19.1
-     - MIT License
+     - MIT; MIT License
      - https://sourceforge.net/p/ruamel-yaml/code/ci/default/tree/
    * - selenium
-     - 4.51.0
+     - 4.53.0
      - Apache-2.0
      - https://www.selenium.dev
    * - setuptools
@@ -552,32 +587,28 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - MIT
      - https://github.com/pypa/setuptools
    * - simplejson
-     - 4.2.0
+     - 4.3.0
      - MIT OR AFL-2.1
      - https://github.com/simplejson/simplejson
-   * - six
-     - 1.17.0
-     - MIT License
-     - https://github.com/benjaminp/six
    * - sniffio
      - 1.3.1
-     - Apache Software License; MIT License
+     - Apache Software License; MIT License; MIT OR Apache-2.0
      - https://github.com/python-trio/sniffio
    * - snowballstemmer
-     - 3.1.1
+     - 3.2.1
      - BSD-3-Clause
      - https://github.com/snowballstem/snowball
    * - sortedcontainers
      - 2.4.0
-     - Apache Software License
+     - Apache 2.0; Apache Software License
      - http://www.grantjenks.com/docs/sortedcontainers/
    * - soupsieve
-     - 4.0.1
+     - 4.1.4
      - MIT
      - https://github.com/facelessuser/soupsieve
    * - sphinx_rtd_theme
      - 3.1.0
-     - MIT License
+     - MIT; MIT License
      - https://sphinx-rtd-theme.readthedocs.io/
    * - sphinxcontrib-applehelp
      - 2.0.0
@@ -588,7 +619,7 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - BSD License
      - https://www.sphinx-doc.org/
    * - sphinxcontrib-googleanalytics
-     - 0.5
+     - 0.6
      - BSD-3-Clause
      - https://github.com/sphinx-contrib/googleanalytics
    * - sphinxcontrib-htmlhelp
@@ -628,12 +659,12 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - MIT
      - https://github.com/astanin/python-tabulate
    * - texttable
-     - 1.7.2
-     - MIT License
+     - 1.7.4
+     - MIT
      - https://github.com/foutaise/texttable/
    * - tornado
-     - 6.6
-     - Apache Software License
+     - 6.6.2
+     - Apache Software License; Apache-2.0
      - http://www.tornadoweb.org/
    * - trio
      - 0.35.0
@@ -657,7 +688,7 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - https://github.com/regebro/tzlocal/blob/master/CHANGES.txt
    * - uWSGI
      - 2.0.31
-     - GNU General Public License v2 or later (GPLv2+)
+     - GNU General Public License v2 or later (GPLv2+); GPLv2+
      - https://uwsgi-docs.readthedocs.io/en/latest/
    * - urllib3
      - 2.8.0
@@ -665,14 +696,14 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - https://github.com/urllib3/urllib3/blob/main/CHANGES.rst
    * - vine
      - 5.1.0
-     - BSD License
+     - BSD; BSD License
      - https://github.com/celery/vine
    * - virtualenv
-     - 21.15.5
+     - 21.16.0
      - MIT
      - https://github.com/pypa/virtualenv
    * - wcwidth
-     - 0.9.4
+     - 0.9.6
      - MIT License
      - https://github.com/jquast/wcwidth
    * - webencodings
@@ -693,11 +724,11 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - https://github.com/python-hyper/wsproto/
    * - xlrd
      - 2.0.2
-     - BSD License
+     - BSD; BSD License
      - http://www.python-excel.org/
    * - xlwt
      - 1.3.0
-     - BSD License
+     - BSD; BSD License
      - http://www.python-excel.org/
 
 
@@ -706,6 +737,6 @@ Ostatní knihovny a závislosti
 
 Použité JavaScript knihovny a Docker image jsou uvedeny v samostatné části dokumentace.
 
-:doc:`Docker image <12_zavislosti/docker_images>`.
-:doc:`JavaScript knihovny <12_zavislosti/javascript_knihovny>`.
+:doc:`Docker image </12_zavislosti/docker_images>`.
+:doc:`JavaScript knihovny </12_zavislosti/javascript_knihovny>`.
 

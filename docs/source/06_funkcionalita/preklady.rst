@@ -26,7 +26,8 @@ kopii ``django_backup_DDMMYYYYHHMMSS.po`` ve stejném adresáři na volume
 
 Entrypoint průběžně udržuje počet záloh v rozumných mezích. Zálohy starší než
 365 dní odstraní a následně ponechá nejvýše 100 nejnovějších záloh pro každý
-jazyk. Pravidla se vztahují na zálohy vytvořené entrypointem i Rosettou.
+jazyk. Pravidla se vztahují na zálohy vytvořené entrypointem i Rosettou. Záloha
+vytvořená při importu dostane čas změny podle okamžiku svého vytvoření.
 Služba ``sidecar`` zůstává beze změny a průběžně synchronizuje obsah volume
 ``locale_data`` do svého zálohovacího umístění.
 
@@ -41,9 +42,37 @@ Služba ``sidecar`` zůstává beze změny a průběžně synchronizuje obsah vo
 #. Po nasazení ověřte, že se katalog zobrazuje v Rosettě pouze jednou a že
    aplikace používá nově zacommitované hodnoty.
 
-Import nového souboru v Rosettě před uložením přejmenuje původní katalog na
-``django_backup_DDMMYYYYHHMMSS.po``. Zálohy vytvořené Rosettou i entrypointem
-zůstávají na runtime volume a do repozitáře se nepřenášejí.
+Import nového souboru v Rosettě nejdřív připraví zálohu (kopii původního katalogu
+``django_backup_DDMMYYYYHHMMSSffffff.po``, časové razítko s mikrosekundami), nový
+``.po`` i zkompilovaný ``.mo`` v dočasných souborech vedle katalogu a teprve pak je
+bezprostředně po sobě přejmenuje na cílové soubory. Dva importy v téže sekundě tak
+vytvoří dvě samostatné zálohy. Pokud se nahraný soubor nepodaří načíst nebo se cokoli
+z přípravy nezdaří, katalog ani seznam záloh se nezmění a administrace zobrazí chybovou
+hlášku. Import je dostupný jen pro zapisovatelný hlavní katalog ``django.po``
+zvoleného jazyka na runtime volume. Lze nahrát soubor ``.po`` o velikosti od
+1000 B do 10 MiB včetně. Při chybě o změně cíle otevřete formulář importu
+znovu ze seznamu katalogů.
+
+Každé přejmenování je atomické samostatně; dvojice katalogů netvoří společnou
+transakci. Selže-li publikace zálohy, katalogy i seznam záloh zůstanou beze změny.
+Selže-li náhrada ``.po``, záloha už zůstává zveřejněná. Selže-li až náhrada ``.mo``,
+zůstane nové ``.po``, původní ``.mo`` a záloha původního ``.po``. Běžící aplikace
+nadále překládá podle původního ``.mo``. Při zachycené chybě se zbývající dočasné
+soubory smažou a administrace zobrazí chybu; obnova po ukončení procesu není
+zaručena. Zálohy vytvořené Rosettou i entrypointem zůstávají na runtime volume
+a do repozitáře se nepřenášejí.
+
+**Obnova překladu ze zálohy**:
+
+#. Stáhněte zálohu z Rosetty a ze souboru ZIP vyjměte katalog ``.po``.
+#. Otevřete hlavní katalog ``django.po`` stejného jazyka na runtime volume
+   a importujte do něj vyjmutý soubor.
+#. Import zkompiluje ``django.mo``. Běžící procesy převezmou změnu při nejbližší
+   kontrole podle nastaveného intervalu (viz :doc:`administrace`).
+
+Převzetí změn běžícími procesy a prodlevu opakovaných pokusů po chybě popisuje
+část Rosetta v :doc:`administrace`. Kontrola nezaručuje konzistentní snímek
+souběžně měněných souborů ani okamžité zotavení po přechodné chybě čtení.
 
 Text odstávky
 -------------

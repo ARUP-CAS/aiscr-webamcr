@@ -3,6 +3,8 @@ CORE views
 
 Definice views.
 
+.. py:currentmodule:: core.views
+
 Třídy
 ------
 
@@ -125,7 +127,11 @@ Třídy
 
       Načte doménový záznam, ke kterému se budou soubory nahrávat.
 
+      Dokument musí svým typem odpovídat ``typ_vazby`` (``model3d`` jen 3D model, ``dokument`` jen
+      běžný dokument); neznámá hodnota ``typ_vazby`` se neinterpretuje jako projekt.
+
       :return: Vrací výsledek volání ``get_object_or_404()``.
+      :raises Http404: Záznam neexistuje, typ dokumentu neodpovídá ``typ_vazby`` nebo je ``typ_vazby`` neznámá.
 
    .. py:method:: get_context_data()
 
@@ -166,7 +172,8 @@ Třídy
    souboru potomkům přes handle_upload(). Potomci musí tuto metodu implementovat.
 
    :ivar http_method_names: Povolené HTTP metody — pouze POST.
-   :ivar source_url: URL zdroje souboru, pokud je specifikována.
+   :ivar source_url: Trasa uploadu odvozená z ``typ_vazby`` (``soubor/nahrat/<typ_vazby>/``); podle ní se volí
+       whitelist MIME typů. Hodnotu zaslanou klientem server nepoužívá.
    :ivar fedora_transaction: Instance transakce pro práci s Fedora repository.
    :ivar original_filename: Původní název nahrávaného souboru.
 
@@ -187,7 +194,7 @@ Třídy
           400: Validační chyba (chybějící soubor, šifrovaný, virus, neplatný MIME typ)
           500: Neznámá chyba při zpracování
 
-      :param request: Parametr ``request`` předává se do volání ``warning()``, ``handle_upload()``, pracuje se s atributy ``POST``, ``FILES``, vstupuje do návratové hodnoty.
+      :param request: Parametr ``request`` předává se do volání ``warning()``, ``handle_upload()``, pracuje se s atributem ``FILES``, vstupuje do návratové hodnoty.
       :param args: Parametr ``args`` se předává do volání ``handle_upload()``, vstupuje do návratové hodnoty.
       :param kwargs: Parametr ``kwargs`` se předává do volání ``handle_upload()``, vstupuje do návratové hodnoty.
 
@@ -447,7 +454,25 @@ Třídy
 
       Vrací sort params.
 
-      :return: Načtená data odpovídající zadaným vstupům.
+      Hodnoty ``sort`` pochází z URL, proto se duplicity zahodí a počet termínů se omezí na
+      ``max_sort_params``; další hodnoty se ignorují. Tím je omezená i práce, kterou
+      ``filter_valid_sort_params`` vynaloží na ověření řazení.
+
+      :return: Seznam unikátních názvů polí pro řazení, nejvýše ``max_sort_params``.
+
+   .. py:method:: filter_valid_sort_params()
+
+      Odstraní z parametrů řazení pole, která querysetu nelze použít pro ``order_by()``.
+
+      Parametr ``sort`` pochází z URL a uživatel (nebo bot) ho může libovolně změnit. Každá hodnota se
+      ověří sestavením SQL dotazu s řazením (``as_sql()``, bez spuštění dotazu v databázi). Samotné
+      ``order_by()`` odmítne jen neexistující pole modelu, kdežto neplatné pole přes vazbu
+      (např. ``vazba__neexistuje``) selže až při kompilaci dotazu. Neplatná pole se zalogují jako
+      varování a vynechají, takže se seznam zobrazí s ostatním (nebo výchozím) řazením místo HTTP 500.
+
+      :param qs: Queryset, nad kterým se bude řadit.
+      :param sort_params: Seznam názvů polí pro řazení (po případném přejmenování na pole modelu).
+      :return: Seznam polí, která lze použít v ``order_by()``.
 
    .. py:method:: get_context_data()
 
@@ -598,34 +623,66 @@ Třídy
       :return: Vrací proměnná ``path``.
       :raises Http404: Vyvolá se při zpracování zachycené výjimky typu ``IndexError``.
 
+   .. py:method:: runtime_po_file_path()
+
+      Ověří, zda je vybraný katalog zapisovatelný runtime ``django.po`` pro zvolený jazyk.
+
+      Cesta musí odpovídat umístění překladů v ``LOCALE_PATHS`` i po rozlišení symbolických odkazů.
+
+      :return: Kanonická cesta k cíli importu, nebo ``None`` pro ostatní katalogy.
+
+   .. py:method:: _catalog_target_token()
+
+      Označí katalog pro ověření cíle při odeslání formuláře.
+
+      :param path: Cesta ke katalogu vybranému v aktuálním požadavku.
+      :return: Token svázaný s cestou ke katalogu a typem pohledu.
+
 
 .. py:class:: TranslationImportView
 
    Třída pohledu pro import překladových souborů.
 
+   Mixin Rosetty musí být první, aby se uplatnily jeho dekorátory na ``dispatch``
+   (``user_passes_test`` a ``never_cache``).
+
    **Metody:**
+
+   .. py:method:: import_po_file_path()
+
+      Ověří oprávnění překládat zvolený jazyk a dostupnost cíle importu.
+
+      :return: Kanonická cesta k zapisovatelnému runtime katalogu ``django.po``.
+      :raises Http404: Pokud uživatel jazyk nesmí překládat nebo vybraný katalog nepřijímá import.
+
+   .. py:method:: get_initial()
+
+      Sváže formulář s katalogem, na který právě ukazuje index v URL.
+
+      :return: Výchozí hodnoty formuláře s identifikátorem vypočteným z kanonické cesty.
+      :raises Http404: Pokud vybraný katalog nepřijímá import.
 
    .. py:method:: form_valid()
 
-      Provádí operaci form valid.
+      Importuje nahraný katalog ``.po`` do runtime katalogu zvoleného jazyka.
 
-      :param form: Parametr ``form`` pracuje se s atributy ``cleaned_data``.
+      Formulář při vytváření ověří cíl a při validaci jeho identifikátor. Potom pohled předá
+      nahraný soubor funkci ``import_translation_catalog`` (záloha, atomická náhrada ``.po``
+      a ``.mo``). Výsledek oznámí přeloženou hláškou a podrobnosti případné chyby zapíše do logu.
 
-      :return: Vrací výsledek volání ``redirect()``.
+      :param form: Validní ``TranslationImportForm``; nahraný soubor je v ``cleaned_data["file"]``.
+      :return: Přesměrování na seznam katalogů (``rosetta-file-list``).
+      :raises Http404: Pokud vybraný katalog nepřijímá import.
 
    .. py:method:: get_context_data()
 
-      Vrací context data.
+      Vrací kontext formuláře importu pro zvolený jazyk a katalog.
+
+      Cílový katalog se ověří při vytváření formuláře.
 
       :param kwargs: Parametr ``kwargs`` se předává do volání ``get_context_data()``.
-
-      :return: Vrací proměnná ``context``.
-
-   .. py:method:: handle_uploaded_file()
-
-      Zpracuje uploaded file.
-
-      :param f: Pomocný stream/objekt používaný interně funkcí.
+      :return: Kontext s filtrem katalogů, jazykem, indexem a názvem aplikace katalogu.
+      :raises Http404: Pokud vybraný katalog nepřijímá import.
 
 
 .. py:class:: TranslationFileListWithBackupView
@@ -645,9 +702,19 @@ Třídy
 
 .. py:class:: TranslationFormWithBackupView
 
-   Třída pohledu pro zobrazení formulaře s prekladmi i pro backup soubory
+   Pohled pro překlady a prohlížení záložních katalogů.
 
    **Metody:**
+
+   .. py:method:: post()
+
+      Předá Rosettě úpravy katalogu, pokud odpovídá cíli zobrazeného formuláře.
+
+      :param request: Požadavek s úpravami překladu.
+      :param args: Poziční argumenty předané pohledu Rosetty.
+      :param kwargs: Pojmenované argumenty předané pohledu Rosetty.
+      :return: Odpověď Rosetty nebo přesměrování na seznam katalogů při změně cíle.
+      :raises Http404: Pokud vybraný katalog je záloha.
 
    .. py:method:: get_context_data()
 
@@ -1024,16 +1091,33 @@ Funkce
 
    :return: Vrací výsledek volání ``JsonResponse()``.
 
+.. py:function:: typ_vazby_odpovida_dokumentu(dokument, typ_vazby)
+
+   Zjistí, zda ``typ_vazby`` odpovídá skutečnému typu dokumentu.
+
+   Hodnoty ``model3d`` a ``dokument`` se k oprávněním i whitelistům MIME typů vážou odlišně, proto
+   smí ``model3d`` patřit jen 3D modelu a ``dokument`` jen běžnému dokumentu.
+
+   :param dokument: Dokument, ke kterému se soubor váže.
+   :param typ_vazby: Typ vazby z URL (``model3d`` nebo ``dokument``).
+   :return: ``True``, pokud typ vazby odpovídá typu dokumentu.
+
 .. py:function:: check_soubor_vazba(typ_vazby, ident, id_zaznamu)
 
    Ověří soubor vazba.
 
-   :param typ_vazby: Parametr ``typ_vazby`` ovlivňuje větvení podmínek.
-   :param ident: Identifikátor ``ident`` používaný pro dohledání cílového záznamu.
-   :param id_zaznamu: Parametr ``id_zaznamu`` předává se do volání ``filter()``.
+   Hodnoty ``model3d`` a ``dokument`` se k oprávněním vážou odlišnými řádky matice, proto musí
+   ``typ_vazby`` odpovídat skutečnému typu dokumentu (3D model vs. běžný dokument); jinak by šlo
+   omezení přístupnosti obejít záměnou segmentu v URL.
 
-   :return: Vrací ``True`` nebo ``False`` podle vyhodnocení podmínek.
-   :raises ZaznamSouborNotmatching: Vyvolá se při splnění podmínky ``soubor.count() > 0``.
+   :param typ_vazby: Typ vazby z URL (``model3d``, ``dokument``, ``pas`` nebo ``projekt``).
+   :param ident: Identifikátor ``ident`` používaný pro dohledání cílového záznamu.
+   :param id_zaznamu: Primární klíč souboru, který musí patřit k záznamu.
+
+   :return: ``True``, pokud soubor patří k záznamu odpovídajícího typu.
+   :raises ZaznamSouborNotmatching: Soubor nepatří k záznamu nebo typ dokumentu neodpovídá ``typ_vazby``.
+   :raises Http404: ``typ_vazby`` je neznámá hodnota (nebo záznam neexistuje); volající ji nezachytává,
+       takže se vrací HTTP 404 místo chybové hlášky o vazbě.
 
 .. py:function:: _check_import_ownership(request, job_id, redis_connector)
 
