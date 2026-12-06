@@ -219,8 +219,7 @@
       format: poLetech ? "yyyy" : "d.m.yyyy",
       viewMode: poLetech ? "years" : "days",
       minViewMode: poLetech ? "years" : "days",
-      todayHighlight: true,
-      endDate: new Date(2100,12,31)
+      todayHighlight: true
     })
   }
   const poLetech = specifikace.value == {{ heslar_specifikace_v_letech_presne }} || specifikace.value == {{ heslar_specifikace_v_letech_priblizne }};
