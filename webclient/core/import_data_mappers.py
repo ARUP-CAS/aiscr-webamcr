@@ -1900,6 +1900,22 @@ class ImportModelMapper(ABC):
                 )
             return self._get_filter_kwargs_primary_key()
 
+    @classmethod
+    def expected_column_set(cls, include_primary_key=False) -> set:
+        """
+        Vrátí množinu sloupců CSV, které import třídy očekává při INSERT.
+
+        Jsou to klíče ``get_mapping`` sjednocené se sloupci primárního klíče. Stejnou množinu používá
+        ``_check_column_structure`` i kontrola souladu exportních dotazů kopie DB s importem
+        (``core.db_copy.drift``, ověřená testem ``core.tests.test_db_copy_drift``).
+
+        :param include_primary_key: Předává se do ``get_mapping``; výsledek na něm nezávisí, protože
+            sloupce primárního klíče jsou v množině vždy.
+        :return: Množina názvů sloupců.
+        """
+        primary_keys = set((cls.primary_key,) if isinstance(cls.primary_key, str) else cls.primary_key)
+        return set(cls.get_mapping(include_primary_key).keys()) | primary_keys
+
     def _check_column_structure(self, performed_action, include_primary_key=False):
         """
         Ověří column structure.
@@ -1912,7 +1928,7 @@ class ImportModelMapper(ABC):
         """
         primary_keys = set((self.primary_key,) if isinstance(self.primary_key, str) else self.primary_key)
         mapping_column_set = set(self.value_dict.keys())
-        value_dict_column_set = set(self.get_mapping(include_primary_key).keys()) | primary_keys
+        value_dict_column_set = self.expected_column_set(include_primary_key)
         missing_columns = set()
         excess_columns = set()
 
@@ -4919,15 +4935,19 @@ class UserRelationMapperMixin:
     user_relation_accessor = None
     relation_error_label = None
 
-    def get_mapping(self, include_primary_key=False):
+    @classmethod
+    def get_mapping(cls, include_primary_key=False):
         """Vrátí mapování uživatele a související hodnoty relace.
+
+        Je to metoda třídy jako u ostatních mapperů, aby ji mohl volat i
+        ``ImportModelMapper.expected_column_set``; čte jen atributy třídy.
 
         :param include_primary_key: Zachovaný parametr jednotného rozhraní mapperů, mapování relace neovlivňuje.
         :return: Slovník importních polí pro uživatele a cílovou relaci.
         """
         return {
             "uzivatel": LookupImportField(User),
-            self.relation_field: LookupImportField(self.relation_model, self.relation_lookup_field),
+            cls.relation_field: LookupImportField(cls.relation_model, cls.relation_lookup_field),
         }
 
     def _get_filter_kwargs_primary_key(self) -> dict:

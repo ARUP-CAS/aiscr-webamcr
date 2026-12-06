@@ -2504,6 +2504,282 @@ msgstr "Reporty hromadného importu"
 msgid "core.admin_site.AmcrCustomAdminSite.spravovat_doi_igsn"
 msgstr "Spravovat DOI/IGSN"
 
+#: core/admin_sites.py
+msgid "core.admin_site.AmcrCustomAdminSite.kopie_db"
+msgstr "Kopie DB"
+
+#: core/admin_sites.py
+msgid "core.db_copy.job.refresh"
+msgstr "Obnova průběžné kopie"
+
+#: core/admin_sites.py
+msgid "core.db_copy.job.snapshot"
+msgstr "Vytvoření snapshotu"
+
+#: core/admin_sites.py
+msgid "core.db_copy.job.delete_snapshot"
+msgstr "Smazání snapshotu"
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.not_configured"
+msgstr "Kopie DB není nastavená."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.busy.import"
+msgstr "Právě běží hromadný import; úloha kopie DB nezačala."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.busy.copy"
+msgstr "Právě běží jiná úloha kopie DB; úloha nezačala."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.failure.lock_lost"
+msgstr "Úloha ztratila zámek importu a byla přerušena."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.failure.constraint"
+msgstr "Data porušují klíč {constraint} tabulky {table}."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.failure.insufficient_resources"
+msgstr "Na cílovém serveru došlo místo nebo jiné prostředky; uvolněte místo (např. smazáním snapshotu) a zkuste to znovu."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.failure.missing_reader_role"
+msgstr "Na cílovém serveru chybí čtecí role {role}."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.failure.configuration"
+msgstr "Chyba nastavení: {detail}"
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.failure.unexpected"
+msgstr "Neočekávaná chyba ({error}); podrobnosti jsou v logu."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.snapshot.invalid_name"
+msgstr "Název snapshotu „{name}“ není platný."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.snapshot.reserved_name"
+msgstr "Název „{name}“ je vyhrazený."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.snapshot.name_taken"
+msgstr "Snapshot „{name}“ už existuje."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.snapshot.busy"
+msgstr "Snapshot „{name}“ právě někdo čte; zkuste to později."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.snapshot.not_found"
+msgstr "Snapshot „{name}“ neexistuje."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.snapshot.not_owned"
+msgstr "Schéma „{name}“ nezaložila kopie DB, a proto ho tady nelze smazat."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.failure.reader_access"
+msgstr "Přístup čtecí role {role} (členství a práva na schémata) se nepodařilo sladit; úloha skončila před čtením produkce."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.failure.foreign_schema"
+msgstr "Schéma „{name}“ v databázi kopie nezaložila kopie DB; aplikace ho nepřejmenuje ani nesmaže."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.warning.missing_account"
+msgstr "Účet {account} na cílovém serveru neexistuje."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.warning.retired_cleanup"
+msgstr "Nahrazenou verzi kopie se nepodařilo smazat; smaže ji příští obnova nebo snapshot."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.warning.schema_busy"
+msgstr "Schéma „{schema}“ právě někdo čte, a proto ho nešlo smazat; smaže ho některá další obnova nebo snapshot, případně ho IT admin smaže ručně."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.failure.publish_busy"
+msgstr "Zveřejnění „{name}“ nedostalo včas zámek, který drží jiná transakce v databázi kopie; dosavadní verze zůstala beze změny. Zkuste to znovu později."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.failure.reader_not_revoked"
+msgstr "Účty {accounts} mohou dál číst přes čtecí roli {role}, protože jim členství udělil jiný účet než zapisující a aplikace ho nemůže odebrat; členství musí odebrat IT admin. Úloha skončila před čtením produkce."
+
+#: core/db_copy/messages.py
+msgid "core.templates.admin.db_copy.queued.refresh"
+msgstr "Obnova průběžné kopie byla zařazena do fronty."
+
+#: core/db_copy/messages.py
+msgid "core.templates.admin.db_copy.queued.snapshot"
+msgstr "Vytvoření snapshotu {name} bylo zařazeno do fronty."
+
+#: core/db_copy/messages.py
+msgid "core.templates.admin.db_copy.deleted"
+msgstr "Snapshot {name} byl smazán."
+
+#: core/db_copy/messages.py
+msgid "core.templates.admin.db_copy.unknown_action"
+msgstr "Neznámá akce."
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.heading"
+msgstr "Čitelná kopie databáze AMČR"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.description"
+msgstr "Samostatná databáze s daty AMČR ve tvaru CSV hromadného importu pro čtení přes PgAdmin nebo MS Access (ODBC). Průběžná kopie je ve schématu aktualni, pojmenované snapshoty ve vlastních schématech; čtecí účty se nastavují v Systémových nastaveních."
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.not_configured"
+msgstr "Kopie DB není nastavená. Doplňte v Systémových nastaveních položku db_copy_settings ve skupině db_copy a heslo zapisujícího účtu do serverového secretu pod klíčem DB_COPY_PASS."
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.target"
+msgstr "Cílová databáze"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.writer"
+msgstr "Zapisující účet"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.reader_role"
+msgstr "Čtecí role"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.refresh_time"
+msgstr "Plánovaná obnova"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.refresh_time_none"
+msgstr "není nastavena"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.parallel_connections"
+msgstr "Paralelní čtecí spojení"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.target_unavailable"
+msgstr "Cílová databáze není dostupná"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.state"
+msgstr "Stav"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.running"
+msgstr "Právě běží"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.import_running"
+msgstr "Právě běží hromadný import; úlohy kopie DB teď nelze spustit."
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.last_refresh"
+msgstr "Poslední úspěšná obnova"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.snapshot_at"
+msgstr "Stav dat k"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.duration"
+msgstr "Doba běhu (s)"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.no_refresh"
+msgstr "Průběžná kopie zatím neexistuje."
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.last_failure"
+msgstr "Poslední selhání"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.warnings"
+msgstr "Upozornění z poslední úlohy:"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.refresh_now"
+msgstr "Obnovit nyní"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.snapshots"
+msgstr "Pojmenované snapshoty"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.snapshot_name"
+msgstr "Název snapshotu"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.size_mb"
+msgstr "Velikost (MB)"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.delete_confirm"
+msgstr "Opravdu smazat snapshot"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.delete"
+msgstr "Smazat"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.no_snapshots"
+msgstr "Žádné snapshoty."
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.create_snapshot"
+msgstr "Vytvořit snapshot"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.snapshot_name_help"
+msgstr "Malá písmena bez diakritiky, číslice a podtržítko, nejvýše 40 znaků, začíná písmenem. Snapshoty se nemažou automaticky."
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.leftovers"
+msgstr "Schémata čekající na smazání"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.leftover_name"
+msgstr "Schéma"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.leftover_kind"
+msgstr "Druh"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.leftover_status"
+msgstr "Stav"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.leftovers_help"
+msgstr "Příští obnova nebo snapshot smaže každé z těchto schémat, které žádné jiné spojení nedrží. Schéma, které drží čtecí spojení, zůstane, dokud to spojení neukončí svou transakci; postup popisuje dokumentace kopie DB."
+
+#: core/admin_sites.py
+msgid "core.templates.admin.db_copy.leftover.kind.staging"
+msgstr "Pracovní schéma úlohy"
+
+#: core/admin_sites.py
+msgid "core.templates.admin.db_copy.leftover.kind.retired"
+msgstr "Nahrazená verze průběžné kopie"
+
+#: core/admin_sites.py
+msgid "core.templates.admin.db_copy.leftover.status.running_job"
+msgstr "Patří běžící úloze"
+
+#: core/admin_sites.py
+msgid "core.templates.admin.db_copy.leftover.status.held"
+msgstr "Drží ho jiné spojení"
+
+#: core/admin_sites.py
+msgid "core.templates.admin.db_copy.leftover.status.next_job"
+msgstr "Smaže ho příští obnova nebo snapshot"
+
+#: templates/admin/import_data/import_data.html
+msgid "core.templates.admin.import_data.db_copy_is_running"
+msgstr "Právě běží úloha kopie DB; hromadný import teď nelze spustit."
+
 #: core/admin_sites.py:124
 msgid "core.admin_site.AmcrCustomAdminSite.sprava_heslaru"
 msgstr "Správa heslářů"
