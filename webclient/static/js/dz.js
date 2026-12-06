@@ -169,6 +169,7 @@ const tiffImageSize = async (file) => {
     let width = 0;
     let height = 0;
     const seen = new Set();
+    let totalEntries = 0;
     while (offset && !seen.has(offset) && seen.size < 1000) {
         seen.add(offset);
         const countView = await readFileBytes(file, offset, 2);
@@ -176,6 +177,10 @@ const tiffImageSize = async (file) => {
             break;
         }
         const count = countView.getUint16(0, little);
+        totalEntries += count;
+        if (totalEntries > 1000000) {
+            return null;  // stejný souhrnný strop záznamů jako na serveru (core.gps_strip)
+        }
         const ifd = await readFileBytes(file, offset + 2, 12 * count + 4);
         if (ifd.byteLength < 12 * count + 4) {
             break;
@@ -533,6 +538,11 @@ window.onload = function () {
 
         },
         error: function (file, response) {
+            if (response === this.options.dictThumbnailError) {
+                // Prohlížeč neumí dekódovat formát pro náhled v prohlížeči (TIFF, HEIC/HEIF). Dropzone to hlásí jako
+                // chybu, ale nahrání se nesmí zrušit: server soubor přijme a náhled vytvoří sám.
+                return;
+            }
             console.log(response);
             // Hlášku uložíme do sessionStorage, aby přežila záměrný reload stránky v queuecomplete
             // a uživatel chybu viděl i po něm.

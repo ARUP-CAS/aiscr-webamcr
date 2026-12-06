@@ -24,6 +24,8 @@ THUMB_PROGRESSIVE_JPEG_MAX_PIXELS = 100_000_000
 _MAX_TIFF_IFDS = 1000
 #: Souhrnný počet záznamů IFD přes všechny snímky TIFF (brání práci s překrývajícími se poli záznamů).
 _MAX_TIFF_TOTAL_ENTRIES = 1_000_000
+_TIFF_TAG_SUB_IFDS = 0x014A
+_MAX_TIFF_SUB_IFDS = 1000
 _JPEG_SIGNATURE = b"\xff\xd8\xff"
 #: Markery ``SOFn``; ``C4`` (DHT), ``C8`` (JPG) a ``CC`` (DAC) mezi nimi nejsou.
 _JPEG_SOF = frozenset(set(range(0xC0, 0xD0)) - {0xC4, 0xC8, 0xCC})
@@ -69,30 +71,42 @@ def _png_size(data):
 
 
 def _tiff_size(data):
-    """Vrátí největší rozměr ze všech snímků TIFF (řetěz IFD).
+    """Vrátí největší rozměr ze všech snímků TIFF (řetěz IFD i podsnímky ``SubIFDs``).
 
     :param data: Bajty souboru.
     :return: Dvojice ``(šířka, výška)`` s největší šířkou a největší výškou, nebo ``None``.
     """
     e = "<" if bytes(data[:2]) == b"II" else ">"
-    offset = struct.unpack(e + "I", bytes(data[4:8]))[0]
+    queue = [struct.unpack(e + "I", bytes(data[4:8]))[0]]
     width = height = 0
     total_entries = 0
     seen = set()
-    while offset and offset not in seen and len(seen) < _MAX_TIFF_IFDS:
+    while queue and len(seen) < _MAX_TIFF_IFDS:
+        offset = queue.pop()
+        if not offset or offset in seen or offset + 2 > len(data):
+            continue
         seen.add(offset)
-        if offset + 2 > len(data):
-            break
         count = struct.unpack(e + "H", bytes(data[offset : offset + 2]))[0]
         total_entries += count
         if total_entries > _MAX_TIFF_TOTAL_ENTRIES:
             return None
-        end = offset + 2 + 12 * count + 4
-        if end > len(data):
-            break
+        entries_end = offset + 2 + 12 * count
+        if entries_end > len(data):
+            continue
         for index in range(count):
             entry = offset + 2 + 12 * index
             tag, type_id, n = struct.unpack(e + "HHI", bytes(data[entry : entry + 8]))
+            if tag == _TIFF_TAG_SUB_IFDS and type_id == 4 and 0 < n <= _MAX_TIFF_SUB_IFDS:
+                total_entries += n
+                if total_entries > _MAX_TIFF_TOTAL_ENTRIES:
+                    return None
+                if n == 1:
+                    queue.append(struct.unpack(e + "I", bytes(data[entry + 8 : entry + 12]))[0])
+                else:
+                    pointer = struct.unpack(e + "I", bytes(data[entry + 8 : entry + 12]))[0]
+                    if pointer + 4 * n <= len(data):
+                        queue.extend(struct.unpack(e + "%dI" % n, bytes(data[pointer : pointer + 4 * n])))
+                continue
             if tag not in (256, 257) or n != 1 or type_id not in (3, 4):
                 continue
             if type_id == 3:
@@ -103,7 +117,8 @@ def _tiff_size(data):
                 width = max(width, value)
             else:
                 height = max(height, value)
-        offset = struct.unpack(e + "I", bytes(data[end - 4 : end]))[0]
+        if entries_end + 4 <= len(data):
+            queue.append(struct.unpack(e + "I", bytes(data[entries_end : entries_end + 4]))[0])
     return (width, height) if width and height else None
 
 

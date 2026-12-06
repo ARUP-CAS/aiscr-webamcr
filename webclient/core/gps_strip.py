@@ -16,6 +16,7 @@ Před odstraněním GPS lze polohu vytěžit funkcí :func:`read_gps_position` (
 issue #4301); čtení je best-effort, nic nemění a nikdy nevyvolá výjimku.
 """
 
+import bisect
 import logging
 import re
 import struct
@@ -37,8 +38,8 @@ _TYPE_SIZES = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 
 
 _JPEG_SOI = b"\xff\xd8\xff"
 _JPEG_EXIF_PREFIX = b"Exif\x00\x00"
-#: Signatury metadat, které za neplatným kandidátem na JPEG znemožňují prohlásit soubor za čistý.
-_TRAILING_METADATA_SIGNATURES = (b"Exif" + bytes(2), b"http://ns.adobe.com/xap/1.0/")
+#: Signatury XMP (základní i rozšířené), které ve spojení s textem GPS za koncem JPEG znemožňují prohlásit soubor za čistý.
+_TRAILING_XMP_SIGNATURES = (b"http://ns.adobe.com/xap/1.0/", b"http://ns.adobe.com/xmp/extension/")
 _JPEG_XMP_PREFIXES = (b"http://ns.adobe.com/xap/1.0/\x00", b"http://ns.adobe.com/xmp/extension/\x00")
 #: Další marker JPEG; přeskakuje vyplňovací ``FF``, vložené ``FF 00`` i restart markery uvnitř entropických dat.
 _JPEG_MARKER_RE = re.compile(rb"\xff[^\x00\xd0-\xd7\xff]")
@@ -75,6 +76,12 @@ _MAX_THUMB_SCAN_BYTES = 8 * 1024 * 1024
 #: Nejvyšší počet pokusů o rozbor JPEG za koncem hlavního obrazu (brání opakovanému prohledávání zbytku souboru).
 _MAX_TRAILING_CANDIDATES = 64
 _MAX_SUB_IFDS = 1000
+#: Souhrnný rozpočet „práce“ mimo záznamy IFD (boxy HEIF, položky a extenty ``iloc``) za jeden průchod souborem.
+_MAX_WORK = 2_000_000
+#: Nejvyšší počet boxů jednoho kontejneru ISO BMFF, který ``iter_boxes`` vypíše.
+_MAX_BOXES = 100_000
+#: Nejvyšší velikost boxu ``ftyp`` (skutečný ``ftyp`` má desítky bajtů); větší se nepovažuje za HEIF.
+_FTYP_MAX_SIZE = 1024
 
 
 class GpsStripError(ValueError):
@@ -108,11 +115,23 @@ class _Context:
         #: Souhrn záznamů IFD a rozbalených bajtů PNG textu za celý průchod (rozpočty proti zneužití).
         self.entries = 0
         self.inflated = 0
+        #: Souhrn „práce“ mimo záznamy IFD (boxy HEIF, položky a extenty ``iloc``).
+        self.work = 0
         #: Již prohledané miniatury ``(začátek, délka)`` a souhrn jejich bajtů (sdílená miniatura se neprochází znovu).
         self.thumbs = set()
         self.thumb_bytes = 0
         #: Nalezené GPS IFD jako dvojice ``(pořadí bajtů, {tag: (typ, počet, bajty hodnoty)})``.
         self.gps_ifds = []
+
+    def charge(self, units: int = 1) -> None:
+        """Započítá práci do souhrnného rozpočtu průchodu.
+
+        :param units: Počet započítávaných jednotek práce.
+        :raises GpsStripError: Pokud je rozpočet vyčerpán.
+        """
+        self.work += units
+        if self.work > _MAX_WORK:
+            raise GpsStripError("Soubor vyžaduje příliš mnoho práce k rozboru")
 
 
 class _Tiff:
@@ -144,6 +163,10 @@ class _Tiff:
         if magic != 42:
             raise GpsStripError("Neplatná TIFF hlavička")
         self.first_ifd = struct.unpack(self.e + "I", header[4:8])[0]
+        #: Offsety GPS IFD čekající na vynulování a rozsahy obsazené jinými strukturami (pole záznamů, hodnoty).
+        self.pending_wipes = []
+        self.claimed = []
+        self.seen_ifds = set()
 
     def _need(self, absolute: int, length: int) -> None:
         """Ověří, že rozsah leží uvnitř bloku.
@@ -158,7 +181,7 @@ class _Tiff:
     def process(self) -> None:
         """Projde všechny IFD dosažitelné z hlavičky a nalezená GPS data započítá, případně přepíše."""
         queue = [self.first_ifd]
-        seen = set()
+        seen = self.seen_ifds
         while queue:
             offset = queue.pop()
             if offset == 0 or offset in seen:
@@ -167,8 +190,30 @@ class _Tiff:
                 raise GpsStripError("Příliš mnoho IFD")
             seen.add(offset)
             following = self._process_ifd(offset, queue)
-            if self._ifd_state(following) == "ok":
+            state = self._ifd_state(following)
+            if state == "ok":
                 queue.append(following)
+            elif state == "truncated":
+                self._check_truncated_prefix(following)
+        if self.ctx.edit and self.pending_wipes:
+            self._wipe_pending()
+
+    def _check_truncated_prefix(self, offset: int) -> None:
+        """Ověří záznamy zkráceného IFD, které se do bloku ještě vejdou.
+
+        Zkrácený IFD v řetězu se bere jako konec řetězu (čtečky ho nepřečtou), ale úplné záznamy před zkrácením
+        nesmějí nést GPS, XMP ani ukazatele na další IFD, protože ty by zůstaly neprohlédnuté.
+
+        :param offset: Offset zkráceného IFD od začátku TIFF bloku.
+        :raises GpsStripError: Pokud některý úplný záznam nese GPS, XMP nebo ukazatel na další IFD.
+        """
+        base = self.start + offset
+        fitting = max(0, (self.end - (base + 2)) // 12)
+        for index in range(min(fitting, 65535)):
+            entry = base + 2 + 12 * index
+            tag = struct.unpack(self.e + "H", bytes(self.buf[entry : entry + 2]))[0]
+            if tag in (TAG_GPS_IFD, TAG_XMP, TAG_EXIF_IFD, TAG_INTEROP_IFD, TAG_SUB_IFDS):
+                raise GpsStripError("Zkrácený IFD v řetězu obsahuje záznam, který nelze prohlédnout")
 
     def _ifd_state(self, offset: int) -> str:
         """Určí, zda se na offsetu nachází IFD, který lze projít.
@@ -198,6 +243,58 @@ class _Tiff:
         :return: ``4`` nebo ``0``.
         """
         return 4 if base + 2 + 12 * count + 4 <= self.end else 0
+
+    def _claim(self, begin: int, end: int) -> None:
+        """Zaznamená rozsah bajtů, který patří jiné struktuře než GPS IFD (pole záznamů IFD, hodnoty tagů).
+
+        :param begin: Absolutní začátek rozsahu.
+        :param end: Absolutní konec rozsahu.
+        """
+        if end > begin:
+            self.claimed.append((begin, end))
+
+    def _claim_value(self, entry: int, type_id: int, count: int, value: int) -> None:
+        """Zaznamená hodnotu uloženou mimo záznam, pokud je rozumně čitelná (jinak se mlčky přeskočí).
+
+        :param entry: Absolutní pozice záznamu IFD.
+        :param type_id: Typ pole TIFF.
+        :param count: Počet hodnot v poli.
+        :param value: Obsah čtyřbajtového pole hodnoty/offsetu.
+        """
+        size = _TYPE_SIZES.get(type_id)
+        if size is None or count == 0 or size * count <= 4:
+            return
+        begin = self.start + value
+        if begin >= self.start and begin + size * count <= self.end:
+            self._claim(begin, begin + size * count)
+
+    def _merged_claims(self) -> tuple:
+        """Sloučí zaznamenané rozsahy do nepřekrývajících se seřazených intervalů.
+
+        :return: Dvojice seznamů ``(začátky, konce)``.
+        """
+        merged = []
+        for begin, end in sorted(self.claimed):
+            if merged and begin <= merged[-1][1]:
+                merged[-1][1] = max(merged[-1][1], end)
+            else:
+                merged.append([begin, end])
+        return [m[0] for m in merged], [m[1] for m in merged]
+
+    @staticmethod
+    def _overlaps(starts: list, ends: list, begin: int, end: int) -> bool:
+        """Zjistí, zda rozsah zasahuje do některého ze sloučených intervalů.
+
+        :param starts: Začátky sloučených intervalů (vzestupně).
+        :param ends: Konce sloučených intervalů.
+        :param begin: Začátek zkoumaného rozsahu.
+        :param end: Konec zkoumaného rozsahu.
+        :return: ``True``, pokud se rozsahy překrývají.
+        """
+        if end <= begin:
+            return False
+        index = bisect.bisect_left(starts, end) - 1
+        return index >= 0 and ends[index] > begin
 
     def _inline_value(self, entry: int, type_id: int) -> int:
         """Vrátí hodnotu pole uloženou přímo v záznamu (typ SHORT je zarovnán na začátek pole).
@@ -235,6 +332,9 @@ class _Tiff:
     def _process_ifd(self, offset: int, queue: list) -> int:
         """Zpracuje jeden IFD.
 
+        Záznamy s GPS a XMP s GPS se při úpravě jen označí a po průchodu všemi záznamy se IFD jednou přestaví
+        (:meth:`_compact`); odstraňování posunem zbytku IFD po jednom záznamu by bylo kvadratické.
+
         :param offset: Offset IFD od začátku TIFF bloku.
         :param queue: Fronta IFD k projití; doplní se do ní vnořené SubIFD.
         :return: Offset dalšího IFD v řetězu (0 na konci).
@@ -247,29 +347,30 @@ class _Tiff:
         ctx.entries += count
         if ctx.entries > _MAX_TOTAL_ENTRIES:
             raise GpsStripError("Příliš mnoho záznamů IFD")
+        link = self._link_size(base, count)
+        self._claim(base, base + 2 + 12 * count + link)
         thumb_offset = thumb_length = None
-        index = 0
-        while index < count:
+        removed = []
+        for index in range(count):
             entry = base + 2 + 12 * index
             tag, type_id, n, value = struct.unpack(e + "HHII", bytes(buf[entry : entry + 12]))
             if tag == TAG_GPS_IFD:
                 ctx.found += 1
+                target = self._inline_value(entry, type_id)
                 if ctx.collect:
-                    ctx.gps_ifds.append((e, self._read_gps_ifd(self._inline_value(entry, type_id))))
+                    ctx.gps_ifds.append((e, self._read_gps_ifd(target)))
                 if ctx.edit:
-                    self._wipe_gps_ifd(self._inline_value(entry, type_id))
-                    self._remove_entry(base, index, count)
-                    count -= 1
-                    continue
-            elif tag == TAG_XMP:
+                    self.pending_wipes.append(target)
+                    removed.append(index)
+                continue
+            if tag == TAG_XMP:
                 begin, finish = self._value_range(entry, type_id, n, value)
                 if _xmp_has_gps(buf[begin:finish]):
                     ctx.found += 1
                     if ctx.edit:
                         buf[begin:finish] = bytes(finish - begin)
-                        self._remove_entry(base, index, count)
-                        count -= 1
-                        continue
+                        removed.append(index)
+                    continue
             elif tag in (TAG_EXIF_IFD, TAG_INTEROP_IFD):
                 # GPS IFD smí ležet i uvnitř Exif IFD; odkaz celý mimo blok čtečky ignorují, takže i tady.
                 target = self._inline_value(entry, type_id)
@@ -282,21 +383,27 @@ class _Tiff:
                 begin, finish = self._value_range(entry, type_id, n, value)
                 if n > _MAX_SUB_IFDS:
                     raise GpsStripError("Příliš mnoho SubIFD")
+                ctx.entries += n  # každý zařazený offset se započítává do souhrnného rozpočtu záznamů
+                if ctx.entries > _MAX_TOTAL_ENTRIES:
+                    raise GpsStripError("Příliš mnoho záznamů IFD")
                 queue.extend(struct.unpack(e + "%dI" % n, bytes(buf[begin:finish])))
             elif tag == TAG_THUMB_OFFSET:
                 thumb_offset = self._inline_value(entry, type_id)
             elif tag == TAG_THUMB_LENGTH:
                 thumb_length = self._inline_value(entry, type_id)
-            index += 1
+            self._claim_value(entry, type_id, n, value)
         next_at = base + 2 + 12 * count
+        next_ifd = struct.unpack(e + "I", bytes(buf[next_at : next_at + 4]))[0] if link else 0
         if thumb_offset and thumb_length:
             self._process_thumbnail(thumb_offset, thumb_length)
-        if not self._link_size(base, count):
-            return 0
-        return struct.unpack(e + "I", bytes(buf[next_at : next_at + 4]))[0]
+        if removed:
+            self._compact(base, count, removed)
+        return next_ifd
 
     def _process_thumbnail(self, offset: int, length: int) -> None:
         """Projde JPEG miniaturu uloženou v EXIF, která může mít vlastní EXIF s GPS.
+
+        Prohledá se celý deklarovaný rozsah miniatury, tedy i obrazy, které by za ní v rozsahu následovaly.
 
         :param offset: Offset miniatury od začátku TIFF bloku.
         :param length: Délka miniatury v bajtech.
@@ -308,6 +415,7 @@ class _Tiff:
         length = min(length, self.end - begin)
         if bytes(self.buf[begin : begin + 3]) != _JPEG_SOI:
             return
+        self._claim(begin, begin + length)
         if (begin, length) in self.ctx.thumbs:
             return
         self.ctx.thumbs.add((begin, length))
@@ -318,7 +426,7 @@ class _Tiff:
             raise GpsStripError("Příliš hluboké vnoření miniatur")
         self.ctx.depth += 1
         try:
-            _scan_jpeg(self.buf, begin, begin + length, self.ctx)
+            _scan_jpeg_run(self.buf, begin, begin + length, self.ctx)
         finally:
             self.ctx.depth -= 1
 
@@ -333,7 +441,7 @@ class _Tiff:
         base = self.start + offset
         self._need(base, 2)
         count = struct.unpack(e + "H", bytes(buf[base : base + 2]))[0]
-        self._need(base, 2 + 12 * count + 4)
+        self._need(base, 2 + 12 * count)  # koncový odkaz na další IFD je volitelný, jako u odstranění
         values = {}
         for index in range(count):
             entry = base + 2 + 12 * index
@@ -342,10 +450,27 @@ class _Tiff:
             values[tag] = (type_id, n, bytes(buf[begin:finish]))
         return values
 
-    def _wipe_gps_ifd(self, offset: int) -> None:
+    def _wipe_pending(self) -> None:
+        """Vynuluje všechny GPS IFD označené při průchodu a ověří, že nesahají do cizích dat.
+
+        :raises GpsStripError: Pokud GPS IFD nebo jeho hodnoty zasahují do rozsahů jiných struktur (pole záznamů
+            jiných IFD, hodnoty jiných tagů, miniatury).
+        """
+        starts, ends = self._merged_claims()
+        for offset in dict.fromkeys(self.pending_wipes):
+            if offset in self.seen_ifds:
+                # Ukazatel na GPS IFD míří na IFD, který už se prošel jako běžný (chyba některých zapisovačů).
+                # Nejde o GPS data; ukazatel se odstranil, obsah IFD se nesmí vynulovat.
+                continue
+            self._wipe_gps_ifd(offset, starts, ends)
+
+    def _wipe_gps_ifd(self, offset: int, starts: list, ends: list) -> None:
         """Vynuluje GPS IFD i hodnoty, na které odkazuje.
 
         :param offset: Offset GPS IFD od začátku TIFF bloku.
+        :param starts: Začátky sloučených rozsahů obsazených jinými strukturami.
+        :param ends: Konce těchto rozsahů.
+        :raises GpsStripError: Pokud IFD nebo hodnota zasahuje do cizích dat.
         """
         buf, e = self.buf, self.e
         base = self.start + offset
@@ -353,31 +478,45 @@ class _Tiff:
         count = struct.unpack(e + "H", bytes(buf[base : base + 2]))[0]
         self._need(base, 2 + 12 * count)
         link = self._link_size(base, count)
+        if self._overlaps(starts, ends, base, base + 2 + 12 * count + link):
+            raise GpsStripError("GPS IFD zasahuje do jiných metadat")
+        ranges = []
         for index in range(count):
             entry = base + 2 + 12 * index
             _tag, type_id, n, value = struct.unpack(e + "HHII", bytes(buf[entry : entry + 12]))
             begin, finish = self._value_range(entry, type_id, n, value)
+            if begin >= entry + 8 and finish <= entry + 12:
+                continue  # hodnota uložená přímo v záznamu patří GPS IFD a smaže se spolu s ním
+            if self._overlaps(starts, ends, begin, finish):
+                raise GpsStripError("Hodnota GPS zasahuje do jiných metadat")
+            ranges.append((begin, finish))
+        for begin, finish in ranges:
             buf[begin:finish] = bytes(finish - begin)
         buf[base : base + 2 + 12 * count + link] = bytes(2 + 12 * count + link)
 
-    def _remove_entry(self, base: int, index: int, count: int) -> None:
-        """Vyjme záznam z IFD posunem následujících záznamů; ostatní offsety zůstanou platné.
+    def _compact(self, base: int, count: int, removed: list) -> None:
+        """Přestaví IFD bez odstraněných záznamů jedním průchodem; ostatní offsety zůstanou platné.
 
-        Uvolněných 12 bajtů na konci IFD (za ukazatelem na další IFD, pokud existuje) se vynuluje. Čtečky tolerují mezeru,
-        protože IFD i jeho data se dohledávají podle absolutních offsetů.
+        Uvolněné bajty na konci IFD (za ukazatelem na další IFD, pokud existuje) se vynulují. Čtečky tolerují
+        mezeru, protože IFD i jeho data se dohledávají podle absolutních offsetů.
 
         :param base: Absolutní pozice počtu záznamů IFD.
-        :param index: Pořadí odstraňovaného záznamu.
         :param count: Dosavadní počet záznamů IFD.
+        :param removed: Pořadí odstraňovaných záznamů.
         """
         buf = self.buf
-        source = base + 2 + 12 * (index + 1)
-        tail_end = base + 2 + 12 * count + self._link_size(base, count)
-        target = base + 2 + 12 * index
-        buf[target : target + (tail_end - source)] = bytes(buf[source:tail_end])
-        new_end = tail_end - 12
-        buf[new_end:tail_end] = bytes(12)  # uvolněných 12 bajtů končí na původním konci IFD (i bez odkazu)
-        buf[base : base + 2] = struct.pack(self.e + "H", count - 1)
+        removed_set = set(removed)
+        kept = bytearray()
+        for index in range(count):
+            if index not in removed_set:
+                start = base + 2 + 12 * index
+                kept += buf[start : start + 12]
+        link = self._link_size(base, count)
+        old_end = base + 2 + 12 * count + link
+        rebuilt = bytes(kept) + bytes(buf[base + 2 + 12 * count : old_end])
+        buf[base + 2 : base + 2 + len(rebuilt)] = rebuilt
+        buf[base + 2 + len(rebuilt) : old_end] = bytes(old_end - (base + 2 + len(rebuilt)))
+        buf[base : base + 2] = struct.pack(self.e + "H", count - len(removed_set))
 
 
 def _scan_jpeg(buf, start: int, end: int, ctx: _Context) -> int:
@@ -437,33 +576,66 @@ def _process_app1(buf, marker_pos: int, payload: int, payload_end: int, ctx: _Co
                 buf[payload:payload_end] = bytes(payload_end - payload)
 
 
-def _process_jpeg(buf, ctx: _Context) -> None:
-    """Zpracuje hlavní JPEG a obrazy připojené za jeho EOI (MPF, náhledy, gain mapy).
+def _has_metadata_signature(buf, start: int, end: int) -> bool:
+    """Zjistí, zda rozsah může nést metadata s GPS, která by zůstala neprohlédnutá.
 
-    Připojená data, která se jako JPEG nedají rozebrat (například video u „motion photo"), se přeskočí, pokud
-    za neplatným kandidátem neleží EXIF nebo XMP. Počet pokusů je omezen (``_MAX_TRAILING_CANDIDATES``).
+    Signatura EXIF (``Exif`` a dva nulové bajty) stačí vždy. XMP (včetně rozšířeného) se bere jen tehdy, když se
+    v rozsahu vyskytuje i text GPS; samotný jmenný prostor XMP bez GPS neškodí (nese ho každý paket XMP).
 
     :param buf: Bajty souboru.
-    :param ctx: Stav průchodu.
+    :param start: Začátek rozsahu.
+    :param end: Konec rozsahu.
+    :return: ``True``, pokud se v rozsahu nachází některá ze signatur metadat.
     """
-    pos = _scan_jpeg(buf, 0, len(buf), ctx)
+    if start >= end:
+        return False
+    if buf.find(_JPEG_EXIF_PREFIX, start, end) != -1:
+        return True
+    has_xmp = any(buf.find(prefix, start, end) != -1 for prefix in _TRAILING_XMP_SIGNATURES)
+    return has_xmp and any(buf.find(needle, start, end) != -1 for needle in _GPS_NEEDLES)
+
+
+def _scan_jpeg_run(buf, start: int, end: int, ctx: _Context) -> None:
+    """Projde JPEG na ``start`` a všechny obrazy, které za ním v rozsahu následují (MPF, náhledy, gain mapy).
+
+    Připojená data, která se jako JPEG nedají rozebrat (například video u „motion photo"), se přeskočí, pokud
+    za nimi neleží EXIF ani XMP. Zbytek za posledním obrazem se prohledá na signatury EXIF a XMP, protože i bez
+    JPEG hlavičky (SOI) může nést metadata. Počet pokusů je omezen (``_MAX_TRAILING_CANDIDATES``).
+
+    :param buf: Bajty souboru.
+    :param start: Pozice SOI prvního obrazu.
+    :param end: Horní mez prohledávání.
+    :param ctx: Stav průchodu.
+    :raises GpsStripError: Pokud je struktura porušená nebo zbytek může nést neprohlédnutelná metadata.
+    """
+    pos = _scan_jpeg(buf, start, end, ctx)
     attempts = 0
     while True:
-        candidate = buf.find(_JPEG_SOI, pos)
+        candidate = buf.find(_JPEG_SOI, pos, end)
         if candidate == -1:
-            return
+            break
         attempts += 1
         if attempts > _MAX_TRAILING_CANDIDATES:
             raise GpsStripError("Za koncem JPEG je příliš mnoho kandidátů na další obraz")
         try:
-            pos = _scan_jpeg(buf, candidate, len(buf), ctx)
+            pos = _scan_jpeg(buf, candidate, end, ctx)
         except GpsStripError:
-            # Neplatný kandidát (např. video u „motion photo") se přeskočí, ale pokud za ním leží EXIF nebo XMP,
-            # nelze prohlásit, že soubor GPS neobsahuje.
-            if any(buf.find(signature, candidate) != -1 for signature in _TRAILING_METADATA_SIGNATURES):
+            # Neplatný kandidát se přeskočí, ale pokud za ním leží EXIF nebo XMP, nelze prohlásit, že je soubor čistý.
+            if _has_metadata_signature(buf, candidate, end):
                 raise
             logger.debug("core.gps_strip.trailing_candidate_skipped", extra={"offset": candidate})
             pos = candidate + 3
+    if _has_metadata_signature(buf, pos, end):
+        raise GpsStripError("Za koncem JPEG zůstala data, která mohou nést EXIF nebo XMP a nelze je rozebrat")
+
+
+def _process_jpeg(buf, ctx: _Context) -> None:
+    """Zpracuje hlavní JPEG a obrazy připojené za jeho EOI.
+
+    :param buf: Bajty souboru.
+    :param ctx: Stav průchodu.
+    """
+    _scan_jpeg_run(buf, 0, len(buf), ctx)
 
 
 def _inflate_limited(data: bytes, ctx: "_Context") -> bytes:
@@ -591,18 +763,27 @@ def _process_png(buf, ctx: _Context) -> None:
         raise GpsStripError("Za koncem PNG zůstala data, která mohou nést GPS a nelze je rozebrat")
 
 
-def iter_boxes(buf, start: int, end: int):
-    """Vypíše boxy ISO BMFF v daném rozsahu.
+def iter_boxes(buf, start: int, end: int, ctx: "_Context | None" = None):
+    """Postupně vypisuje boxy ISO BMFF v daném rozsahu (generátor, nic se nematerializuje).
+
+    Počet boxů jednoho kontejneru je omezen (``_MAX_BOXES``); je-li předán stav průchodu, každý box se navíc
+    započítá do souhrnného rozpočtu práce.
 
     :param buf: Bajty souboru.
     :param start: Pozice prvního boxu.
     :param end: Konec rozsahu.
-    :return: Seznam trojic ``(typ, začátek dat, konec boxu)``.
-    :raises GpsStripError: Pokud je velikost boxu neplatná.
+    :param ctx: Stav průchodu, do jehož rozpočtu se boxy započítávají (nepovinné).
+    :return: Generátor trojic ``(typ, začátek dat, konec boxu)``.
+    :raises GpsStripError: Pokud je velikost boxu neplatná nebo je boxů příliš mnoho.
     """
-    result = []
     pos = start
+    count = 0
     while pos + 8 <= end:
+        count += 1
+        if count > _MAX_BOXES:
+            raise GpsStripError("Příliš mnoho boxů HEIF")
+        if ctx is not None:
+            ctx.charge(1)
         size, box_type = struct.unpack(">I4s", bytes(buf[pos : pos + 8]))
         header = 8
         if size == 1:
@@ -614,9 +795,8 @@ def iter_boxes(buf, start: int, end: int):
             size = end - pos
         if size < header or pos + size > end:
             raise GpsStripError("Neplatná velikost boxu HEIF")
-        result.append((box_type, pos + header, pos + size))
+        yield box_type, pos + header, pos + size
         pos += size
-    return result
 
 
 def _read_uint(buf, pos: int, size: int) -> int:
@@ -633,23 +813,24 @@ def _read_uint(buf, pos: int, size: int) -> int:
     return int.from_bytes(bytes(buf[pos : pos + size]), "big")
 
 
-def _heif_items(buf, meta_start: int, meta_end: int) -> dict:
+def _heif_items(buf, meta_start: int, meta_end: int, ctx: _Context) -> dict:
     """Najde v boxu ``meta`` položky EXIF a XMP a jejich umístění v souboru.
 
     :param buf: Bajty souboru.
     :param meta_start: Začátek dat boxu ``meta`` (za hlavičkou boxu).
     :param meta_end: Konec boxu ``meta``.
+    :param ctx: Stav průchodu (rozpočet práce).
     :return: Slovník ``{id položky: (druh, začátek, konec)}``; druh je ``"exif"`` nebo ``"xmp"``.
     :raises GpsStripError: Pokud je umístění takové položky nepodporované nebo porušené.
     """
-    children = iter_boxes(buf, meta_start + 4, meta_end)  # box meta je „full box" (verze a příznaky)
+    children = iter_boxes(buf, meta_start + 4, meta_end, ctx)  # box meta je „full box" (verze a příznaky)
     kinds = {}
     iloc = idat = None
     for box_type, begin, finish in children:
         if box_type == b"iinf":
             version = buf[begin]
             pos = begin + 4 + (2 if version == 0 else 4)
-            for inner_type, inner_begin, inner_end in iter_boxes(buf, pos, finish):
+            for inner_type, inner_begin, inner_end in iter_boxes(buf, pos, finish, ctx):
                 if inner_type != b"infe":
                     continue
                 infe_version = buf[inner_begin]
@@ -678,12 +859,17 @@ def _heif_items(buf, meta_start: int, meta_end: int) -> dict:
     sizes = _read_uint(buf, begin + 4, 2)
     offset_size, length_size, base_size = sizes >> 12, (sizes >> 8) & 0xF, (sizes >> 4) & 0xF
     index_size = sizes & 0xF if version in (1, 2) else 0
+    if offset_size + length_size + index_size == 0:
+        raise GpsStripError("Neplatná velikost polí v boxu iloc")
     pos = begin + 6
     count_size = 2 if version < 2 else 4
     count = _read_uint(buf, pos, count_size)
     pos += count_size
     items = {}
     for _ in range(count):
+        ctx.charge(1)
+        if pos > finish:
+            raise GpsStripError("Porušený box iloc")
         item_id = _read_uint(buf, pos, count_size)
         pos += count_size
         method = 0
@@ -698,6 +884,9 @@ def _heif_items(buf, meta_start: int, meta_end: int) -> dict:
         pos += 2
         found = []
         for _ in range(extents):
+            ctx.charge(1)
+            if pos > finish:
+                raise GpsStripError("Porušený box iloc")
             pos += index_size
             offset = _read_uint(buf, pos, offset_size)
             length = _read_uint(buf, pos + offset_size, length_size)
@@ -734,10 +923,10 @@ def _process_heif(buf, ctx: _Context) -> None:
     :param ctx: Stav průchodu.
     :raises GpsStripError: Pokud je struktura boxů porušená.
     """
-    for box_type, begin, finish in iter_boxes(buf, 0, len(buf)):
+    for box_type, begin, finish in iter_boxes(buf, 0, len(buf), ctx):
         if box_type != b"meta":
             continue
-        for kind, start, end in _heif_items(buf, begin, finish).values():
+        for kind, start, end in _heif_items(buf, begin, finish, ctx).values():
             if kind == "xmp":
                 if _xmp_has_gps(buf[start:end]):
                     ctx.found += 1
@@ -764,10 +953,11 @@ def _detect(data: bytes) -> str:
     if data[:4] in (b"II*\x00", b"MM\x00*"):
         return "tiff"
     if data[4:8] == b"ftyp" and len(data) >= 16:
-        size = min(struct.unpack(">I", data[:4])[0], len(data))
-        brands = {data[8:12]} | {data[i : i + 4] for i in range(16, size - 3, 4)}
-        if brands & _HEIF_BRANDS:
-            return "heif"
+        size = struct.unpack(">I", data[:4])[0]
+        if 16 <= size <= min(_FTYP_MAX_SIZE, len(data)):
+            brands = {data[8:12]} | {data[i : i + 4] for i in range(16, size - 3, 4)}
+            if brands & _HEIF_BRANDS:
+                return "heif"
     raise GpsStripError("Nepodporovaný formát souboru")
 
 

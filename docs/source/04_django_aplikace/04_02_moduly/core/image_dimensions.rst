@@ -30,7 +30,7 @@ Funkce
 
 .. py:function:: _tiff_size(data)
 
-   Vrátí největší rozměr ze všech snímků TIFF (řetěz IFD).
+   Vrátí největší rozměr ze všech snímků TIFF (řetěz IFD i podsnímky ``SubIFDs``).
 
    :param data: Bajty souboru.
    :return: Dvojice ``(šířka, výška)`` s největší šířkou a největší výškou, nebo ``None``.

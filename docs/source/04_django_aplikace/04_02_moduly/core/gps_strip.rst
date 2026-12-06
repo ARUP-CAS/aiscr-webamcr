@@ -41,6 +41,13 @@ Třídy
 
    .. py:method:: __init__()
 
+   .. py:method:: charge()
+
+      Započítá práci do souhrnného rozpočtu průchodu.
+
+      :param units: Počet započítávaných jednotek práce.
+      :raises GpsStripError: Pokud je rozpočet vyčerpán.
+
 
 .. py:class:: _Tiff
 
@@ -67,6 +74,16 @@ Třídy
 
       Projde všechny IFD dosažitelné z hlavičky a nalezená GPS data započítá, případně přepíše.
 
+   .. py:method:: _check_truncated_prefix()
+
+      Ověří záznamy zkráceného IFD, které se do bloku ještě vejdou.
+
+      Zkrácený IFD v řetězu se bere jako konec řetězu (čtečky ho nepřečtou), ale úplné záznamy před zkrácením
+      nesmějí nést GPS, XMP ani ukazatele na další IFD, protože ty by zůstaly neprohlédnuté.
+
+      :param offset: Offset zkráceného IFD od začátku TIFF bloku.
+      :raises GpsStripError: Pokud některý úplný záznam nese GPS, XMP nebo ukazatel na další IFD.
+
    .. py:method:: _ifd_state()
 
       Určí, zda se na offsetu nachází IFD, který lze projít.
@@ -87,6 +104,38 @@ Třídy
       :param base: Absolutní pozice počtu záznamů IFD.
       :param count: Počet záznamů IFD.
       :return: ``4`` nebo ``0``.
+
+   .. py:method:: _claim()
+
+      Zaznamená rozsah bajtů, který patří jiné struktuře než GPS IFD (pole záznamů IFD, hodnoty tagů).
+
+      :param begin: Absolutní začátek rozsahu.
+      :param end: Absolutní konec rozsahu.
+
+   .. py:method:: _claim_value()
+
+      Zaznamená hodnotu uloženou mimo záznam, pokud je rozumně čitelná (jinak se mlčky přeskočí).
+
+      :param entry: Absolutní pozice záznamu IFD.
+      :param type_id: Typ pole TIFF.
+      :param count: Počet hodnot v poli.
+      :param value: Obsah čtyřbajtového pole hodnoty/offsetu.
+
+   .. py:method:: _merged_claims()
+
+      Sloučí zaznamenané rozsahy do nepřekrývajících se seřazených intervalů.
+
+      :return: Dvojice seznamů ``(začátky, konce)``.
+
+   .. py:method:: _overlaps()
+
+      Zjistí, zda rozsah zasahuje do některého ze sloučených intervalů.
+
+      :param starts: Začátky sloučených intervalů (vzestupně).
+      :param ends: Konce sloučených intervalů.
+      :param begin: Začátek zkoumaného rozsahu.
+      :param end: Konec zkoumaného rozsahu.
+      :return: ``True``, pokud se rozsahy překrývají.
 
    .. py:method:: _inline_value()
 
@@ -111,6 +160,9 @@ Třídy
 
       Zpracuje jeden IFD.
 
+      Záznamy s GPS a XMP s GPS se při úpravě jen označí a po průchodu všemi záznamy se IFD jednou přestaví
+      (:meth:`_compact`); odstraňování posunem zbytku IFD po jednom záznamu by bylo kvadratické.
+
       :param offset: Offset IFD od začátku TIFF bloku.
       :param queue: Fronta IFD k projití; doplní se do ní vnořené SubIFD.
       :return: Offset dalšího IFD v řetězu (0 na konci).
@@ -118,6 +170,8 @@ Třídy
    .. py:method:: _process_thumbnail()
 
       Projde JPEG miniaturu uloženou v EXIF, která může mít vlastní EXIF s GPS.
+
+      Prohledá se celý deklarovaný rozsah miniatury, tedy i obrazy, které by za ní v rozsahu následovaly.
 
       :param offset: Offset miniatury od začátku TIFF bloku.
       :param length: Délka miniatury v bajtech.
@@ -130,22 +184,32 @@ Třídy
       :return: Slovník ``{tag: (typ pole, počet hodnot, bajty hodnoty)}``.
       :raises GpsStripError: Pokud IFD nebo jeho hodnoty vybočují z bloku.
 
+   .. py:method:: _wipe_pending()
+
+      Vynuluje všechny GPS IFD označené při průchodu a ověří, že nesahají do cizích dat.
+
+      :raises GpsStripError: Pokud GPS IFD nebo jeho hodnoty zasahují do rozsahů jiných struktur (pole záznamů
+          jiných IFD, hodnoty jiných tagů, miniatury).
+
    .. py:method:: _wipe_gps_ifd()
 
       Vynuluje GPS IFD i hodnoty, na které odkazuje.
 
       :param offset: Offset GPS IFD od začátku TIFF bloku.
+      :param starts: Začátky sloučených rozsahů obsazených jinými strukturami.
+      :param ends: Konce těchto rozsahů.
+      :raises GpsStripError: Pokud IFD nebo hodnota zasahuje do cizích dat.
 
-   .. py:method:: _remove_entry()
+   .. py:method:: _compact()
 
-      Vyjme záznam z IFD posunem následujících záznamů; ostatní offsety zůstanou platné.
+      Přestaví IFD bez odstraněných záznamů jedním průchodem; ostatní offsety zůstanou platné.
 
-      Uvolněných 12 bajtů na konci IFD (za ukazatelem na další IFD, pokud existuje) se vynuluje. Čtečky tolerují mezeru,
-      protože IFD i jeho data se dohledávají podle absolutních offsetů.
+      Uvolněné bajty na konci IFD (za ukazatelem na další IFD, pokud existuje) se vynulují. Čtečky tolerují
+      mezeru, protože IFD i jeho data se dohledávají podle absolutních offsetů.
 
       :param base: Absolutní pozice počtu záznamů IFD.
-      :param index: Pořadí odstraňovaného záznamu.
       :param count: Dosavadní počet záznamů IFD.
+      :param removed: Pořadí odstraňovaných záznamů.
 
 
 .. py:class:: GpsPosition
@@ -194,12 +258,35 @@ Funkce
    :param payload_end: Pozice konce segmentu.
    :param ctx: Stav průchodu.
 
-.. py:function:: _process_jpeg(buf, ctx)
+.. py:function:: _has_metadata_signature(buf, start, end)
 
-   Zpracuje hlavní JPEG a obrazy připojené za jeho EOI (MPF, náhledy, gain mapy).
+   Zjistí, zda rozsah může nést metadata s GPS, která by zůstala neprohlédnutá.
+
+   Signatura EXIF (``Exif`` a dva nulové bajty) stačí vždy. XMP (včetně rozšířeného) se bere jen tehdy, když se
+   v rozsahu vyskytuje i text GPS; samotný jmenný prostor XMP bez GPS neškodí (nese ho každý paket XMP).
+
+   :param buf: Bajty souboru.
+   :param start: Začátek rozsahu.
+   :param end: Konec rozsahu.
+   :return: ``True``, pokud se v rozsahu nachází některá ze signatur metadat.
+
+.. py:function:: _scan_jpeg_run(buf, start, end, ctx)
+
+   Projde JPEG na ``start`` a všechny obrazy, které za ním v rozsahu následují (MPF, náhledy, gain mapy).
 
    Připojená data, která se jako JPEG nedají rozebrat (například video u „motion photo"), se přeskočí, pokud
-   za neplatným kandidátem neleží EXIF nebo XMP. Počet pokusů je omezen (``_MAX_TRAILING_CANDIDATES``).
+   za nimi neleží EXIF ani XMP. Zbytek za posledním obrazem se prohledá na signatury EXIF a XMP, protože i bez
+   JPEG hlavičky (SOI) může nést metadata. Počet pokusů je omezen (``_MAX_TRAILING_CANDIDATES``).
+
+   :param buf: Bajty souboru.
+   :param start: Pozice SOI prvního obrazu.
+   :param end: Horní mez prohledávání.
+   :param ctx: Stav průchodu.
+   :raises GpsStripError: Pokud je struktura porušená nebo zbytek může nést neprohlédnutelná metadata.
+
+.. py:function:: _process_jpeg(buf, ctx)
+
+   Zpracuje hlavní JPEG a obrazy připojené za jeho EOI.
 
    :param buf: Bajty souboru.
    :param ctx: Stav průchodu.
@@ -250,15 +337,19 @@ Funkce
    :param ctx: Stav průchodu.
    :raises GpsStripError: Pokud je struktura chunků porušená.
 
-.. py:function:: iter_boxes(buf, start, end)
+.. py:function:: iter_boxes(buf, start, end, ctx)
 
-   Vypíše boxy ISO BMFF v daném rozsahu.
+   Postupně vypisuje boxy ISO BMFF v daném rozsahu (generátor, nic se nematerializuje).
+
+   Počet boxů jednoho kontejneru je omezen (``_MAX_BOXES``); je-li předán stav průchodu, každý box se navíc
+   započítá do souhrnného rozpočtu práce.
 
    :param buf: Bajty souboru.
    :param start: Pozice prvního boxu.
    :param end: Konec rozsahu.
-   :return: Seznam trojic ``(typ, začátek dat, konec boxu)``.
-   :raises GpsStripError: Pokud je velikost boxu neplatná.
+   :param ctx: Stav průchodu, do jehož rozpočtu se boxy započítávají (nepovinné).
+   :return: Generátor trojic ``(typ, začátek dat, konec boxu)``.
+   :raises GpsStripError: Pokud je velikost boxu neplatná nebo je boxů příliš mnoho.
 
 .. py:function:: _read_uint(buf, pos, size)
 
@@ -270,13 +361,14 @@ Funkce
    :return: Načtená hodnota.
    :raises GpsStripError: Pokud čtení vybočuje ze souboru.
 
-.. py:function:: _heif_items(buf, meta_start, meta_end)
+.. py:function:: _heif_items(buf, meta_start, meta_end, ctx)
 
    Najde v boxu ``meta`` položky EXIF a XMP a jejich umístění v souboru.
 
    :param buf: Bajty souboru.
    :param meta_start: Začátek dat boxu ``meta`` (za hlavičkou boxu).
    :param meta_end: Konec boxu ``meta``.
+   :param ctx: Stav průchodu (rozpočet práce).
    :return: Slovník ``{id položky: (druh, začátek, konec)}``; druh je ``"exif"`` nebo ``"xmp"``.
    :raises GpsStripError: Pokud je umístění takové položky nepodporované nebo porušené.
 
