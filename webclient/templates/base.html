@@ -52,14 +52,7 @@
   <script src="{% static 'vendor/bootstrap-select-locale/selectpicker-cs.js' %}"></script>
   {% endif %}
   <script src="{% static 'vendor/bootstrap-datepicker-locale/datepicker-cs.js' %}"></script>
-  <script>
-    // Jazyk kalendářů podle jazyka rozhraní; formát a první den týdne jsou pro oba jazyky stejné.
-    $.extend($.fn.datepicker.defaults, {
-      language: '{% if "en" in LANGUAGE_CODE %}en{% else %}cs{% endif %}',
-      format: 'd.m.yyyy',
-      weekStart: 1
-    });
-  </script>
+  {% include "datepicker_defaults.html" %}
   <script src="{% static 'js/pridani_title_pro_disabled.js' %}"></script>
   <script src="{% static 'vendor/easytimer/timer.js' %}"></script>
   <script src="{% static 'js/modal_forms_class.js' %}"></script>
@@ -162,15 +155,13 @@
       $(document).ready(function () {
         $(".dateinput").not(".date_roky").datepicker({
           format: "d.m.yyyy",
-          todayHighlight: true,
-          endDate: new Date(2100,12,31)
+          todayHighlight: true
       })
         $(".date_roky").datepicker({
           format: "yyyy",
           viewMode: "years",
             minViewMode: "years",
-          todayHighlight: true,
-          endDate: new Date(2100,12,31)
+          todayHighlight: true
       })
     })
 
