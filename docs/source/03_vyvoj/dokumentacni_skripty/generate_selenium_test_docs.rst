@@ -315,6 +315,6 @@ Funkce
    Návratové kódy:
    - 0: vše OK a bez změn,
    - 1: chyba validace nebo došlo k přegenerování souboru (je třeba `git add`),
-   - 2: zásadní problém (nenalezeny soubory).
+   - 2: prázdný seznam modulů Selenium testů (defenzivní stav).
 
    :return: Návratový kód procesu generování dokumentace selenium testů.
