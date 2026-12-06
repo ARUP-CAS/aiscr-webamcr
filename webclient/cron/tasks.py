@@ -2680,6 +2680,9 @@ def run_data_import(job_id, user_id, lock_token):
                     deleted_distributions = set()
                     with transaction.atomic():
                         for row_index, row in enumerate(rows):
+                            # A group may write many binaries; keep the lock alive so a reset cannot release it
+                            # mid-group. A lost lock rolls the whole group back (atomic() and the outer handler).
+                            refresh_import_lock()
                             record_id = row["record_id"]
                             filename = row["filename"]
                             soubor = row["soubor"]
@@ -2788,6 +2791,9 @@ def run_data_import(job_id, user_id, lock_token):
                                 }
                             ),
                         )
+                except ImportLockLostError:
+                    # Not a row error: the binary phase handler rolls back the Fedora transaction and ends the import.
+                    raise
                 except Exception as err:
                     add_fedora_target_result(ident_cely, rows, "cron.tasks.run_data_import.fedora_target_error")
                     error_result = report_file_phase_error(err)
