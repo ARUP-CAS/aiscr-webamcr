@@ -42,6 +42,22 @@ Funkce
 
    :return: N-tice dvojic ``(cesta, metadata)`` v pořadí podle ``_catalog_paths``.
 
+.. py:function:: _catalog_revision_metadata()
+
+   Přečte metadata existujících záznamů revize bez přístupu ke katalogům.
+
+   :return: Slovník cest k revizím a jejich metadat. Starší svazek bez záznamu se vynechá.
+   :raises OSError: Chyba při kontrole existujícího záznamu.
+
+.. py:function:: _read_catalog_revisions(revision_metadata)
+
+   Načte hodnoty revizí pro právě ověřované zveřejnění.
+
+   :param revision_metadata: Mapování cest k existujícím záznamům na jejich metadata.
+   :return: Posloupnost identifikátorů záznamů v daném pořadí.
+   :raises OSError: Záznam zmizel nebo se nedá přečíst.
+   :raises ValueError: Záznam neobsahuje platný identifikátor.
+
 .. py:function:: _ordered_language_codes()
 
    Vrátí kódy jazyků z ``settings.LANGUAGES`` s výchozím jazykem na prvním místě.
@@ -51,50 +67,56 @@ Funkce
 
    :return: Seznam kódů jazyků bez duplicit.
 
-.. py:function:: _reload_translation_catalogs(fingerprint)
+.. py:function:: _reload_translation_catalogs(fingerprint, revision_metadata, revisions)
 
    Znovu načte překladové katalogy procesu metodou „sestavit, pak vyměnit“.
 
    Před sestavením uloží obě mezipaměti, výchozí katalog a přesný stav aktivního jazyka.
-   Sestaví každý jazyk (výchozí jako první) a znovu ověří metadata souborů. Změnila-li se,
+   Sestaví každý jazyk (výchozí jako první) a znovu ověří katalogy i jejich revize. Zjistí-li změnu,
    kandidáta odmítne. Jinak vynuluje výchozí katalog a obnoví aktivaci stejného jazyka nad
    novými objekty. Při chybě včetně dokončení aktivace obnoví celý původní stav a výjimku
    předá volajícímu, který ji zachytí a zapíše varování.
 
    :param fingerprint: Otisk očekávaných katalogů pořízený před sestavením.
+   :param revision_metadata: Metadata záznamů revize pořízená před sestavením.
+   :param revisions: Hodnoty záznamů revize načtené před sestavením.
    :return: ``True`` při úspěšném načtení.
    :raises Exception: Chyba sestavení nebo dokončení aktivace; původní stav se obnoví.
 
-.. py:function:: reload_translation_catalogs_if_changed()
+.. py:function:: reload_translation_catalogs_if_changed(*, throttle)
 
-   Ověří, zda se změnily runtime překladové katalogy, a případně je v procesu znovu načte.
+   Převezme dosud nenačtenou revizi runtime překladových katalogů.
 
-   Kontrola proběhne nejvýše jednou za ``settings.TRANSLATION_CATALOG_CHECK_INTERVAL``
-   sekund (``0`` = při každém volání, ``None`` = mechanismus vypnut). Porovná otisk souborů
-   ``django.mo`` s otiskem uloženým při posledním úspěšném načtení. První kontrola zkusí
-   načíst přítomné katalogy i bez změny, protože proces je mohl načíst před aktualizací
-   (např. Celery spuštěné souběžně s nasazením). Metadata se porovnají před sestavením i po něm;
-   zjištěná změna odmítne kandidáta a zachová původní překlady. Dvojice kontrol nezaručuje
-   konzistentní snímek souborů: změna tam a zpět se shodnými metadaty může uniknout.
+   Před úlohou Celery kontroluje metadata záznamu revize nejvýše jednou za
+   ``settings.TRANSLATION_CATALOG_CHECK_INTERVAL`` sekund (``0`` před každou úlohou).
+   uWSGI určuje okamžik kontroly při startu workeru a doručení signálu. Hodnota ``None``
+   vypne automatické kontroly. Na starším svazku čeká na první zveřejnění revize a do té doby
+   ponechá běžné načítání Djangem. Samotné katalogy ověřuje až při pokusu o převzetí revize.
 
-   Chybí-li některý očekávaný ``django.mo``, nebo se katalogy nepodaří načíst, proces
-   ponechá dříve načtené katalogy, zapíše jedno varování a otisk si uloží jako neúspěšný.
-   Změněný otisk dovolí další pokus při běžné kontrole; shodný neúspěšný stav se zkusí
-   znovu nejdřív za 300 sekund od posledního pokusu. Další selhání stejného stavu se
-   nelogují. Úspěch nebo návrat k již načtenému otisku neúspěšný stav vymaže. Stejná
-   prodleva platí pro chybu před zjištěním otisku. Neočekávané výjimky neuniknou do
-   požadavku ani úlohy a chyba po změně překladového stavu obnoví původní objekty.
+   Při chybě ponechá načtené katalogy a zapíše varování. Stejnou neúspěšnou revizi zkusí
+   nejdříve za 300 sekund, další selhání stejného stavu proběhnou bez opakovaného varování.
+   Novou revizi zkusí při další způsobilé kontrole.
 
-   Obnova bez změny metadat může čekat na prodlevu i na další interval kontroly;
-   nečinný proces čeká až na požadavek či úlohu. Nezměněný chybný katalog tak stojí
-   nejvýše jeden pokus za pět minut v každém procesu. Novému procesu bez dříve
-   načteného platného katalogu tento mechanismus nezaručí existenci starého překladu.
-
+   :param throttle: Použít časový odstup mezi kontrolami Celery.
    :return: ``True``, pokud se katalogy znovu načetly, jinak ``False``.
+
+.. py:function:: _reload_translation_catalogs_in_uwsgi(signal_number)
+
+   Ověří revizi při startu workeru uWSGI nebo po doručení signálu.
+
+   :param signal_number: Číslo interního signálu uWSGI, při startu workeru se nepředává.
+
+.. py:function:: connect_uwsgi_catalog_reload()
+
+   Připojí kontrolu revize k životnímu cyklu webových workerů uWSGI.
+
+   Master sleduje adresáře s revizemi a předá oznámení všem workerům. Sledování adresáře
+   zachytí i atomické nahrazení záznamu. Nový worker zkontroluje revizi po forku. Časovač
+   zajistí kontrolu i při zmeškaném oznámení a další pokus po chybě načtení.
 
 .. py:function:: reload_translation_catalogs_on_task_prerun(sender, **kwargs)
 
-   Přijímač signálu Celery ``task_prerun``: před spuštěním úlohy ověří runtime katalogy.
+   Přijímač signálu Celery ``task_prerun`` ověří revizi katalogů před spuštěním úlohy.
 
    Díky tomu úlohy (např. notifikační e-maily) překládají podle aktuálních katalogů
    i ve workeru, který katalogy načetl před nasazením nebo před úpravou na serveru.
@@ -119,6 +141,16 @@ Funkce
    :param mode_source: Soubor, jehož práva dočasný soubor převezme; ``None`` = cílový soubor.
    :return: Cesta k připravenému dočasnému souboru.
 
+.. py:function:: publish_catalog_revision(locale_root)
+
+   Zveřejní novou revizi úspěšně zapsaných runtime katalogů.
+
+   Jedinečnou hodnotu připraví ve stejném adresáři a zveřejní atomickým přejmenováním.
+   Pokud přejmenování selže, zůstane čitelný původní záznam revize a dočasný soubor se uklidí.
+
+   :param locale_root: Kořen runtime katalogů na sdíleném svazku.
+   :raises OSError: Chyba přípravy nebo nahrazení záznamu revize.
+
 .. py:function:: import_translation_catalog(po_file_path, uploaded_file)
 
    Nahradí runtime katalog nahraným souborem a zkompiluje k němu ``.mo``.
@@ -129,17 +161,18 @@ Funkce
    cokoli z toho (včetně souboru, který ``polib`` nedokáže načíst), dočasné soubory se smažou
    a katalog ani seznam záloh se nezmění. Teprve když je vše připravené, přejmenují se
    dočasné soubory bezprostředně po sobě na zálohu ``<název>_backup_<ddmmYYYYHHMMSSffffff>.po``
-   (název rozpozná seznam záloh), na ``.po`` a na sousední ``.mo``. Běžící procesy tak nikdy
-   nenačtou rozepsaný katalog a změnu převezmou při další kontrole katalogů. Časové razítko
+   (název rozpozná seznam záloh), na ``.po`` a na sousední ``.mo``. Po náhradě souborů zveřejní
+   revizi v kořeni runtime katalogů. Běžící procesy změnu převezmou při další způsobilé kontrole. Časové razítko
    zálohy má rozlišení mikrosekund, takže dva importy v téže sekundě vytvoří dvě zálohy;
    záloha se stejným názvem by se přepsala jen při importech v téže mikrosekundě.
 
    Každé přejmenování je atomické samostatně; nejde o transakci nad dvojicí katalogů.
    Selže-li náhrada ``.po``, publikovaná záloha zůstane. Selže-li následná náhrada ``.mo``,
-   zůstane nové ``.po``, původní ``.mo`` a záloha původního ``.po``. Při zachycené chybě
-   se zbývající dočasné soubory smažou. Obnova po ukončení procesu není zaručena.
+   zůstane nové ``.po``, původní ``.mo`` a záloha původního ``.po``. Při chybě zveřejnění revize
+   zůstanou už nahrazené katalogy na disku. Při zachycené chybě se zbývající dočasné soubory smažou.
+   Obnova po ukončení procesu není zaručena.
 
-   :param po_file_path: Cesta k nahrazovanému souboru ``.po``.
+   :param po_file_path: Cesta ke katalogu ``<kořen>/<jazyk>/LC_MESSAGES/django.po``.
    :param uploaded_file: Nahraný soubor (``UploadedFile``), jehož obsah se zapíše do ``.po``.
    :return: Cesta k vytvořené záloze ``.po``.
    :raises Exception: Chyba načtení nahraného souboru, kompilace ``.mo`` nebo zápisu na disk;
@@ -147,6 +180,6 @@ Funkce
 
 .. py:function:: connect_translation_catalog_signals()
 
-   Připojí kontrolu runtime katalogů na signál Celery ``task_prerun``.
+   Připojí kontrolu revize runtime katalogů na signál Celery ``task_prerun``.
 
    Volá se z ``CoreConfig.ready()``; díky ``dispatch_uid`` je opakované volání bez účinku.

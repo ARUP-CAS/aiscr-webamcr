@@ -62,13 +62,25 @@ soubory smažou a administrace zobrazí chybu; obnova po ukončení procesu nen�
 zaručena. Zálohy vytvořené Rosettou i entrypointem zůstávají na runtime volume
 a do repozitáře se nepřenášejí.
 
+Po dokončeném importu nebo po uložení a kompilaci hlavního katalogu v Rosettě
+aplikace zveřejní novou revizi. Při nasazení se revize zveřejní po instalaci
+katalogů obou jazyků. Běžící workery uWSGI reagují na oznámení ze sdíleného
+svazku a Celery změnu převezme před další úlohou, při které má ověřit revizi.
+Selže-li zápis revize po nahrazení katalogů, nové soubory
+zůstanou na disku a procesy mohou dál používat předchozí překlady. Zkontrolujte
+chybu v logu a po jejím odstranění opakujte původní import, uložení v Rosettě
+nebo nasazení.
+
+Po ručním nahrazení ``django.mo`` na runtime volume znovu nasaďte AMČR.
+Pokud chcete ruční změnu zachovat, nejdřív ji přeneste do odpovídajícího
+``django.po`` v repozitáři. Nasazení sestaví binární katalog z tohoto zdroje.
+
 **Obnova překladu ze zálohy**:
 
 #. Stáhněte zálohu z Rosetty a ze souboru ZIP vyjměte katalog ``.po``.
 #. Otevřete hlavní katalog ``django.po`` stejného jazyka na runtime volume
    a importujte do něj vyjmutý soubor.
-#. Import zkompiluje ``django.mo``. Běžící procesy převezmou změnu při nejbližší
-   kontrole podle nastaveného intervalu (viz :doc:`administrace`).
+#. Import zkompiluje ``django.mo`` a zveřejní revizi pro běžící procesy.
 
 Převzetí změn běžícími procesy a prodlevu opakovaných pokusů po chybě popisuje
 část Rosetta v :doc:`administrace`. Kontrola nezaručuje konzistentní snímek

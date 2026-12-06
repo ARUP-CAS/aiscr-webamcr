@@ -2,13 +2,13 @@
 
 ## Context
 
-This plan follows the [proposal](proposal.md) and records decisions for [ARUP-CAS/aiscr-webamcr#4613](https://github.com/ARUP-CAS/aiscr-webamcr/issues/4613). The current code checks `django.mo` metadata before eligible web requests and Celery tasks. The issue's local two-process probe reproduced one limitation of an import callback. Reloading in the importing process left the other process on the old catalog until its own task hook ran. Request latency was outside that probe.
+This plan follows the [proposal](proposal.md) and records decisions for [ARUP-CAS/aiscr-webamcr#4613](https://github.com/ARUP-CAS/aiscr-webamcr/issues/4613). The first implementation reads the publication record before loading catalogs. Ordinary HTTP requests still enter middleware and take a lock, read the clock, and check the interval. The tests established reduced filesystem work and successful adoption across processes. The original review asked whether the middleware could be removed. [ARUP-CAS/aiscr-webamcr#4543](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4543#discussion_r4816047870)
 
 The production and test Compose definitions mount the catalog volume in both web and Celery services. `scripts/entrypoint.sh` publishes Czech and English catalogs before starting uWSGI. Rosetta imports through `import_translation_catalog`, while editing delegates to django-rosetta. In pinned django-rosetta 0.10.4, `post_save` is emitted after the optional `.mo` compilation. The save response alone cannot establish that compilation succeeded. [django-rosetta save path](https://github.com/mbi/django-rosetta/blob/2b242504d7a99d3170c7fb0eebdd17374b20d7eb/rosetta/views.py#L393-L426)
 
 ## Goals and Boundaries
 
-Use the shared catalog volume to let each running process identify a completed publication and reload at its normal execution boundary. Keep import preparation, backups, and the per-file replacement contract as defined in the current operator workflow. For direct binary catalog replacement, the supported recovery procedure is to preserve any intended translation in the repository source and redeploy AMČR.
+Use the shared catalog volume so web workers can adopt a completed publication through their worker lifecycle and Celery can adopt it at task start. Ordinary HTTP requests render using the worker's loaded catalogs. Keep import preparation, backups, and the per-file replacement contract as defined in the current operator workflow. For direct binary catalog replacement, the supported recovery procedure is to preserve any intended translation in the repository source and redeploy AMČR.
 
 The runtime changes, tests, and operator documentation belong in this repository. Where changed Python docstrings feed Sphinx module pages, regenerate those pages with the repository generator.
 
@@ -20,17 +20,23 @@ Use a small record on the shared runtime locale volume containing a fresh revisi
 
 Publish only after a successful import and after Rosetta successfully saves and compiles a writable runtime catalog. Use the actual Rosetta save-success boundary and the target already resolved by the view, since the upstream signal carries the language and request. The entrypoint should publish once after the whole language loop finishes. Keep the revision format and publication semantics consistent across the three writers.
 
-An import-local reload leaves other processes stale, as demonstrated in the issue. Restarting uWSGI workers would change the live editing behavior and would still leave Celery to update separately. The shared revision travels over a volume the consumers already read. A filesystem watcher or Redis subscription would introduce a background consumer and recovery for missed events.
+An import-local reload leaves other processes stale, as demonstrated in the issue. Restarting uWSGI workers would discard the running workers' translation state. Use the shared revision to announce completion across processes.
 
-### Check at the existing request and task boundaries
+### Notify web workers from uWSGI
 
-Keep the web boundary immediately before locale activation and reuse the Celery `task_prerun` boundary. Reduce the middleware's responsibility to triggering the throttled revision check. The normal interval remains `TRANSLATION_CATALOG_CHECK_INTERVAL` with its existing default of 60 seconds and its `0` and `None` behavior. Between eligible checks, the process reuses its local state. At an eligible check, inspect the metadata of the one publication record. Read its revision on a change or an eligible retry. With an unchanged adopted revision, this means one metadata lookup and no catalog I/O.
+Register the catalog signal before uWSGI forks its web workers. Let each master watch the directory containing the revision record, so replacing the record atomically keeps generating filesystem events. Have the master route the signal to every worker. On a signal, the worker examines the current published revision and adopts it at its worker boundary. A temporary-file event with the previous revision must leave the following publication eligible for immediate adoption. On worker startup, check the current revision so a worker forked after a publication can refresh inherited catalogs before serving requests. [uWSGI 2.0.31 filesystem monitoring](https://github.com/unbit/uwsgi/blob/2.0.31/core/fsmon.c#L76-L108) · [Signal routing](https://github.com/unbit/uwsgi/blob/2.0.31/core/signal.c#L316-L335)
 
-The expected visibility is the next eligible request or task for each process, so an idle process waits for work. Keep the earlier locale activation order so a request that selects English still obtains English when adoption happens. This answers the review question about removing middleware by preserving the boundary where web translations can be refreshed and making its unchanged path cheaper.
+Register a slow uWSGI timer to reconcile the revision in every worker outside HTTP requests. It covers a missed filesystem event and drives later attempts after a failed adoption. Use the configured positive `TRANSLATION_CATALOG_CHECK_INTERVAL` for reconciliation, with a default of 60 seconds. With `0`, handle publication signals promptly and use the default timer for recovery. With `None`, disable automatic adoption. Web publication signals can pick up a fresh revision without waiting for the timer. Verify the watcher, signal routing, and timer on pinned uWSGI with `enable-threads = false` and the shared-volume layout. [uWSGI timers](https://uwsgi-docs.readthedocs.io/en/latest/Signals.html#timers)
+
+Remove `TranslationCatalogReloadMiddleware` from the web request chain. A request activates its selected language and uses the catalogs already loaded by its worker. Startup and signal registration belong to the uWSGI lifecycle so management commands and Celery can continue importing the application independently.
+
+### Adopt in Celery before work starts
+
+Celery checks the publication record through `task_prerun` at its configured interval. Its `0` setting checks before each task. The next eligible task uses the latest valid published catalogs. The notification footer continues to render using its selected languages.
 
 ### Reuse the current load and recovery path
 
-For a new or retryable revision, reuse the existing catalog construction, stability checks, and cache restoration. Check the revision again around loading so a newer publication can be picked up on a subsequent eligible operation. Record a revision as adopted only after loading succeeds. Preserve the existing five-minute cooldown for retrying the same failed revision and the quieter repeated-failure behavior. A subsequent published revision is eligible at the normal check interval.
+For a new or retryable revision, reuse the existing catalog construction, stability checks, and cache restoration. Check the revision again around loading so a newer publication can be picked up on a subsequent event or reconciliation. Record a revision as adopted only after loading succeeds. Preserve the five-minute cooldown and quiet repeated attempts for the same failed revision. A fresh revision is eligible on a web publication signal or the next eligible Celery task.
 
 When a legacy volume has no publication record yet, preserve normal initial translation loading and wait for a supported writer to publish one. Once a process has adopted a revision, a missing or unreadable record is a check failure and the already-loaded translations stay available. Regular checks of `.mo` metadata are reserved for adoption attempts.
 
@@ -39,6 +45,8 @@ When a legacy volume has no publication record yet, preserve normal initial tran
 Catalogs and the publication record are separate file operations. A writer can fail after changing files and before announcing the revision. Report that failure at the writer and document how to retry the supported publication or redeploy. Already-loaded processes can keep the earlier translation until a publication succeeds.
 
 Concurrent catalog writes can change the files while a consumer is loading. Keep the existing stability checks on adoption and keep the last valid translations when a load fails. A publication record limits when a process inspects the catalogs. The catalog files still follow the existing per-file publication rules.
+
+A busy worker can handle a queued signal at its next worker boundary. A missed event can delay adoption until background reconciliation runs. Verify catch-up with the file notification suppressed while the same worker is idle, then confirm that subsequent requests use the recovered revision.
 
 ## Rollout and Rollback
 

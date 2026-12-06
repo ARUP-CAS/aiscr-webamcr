@@ -9,15 +9,19 @@ from pathlib import Path
 from unittest.mock import MagicMock, PropertyMock, patch
 
 import polib
+from celery.signals import task_prerun
 from core import translation as catalog_reload
 from core.translation import (
+    CATALOG_REVISION_FILENAME,
     connect_translation_catalog_signals,
     import_translation_catalog,
+    publish_catalog_revision,
     reload_translation_catalogs_if_changed,
 )
 from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.http import HttpResponse
+from django.middleware.locale import LocaleMiddleware
 from django.template.loader import render_to_string
 from django.test import RequestFactory, SimpleTestCase, override_settings
 from django.utils import translation
@@ -58,9 +62,9 @@ class RuntimeCatalogTestMixin:
 
     @staticmethod
     def _reset_check_state():
-        """Vynuluje uložené otisky a čas poslední kontroly v ``core.translation``."""
-        catalog_reload._catalog_state["fingerprint"] = None
-        catalog_reload._catalog_state["failed_fingerprint"] = None
+        """Vynuluje uložené revize a časy kontroly v ``core.translation``."""
+        catalog_reload._catalog_state["revision_metadata"] = {}
+        catalog_reload._catalog_state["failed_revision_metadata"] = None
         catalog_reload._catalog_state["last_check"] = None
         catalog_reload._catalog_state["failed_at"] = None
 
@@ -87,7 +91,7 @@ class RuntimeCatalogTestMixin:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         po.save_as_mofile(path)
 
-    def write_catalog(self, language_code, entries):
+    def write_catalog(self, language_code, entries, *, publish=True):
         """
         Přepíše runtime katalog jazyka na místě a posune čas změny souboru.
 
@@ -95,12 +99,15 @@ class RuntimeCatalogTestMixin:
 
         :param language_code: Kód jazyka.
         :param entries: Slovník ``msgid -> msgstr``.
+        :param publish: Po zápisu katalogu zveřejní novou revizi.
         """
         path = self.mo_path(language_code)
         previous_mtime = os.stat(path).st_mtime_ns if os.path.exists(path) else 0
         self.build_mo(entries, path)
         bumped = max(os.stat(path).st_mtime_ns, previous_mtime + 1_000_000_000)
         os.utime(path, ns=(bumped, bumped))
+        if publish:
+            publish_catalog_revision(self.locale_dir)
 
     def write_catalogs(self, cs_entries, en_entries):
         """
@@ -109,8 +116,9 @@ class RuntimeCatalogTestMixin:
         :param cs_entries: Hesla českého katalogu.
         :param en_entries: Hesla anglického katalogu.
         """
-        self.write_catalog("cs", cs_entries)
-        self.write_catalog("en", en_entries)
+        self.write_catalog("cs", cs_entries, publish=False)
+        self.write_catalog("en", en_entries, publish=False)
+        publish_catalog_revision(self.locale_dir)
 
     @staticmethod
     def translated(language_code, message_id=TEST_KEY):
@@ -151,6 +159,46 @@ class RuntimeCatalogTestMixin:
         self.assertEqual(current[3], previous[3])
 
 
+class CatalogRevisionPublicationTest(RuntimeCatalogTestMixin, SimpleTestCase):
+    """Testy zápisu revize na sdílený svazek."""
+
+    def test_publication_atomically_replaces_revision_with_a_fresh_value(self):
+        """Nová revize je před nahrazením připravená vedle stále čitelné staré revize."""
+        record = Path(self.locale_dir) / CATALOG_REVISION_FILENAME
+        publish_catalog_revision(self.locale_dir)
+        original = record.read_bytes()
+        replace = os.replace
+
+        def verify_replace(source, destination):
+            """Ověří umístění a úplnost souborů při změně revize."""
+            self.assertEqual(Path(source).parent, record.parent)
+            self.assertEqual(destination, record)
+            self.assertEqual(record.read_bytes(), original)
+            self.assertNotEqual(Path(source).read_bytes(), original)
+            replace(source, destination)
+
+        with patch.object(catalog_reload.os, "replace", side_effect=verify_replace) as replace_mock:
+            publish_catalog_revision(self.locale_dir)
+
+        replace_mock.assert_called_once()
+        self.assertRegex(record.read_bytes(), rb"^[0-9a-f]{32}\n$")
+        self.assertNotEqual(record.read_bytes(), original)
+        self.assertEqual(list(record.parent.iterdir()), [record])
+
+    def test_failed_publication_leaves_prior_revision_readable(self):
+        """Chyba nahrazení zachová původní revizi a odstraní rozpracovaný soubor."""
+        record = Path(self.locale_dir) / CATALOG_REVISION_FILENAME
+        publish_catalog_revision(self.locale_dir)
+        original = record.read_bytes()
+
+        with patch.object(catalog_reload.os, "replace", side_effect=PermissionError("revision")):
+            with self.assertRaises(PermissionError):
+                publish_catalog_revision(self.locale_dir)
+
+        self.assertEqual(record.read_bytes(), original)
+        self.assertEqual(list(record.parent.iterdir()), [record])
+
+
 class CatalogChangeDetectionTest(RuntimeCatalogTestMixin, SimpleTestCase):
     """Testy detekce změn runtime katalogů a omezení četnosti kontrol."""
 
@@ -172,15 +220,41 @@ class CatalogChangeDetectionTest(RuntimeCatalogTestMixin, SimpleTestCase):
             self.assertFalse(reload_translation_catalogs_if_changed())
         reload_mock.assert_not_called()
 
+    def test_legacy_volume_loads_lazily_until_first_publication(self):
+        """Svazek bez záznamu používá běžné načtení, dokud zapisovatel nezveřejní revizi."""
+        (Path(self.locale_dir) / CATALOG_REVISION_FILENAME).unlink()
+        with patch.object(catalog_reload, "_catalog_fingerprint") as fingerprint_mock:
+            self.assertFalse(reload_translation_catalogs_if_changed())
+        fingerprint_mock.assert_not_called()
+        self.assertEqual(self.translated("cs"), "Původní")
+        self.write_catalog("cs", {TEST_KEY: "Zveřejněný překlad"})
+        self.assertTrue(reload_translation_catalogs_if_changed())
+        self.assertEqual(self.translated("cs"), "Zveřejněný překlad")
+
+    def test_multiple_publications_between_checks_load_latest_catalogs(self):
+        """Proces po několika publikacích při nejbližším volání převezme poslední katalog."""
+        self.assertTrue(reload_translation_catalogs_if_changed())
+        self.write_catalog("cs", {TEST_KEY: "První změna"})
+        self.write_catalog("cs", {TEST_KEY: "Druhá změna"})
+        self.assertTrue(reload_translation_catalogs_if_changed())
+        self.assertEqual(self.translated("cs"), "Druhá změna")
+
+    def test_unannounced_replacement_keeps_adopted_translations(self):
+        """Samotný zápis binárního katalogu nespustí načtení za běhu."""
+        self.assertTrue(reload_translation_catalogs_if_changed())
+        self.write_catalog("cs", {TEST_KEY: "Ruční změna"}, publish=False)
+        self.assertFalse(reload_translation_catalogs_if_changed())
+        self.assertEqual(self.translated("cs"), "Původní")
+
     @override_settings(TRANSLATION_CATALOG_CHECK_INTERVAL=60)
     def test_checks_are_throttled(self):
         """Uvnitř intervalu se soubory nekontrolují; po jeho uplynutí se změna převezme."""
         with patch.object(catalog_reload.time, "monotonic", side_effect=[100.0, 110.0, 200.0]):
             self.assertTrue(reload_translation_catalogs_if_changed())
             self.write_catalogs({TEST_KEY: "Nový text"}, {TEST_KEY: "New text"})
-            with patch.object(catalog_reload, "_catalog_fingerprint") as fingerprint_mock:
+            with patch.object(catalog_reload, "_catalog_revision_metadata") as revision_mock:
                 self.assertFalse(reload_translation_catalogs_if_changed())
-            fingerprint_mock.assert_not_called()
+            revision_mock.assert_not_called()
             self.assertTrue(reload_translation_catalogs_if_changed())
         self.assertEqual(self.translated("cs"), "Nový text")
 
@@ -189,9 +263,9 @@ class CatalogChangeDetectionTest(RuntimeCatalogTestMixin, SimpleTestCase):
         """Hodnota ``None`` vypne kontrolu a zachová již načtený katalog."""
         self.assertEqual(self.translated("cs"), "Původní")
         self.write_catalogs({TEST_KEY: "Nový text"}, {TEST_KEY: "New text"})
-        with patch.object(catalog_reload, "_reload_translation_catalogs") as reload_mock:
+        with patch.object(catalog_reload, "_catalog_revision_metadata") as revision_mock:
             self.assertFalse(reload_translation_catalogs_if_changed())
-        reload_mock.assert_not_called()
+        revision_mock.assert_not_called()
         self.assertEqual(self.translated("cs"), "Původní")
 
 
@@ -217,6 +291,7 @@ class CatalogReloadTest(RuntimeCatalogTestMixin, SimpleTestCase):
         replacement = self.mo_path("cs") + ".tmp"
         self.build_mo({TEST_KEY: "Nasazený překlad"}, replacement)
         os.replace(replacement, self.mo_path("cs"))
+        publish_catalog_revision(self.locale_dir)
         self.assertTrue(reload_translation_catalogs_if_changed())
         self.assertEqual(self.translated("cs"), "Nasazený překlad")
 
@@ -228,6 +303,7 @@ class CatalogReloadTest(RuntimeCatalogTestMixin, SimpleTestCase):
             truncated_content = source.read()[:40]
         with open(self.mo_path("cs"), "wb") as target:
             target.write(truncated_content)
+        publish_catalog_revision(self.locale_dir)
 
         with self.assertLogs("core.translation", level="WARNING") as captured:
             self.assertFalse(reload_translation_catalogs_if_changed())
@@ -236,12 +312,14 @@ class CatalogReloadTest(RuntimeCatalogTestMixin, SimpleTestCase):
         self.assertEqual(self.translated("en"), "Original")
 
         os.replace(complete, self.mo_path("cs"))
+        publish_catalog_revision(self.locale_dir)
         self.assertTrue(reload_translation_catalogs_if_changed())
         self.assertEqual(self.translated("cs"), "Nový text po opravě")
 
     def test_missing_catalog_keeps_previous_catalogs(self):
         """Chybějící katalog nevrátí surové klíče; proces ponechá dříve načtené katalogy."""
         os.remove(self.mo_path("cs"))
+        publish_catalog_revision(self.locale_dir)
         with self.assertLogs("core.translation", level="WARNING") as captured:
             self.assertFalse(reload_translation_catalogs_if_changed())
         self.assertIn("core.translation.reload_catalogs.missing", captured.output[0])
@@ -251,6 +329,7 @@ class CatalogReloadTest(RuntimeCatalogTestMixin, SimpleTestCase):
     def test_missing_english_catalog_keeps_application_translations(self):
         """Chybějící anglický katalog nepřepne proces na katalogy bez aplikačních překladů."""
         os.remove(self.mo_path("en"))
+        publish_catalog_revision(self.locale_dir)
         with self.assertLogs("core.translation", level="WARNING"):
             self.assertFalse(reload_translation_catalogs_if_changed())
         self.assertEqual(self.translated("en"), "Original")
@@ -260,7 +339,7 @@ class CatalogReloadTest(RuntimeCatalogTestMixin, SimpleTestCase):
         """Zmizení anglického katalogu až při sestavení odmítne fallback a zachová původní překlady."""
         self.write_catalog("cs", {TEST_KEY: "Nový překlad"})
         previous = self.translation_state()
-        adopted = catalog_reload._catalog_state["fingerprint"]
+        adopted = catalog_reload._catalog_state["revision_metadata"]
         original_translation = trans_real.translation
 
         def remove_english_catalog(language_code):
@@ -280,7 +359,7 @@ class CatalogReloadTest(RuntimeCatalogTestMixin, SimpleTestCase):
         ):
             self.assertFalse(reload_translation_catalogs_if_changed())
         self.assert_translation_state(previous)
-        self.assertEqual(catalog_reload._catalog_state["fingerprint"], adopted)
+        self.assertEqual(catalog_reload._catalog_state["revision_metadata"], adopted)
         self.assertEqual(self.translated("en"), "Original")
         self.write_catalog("en", {TEST_KEY: "Restored translation"})
         self.assertTrue(reload_translation_catalogs_if_changed())
@@ -290,7 +369,7 @@ class CatalogReloadTest(RuntimeCatalogTestMixin, SimpleTestCase):
         """Změněný kandidát se odmítne a stabilní verze se převezme při následující kontrole."""
         self.write_catalog("cs", {TEST_KEY: "První změna"})
         previous = self.translation_state()
-        before_build = catalog_reload._catalog_fingerprint()
+        before_build = catalog_reload._catalog_revision_metadata()
         original_translation = trans_real.translation
 
         def rewrite_after_loading(language_code):
@@ -311,13 +390,45 @@ class CatalogReloadTest(RuntimeCatalogTestMixin, SimpleTestCase):
         ):
             self.assertFalse(reload_translation_catalogs_if_changed())
         self.assert_translation_state(previous)
-        self.assertEqual(catalog_reload._catalog_state["failed_fingerprint"], before_build)
+        self.assertEqual(catalog_reload._catalog_state["failed_revision_metadata"], before_build)
         self.assertTrue(reload_translation_catalogs_if_changed())
         self.assertEqual(self.translated("cs"), "Stabilní překlad")
+
+    def test_revision_changed_during_build_is_rejected(self):
+        """I změna samotné revize během sestavení ponechá původní překlady do další kontroly."""
+        self.write_catalog("cs", {TEST_KEY: "Nový překlad"})
+        previous = self.translation_state()
+        original_translation = trans_real.translation
+
+        def reannounce_after_loading(language_code):
+            """Při načítání zveřejní další revizi stejných katalogů."""
+            result = original_translation(language_code)
+            if language_code == "cs":
+                publish_catalog_revision(self.locale_dir)
+            return result
+
+        with (
+            patch.object(trans_real, "translation", side_effect=reannounce_after_loading),
+            self.assertLogs("core.translation", level="WARNING"),
+        ):
+            self.assertFalse(reload_translation_catalogs_if_changed())
+        self.assert_translation_state(previous)
+        self.assertTrue(reload_translation_catalogs_if_changed())
+        self.assertEqual(self.translated("cs"), "Nový překlad")
+
+    def test_missing_revision_after_adoption_keeps_previous_catalogs(self):
+        """Chybějící záznam po úspěšném převzetí zachová poslední platné katalogy."""
+        (Path(self.locale_dir) / CATALOG_REVISION_FILENAME).unlink()
+        with self.assertLogs("core.translation", level="WARNING") as captured:
+            self.assertFalse(reload_translation_catalogs_if_changed())
+            self.assertFalse(reload_translation_catalogs_if_changed())
+        self.assertEqual(len(captured.records), 1)
+        self.assertEqual(self.translated("cs"), "Původní")
 
     def test_restored_catalog_is_adopted_after_missing(self):
         """Katalog obnovený po výpadku se při další kontrole převezme."""
         os.remove(self.mo_path("cs"))
+        publish_catalog_revision(self.locale_dir)
         with self.assertLogs("core.translation", level="WARNING"):
             self.assertFalse(reload_translation_catalogs_if_changed())
         self.write_catalog("cs", {TEST_KEY: "Obnovený překlad"})
@@ -328,6 +439,7 @@ class CatalogReloadTest(RuntimeCatalogTestMixin, SimpleTestCase):
         """Nezměněný poškozený katalog se před uplynutím prodlevy znovu nesestavuje ani neloguje."""
         with open(self.mo_path("cs"), "wb") as target:
             target.write(b"\x00" * 10)
+        publish_catalog_revision(self.locale_dir)
         with (
             patch.object(
                 catalog_reload, "_reload_translation_catalogs", wraps=catalog_reload._reload_translation_catalogs
@@ -343,6 +455,7 @@ class CatalogReloadTest(RuntimeCatalogTestMixin, SimpleTestCase):
     def test_persistent_missing_catalog_is_not_retried_immediately(self):
         """Chybějící katalog před uplynutím prodlevy nespouští sestavení ani opakované varování."""
         os.remove(self.mo_path("cs"))
+        publish_catalog_revision(self.locale_dir)
         with (
             patch.object(
                 catalog_reload, "_reload_translation_catalogs", wraps=catalog_reload._reload_translation_catalogs
@@ -365,23 +478,23 @@ class CatalogReloadTest(RuntimeCatalogTestMixin, SimpleTestCase):
     def test_unexpected_fingerprint_error_keeps_state_and_warns_once(self):
         """Neočekávaná chyba kontroly neunikne volajícímu, nemění překlady a opakovaně nevaruje."""
         previous = self.translation_state()
-        adopted = catalog_reload._catalog_state["fingerprint"]
+        adopted = catalog_reload._catalog_state["revision_metadata"]
         with (
-            patch.object(catalog_reload, "_catalog_fingerprint", side_effect=ValueError("fingerprint failed")),
+            patch.object(catalog_reload, "_catalog_revision_metadata", side_effect=ValueError("revision check failed")),
             self.assertLogs("core.translation", level="WARNING") as captured,
         ):
             self.assertFalse(reload_translation_catalogs_if_changed())
             self.assertFalse(reload_translation_catalogs_if_changed())
         self.assertEqual(len(captured.records), 1)
         self.assert_translation_state(previous)
-        self.assertEqual(catalog_reload._catalog_state["fingerprint"], adopted)
+        self.assertEqual(catalog_reload._catalog_state["revision_metadata"], adopted)
 
     def test_failed_reactivation_restores_caches_default_and_active_object(self):
         """Chyba po změně aktivního objektu obnoví přesně oba cache, výchozí katalog i původní jazyk."""
         translation.activate("en")
         translation.gettext(TEST_KEY)
         previous = self.translation_state()
-        adopted = catalog_reload._catalog_state["fingerprint"]
+        adopted = catalog_reload._catalog_state["revision_metadata"]
         self.write_catalogs({TEST_KEY: "Nový překlad"}, {TEST_KEY: "New translation"})
 
         def failing_activate(language_code):
@@ -400,7 +513,7 @@ class CatalogReloadTest(RuntimeCatalogTestMixin, SimpleTestCase):
             self.assertFalse(reload_translation_catalogs_if_changed())
         activate_mock.assert_called_once_with("en")
         self.assert_translation_state(previous)
-        self.assertEqual(catalog_reload._catalog_state["fingerprint"], adopted)
+        self.assertEqual(catalog_reload._catalog_state["revision_metadata"], adopted)
         self.assertEqual(translation.gettext(TEST_KEY), "Original")
 
     def test_finishing_failure_restores_absent_active_language(self):
@@ -445,13 +558,14 @@ class CatalogFailureRetryTest(RuntimeCatalogTestMixin, SimpleTestCase):
         self.assertTrue(reload_translation_catalogs_if_changed())
         self.assertEqual(catalog_reload._catalog_fingerprint(), fingerprint)
         self.assertEqual(self.translated("cs"), "Obnovený překlad")
-        self.assertIsNone(catalog_reload._catalog_state["failed_fingerprint"])
+        self.assertIsNone(catalog_reload._catalog_state["failed_revision_metadata"])
         self.assertIsNone(catalog_reload._catalog_state["failed_at"])
 
     def test_persistent_corruption_retries_quietly_once_per_cooldown(self):
         """Trvale chybný katalog se zkouší po 300 sekundách a varuje jen při prvním selhání."""
         with open(self.mo_path("cs"), "wb") as target:
             target.write(b"\x00" * 10)
+        publish_catalog_revision(self.locale_dir)
         with (
             patch.object(
                 catalog_reload, "_reload_translation_catalogs", wraps=catalog_reload._reload_translation_catalogs
@@ -466,21 +580,23 @@ class CatalogFailureRetryTest(RuntimeCatalogTestMixin, SimpleTestCase):
         self.assertEqual(catalog_reload._catalog_state["failed_at"], 700.0)
         self.assertEqual(self.translated("cs"), "Původní")
 
-    def test_changed_fingerprint_bypasses_cooldown(self):
-        """Nový otisk opraví předchozí selhání při další kontrole bez čekání na prodlevu."""
+    def test_changed_revision_bypasses_cooldown(self):
+        """Nová revize opraví předchozí selhání při další kontrole bez čekání na prodlevu."""
         with open(self.mo_path("cs"), "wb") as target:
             target.write(b"\x00" * 10)
+        publish_catalog_revision(self.locale_dir)
         with self.assertLogs("core.translation", level="WARNING"):
             self.assertFalse(reload_translation_catalogs_if_changed())
         self.write_catalog("cs", {TEST_KEY: "Opravený překlad"})
         self.clock.return_value = 101.0
         self.assertTrue(reload_translation_catalogs_if_changed())
         self.assertEqual(self.translated("cs"), "Opravený překlad")
-        self.assertIsNone(catalog_reload._catalog_state["failed_fingerprint"])
+        self.assertIsNone(catalog_reload._catalog_state["failed_revision_metadata"])
         self.assertIsNone(catalog_reload._catalog_state["failed_at"])
 
-    def test_failure_before_fingerprinting_uses_same_quiet_cooldown(self):
-        """Chyba bez dostupného otisku má stejnou pevnou prodlevu i potlačení opakovaných varování."""
+    def test_failed_catalog_metadata_read_uses_same_quiet_cooldown(self):
+        """Chyba čtení metadat katalogů má pevnou prodlevu i potlačení opakovaných varování."""
+        publish_catalog_revision(self.locale_dir)
         with (
             patch.object(
                 catalog_reload, "_catalog_fingerprint", side_effect=ValueError("fingerprint failed")
@@ -521,6 +637,7 @@ class CatalogFailureRetryTest(RuntimeCatalogTestMixin, SimpleTestCase):
     def test_missing_catalog_is_rechecked_quietly_after_cooldown(self):
         """Chybějící soubor se po prodlevě znovu ověří bez sestavení a opakovaného varování."""
         os.remove(self.mo_path("en"))
+        publish_catalog_revision(self.locale_dir)
         with (
             patch.object(catalog_reload, "_reload_translation_catalogs") as reload_mock,
             patch.object(catalog_reload.logger, "warning") as warning_mock,
@@ -555,85 +672,36 @@ class DjangoTranslationInternalsTest(SimpleTestCase):
         self.assertIsInstance(gettext_module._translations, dict)
 
 
-class TranslationCatalogReloadMiddlewareTest(RuntimeCatalogTestMixin, SimpleTestCase):
-    """Testy middleware, které kontroluje katalogy na začátku požadavku."""
+class WebCatalogRequestTest(RuntimeCatalogTestMixin, SimpleTestCase):
+    """Ověří, že webový požadavek používá aktuálně načtené katalogy."""
 
-    def setUp(self):
-        """Připraví katalogy a řetězec ``TranslationCatalogReloadMiddleware`` → ``LocaleMiddleware``."""
-        super().setUp()
-        from core.middleware import TranslationCatalogReloadMiddleware
-        from django.middleware.locale import LocaleMiddleware
+    def test_requests_keep_selected_language_without_checking_a_new_revision(self):
+        """Volba jazyka z cookie nevolá kontrolu nové revize, ani když čeká na převzetí."""
+        self.assertIn("django.middleware.locale.LocaleMiddleware", settings.MIDDLEWARE)
+        self.assertNotIn("core.middleware.TranslationCatalogReloadMiddleware", settings.MIDDLEWARE)
 
         self.write_catalogs({TEST_KEY: "Původní"}, {TEST_KEY: "Original"})
-        self.chain = TranslationCatalogReloadMiddleware(
-            LocaleMiddleware(lambda request: HttpResponse(translation.gettext(TEST_KEY)))
-        )
-        self.factory = RequestFactory()
-
-    def request(self, language_code):
-        """
-        Projde požadavkem s jazykem vybraným cookie.
-
-        :param language_code: Kód jazyka uložený v cookie jazyka.
-        :return: Text odpovědi.
-        """
-        request = self.factory.get("/")
-        request.COOKIES[settings.LANGUAGE_COOKIE_NAME] = language_code
-        return self.chain(request).content.decode()
-
-    def test_next_request_renders_changed_catalog(self):
-        """Po úpravě katalogu na serveru vykreslí další požadavek nový text."""
-        self.assertEqual(self.request("cs"), "Původní")
-        self.write_catalog("cs", {TEST_KEY: "Opravený překlad"})
-        self.assertEqual(self.request("cs"), "Opravený překlad")
-
-    def test_english_request_stays_english_during_reload(self):
-        """Požadavek s vybranou angličtinou se vykreslí anglicky i při načtení katalogů."""
-        self.assertEqual(self.request("en"), "Original")
+        self.assertTrue(reload_translation_catalogs_if_changed(throttle=False))
         self.write_catalogs({TEST_KEY: "Opravený překlad"}, {TEST_KEY: "Corrected translation"})
-        self.assertEqual(self.request("en"), "Corrected translation")
 
-    def test_unexpected_check_error_still_renders_response(self):
-        """Chyba skutečné kontroly nevyřadí zpracování požadavku v middleware."""
-        self.assertEqual(self.request("en"), "Original")
+        chain = LocaleMiddleware(lambda request: HttpResponse(translation.gettext(TEST_KEY)))
+        factory = RequestFactory()
         with (
-            patch.object(catalog_reload, "_catalog_fingerprint", side_effect=ValueError("check failed")),
-            self.assertLogs("core.translation", level="WARNING"),
+            patch.object(catalog_reload, "reload_translation_catalogs_if_changed") as reload_spy,
+            patch.object(catalog_reload, "_catalog_revision_metadata") as metadata_spy,
+            patch.object(catalog_reload, "_catalog_lock") as lock_spy,
         ):
-            self.assertEqual(self.request("en"), "Original")
+            for language_code, text in (("cs", "Původní"), ("en", "Original")):
+                with self.subTest(language=language_code):
+                    request = factory.get("/")
+                    request.COOKIES[settings.LANGUAGE_COOKIE_NAME] = language_code
+                    response = chain(request)
+                    self.assertEqual(response.headers["Content-Language"], language_code)
+                    self.assertEqual(response.content.decode(), text)
 
-
-RELOAD_MIDDLEWARE = "core.middleware.TranslationCatalogReloadMiddleware"
-LOCALE_MIDDLEWARE = "django.middleware.locale.LocaleMiddleware"
-
-
-class MiddlewareOrderTest(SimpleTestCase):
-    """Hlídá, že kontrola katalogů běží v reálném ``MIDDLEWARE`` těsně před ``LocaleMiddleware``."""
-
-    def assert_reload_runs_right_before_locale(self, middleware):
-        """
-        Ověří, že ``TranslationCatalogReloadMiddleware`` stojí bezprostředně před ``LocaleMiddleware``.
-
-        Jen v tomto pořadí se katalogy načtou dřív, než ``LocaleMiddleware`` aktivuje jazyk požadavku.
-
-        :param middleware: Seznam cest k middleware v pořadí zpracování.
-        """
-        self.assertIn(RELOAD_MIDDLEWARE, middleware)
-        self.assertIn(LOCALE_MIDDLEWARE, middleware)
-        self.assertEqual(middleware.index(RELOAD_MIDDLEWARE) + 1, middleware.index(LOCALE_MIDDLEWARE))
-
-    def test_reload_middleware_runs_right_before_locale_middleware(self):
-        """Nastavení projektu registruje kontrolu katalogů těsně před ``LocaleMiddleware``."""
-        self.assert_reload_runs_right_before_locale(list(settings.MIDDLEWARE))
-
-    def test_swapped_order_is_rejected(self):
-        """Protizkouška: prohozené pořadí kontrola odhalí."""
-        swapped = list(settings.MIDDLEWARE)
-        reload_index = swapped.index(RELOAD_MIDDLEWARE)
-        locale_index = swapped.index(LOCALE_MIDDLEWARE)
-        swapped[reload_index], swapped[locale_index] = swapped[locale_index], swapped[reload_index]
-        with self.assertRaises(AssertionError):
-            self.assert_reload_runs_right_before_locale(swapped)
+        reload_spy.assert_not_called()
+        metadata_spy.assert_not_called()
+        self.assertEqual(lock_spy.mock_calls, [])
 
 
 class CeleryTaskPrerunReloadTest(RuntimeCatalogTestMixin, SimpleTestCase):
@@ -641,15 +709,11 @@ class CeleryTaskPrerunReloadTest(RuntimeCatalogTestMixin, SimpleTestCase):
 
     def test_receiver_is_connected_on_startup(self):
         """``CoreConfig.ready()`` připojí kontrolu katalogů na signál ``task_prerun``."""
-        from celery.signals import task_prerun
-
         dispatch_uid = "core.translation.reload_translation_catalogs_on_task_prerun"
         self.assertTrue(any(lookup_key[0] == dispatch_uid for lookup_key, _receiver in task_prerun.receivers))
 
     def test_task_prerun_adopts_changed_catalog(self):
         """Úloha spuštěná po úpravě katalogu překládá podle nového katalogu."""
-        from celery.signals import task_prerun
-
         connect_translation_catalog_signals()
         self.write_catalogs({TEST_KEY: "Původní"}, {TEST_KEY: "Original"})
         task_prerun.send(sender=None, task_id="test", task=None, args=(), kwargs={})
@@ -683,14 +747,14 @@ class NotificationEmailFooterReloadTest(RuntimeCatalogTestMixin, SimpleTestCase)
         patičky přeložené.
         """
         self.write_catalogs({TEST_KEY: "Původní"}, {TEST_KEY: "Original"})
-        reload_translation_catalogs_if_changed()
+        task_prerun.send(sender=None, task_id="test", task=None, args=(), kwargs={})
         self.assertIn(FOOTER_AUTOMATIC, self.render_email())
 
         self.write_catalogs(
             {FOOTER_AUTOMATIC: "Automatická zpráva AMČR.", FOOTER_SENT_FROM: "Odesláno z"},
             {FOOTER_AUTOMATIC: "Automatic AMCR message.", FOOTER_SENT_FROM: "Sent from"},
         )
-        reload_translation_catalogs_if_changed()
+        task_prerun.send(sender=None, task_id="test", task=None, args=(), kwargs={})
         html = self.render_email()
 
         self.assertNotIn(FOOTER_AUTOMATIC, html)
@@ -768,6 +832,13 @@ class CatalogImportTestMixin:
 class AtomicCatalogImportTest(CatalogImportTestMixin, SimpleTestCase):
     """Testy produkční importní funkce bez dědění testovacích metod do testů pohledu."""
 
+    def setUp(self):
+        """Připraví původní revizi pro porovnání po úspěchu nebo chybě importu."""
+        super().setUp()
+        self.revision_path = Path(self.locale_dir) / CATALOG_REVISION_FILENAME
+        publish_catalog_revision(self.locale_dir)
+        self.original_revision = self.revision_path.read_bytes()
+
     def test_import_replaces_po_and_mo_and_keeps_backup(self):
         """Import nahradí ``.po`` i ``.mo``, původní ``.po`` uloží do zálohy a nenechá dočasné soubory."""
         original_mode = os.stat(self.mo_path).st_mode
@@ -781,6 +852,17 @@ class AtomicCatalogImportTest(CatalogImportTestMixin, SimpleTestCase):
             self.assertIn('msgstr "Původní"', source.read())
         self.assertEqual(self.temporary_files(), [])
         self.assertEqual(os.stat(self.mo_path).st_mode, original_mode)
+        self.assertNotEqual(self.revision_path.read_bytes(), self.original_revision)
+
+    def test_importing_a_backup_publishes_a_new_revision(self):
+        """Import uložené zálohy obnoví původní překlad a zveřejní další revizi."""
+        backup = Path(import_translation_catalog(self.po_path, self.uploaded()))
+        imported_revision = self.revision_path.read_bytes()
+
+        import_translation_catalog(self.po_path, SimpleUploadedFile(backup.name, backup.read_bytes()))
+
+        self.assertEqual(self.mo_text(), "Původní")
+        self.assertNotEqual(self.revision_path.read_bytes(), imported_revision)
 
     def test_imports_in_same_second_keep_both_backups(self):
         """Dva importy v téže sekundě vytvoří dvě různé zálohy; druhá nepřepíše tu dřívější."""
@@ -838,6 +920,7 @@ class AtomicCatalogImportTest(CatalogImportTestMixin, SimpleTestCase):
         ):
             import_translation_catalog(self.po_path, self.uploaded())
         self.assert_catalog_unchanged()
+        self.assertEqual(self.revision_path.read_bytes(), self.original_revision)
 
     def test_failed_write_keeps_target_and_removes_temporary_file(self):
         """Výpadek uploadu po první části ponechá katalogy i zálohy beze změny a smaže dočasný soubor."""
@@ -896,6 +979,7 @@ class AtomicCatalogImportTest(CatalogImportTestMixin, SimpleTestCase):
             with open(os.path.join(self.catalog_dir, backups[0]), "rb") as source:
                 self.assertEqual(source.read(), old_po)
         self.assertEqual(self.temporary_files(), [])
+        self.assertEqual(self.revision_path.read_bytes(), self.original_revision)
 
     def test_failed_backup_replacement_keeps_all_targets_unchanged(self):
         """Selhání publikace zálohy ponechá katalogy i seznam záloh beze změny."""
@@ -908,6 +992,16 @@ class AtomicCatalogImportTest(CatalogImportTestMixin, SimpleTestCase):
     def test_failed_mo_replacement_leaves_new_po_and_old_mo(self):
         """Selhání poslední náhrady ponechá nové ``.po``, původní ``.mo`` a zálohu původního ``.po``."""
         self.assert_failed_replacement(3)
+
+    def test_revision_failure_occurs_after_catalog_replacement(self):
+        """Chyba zveřejnění revize se předá volajícímu po nahrazení katalogů."""
+        with (
+            patch.object(catalog_reload, "publish_catalog_revision", side_effect=OSError("revision failed")),
+            self.assertRaisesRegex(OSError, "revision failed"),
+        ):
+            import_translation_catalog(self.po_path, self.uploaded())
+        self.assertEqual(self.mo_text(), "Importovaný")
+        self.assertEqual(self.revision_path.read_bytes(), self.original_revision)
 
 
 class TranslationImportViewTest(CatalogImportTestMixin, SimpleTestCase):

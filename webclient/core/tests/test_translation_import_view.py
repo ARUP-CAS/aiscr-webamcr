@@ -7,13 +7,15 @@ a úklid dočasného souboru při vyhledávání katalogů (``find_pos_with_back
 
 import gettext
 import os
+import re
 import tempfile
 from pathlib import Path
 from unittest import mock
 
 from core.constants import MAX_TRANSLATION_CATALOG_FILE_SIZE_BYTES
 from core.forms import TranslationImportForm
-from core.message_constants import TRANSLATION_EDIT_TARGET_CHANGED
+from core.message_constants import TRANSLATION_CATALOG_REVISION_ERROR, TRANSLATION_EDIT_TARGET_CHANGED
+from core.translation import CATALOG_REVISION_FILENAME, publish_catalog_revision
 from core.utils import find_pos_with_backup
 from core.views import TranslationFormWithBackupView, TranslationImportView
 from django.conf import settings
@@ -40,6 +42,9 @@ class TranslationImportViewAccessTest(SimpleTestCase):
         self.catalog_root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.locale = self.catalog_root / "b" / "locale"
         self.po_path = self._write_catalog(self.locale)
+        publish_catalog_revision(self.locale)
+        self.revision_path = self.locale / CATALOG_REVISION_FILENAME
+        self.original_revision = self.revision_path.read_bytes()
         self.enterContext(
             override_settings(
                 LOCALE_PATHS=[self.locale],
@@ -272,6 +277,7 @@ class TranslationImportViewAccessTest(SimpleTestCase):
 
         self.assertEqual(backup_path.read_text(encoding="utf-8"), CATALOG_TEXT)
         self.assertFalse(backup_path.with_suffix(".mo").exists())
+        self.assertEqual(self.revision_path.read_bytes(), self.original_revision)
 
     def test_uprava_odmitne_stary_formular_po_presunu_indexu(self):
         """Přesun indexu při úpravě katalogu vrátí uživatele na seznam a katalogy zůstanou beze změny."""
@@ -304,6 +310,67 @@ class TranslationImportViewAccessTest(SimpleTestCase):
         for catalog in (self.po_path, earlier_catalog):
             self.assertEqual(list(catalog.parent.iterdir()), [catalog])
             self.assertEqual(catalog.read_text(encoding="utf-8"), CATALOG_TEXT)
+        self.assertEqual(self.revision_path.read_bytes(), self.original_revision)
+        self.assertFalse((earlier_locale / CATALOG_REVISION_FILENAME).exists())
+
+    def _submit_edit(self, translation_text):
+        """
+        Odešle úpravu přes stejná pole, která Rosetta zobrazí překladateli.
+
+        :param translation_text: Nový text jediného hesla v katalogu.
+        :return: Dvojice požadavku a odpovědi na odeslaný formulář.
+        """
+        user = mock.Mock(is_authenticated=True, first_name="Test", last_name="Translator", email="test@example.test")
+        view = TranslationFormWithBackupView.as_view()
+        with mock.patch(ACCESS, return_value=lambda u: True):
+            request = self.factory.get(EDIT_URL)
+            request.user = user
+            page = view(request, **KWARGS)
+            field = re.search(rb'name="(m_[0-9a-f]{32})"', page.render().content)
+            self.assertIsNotNone(field)
+
+            request = self.factory.post(
+                EDIT_URL,
+                {"target_token": page.context_data["target_token"], field.group(1).decode("ascii"): translation_text},
+            )
+            request.user = user
+            return request, view(request, **KWARGS)
+
+    def test_edit_publishes_revision_after_compiling_catalog(self):
+        """Uložení skutečným formulářem Rosetty zveřejní revizi nového binárního katalogu."""
+        _request, response = self._submit_edit("Upravený")
+
+        self.assertEqual(response.status_code, 302)
+        with self.po_path.with_suffix(".mo").open("rb") as catalog:
+            self.assertEqual(gettext.GNUTranslations(catalog).gettext("key"), "Upravený")
+        self.assertNotEqual(self.revision_path.read_bytes(), self.original_revision)
+
+    def test_edit_compilation_failure_leaves_previous_revision(self):
+        """Rosetta při chybě kompilace neoznámí novou revizi."""
+        with (
+            mock.patch("polib.POFile.save_as_mofile", side_effect=OSError("compilation failed")),
+            mock.patch("core.views.messages.error") as error,
+        ):
+            _request, response = self._submit_edit("Upravený")
+
+        self.assertEqual(response.status_code, 302)
+        error.assert_called_once()
+        self.assertEqual(self.revision_path.read_bytes(), self.original_revision)
+
+    def test_edit_reports_publication_failure_with_translated_message(self):
+        """Uložené katalogy zůstanou na disku, problém zveřejnění dostane vlastní chybové hlášení."""
+        with (
+            mock.patch("core.views.publish_catalog_revision", side_effect=OSError("revision failed")),
+            mock.patch("core.views.messages.error") as error,
+            self.assertLogs("core.views", level="ERROR"),
+        ):
+            request, response = self._submit_edit("Upravený")
+
+        self.assertEqual(response.status_code, 302)
+        error.assert_called_once_with(request, TRANSLATION_CATALOG_REVISION_ERROR)
+        self.assertEqual(self.revision_path.read_bytes(), self.original_revision)
+        with self.po_path.with_suffix(".mo").open("rb") as catalog:
+            self.assertEqual(gettext.GNUTranslations(catalog).gettext("key"), "Upravený")
 
 
 class TranslationImportFormTest(SimpleTestCase):

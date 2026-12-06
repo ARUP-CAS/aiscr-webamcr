@@ -8,6 +8,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
+from uuid import UUID, uuid4
 
 import polib
 from django.conf import settings
@@ -16,15 +17,13 @@ from django.utils.translation import gettext, trans_real
 
 logger = logging.getLogger(__name__)
 
-# Stav kontroly runtime katalogů pro aktuální proces: otisk souborů `django.mo`, ze kterých
-# proces naposledy načetl katalogy, otisk stavu souborů, jehož načtení naposledy selhalo
-# (opakuje se po změně nebo po pětiminutové prodlevě), a monotónní časy kontrol. Každý proces
-# (worker uWSGI, potomek Celery) má vlastní kopii; po forku se první kontrola v potomkovi
-# postará o nové načtení (viz `reload_translation_catalogs_if_changed`).
-_catalog_state = {"fingerprint": None, "failed_fingerprint": None, "last_check": None, "failed_at": None}
+# Každý proces si pamatuje metadata převzaté a neúspěšné revize a časy kontrol.
+_catalog_state = {"revision_metadata": {}, "failed_revision_metadata": None, "last_check": None, "failed_at": None}
 _catalog_lock = threading.Lock()
-_UNKNOWN_FINGERPRINT = object()
+_UNKNOWN_REVISION = object()
+_CATALOG_DEFAULT_CHECK_INTERVAL = 60
 _CATALOG_RETRY_COOLDOWN = 300
+CATALOG_REVISION_FILENAME = ".amcr-catalog-revision"
 
 
 def format_message(message_id, **params) -> str:
@@ -88,6 +87,36 @@ def _catalog_fingerprint():
     return tuple(fingerprint)
 
 
+def _catalog_revision_metadata():
+    """
+    Přečte metadata existujících záznamů revize bez přístupu ke katalogům.
+
+    :return: Slovník cest k revizím a jejich metadat. Starší svazek bez záznamu se vynechá.
+    :raises OSError: Chyba při kontrole existujícího záznamu.
+    """
+    metadata = {}
+    for locale_path in settings.LOCALE_PATHS:
+        path = Path(locale_path) / CATALOG_REVISION_FILENAME
+        try:
+            record = os.stat(path)
+        except FileNotFoundError:
+            continue
+        metadata[path] = (record.st_mtime_ns, record.st_ctime_ns, record.st_size, record.st_ino)
+    return metadata
+
+
+def _read_catalog_revisions(revision_metadata):
+    """
+    Načte hodnoty revizí pro právě ověřované zveřejnění.
+
+    :param revision_metadata: Mapování cest k existujícím záznamům na jejich metadata.
+    :return: Posloupnost identifikátorů záznamů v daném pořadí.
+    :raises OSError: Záznam zmizel nebo se nedá přečíst.
+    :raises ValueError: Záznam neobsahuje platný identifikátor.
+    """
+    return tuple(UUID(path.read_text(encoding="ascii").strip()) for path in revision_metadata)
+
+
 def _ordered_language_codes():
     """
     Vrátí kódy jazyků z ``settings.LANGUAGES`` s výchozím jazykem na prvním místě.
@@ -104,17 +133,19 @@ def _ordered_language_codes():
     return codes
 
 
-def _reload_translation_catalogs(fingerprint):
+def _reload_translation_catalogs(fingerprint, revision_metadata, revisions):
     """
     Znovu načte překladové katalogy procesu metodou „sestavit, pak vyměnit“.
 
     Před sestavením uloží obě mezipaměti, výchozí katalog a přesný stav aktivního jazyka.
-    Sestaví každý jazyk (výchozí jako první) a znovu ověří metadata souborů. Změnila-li se,
+    Sestaví každý jazyk (výchozí jako první) a znovu ověří katalogy i jejich revize. Zjistí-li změnu,
     kandidáta odmítne. Jinak vynuluje výchozí katalog a obnoví aktivaci stejného jazyka nad
     novými objekty. Při chybě včetně dokončení aktivace obnoví celý původní stav a výjimku
     předá volajícímu, který ji zachytí a zapíše varování.
 
     :param fingerprint: Otisk očekávaných katalogů pořízený před sestavením.
+    :param revision_metadata: Metadata záznamů revize pořízená před sestavením.
+    :param revisions: Hodnoty záznamů revize načtené před sestavením.
     :return: ``True`` při úspěšném načtení.
     :raises Exception: Chyba sestavení nebo dokončení aktivace; původní stav se obnoví.
     """
@@ -133,6 +164,8 @@ def _reload_translation_catalogs(fingerprint):
             trans_real.translation(language_code)
         if _catalog_fingerprint() != fingerprint:
             raise OSError("Translation catalog metadata changed while loading")
+        if _catalog_revision_metadata() != revision_metadata or _read_catalog_revisions(revision_metadata) != revisions:
+            raise OSError("Translation catalog revision changed while loading")
         trans_real._default = None
         if active_language is not None:
             django_translation.activate(active_language)
@@ -150,72 +183,67 @@ def _reload_translation_catalogs(fingerprint):
     return True
 
 
-def reload_translation_catalogs_if_changed():
+def reload_translation_catalogs_if_changed(*, throttle=True):
     """
-    Ověří, zda se změnily runtime překladové katalogy, a případně je v procesu znovu načte.
+    Převezme dosud nenačtenou revizi runtime překladových katalogů.
 
-    Kontrola proběhne nejvýše jednou za ``settings.TRANSLATION_CATALOG_CHECK_INTERVAL``
-    sekund (``0`` = při každém volání, ``None`` = mechanismus vypnut). Porovná otisk souborů
-    ``django.mo`` s otiskem uloženým při posledním úspěšném načtení. První kontrola zkusí
-    načíst přítomné katalogy i bez změny, protože proces je mohl načíst před aktualizací
-    (např. Celery spuštěné souběžně s nasazením). Metadata se porovnají před sestavením i po něm;
-    zjištěná změna odmítne kandidáta a zachová původní překlady. Dvojice kontrol nezaručuje
-    konzistentní snímek souborů: změna tam a zpět se shodnými metadaty může uniknout.
+    Před úlohou Celery kontroluje metadata záznamu revize nejvýše jednou za
+    ``settings.TRANSLATION_CATALOG_CHECK_INTERVAL`` sekund (``0`` před každou úlohou).
+    uWSGI určuje okamžik kontroly při startu workeru a doručení signálu. Hodnota ``None``
+    vypne automatické kontroly. Na starším svazku čeká na první zveřejnění revize a do té doby
+    ponechá běžné načítání Djangem. Samotné katalogy ověřuje až při pokusu o převzetí revize.
 
-    Chybí-li některý očekávaný ``django.mo``, nebo se katalogy nepodaří načíst, proces
-    ponechá dříve načtené katalogy, zapíše jedno varování a otisk si uloží jako neúspěšný.
-    Změněný otisk dovolí další pokus při běžné kontrole; shodný neúspěšný stav se zkusí
-    znovu nejdřív za 300 sekund od posledního pokusu. Další selhání stejného stavu se
-    nelogují. Úspěch nebo návrat k již načtenému otisku neúspěšný stav vymaže. Stejná
-    prodleva platí pro chybu před zjištěním otisku. Neočekávané výjimky neuniknou do
-    požadavku ani úlohy a chyba po změně překladového stavu obnoví původní objekty.
+    Při chybě ponechá načtené katalogy a zapíše varování. Stejnou neúspěšnou revizi zkusí
+    nejdříve za 300 sekund, další selhání stejného stavu proběhnou bez opakovaného varování.
+    Novou revizi zkusí při další způsobilé kontrole.
 
-    Obnova bez změny metadat může čekat na prodlevu i na další interval kontroly;
-    nečinný proces čeká až na požadavek či úlohu. Nezměněný chybný katalog tak stojí
-    nejvýše jeden pokus za pět minut v každém procesu. Novému procesu bez dříve
-    načteného platného katalogu tento mechanismus nezaručí existenci starého překladu.
-
+    :param throttle: Použít časový odstup mezi kontrolami Celery.
     :return: ``True``, pokud se katalogy znovu načetly, jinak ``False``.
     """
     with _catalog_lock:
-        fingerprint = _UNKNOWN_FINGERPRINT
+        revision_metadata = _UNKNOWN_REVISION
         now = None
         try:
             now = time.monotonic()
             failed_at = _catalog_state["failed_at"]
             cooling_down = failed_at is not None and now - failed_at < _CATALOG_RETRY_COOLDOWN
-            if _catalog_state["failed_fingerprint"] is _UNKNOWN_FINGERPRINT and cooling_down:
-                return False
-            interval = getattr(settings, "TRANSLATION_CATALOG_CHECK_INTERVAL", 60)
+            interval = getattr(settings, "TRANSLATION_CATALOG_CHECK_INTERVAL", _CATALOG_DEFAULT_CHECK_INTERVAL)
             if interval is None:
                 return False
-            last_check = _catalog_state["last_check"]
-            if last_check is not None and now - last_check < interval:
-                return False
-            _catalog_state["last_check"] = now
-            fingerprint = _catalog_fingerprint()
-            if fingerprint == _catalog_state["fingerprint"]:
-                _catalog_state["failed_fingerprint"] = None
+            if throttle:
+                last_check = _catalog_state["last_check"]
+                if last_check is not None and now - last_check < interval:
+                    return False
+                _catalog_state["last_check"] = now
+            revision_metadata = _catalog_revision_metadata()
+            adopted = _catalog_state["revision_metadata"]
+            if revision_metadata == adopted:
+                _catalog_state["failed_revision_metadata"] = None
                 _catalog_state["failed_at"] = None
                 return False
-            repeated_failure = fingerprint == _catalog_state["failed_fingerprint"]
+            repeated_failure = revision_metadata == _catalog_state["failed_revision_metadata"]
             if repeated_failure and cooling_down:
                 return False
+            if adopted.keys() - revision_metadata.keys():
+                raise FileNotFoundError("An adopted translation catalog revision is missing")
+
+            revisions = _read_catalog_revisions(revision_metadata)
+            fingerprint = _catalog_fingerprint()
             missing_paths = [path for path, metadata in fingerprint if metadata is None]
             if missing_paths:
-                _catalog_state["failed_fingerprint"] = fingerprint
+                _catalog_state["failed_revision_metadata"] = revision_metadata
                 _catalog_state["failed_at"] = now
                 if not repeated_failure:
                     logger.warning("core.translation.reload_catalogs.missing", extra={"paths": missing_paths})
                 return False
-            _reload_translation_catalogs(fingerprint)
-            _catalog_state["fingerprint"] = fingerprint
-            _catalog_state["failed_fingerprint"] = None
+            _reload_translation_catalogs(fingerprint, revision_metadata, revisions)
+            _catalog_state["revision_metadata"] = revision_metadata
+            _catalog_state["failed_revision_metadata"] = None
             _catalog_state["failed_at"] = None
             return True
         except Exception as error:
-            repeated_failure = fingerprint == _catalog_state["failed_fingerprint"]
-            _catalog_state["failed_fingerprint"] = fingerprint
+            repeated_failure = revision_metadata == _catalog_state["failed_revision_metadata"]
+            _catalog_state["failed_revision_metadata"] = revision_metadata
             _catalog_state["failed_at"] = now
             if not repeated_failure:
                 with contextlib.suppress(Exception):
@@ -223,9 +251,46 @@ def reload_translation_catalogs_if_changed():
             return False
 
 
+def _reload_translation_catalogs_in_uwsgi(signal_number=None):
+    """
+    Ověří revizi při startu workeru uWSGI nebo po doručení signálu.
+
+    :param signal_number: Číslo interního signálu uWSGI, při startu workeru se nepředává.
+    """
+    reload_translation_catalogs_if_changed(throttle=False)
+
+
+def connect_uwsgi_catalog_reload():
+    """
+    Připojí kontrolu revize k životnímu cyklu webových workerů uWSGI.
+
+    Master sleduje adresáře s revizemi a předá oznámení všem workerům. Sledování adresáře
+    zachytí i atomické nahrazení záznamu. Nový worker zkontroluje revizi po forku. Časovač
+    zajistí kontrolu i při zmeškaném oznámení a další pokus po chybě načtení.
+    """
+    interval = getattr(settings, "TRANSLATION_CATALOG_CHECK_INTERVAL", _CATALOG_DEFAULT_CHECK_INTERVAL)
+    if interval is None:
+        return
+    try:
+        import uwsgi
+    except ImportError:
+        return
+    if not uwsgi.masterpid():
+        return
+
+    from uwsgidecorators import get_free_signal, postfork
+
+    signal_number = get_free_signal()
+    uwsgi.register_signal(signal_number, "workers", _reload_translation_catalogs_in_uwsgi)
+    for locale_path in settings.LOCALE_PATHS:
+        uwsgi.add_file_monitor(signal_number, str(locale_path))
+    uwsgi.add_timer(signal_number, interval or _CATALOG_DEFAULT_CHECK_INTERVAL)
+    postfork(_reload_translation_catalogs_in_uwsgi)
+
+
 def reload_translation_catalogs_on_task_prerun(sender=None, **kwargs):
     """
-    Přijímač signálu Celery ``task_prerun``: před spuštěním úlohy ověří runtime katalogy.
+    Přijímač signálu Celery ``task_prerun`` ověří revizi katalogů před spuštěním úlohy.
 
     Díky tomu úlohy (např. notifikační e-maily) překládají podle aktuálních katalogů
     i ve workeru, který katalogy načetl před nasazením nebo před úpravou na serveru.
@@ -272,6 +337,29 @@ def _prepare_temporary_file(target_path, write_content, mode_source=None):
     return temp_path
 
 
+def publish_catalog_revision(locale_root):
+    """
+    Zveřejní novou revizi úspěšně zapsaných runtime katalogů.
+
+    Jedinečnou hodnotu připraví ve stejném adresáři a zveřejní atomickým přejmenováním.
+    Pokud přejmenování selže, zůstane čitelný původní záznam revize a dočasný soubor se uklidí.
+
+    :param locale_root: Kořen runtime katalogů na sdíleném svazku.
+    :raises OSError: Chyba přípravy nebo nahrazení záznamu revize.
+    """
+    revision_path = Path(locale_root) / CATALOG_REVISION_FILENAME
+    revision = uuid4().hex + "\n"
+    temporary_path = _prepare_temporary_file(
+        revision_path, lambda path: Path(path).write_text(revision, encoding="ascii", newline="\n")
+    )
+    try:
+        os.replace(temporary_path, revision_path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary_path)
+        raise
+
+
 def import_translation_catalog(po_file_path, uploaded_file):
     """
     Nahradí runtime katalog nahraným souborem a zkompiluje k němu ``.mo``.
@@ -282,17 +370,18 @@ def import_translation_catalog(po_file_path, uploaded_file):
     cokoli z toho (včetně souboru, který ``polib`` nedokáže načíst), dočasné soubory se smažou
     a katalog ani seznam záloh se nezmění. Teprve když je vše připravené, přejmenují se
     dočasné soubory bezprostředně po sobě na zálohu ``<název>_backup_<ddmmYYYYHHMMSSffffff>.po``
-    (název rozpozná seznam záloh), na ``.po`` a na sousední ``.mo``. Běžící procesy tak nikdy
-    nenačtou rozepsaný katalog a změnu převezmou při další kontrole katalogů. Časové razítko
+    (název rozpozná seznam záloh), na ``.po`` a na sousední ``.mo``. Po náhradě souborů zveřejní
+    revizi v kořeni runtime katalogů. Běžící procesy změnu převezmou při další způsobilé kontrole. Časové razítko
     zálohy má rozlišení mikrosekund, takže dva importy v téže sekundě vytvoří dvě zálohy;
     záloha se stejným názvem by se přepsala jen při importech v téže mikrosekundě.
 
     Každé přejmenování je atomické samostatně; nejde o transakci nad dvojicí katalogů.
     Selže-li náhrada ``.po``, publikovaná záloha zůstane. Selže-li následná náhrada ``.mo``,
-    zůstane nové ``.po``, původní ``.mo`` a záloha původního ``.po``. Při zachycené chybě
-    se zbývající dočasné soubory smažou. Obnova po ukončení procesu není zaručena.
+    zůstane nové ``.po``, původní ``.mo`` a záloha původního ``.po``. Při chybě zveřejnění revize
+    zůstanou už nahrazené katalogy na disku. Při zachycené chybě se zbývající dočasné soubory smažou.
+    Obnova po ukončení procesu není zaručena.
 
-    :param po_file_path: Cesta k nahrazovanému souboru ``.po``.
+    :param po_file_path: Cesta ke katalogu ``<kořen>/<jazyk>/LC_MESSAGES/django.po``.
     :param uploaded_file: Nahraný soubor (``UploadedFile``), jehož obsah se zapíše do ``.po``.
     :return: Cesta k vytvořené záloze ``.po``.
     :raises Exception: Chyba načtení nahraného souboru, kompilace ``.mo`` nebo zápisu na disk;
@@ -337,12 +426,13 @@ def import_translation_catalog(po_file_path, uploaded_file):
         for temp_path in prepared:
             with contextlib.suppress(OSError):
                 os.unlink(temp_path)
+    publish_catalog_revision(path.parents[2])
     return str(backup_path)
 
 
 def connect_translation_catalog_signals():
     """
-    Připojí kontrolu runtime katalogů na signál Celery ``task_prerun``.
+    Připojí kontrolu revize runtime katalogů na signál Celery ``task_prerun``.
 
     Volá se z ``CoreConfig.ready()``; díky ``dispatch_uid`` je opakované volání bez účinku.
     """

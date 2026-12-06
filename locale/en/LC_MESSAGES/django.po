@@ -4499,6 +4499,12 @@ msgstr ""
 "The selected catalog may have changed. Reopen it from the catalog list "
 "before saving."
 
+#: core/message_constants.py:266
+msgid "core.message_constants.translationCatalogRevisionError.text"
+msgstr ""
+"The catalog was saved. Publishing the change to running processes failed. "
+"Try saving the translation again."
+
 #: core/message_constants.py:268
 msgid "core.message_constants.applicationRestartError.text"
 msgstr "An error occurred while restarting the application."

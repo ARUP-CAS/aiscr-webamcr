@@ -4475,6 +4475,12 @@ msgstr ""
 "Cílový katalog se mohl změnit. Před uložením jej znovu otevřete ze seznamu "
 "katalogů."
 
+#: core/message_constants.py:266
+msgid "core.message_constants.translationCatalogRevisionError.text"
+msgstr ""
+"Katalog se uložil. Zveřejnění změny pro běžící procesy selhalo. Zkuste překlad "
+"uložit znovu."
+
 #: core/message_constants.py:268
 msgid "core.message_constants.applicationRestartError.text"
 msgstr "Při restartu aplikace došlo k chybě."
