@@ -3,6 +3,8 @@ XML_GENERATOR modely
 
 Definice modelů.
 
+.. py:currentmodule:: xml_generator.models
+
 Třídy
 ------
 

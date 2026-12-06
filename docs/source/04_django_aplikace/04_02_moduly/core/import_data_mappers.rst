@@ -3,6 +3,8 @@ CORE import_data_mappers
 
 Modul import_data_mappers.
 
+.. py:currentmodule:: core.import_data_mappers
+
 Třídy
 ------
 
@@ -481,15 +483,6 @@ Třídy
 
       :return: Vrací atribut objektu.
 
-   .. py:method:: value()
-
-      Uloží hodnotu převedenou přes ``_process_value``.
-
-      Žádný text (ani ``nan``) se tu nepřevádí na prázdnou hodnotu; prázdné hodnoty určuje načtení CSV
-      (prázdná buňka a hodnota zvolená ve formuláři importu se načtou jako ``None``).
-
-      :param value: Hodnota z CSV, případně ``None`` pro prázdnou buňku.
-
    .. py:method:: instance_value()
 
       Provádí operaci instance value.
@@ -632,12 +625,6 @@ Třídy
 
       :return: Vrací hodnotu podle větve zpracování.
 
-   .. py:method:: value()
-
-      Provádí operaci value.
-
-      :param value: Parametr ``value`` předává se do volání ``_process_value()``, pracuje se s atributy ``setter``.
-
    .. py:method:: serialized_value()
 
       Provádí operaci serialized value.
@@ -666,21 +653,21 @@ Třídy
    Podporované formáty vstupu:
 
    .. list-table::
-   :header-rows: 1
-   :widths: 30 35 35
+      :header-rows: 1
+      :widths: 30 35 35
 
-   * - Formát
-   - Příklad
-   - Výstup
-   * - ``YYYY-MM-DD HH:MM:SS``
-   - ``2026-05-31 13:45:59``
-   - ``2026-05-31 13:45:59``
-   * - ``YYYY.MM.DD HH:MM:SS``
-   - ``2026.05.31 13:45:59``
-   - ``2026-05-31 13:45:59``
-   * - ``DD.MM.YYYY HH:MM:SS``
-   - ``31.05.2026 13:45:59``
-   - ``2026-05-31 13:45:59``
+      * - Formát
+        - Příklad
+        - Výstup
+      * - ``YYYY-MM-DD HH:MM:SS``
+        - ``2026-05-31 13:45:59``
+        - ``2026-05-31 13:45:59``
+      * - ``YYYY.MM.DD HH:MM:SS``
+        - ``2026.05.31 13:45:59``
+        - ``2026-05-31 13:45:59``
+      * - ``DD.MM.YYYY HH:MM:SS``
+        - ``31.05.2026 13:45:59``
+        - ``2026-05-31 13:45:59``
 
    **Metody:**
 
@@ -689,12 +676,6 @@ Třídy
       Provádí operaci value.
 
       :return: Vrací hodnotu podle větve zpracování.
-
-   .. py:method:: value()
-
-      Provádí operaci value.
-
-      :param value: Parametr ``value`` předává se do volání ``_process_value()``, pracuje se s atributy ``setter``.
 
    .. py:method:: serialized_value()
 
@@ -835,15 +816,6 @@ Třídy
 .. py:class:: RuianLookupImportField
 
    Rozšíření LookupImportField pro import dat z RUIAN. Odstraní prefix "ruian-" a převede hodnotu na integer.
-
-   **Metody:**
-
-   .. py:method:: value()
-
-      Převede textovou hodnotu ve tvaru ``ruian-<kód>`` na číselný kód RÚIAN.
-
-      :param value: Kód RÚIAN; textová hodnota musí mít přesně tvar ``ruian-<číslice>``.
-      :raises ImportDataError: Vyvolá se, pokud textová hodnota nemá tvar ``ruian-<číslice>``.
 
 
 .. py:class:: VazbaLookupImportField

@@ -3,15 +3,14 @@ import logging
 import crispy_forms
 from arch_z.models import ArcheologickyZaznam
 from core.constants import (
-    OBLAST_CECHY,
     OBLAST_CHOICES,
-    OBLAST_MORAVA,
     OZNAMENI_PROJ,
     PROJEKT_RELATION_TYPE,
     SCHVALENI_OZNAMENI_PROJ,
 )
 from core.filters import GeomIntersectsFilterMixin
 from core.forms import SelectMultipleSeparator
+from core.ident_cely import get_uzemni_prislusnost_q
 from core.widgets import AutocompleteModelSelect2Multiple
 from crispy_forms.layout import HTML, Div, Layout
 from django.db.backends.postgresql.psycopg_any import DateRange
@@ -612,21 +611,17 @@ class ProjektFilter(GeomIntersectsFilterMixin, HistorieFilter, KatastrFilterMixi
 
     def filter_by_oblast(self, queryset, name, value):
         """
-        Metoda pro filtrování podle oblasti projektu.
+        Filtruje projekty podle územní příslušnosti určené úvodním segmentem identifikátoru.
 
-        :param queryset: Parametr ``queryset`` pracuje se s atributy ``filter``, vstupuje do návratové hodnoty.
-        :param name: Parametr ``name`` slouží jako vstup pro logiku funkce ``filter_by_oblast``.
-        :param value: Parametr ``value`` ovlivňuje větvení podmínek.
+        :param queryset: QuerySet projektů k filtrování.
+        :param name: Jméno pole filtru, nepoužívá se.
+        :param value: Vybrané oblasti (``OBLAST_CECHY``, ``OBLAST_MORAVA``).
 
-            :return: Vrací hodnotu podle větve zpracování, typicky: proměnná ``queryset``, výsledek volání ``filter()``.
+            :return: Projekty kterékoli z vybraných oblastí; bez výběru nezměněný ``queryset``.
         """
-        if OBLAST_CECHY in value and OBLAST_MORAVA in value:
+        if not value:
             return queryset
-        if OBLAST_CECHY in value:
-            return queryset.filter(ident_cely__contains="C-")
-        if OBLAST_MORAVA in value:
-            return queryset.filter(ident_cely__contains="M-")
-        return queryset
+        return queryset.filter(get_uzemni_prislusnost_q(value))
 
     def filter_announced_after(self, queryset, name, value):
         """

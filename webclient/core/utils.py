@@ -1,3 +1,4 @@
+import contextlib
 import glob
 import json
 import logging
@@ -1440,11 +1441,15 @@ def find_pos_with_backup(lang, project_apps=True, django_apps=False, third_party
         if os.path.exists(os.path.abspath(os.path.join(os.path.dirname(project.__file__), "..", "locale"))):
             paths.append(os.path.abspath(os.path.join(os.path.dirname(project.__file__), "..", "locale")))
 
-    case_sensitive_file_system = True
+    # Dočasný soubor slouží jen k ověření, zda souborový systém rozlišuje velikost písmen;
+    # deskriptor se hned zavře a soubor smaže, aby se při každém volání nehromadily.
     tmphandle, tmppath = tempfile.mkstemp()
-    if os.path.exists(tmppath.upper()):
-        # Souborový systém nerozlišuje velikost písmen.
-        case_sensitive_file_system = False
+    try:
+        case_sensitive_file_system = not os.path.exists(tmppath.upper())
+    finally:
+        os.close(tmphandle)
+        with contextlib.suppress(OSError):
+            os.unlink(tmppath)
 
     # django/locale
     if django_apps:

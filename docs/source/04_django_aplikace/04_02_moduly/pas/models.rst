@@ -3,6 +3,8 @@ PAS modely
 
 Definice modelů.
 
+.. py:currentmodule:: pas.models
+
 Třídy
 ------
 
@@ -17,12 +19,6 @@ Třídy
       Vrací výchozí hodnotu dostupnosti.
 
       :return: Vrací atribut objektu.
-
-   .. py:method:: initial_pristupnost()
-
-      Provádí operaci initial pristupnost.
-
-      :param value: Parametr ``value`` slouží jako vstup pro logiku funkce ``initial_pristupnost``.
 
    .. py:method:: save()
 

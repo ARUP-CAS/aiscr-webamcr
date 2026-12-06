@@ -65,7 +65,7 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - https://github.com/pallets/markupsafe/
    * - PyRTF3
      - 0.47.5
-     - http://www.gnu.org/licenses/gpl.html; GNU General Public License (GPL)
+     - GNU General Public License (GPL); http://www.gnu.org/licenses/gpl.html
      - https://github.com/xoviat/pyrtf
    * - PySocks
      - 1.7.1
@@ -165,7 +165,7 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - https://github.com/click-contrib/click-didyoumean
    * - click-plugins
      - 1.1.1.2
-     - New BSD; BSD License
+     - BSD License; New BSD
      - https://github.com/click-contrib/click-plugins
    * - click-repl
      - 0.4.1
@@ -193,7 +193,7 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - https://github.com/tiran/defusedxml
    * - distlib
      - 0.4.4
-     - Python Software Foundation License; PSF-2.0
+     - PSF-2.0; Python Software Foundation License
      - https://github.com/pypa/distlib
    * - django-add-default-value
      - 0.10.0
@@ -253,7 +253,7 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - https://github.com/crccheck/django-object-actions
    * - django-prometheus
      - 2.5.0
-     - Apache Software License; Apache
+     - Apache; Apache Software License
      - http://github.com/korfuri/django-prometheus
    * - django-recaptcha
      - 4.1.0
@@ -269,7 +269,7 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - https://github.com/mbi/django-rosetta
    * - django-tables2
      - 3.0.1
-     - BSD License; All changes made to django-tables2 since forking from django-tables
+     - All changes made to django-tables2 since forking from django-tables
 are Copyright (c) 2011, Bradley Ayers <http://bradleyayers.com>
 All rights reserved.
 
@@ -304,7 +304,7 @@ LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
 LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
 ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
-POSSIBILITY OF SUCH DAMAGE.
+POSSIBILITY OF SUCH DAMAGE.; BSD License
      - https://github.com/jieter/django-tables2/
    * - django-tables2-column-shifter
      - 2.2.0
@@ -312,11 +312,11 @@ POSSIBILITY OF SUCH DAMAGE.
      - https://github.com/djk2/django-tables2-column-shifter
    * - django-timezone-field
      - 7.2.2
-     - BSD-2-Clause; BSD License
+     - BSD License; BSD-2-Clause
      - https://github.com/mfogel/django-timezone-field/
    * - django-widget-tweaks
      - 1.5.1
-     - MIT license; MIT License
+     - MIT License; MIT license
      - https://github.com/jazzband/django-widget-tweaks
    * - django_celery_results
      - 2.6.0
@@ -332,14 +332,14 @@ POSSIBILITY OF SUCH DAMAGE.
      - https://www.django-rest-framework.org
    * - docutils
      - 0.22.4
-     - Public Domain; BSD License; GNU General Public License (GPL)
+     - BSD License; GNU General Public License (GPL); Public Domain
      - https://docutils.sourceforge.io
    * - et_xmlfile
      - 2.0.0
      - MIT; MIT License
      - https://foss.heptapod.net/openpyxl/et_xmlfile
    * - filelock
-     - 4.3.2
+     - 4.3.3
      - MIT
      - https://github.com/tox-dev/filelock
    * - freezegun
@@ -367,7 +367,7 @@ POSSIBILITY OF SUCH DAMAGE.
      - MIT
      - https://github.com/pre-commit/identify
    * - idna
-     - 3.20
+     - 3.21
      - BSD-3-Clause
      - https://github.com/kjd/idna
    * - imagesize
@@ -376,7 +376,7 @@ POSSIBILITY OF SUCH DAMAGE.
      - https://github.com/shibukawa/imagesize_py
    * - inflate64
      - 1.0.4
-     - LGPL-2.1-or-later; GNU Lesser General Public License v2 or later (LGPLv2+)
+     - GNU Lesser General Public License v2 or later (LGPLv2+); LGPL-2.1-or-later
      - https://inflate64.readthedocs.io/
    * - kombu
      - 5.7.0
@@ -392,7 +392,7 @@ POSSIBILITY OF SUCH DAMAGE.
      - https://lxml.de/
    * - multivolumefile
      - 0.2.3
-     - LGPL-2.1+; GNU Lesser General Public License v2 or later (LGPLv2+)
+     - GNU Lesser General Public License v2 or later (LGPLv2+); LGPL-2.1+
      - https://github.com/miurahr/multivolume
    * - nodeenv
      - 1.12.0
@@ -404,7 +404,7 @@ POSSIBILITY OF SUCH DAMAGE.
      - https://numpy.org
    * - odfpy
      - 1.4.1
-     - Apache Software License; GNU Library or Lesser General Public License (LGPL); GNU General Public License (GPL)
+     - Apache Software License; GNU General Public License (GPL); GNU Library or Lesser General Public License (LGPL)
      - https://github.com/eea/odfpy
    * - openpyxl
      - 3.1.5
@@ -412,7 +412,7 @@ POSSIBILITY OF SUCH DAMAGE.
      - https://openpyxl.readthedocs.io
    * - outcome
      - 1.3.0post0
-     - Apache Software License; MIT OR Apache-2.0; MIT License
+     - Apache Software License; MIT License; MIT OR Apache-2.0
      - https://github.com/python-trio/outcome
    * - packaging
      - 26.4
@@ -443,7 +443,7 @@ POSSIBILITY OF SUCH DAMAGE.
      - MIT
      - https://pip.pypa.io/
    * - pip-licenses
-     - 6.0.0
+     - 6.0.1
      - MIT
      - https://github.com/raimon49/pip-licenses
    * - pip-tools
@@ -488,7 +488,7 @@ POSSIBILITY OF SUCH DAMAGE.
      - https://py7zr.readthedocs.io/
    * - pyOpenSSL
      - 26.4.0
-     - Apache Software License; Apache License, Version 2.0
+     - Apache License, Version 2.0; Apache Software License
      - https://pyopenssl.org/
    * - pybcj
      - 1.0.8
@@ -500,7 +500,7 @@ POSSIBILITY OF SUCH DAMAGE.
      - https://github.com/eliben/pycparser
    * - pycryptodomex
      - 3.24.2
-     - BSD, Public Domain; BSD License; Public Domain
+     - BSD License; BSD, Public Domain; Public Domain
      - https://www.pycryptodome.org
    * - pyparsing
      - 3.3.3
@@ -511,7 +511,7 @@ POSSIBILITY OF SUCH DAMAGE.
      - BSD-3-Clause
      - https://github.com/py-pdf/pypdf
    * - pyppmd
-     - 1.3.1
+     - 1.3.3
      - LGPL-2.1-or-later
      - https://pyppmd.readthedocs.io/
    * - pyproject_hooks
@@ -527,7 +527,7 @@ POSSIBILITY OF SUCH DAMAGE.
      - BSD-3-Clause
      - https://github.com/dateutil/dateutil
    * - python-discovery
-     - 1.9.9
+     - 1.9.10
      - MIT
      - https://github.com/tox-dev/python-discovery
    * - python-logstash
@@ -592,7 +592,7 @@ POSSIBILITY OF SUCH DAMAGE.
      - https://github.com/simplejson/simplejson
    * - sniffio
      - 1.3.1
-     - Apache Software License; MIT OR Apache-2.0; MIT License
+     - Apache Software License; MIT License; MIT OR Apache-2.0
      - https://github.com/python-trio/sniffio
    * - snowballstemmer
      - 3.2.1
@@ -600,7 +600,7 @@ POSSIBILITY OF SUCH DAMAGE.
      - https://github.com/snowballstem/snowball
    * - sortedcontainers
      - 2.4.0
-     - Apache Software License; Apache 2.0
+     - Apache 2.0; Apache Software License
      - http://www.grantjenks.com/docs/sortedcontainers/
    * - soupsieve
      - 4.1.4
@@ -688,7 +688,7 @@ POSSIBILITY OF SUCH DAMAGE.
      - https://github.com/regebro/tzlocal/blob/master/CHANGES.txt
    * - uWSGI
      - 2.0.31
-     - GPLv2+; GNU General Public License v2 or later (GPLv2+)
+     - GNU General Public License v2 or later (GPLv2+); GPLv2+
      - https://uwsgi-docs.readthedocs.io/en/latest/
    * - urllib3
      - 2.8.0
@@ -699,7 +699,7 @@ POSSIBILITY OF SUCH DAMAGE.
      - BSD; BSD License
      - https://github.com/celery/vine
    * - virtualenv
-     - 21.15.14
+     - 21.16.0
      - MIT
      - https://github.com/pypa/virtualenv
    * - wcwidth
@@ -737,6 +737,6 @@ Ostatní knihovny a závislosti
 
 Použité JavaScript knihovny a Docker image jsou uvedeny v samostatné části dokumentace.
 
-:doc:`Docker image <12_zavislosti/docker_images>`.
-:doc:`JavaScript knihovny <12_zavislosti/javascript_knihovny>`.
+:doc:`Docker image </12_zavislosti/docker_images>`.
+:doc:`JavaScript knihovny </12_zavislosti/javascript_knihovny>`.
 

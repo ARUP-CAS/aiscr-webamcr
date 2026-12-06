@@ -3,6 +3,8 @@ NEIDENTAKCE formuláře
 
 Definice formulářů.
 
+.. py:currentmodule:: neidentakce.forms
+
 Třídy
 ------
 

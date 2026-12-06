@@ -172,6 +172,27 @@ class WorkflowTests(unittest.TestCase):
                 (self.root / "arguments").read_text(encoding="utf-8"), "--upgrade" if mode == "refresh" else ""
             )
 
+    def test_dependency_documentation_refreshes_in_every_mode(self):
+        """Stránky závislostí se obnoví v každém režimu; v checks znamená kód 1 změnu, jiná chyba krok shodí."""
+        step = STEPS["docs"]
+        self.assertEqual(step["if"], "steps.gate.outputs.run == 'true'")
+        self.assertEqual(step["env"]["FULL"], "${{ steps.gate.outputs.full }}")
+        # Náhrada interpretu zapíše argumenty a vrátí zvolený kód místo skutečných generátorů.
+        stub = 'python() { printf "%s\\n" "$*" >> calls; return "${STUB_EXIT:-0}"; }\n'
+        commands = {
+            "true": "docs/licenses/convert_to_rst.py",
+            "false": "docs/generate_module_docs.py --dependency-docs-only",
+        }
+        for full, command in commands.items():
+            for code in ("0", "1", "2"):
+                with self.subTest(full=full, code=code):
+                    (self.root / "calls").write_text("", encoding="utf-8")
+                    completed = self.run_shell(stub + step["run"], FULL=full, STUB_EXIT=code)
+                    self.assertEqual((self.root / "calls").read_text(encoding="utf-8"), command + "\n")
+                    # convert_to_rst.py kód 1 generátoru sám převádí na úspěch, jeho vlastní 1 je chyba.
+                    accepted = code == "0" or (code == "1" and full == "false")
+                    self.assertEqual(completed.returncode == 0, accepted, completed.stderr)
+
     def test_workflow_order_source_ref_and_publication_guards(self):
         """Workflow používá obnovené soubory, zachytí je po hookách a znovu nestageuje."""
         order = [step.get("id", step["name"]) for step in JOB["steps"]]

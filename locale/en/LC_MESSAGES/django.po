@@ -757,6 +757,10 @@ msgid "arch_z.filters.ArchZaznamFilter.ident_cely.label"
 msgstr "ID"
 
 #: arch_z/filters.py:132
+msgid "arch_z.filters.ArchZaznamFilter.oblast.label"
+msgstr "Territorial jurisdiction"
+
+#: arch_z/filters.py:132
 msgid "arch_z.filters.ArchZaznamFilter.pristupnost.label"
 msgstr "Accessibility"
 
@@ -4495,6 +4499,10 @@ msgid "core.message_constants.translationUploadSucces.text"
 msgstr "Translation file successfully imported."
 
 #: core/message_constants.py:257
+msgid "core.message_constants.translationUploadError.text"
+msgstr "The translation file could not be imported."
+
+#: core/message_constants.py:257
 msgid "core.message_constants.translationDeleteCannotMain.text"
 msgstr "The authoritative translation file in use cannot be deleted."
 
@@ -4511,9 +4519,21 @@ msgid "core.message_constants.translationFileTooSmall.text"
 msgstr ""
 "The translation file is too small, it probably does not contain any data."
 
-#: core/message_constants.py:261
+#: core/message_constants.py:262
+msgid "core.message_constants.translationFileTooLarge.text"
+msgstr "The translation file is too large. The maximum size is %(limit_mib)d MiB."
+
+#: core/message_constants.py:263
 msgid "core.message_constants.translationFileWrongFormat.text"
 msgstr "The translation file is not in *.po format."
+
+#: core/message_constants.py:264
+msgid "core.message_constants.translationImportTargetChanged.text"
+msgstr "The selected catalog may have changed. Reopen the import form from the catalog list."
+
+#: core/message_constants.py:265
+msgid "core.message_constants.translationEditTargetChanged.text"
+msgstr "The selected catalog may have changed. Reopen it from the catalog list before saving."
 
 #: core/message_constants.py:264
 msgid "core.message_constants.applicationRestartError.text"
@@ -6416,7 +6436,7 @@ msgstr "Original material"
 
 #: dokument/filters.py:660
 msgid "dokument.filters.dokumentFilter.uzemniPrislusnost.label"
-msgstr "Region"
+msgstr "Territorial jurisdiction"
 
 #: dokument/filters.py:662
 msgid "dokument.filters.dokumentFilter.uzemniPrislusnost.M.option"

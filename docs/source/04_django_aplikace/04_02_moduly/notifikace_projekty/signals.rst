@@ -3,6 +3,8 @@ NOTIFIKACE_PROJEKTY signály
 
 Definice signálů.
 
+.. py:currentmodule:: notifikace_projekty.signals
+
 Funkce
 ------
 

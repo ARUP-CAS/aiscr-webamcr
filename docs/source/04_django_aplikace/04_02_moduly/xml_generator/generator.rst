@@ -3,6 +3,8 @@ XML_GENERATOR generator
 
 Modul generator.
 
+.. py:currentmodule:: xml_generator.generator
+
 Třídy
 ------
 

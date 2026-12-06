@@ -3,6 +3,8 @@ CORE mixins
 
 Modul mixins.
 
+.. py:currentmodule:: core.mixins
+
 Třídy
 ------
 

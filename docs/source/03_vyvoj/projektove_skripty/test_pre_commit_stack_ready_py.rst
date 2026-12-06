@@ -3,6 +3,8 @@ Skript test_pre_commit_stack_ready.py
 
 Automaticky generovaná dokumentace skriptu ``scripts/test_pre_commit_stack_ready.py``.
 
+.. py:currentmodule:: scripts.test_pre_commit_stack_ready
+
 Přehled modulu
 --------------
 

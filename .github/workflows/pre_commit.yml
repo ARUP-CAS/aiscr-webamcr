@@ -173,10 +173,20 @@ jobs:
           python -m unittest discover -s scripts -p 'test_pre_commit*.py' -v
           python -m unittest discover -s scripts -p 'test_generate_*.py' -v
 
-      - name: Run convert_to_rst.py
+      # Stránky závislostí se obnoví před hooky v každém režimu, takže drift po dřívějším
+      # merge (typicky Dependabot) navrhne opravné PR a sám kontrolu neshodí. Kód 1 generátoru
+      # znamená změněné soubory; jeho chybu znovu ohlásí hook generate-module-docs.
+      - name: Refresh dependency documentation
         id: docs
-        if: steps.gate.outputs.full == 'true'
-        run: python docs/licenses/convert_to_rst.py
+        if: steps.gate.outputs.run == 'true'
+        env:
+          FULL: ${{ steps.gate.outputs.full }}
+        run: |
+          if [ "$FULL" = "true" ]; then
+            python docs/licenses/convert_to_rst.py
+          else
+            python docs/generate_module_docs.py --dependency-docs-only || [ "$?" -eq 1 ]
+          fi
 
       - name: Run pre-commit
         id: hooks

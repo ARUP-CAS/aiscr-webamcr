@@ -3,6 +3,8 @@ ARCH_Z tables
 
 Modul tables.
 
+.. py:currentmodule:: arch_z.tables
+
 Třídy
 ------
 

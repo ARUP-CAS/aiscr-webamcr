@@ -3,6 +3,8 @@ CORE repository_connector
 
 Modul repository_connector.
 
+.. py:currentmodule:: core.repository_connector
+
 Třídy
 ------
 

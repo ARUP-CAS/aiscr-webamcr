@@ -188,7 +188,7 @@ et-xmlfile==2.0.0
     # via
     #   -r requirements-test.txt
     #   openpyxl
-filelock==4.3.2
+filelock==4.3.3
     # via
     #   python-discovery
     #   virtualenv
@@ -211,7 +211,7 @@ httpx==0.29.0
     # via -r requirements-test.txt
 identify==2.6.20
     # via pre-commit
-idna==3.20
+idna==3.21
     # via
     #   -r requirements-test.txt
     #   anyio
@@ -321,7 +321,7 @@ pyparsing==3.3.3
     #   rdflib
 pypdf==7.1.1
     # via -r requirements-test.txt
-pyppmd==1.3.1
+pyppmd==1.3.3
     # via
     #   -r requirements-test.txt
     #   py7zr
@@ -345,7 +345,7 @@ python-dateutil==4.0.0
     #   celery
     #   freezegun
     #   pandas
-python-discovery==1.9.9
+python-discovery==1.9.10
     # via virtualenv
 python-logstash==0.4.8
     # via -r requirements-test.txt
@@ -451,7 +451,7 @@ vine==5.1.0
     #   amqp
     #   celery
     #   kombu
-virtualenv==21.15.14
+virtualenv==21.16.0
     # via pre-commit
 wcwidth==0.9.6
     # via

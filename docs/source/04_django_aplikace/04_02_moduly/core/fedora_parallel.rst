@@ -3,6 +3,8 @@ CORE fedora_parallel
 
 Modul fedora_parallel.
 
+.. py:currentmodule:: core.fedora_parallel
+
 Přehled modulu
 --------------
 

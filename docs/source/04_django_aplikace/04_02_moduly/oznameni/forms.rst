@@ -3,6 +3,8 @@ OZNAMENI formuláře
 
 Definice formulářů.
 
+.. py:currentmodule:: oznameni.forms
+
 Třídy
 ------
 

@@ -3,14 +3,20 @@ import logging
 import os
 
 from bs4 import BeautifulSoup
-from core.constants import AZ_STAV_ODESLANY, D_STAV_ODESLANY
-from core.message_constants import TRANSLATION_FILE_TOOSMALL, TRANSLATION_FILE_WRONG_FORMAT
+from core.constants import AZ_STAV_ODESLANY, D_STAV_ODESLANY, MAX_TRANSLATION_CATALOG_FILE_SIZE_BYTES
+from core.message_constants import (
+    TRANSLATION_FILE_TOO_LARGE,
+    TRANSLATION_FILE_TOOSMALL,
+    TRANSLATION_FILE_WRONG_FORMAT,
+    TRANSLATION_IMPORT_TARGET_CHANGED,
+)
 from core.models import OdstavkaSystemu
 from core.widgets import AutocompleteSelect2Multiple
 from crispy_forms.helper import FormHelper
 from crispy_forms.layout import HTML, Div, Layout
 from django import forms
 from django.utils import formats
+from django.utils.crypto import constant_time_compare
 from django.utils.translation import gettext_lazy as _
 from dokument.models import Dokument
 from heslar.models import Heslar
@@ -658,27 +664,46 @@ class BaseFilterForm(forms.Form):
 
 
 class TranslationImportForm(forms.Form):
-    """Implementuje komponentu ``TranslationImportForm`` v rámci aplikace."""
+    """Formulář pro nahrání PO souboru do vybraného runtime katalogu."""
 
     file = forms.FileField(
         required=True,
         label=_("core.forms.TranslationImportForm.file.label"),
         widget=forms.FileInput(attrs={"accept": ".po"}),
     )
+    target_token = forms.CharField(required=False, strip=False, widget=forms.HiddenInput)
+
+    def clean_file(self):
+        """
+        Ověří velikost a příponu nahraného PO souboru.
+
+        :return: Soubor s příponou ``.po`` o velikosti od 1000 B do 10 MiB včetně.
+        :raises forms.ValidationError: Pokud soubor nesplní požadavky na velikost nebo příponu.
+        """
+        file = self.cleaned_data["file"]
+        if file.size < 1000:
+            raise forms.ValidationError(TRANSLATION_FILE_TOOSMALL)
+        if file.size > MAX_TRANSLATION_CATALOG_FILE_SIZE_BYTES:
+            raise forms.ValidationError(
+                TRANSLATION_FILE_TOO_LARGE,
+                code="file_too_large",
+                params={"limit_mib": MAX_TRANSLATION_CATALOG_FILE_SIZE_BYTES // (1024 * 1024)},
+            )
+        if os.path.splitext(file.name)[1] != ".po":
+            raise forms.ValidationError(TRANSLATION_FILE_WRONG_FORMAT)
+        return file
 
     def clean(self):
         """
-        Validuje nahraný PO soubor — kontroluje velikost a formát.
+        Porovná identifikátor katalogu z formuláře s identifikátorem aktuálního cíle.
 
-        :return: Slovník s očistěnými daty formuláře.
-        :raises forms.ValidationError: Pokud je soubor příliš malý (< 1000 B) nebo nemá příponu ``.po``.
+        :return: Ověřená data formuláře.
+        :raises forms.ValidationError: Pokud identifikátor chybí nebo se cíl formuláře změnil.
         """
         cleaned_data = super().clean()
-        file = cleaned_data.get("file")
-        if file.size < 1000:
-            raise forms.ValidationError({"file": TRANSLATION_FILE_TOOSMALL})
-        if os.path.splitext(file.name)[1] != ".po":
-            raise forms.ValidationError({"file": TRANSLATION_FILE_WRONG_FORMAT})
+        expected_token = self.initial.get("target_token")
+        if not expected_token or not constant_time_compare(cleaned_data.get("target_token", ""), expected_token):
+            raise forms.ValidationError(TRANSLATION_IMPORT_TARGET_CHANGED, code="target_changed")
         return cleaned_data
 
 

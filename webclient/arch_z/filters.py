@@ -3,9 +3,10 @@ import logging
 import crispy_forms
 from arch_z.forms import ArchzFilterForm
 from arch_z.models import ArcheologickyZaznam
-from core.constants import ARCHEOLOGICKY_ZAZNAM_RELATION_TYPE, ROLE_ADMIN_ID, ROLE_ARCHIVAR_ID
+from core.constants import ARCHEOLOGICKY_ZAZNAM_RELATION_TYPE, OBLAST_CHOICES, ROLE_ADMIN_ID, ROLE_ARCHIVAR_ID
 from core.filters import GeomIntersectsFilterMixin
 from core.forms import SelectMultipleSeparator
+from core.ident_cely import get_uzemni_prislusnost_q
 from core.widgets import AutocompleteModelSelect2Multiple
 from crispy_forms.layout import HTML, Div, Layout
 from dj.models import DokumentacniJednotka
@@ -125,6 +126,19 @@ class ArchZaznamFilter(GeomIntersectsFilterMixin, HistorieFilter, KatastrFilterM
         method="filter_ident_cely",
         label=_("arch_z.filters.ArchZaznamFilter.ident_cely.label"),
         distinct=True,
+    )
+
+    oblast = MultipleChoiceFilter(
+        choices=OBLAST_CHOICES,
+        label=_("arch_z.filters.ArchZaznamFilter.oblast.label"),
+        method="filter_by_oblast",
+        widget=SelectMultiple(
+            attrs={
+                "class": "selectpicker",
+                "data-multiple-separator": "; ",
+                "data-live-search": "true",
+            }
+        ),
     )
 
     pristupnost = ModelMultipleChoiceFilter(
@@ -356,6 +370,20 @@ class ArchZaznamFilter(GeomIntersectsFilterMixin, HistorieFilter, KatastrFilterM
                 archeologicky_zaznam__dokumentacni_jednotky_akce__komponenty__komponenty__objekty__pocet__icontains=value
             )
         ).distinct()
+
+    def filter_by_oblast(self, queryset, name, value):
+        """
+        Filtruje archeologické záznamy podle územní příslušnosti určené úvodním segmentem identifikátoru.
+
+        :param queryset: QuerySet akcí nebo lokalit k filtrování.
+        :param name: Jméno pole filtru, nepoužívá se.
+        :param value: Vybrané oblasti (``OBLAST_CECHY``, ``OBLAST_MORAVA``).
+
+            :return: Záznamy kterékoli z vybraných oblastí; bez výběru nezměněný ``queryset``.
+        """
+        if not value:
+            return queryset
+        return queryset.filter(get_uzemni_prislusnost_q(value, "archeologicky_zaznam__ident_cely"))
 
     def filter_ident_cely(self, queryset, name, value):
         """
@@ -910,6 +938,7 @@ class AkceFilterFormHelper(crispy_forms.helper.FormHelper):
                     Div("katastr", css_class="col-sm-6 col-lg-2"),
                     Div("okres", css_class="col-sm-6 col-lg-2"),
                     Div("kraj", css_class="col-sm-6 col-lg-2"),
+                    Div("oblast", css_class="col-sm-6 col-lg-2"),
                     Div("popisne_udaje", css_class="col-sm-6 col-lg-4"),
                     Div("zahrnout_projektove", css_class="col-sm-6 col-lg-2"),
                     Div("datum_zahajeni", css_class="col-sm-6 col-lg-4 app-daterangepicker"),

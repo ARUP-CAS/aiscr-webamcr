@@ -3,6 +3,8 @@ Skript test_pre_commit_actions_trust.py
 
 Automaticky generovaná dokumentace skriptu ``scripts/test_pre_commit_actions_trust.py``.
 
+.. py:currentmodule:: scripts.test_pre_commit_actions_trust
+
 Přehled modulu
 --------------
 

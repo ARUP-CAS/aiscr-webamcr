@@ -3,6 +3,8 @@ VYPIS fields
 
 Modul fields.
 
+.. py:currentmodule:: vypis.fields
+
 Třídy
 ------
 

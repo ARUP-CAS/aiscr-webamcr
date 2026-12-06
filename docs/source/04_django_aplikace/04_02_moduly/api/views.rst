@@ -3,6 +3,8 @@ API views
 
 Definice views.
 
+.. py:currentmodule:: api.views
+
 Třídy
 ------
 
