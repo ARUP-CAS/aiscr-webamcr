@@ -8,7 +8,7 @@ from celery.exceptions import Retry
 from django.test import SimpleTestCase
 from pas.tasks import IGSN_SKRYTI_MAX_OPAKOVANI, skryt_igsn_po_presunu
 
-ARGS = ("M-1-N00001", "C-1-N00001", "10.1234/C-1-N00001")
+ARGS = (42, "C-1-N00001", "10.1234/C-1-N00001")
 
 
 class SkrytIgsnPoPresunuTest(SimpleTestCase):
@@ -17,7 +17,10 @@ class SkrytIgsnPoPresunuTest(SimpleTestCase):
     def setUp(self):
         """Připraví mock nálezu vraceného z DB."""
         self.nalez = MagicMock()
-        patcher = patch("pas.tasks.SamostatnyNalez.objects.get", return_value=self.nalez)
+        self.objects = MagicMock()
+        self.objects.filter.return_value.first.return_value = self.nalez
+        self.objects.filter.return_value.exists.return_value = False
+        patcher = patch("pas.tasks.SamostatnyNalez.objects", self.objects)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -43,4 +46,22 @@ class SkrytIgsnPoPresunuTest(SimpleTestCase):
         skryt_igsn_po_presunu.push_request(retries=IGSN_SKRYTI_MAX_OPAKOVANI)
         self.addCleanup(skryt_igsn_po_presunu.pop_request)
         with self.assertLogs("pas.tasks", level="ERROR"), self.assertRaises(RuntimeError):
+            skryt_igsn_po_presunu.run(*ARGS)
+
+    def test_nalez_se_nacita_podle_pk(self):
+        """Nález se hledá podle primárního klíče, takže úloha funguje i po dalším přesunu (jiný ident)."""
+        skryt_igsn_po_presunu.run(*ARGS)
+        self.objects.filter.assert_any_call(pk=42)
+
+    def test_znovu_pouzity_puvodni_ident_se_nemaze(self):
+        """Když původní ident už patří jinému nálezu, DataCite se nemění a zaloguje se chyba pro ruční úklid."""
+        self.objects.filter.return_value.exists.return_value = True
+        with self.assertLogs("pas.tasks", level="ERROR"):
+            skryt_igsn_po_presunu.run(*ARGS)
+        self.nalez.igsn_delete.assert_not_called()
+
+    def test_neexistujici_nalez_se_neopakuje(self):
+        """Nález, který už neexistuje, se neopakuje donekonečna: zaloguje se chyba a úloha končí."""
+        self.objects.filter.return_value.first.return_value = None
+        with self.assertLogs("pas.tasks", level="ERROR"):
             skryt_igsn_po_presunu.run(*ARGS)

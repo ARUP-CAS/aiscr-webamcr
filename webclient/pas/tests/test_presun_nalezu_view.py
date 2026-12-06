@@ -6,14 +6,13 @@ import json
 from unittest.mock import MagicMock, patch
 
 from core.exceptions import MaximalIdentNumberError
-from core.repository_connector import FedoraError, IdentChangeFedoraError
+from core.repository_connector import FedoraError
 from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError
 from django.test import RequestFactory, SimpleTestCase
 from pas import views
 from pas.forms import PresunNalezForm
 from pas.models import PresunNalezuNeniMozny
-from pid.exceptions import DoiNoTransactionError, DoiWriteError
 
 IDENT = "C-202100001-N00001"
 
@@ -76,8 +75,8 @@ class PresunoutViewTest(SimpleTestCase):
         self.mocks["messages"].error.assert_called_once()
 
     def test_chyby_zrusi_transakci_a_nesahaji_na_igsn(self):
-        """Fedora, DOI, DB i chyba změny identu zruší Fedora transakci; DataCite se nemění (maže se až po commitu)."""
-        for error in (FedoraError, DoiWriteError, DoiNoTransactionError, IdentChangeFedoraError, IntegrityError):
+        """Chyba Fedory nebo DB zruší Fedora transakci; DataCite se nemění (maže se až po commitu)."""
+        for error in (FedoraError, IntegrityError):
             with self.subTest(error=error.__name__):
                 self.nalez.reset_mock()
                 self.fedora_transaction.reset_mock()

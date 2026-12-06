@@ -1,7 +1,8 @@
 """
-Testy označení původního kontejneru ve Fedoře po změně identu bez jeho smazání (přesun samostatného nálezu).
+Testy kontejnerů ve Fedoře označených jako smazané (přesun samostatného nálezu, smazání záznamu).
 
-Původní kontejner dostane ``dcterms:type "deleted"`` a nesmí zůstat zároveň označen jako ``restored``.
+Původní kontejner po změně identu dostane ``dcterms:type "deleted"`` a nesmí být zároveň ``restored``. Při obnově
+kontejneru se soubory zbylé po předchozím záznamu smažou (původní obsah zůstane v dřívějších verzích záznamu).
 """
 
 from unittest import mock
@@ -25,3 +26,59 @@ class RecordIdentChangeMarksOldContainerTest(SimpleTestCase):
         self.assertIn("DELETE WHERE {<> <http://purl.org/dc/terms/type> 'restored'}", data)
         self.assertIn("INSERT DATA {<> <http://purl.org/dc/terms/type> 'deleted'}", data)
         self.assertLess(data.index("DELETE WHERE"), data.index("INSERT DATA"))
+
+
+class DeleteStaleFilesAfterRestoreTest(SimpleTestCase):
+    """Testy smazání starých souborů po obnovení kontejneru označeného jako smazaný."""
+
+    BASE = "http://fcrepo:8080/rest/AMCR/record/C-202611823-N00001/file/"
+
+    def _connector(self):
+        """Vytvoří konektor nad mockovaným záznamem bez transakce."""
+        record = mock.Mock(ident_cely="C-202611823-N00001")
+        return FedoraRepositoryConnector(record, transaction=None)
+
+    def _requests(self, connector, status, children=()):
+        """Provede ``_delete_stale_files`` a vrátí všechna volání ``_send_request``."""
+        text = "".join(f"    ldp:contains <{self.BASE}{c}>;\n" for c in children)
+        response = mock.Mock(status_code=status, text=text)
+        with mock.patch.object(connector, "_send_request", return_value=response) as send:
+            connector._delete_stale_files()
+        return send.call_args_list
+
+    def test_stare_soubory_se_smazou_jednotlive(self):
+        """Každý starý soubor se smaže samostatným DELETE; podkontejner ``file`` zůstává."""
+        calls = self._requests(self._connector(), 200, ("uuid-1", "uuid-2"))
+        types = [c.args[1] for c in calls]
+        self.assertEqual(
+            types,
+            [
+                FedoraRequestType.GET_BINARY_FILE_CONTAINER,
+                FedoraRequestType.DELETE_BINARY_FILE_COMPLETELY,
+                FedoraRequestType.DELETE_BINARY_FILE_COMPLETELY,
+            ],
+        )
+        self.assertEqual(
+            [c.args[0].rsplit("/record/", 1)[-1] for c in calls[1:]],
+            ["C-202611823-N00001/file/uuid-1", "C-202611823-N00001/file/uuid-2"],
+        )
+
+    def test_chybejici_nebo_prazdny_podkontejner_se_preskoci(self):
+        """Bez podkontejneru ``file`` (404) ani bez souborů se nic nemaže."""
+        for status, children in ((404, ()), (200, ())):
+            with self.subTest(status=status):
+                calls = self._requests(self._connector(), status, children)
+                self.assertEqual([c.args[1] for c in calls], [FedoraRequestType.GET_BINARY_FILE_CONTAINER])
+
+    def test_obnova_kontejneru_smaze_stare_soubory_po_obnoveni(self):
+        """``_check_container`` po obnově kontejneru označeného jako smazaný smaže staré soubory."""
+        connector = self._connector()
+        connector.link_exists = mock.Mock(return_value=True)
+        response = mock.Mock(status_code=200, text='dcterms:type "deleted" ;')
+        order = []
+        with mock.patch.object(connector, "_send_request", return_value=response), mock.patch.object(
+            connector, "_connect_deleted_container", side_effect=lambda: order.append("restore")
+        ), mock.patch.object(connector, "_delete_stale_files", side_effect=lambda: order.append("purge")):
+            connector._check_container()
+        self.assertEqual(order, ["restore", "purge"])
+        self.assertTrue(connector.restored_container)

@@ -1236,6 +1236,30 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
             raise FedoraNoResponseError(url, "No Fedora response", None, fedora_transaction=self.transaction)
         return result.status_code != 404
 
+    def _delete_stale_files(self):
+        """
+        Odstraní z obnoveného kontejneru soubory, které v něm zůstaly po předchozím záznamu.
+
+        Kontejner označený jako smazaný (smazání záznamu, přesun nálezu na jiný ident) si ponechává podkontejner
+        ``file`` se soubory původního záznamu, zatímco v databázi už žádné nejsou. Nový záznam se stejným identem
+        by je zdědil jako své. Každý potomek ``file`` se proto smaže (``DELETE``, tombstone se nepurguje; nové soubory
+        dostávají nové UUID, takže na tombstone nenarazí). Podkontejner ``file`` zůstává prázdný. Původní obsah
+        zůstává dostupný v dřívějších verzích záznamu (``fcr:versions``), protože ``record/<ident>`` je
+        ``ArchivalGroup``. Chybějící podkontejner se přeskočí.
+        """
+        url = self._get_request_url(FedoraRequestType.GET_BINARY_FILE_CONTAINER)
+        result = self._send_request(url, FedoraRequestType.GET_BINARY_FILE_CONTAINER)
+        if result is None or result.status_code != 200:
+            return
+        for child_url in dict.fromkeys(re.findall(r"ldp:contains\s+<([^>]+)>", result.text)):
+            uuid = child_url.rstrip("/").rsplit("/", 1)[-1]
+            logger.info(
+                "core_repository_connector._delete_stale_files",
+                extra={"ident_cely": self.record.ident_cely, "uuid": uuid, "transaction": self.transaction_uid},
+            )
+            url = self._get_request_url(FedoraRequestType.DELETE_BINARY_FILE_COMPLETELY, uuid=uuid)
+            self._send_request(url, FedoraRequestType.DELETE_BINARY_FILE_COMPLETELY)
+
     def _check_container(self):
         """
         Ověří container.
@@ -1255,6 +1279,7 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
                 extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
             )
             self._connect_deleted_container()
+            self._delete_stale_files()
             self.restored_container = True
         elif result.status_code == 404:
             logger.debug(

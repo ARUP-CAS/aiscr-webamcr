@@ -52,7 +52,6 @@ from core.repository_connector import (
     FedoraError,
     FedoraRepositoryConnector,
     FedoraTransaction,
-    IdentChangeFedoraError,
 )
 from core.translation import format_message
 from core.utils import TwoQueryPaginator, get_cadastre_from_point, hodnota_pro_log
@@ -91,7 +90,7 @@ from pas.forms import (
 )
 from pas.models import PresunNalezuNeniMozny, SamostatnyNalez, UzivatelSpoluprace, check_presun_permission
 from pas.tables import SamostatnyNalezTable, UzivatelSpolupraceTable
-from pid.exceptions import DoiConnectionError, DoiNoTransactionError, DoiWriteError
+from pid.exceptions import DoiConnectionError, DoiWriteError
 from projekt.models import Projekt
 from services.mailer import Mailer
 from uzivatel.models import User
@@ -1021,7 +1020,7 @@ def presunout(request, ident_cely):
                 messages.error(request, ZAZNAM_SE_NEPOVEDLO_EDITOVAT)
                 fedora_transaction.rollback_transaction()
                 return JsonResponse({"redirect": reverse("pas:detail", kwargs={"ident_cely": nalez.ident_cely})})
-            except (DoiWriteError, DoiNoTransactionError, FedoraError, IdentChangeFedoraError, IntegrityError) as err:
+            except (FedoraError, IntegrityError) as err:
                 logger.info("pas.views.presunout.error", extra={"error": err, "ident_cely": ident_cely})
                 messages.error(request, ZAZNAM_SE_NEPOVEDLO_EDITOVAT)
                 fedora_transaction.rollback_transaction()

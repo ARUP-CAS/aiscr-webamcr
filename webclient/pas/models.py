@@ -53,24 +53,24 @@ class PresunNalezuNeniMozny(Exception):
     """Nález už není ve výchozím projektu (souběžný nebo opakovaný přesun), proto se nepřesouvá znovu."""
 
 
-def _zaradit_skryti_igsn(novy_ident, puvodni_ident, puvodni_igsn):
+def _zaradit_skryti_igsn(pk, puvodni_ident, puvodni_igsn):
     """
     Zařadí po commitu přesunu úlohu, která skryje původní IGSN v DataCite (s opakováním při chybě).
 
     Selhání zařazení (např. nedostupný broker) se zaloguje jako chyba s původním identem a IGSN; přesun je už hotový.
 
-    :param novy_ident: Ident nálezu po přesunu.
+    :param pk: Primární klíč přesunutého nálezu (stabilní i při dalším přesunu).
     :param puvodni_ident: Ident nálezu před přesunem.
     :param puvodni_igsn: IGSN nálezu před přesunem.
     """
     from pas.tasks import skryt_igsn_po_presunu
 
     try:
-        skryt_igsn_po_presunu.delay(novy_ident, puvodni_ident, puvodni_igsn)
+        skryt_igsn_po_presunu.delay(pk, puvodni_ident, puvodni_igsn)
     except Exception:
         logger.exception(
             "pas.models.presun.igsn_task_enqueue_failed",
-            extra={"ident_cely": novy_ident, "puvodni_ident": puvodni_ident, "igsn": puvodni_igsn},
+            extra={"pk": pk, "puvodni_ident": puvodni_ident, "igsn": puvodni_igsn},
         )
 
 
@@ -653,7 +653,7 @@ class SamostatnyNalez(ExportModelOperationsMixin("samostatny_nalez"), ModelWithM
         if puvodni_igsn:
             # Registrováno před callbackem zavírajícím Fedora transakci: DB už je v té chvíli commitnutá, takže
             # selhání Fedory nesmí zabránit skrytí původního IGSN (selhání commitu DB callbacky nespustí vůbec).
-            transaction.on_commit(lambda: _zaradit_skryti_igsn(new_ident, old_ident, puvodni_igsn))
+            transaction.on_commit(lambda: _zaradit_skryti_igsn(self.pk, old_ident, puvodni_igsn))
         # Zavření Fedora transakce se zaregistruje až jako poslední ``on_commit`` callback, jinak by se předchozí
         # zápisy (``dcterms:replaces``, metadata projektů) spouštěly na už uzavřené transakci.
         self.close_active_transaction_when_finished = True

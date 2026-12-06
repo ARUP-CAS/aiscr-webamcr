@@ -114,14 +114,14 @@ class PresunNalezuDoProjektuTest(SimpleTestCase):
         mocks[8].assert_called_once_with()
 
     def test_skryti_igsn_se_po_commitu_zaradi_jako_uloha_s_puvodnim_identem(self):
-        """Skrytí IGSN se jen zaregistruje do ``on_commit`` a po commitu zařadí úlohu s původním identem a IGSN."""
+        """Skrytí IGSN se jen zaregistruje do ``on_commit`` a po commitu zařadí úlohu s pk nálezu, původním identem a IGSN."""
         callbacks = []
         with patch("pas.models.transaction.on_commit", side_effect=callbacks.append):
             self._presun()
         self.assertEqual(len(callbacks), 1)
         with patch("pas.tasks.skryt_igsn_po_presunu.delay") as delay:
             callbacks[0]()
-        delay.assert_called_once_with("C-202200002-N00005", "C-202100001-N00001", "10.1234/C-202100001-N00001")
+        delay.assert_called_once_with(self.nalez.pk, "C-202100001-N00001", "10.1234/C-202100001-N00001")
         self.assertIsNone(self.nalez.igsn)
 
     def test_chyba_zarazeni_ulohy_se_jen_zaloguje(self):

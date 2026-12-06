@@ -52,17 +52,9 @@ class AkceSamostatneNalezy(BaseSeleniumTestClass):
         self.ElementClick(By.ID, "id_lokalizace")
         self.ElementSendKeys(By.ID, "id_lokalizace", "test")
 
-        self.ElementClick(By.CSS_SELECTOR, "#div_id_obdobi  button")
-        self.ElementSendKeys(By.CSS_SELECTOR, "#div_id_obdobi  div.bs-searchbox > input", "kultura púchovská")
-        self.ElementSendKeys(By.CSS_SELECTOR, "#div_id_obdobi  div.bs-searchbox > input", Keys.ENTER)
-
-        self.ElementClick(By.CSS_SELECTOR, "#div_id_druh_nalezu  button")
-        self.ElementSendKeys(By.CSS_SELECTOR, "#div_id_druh_nalezu  div.bs-searchbox > input", "lahev")
-        self.ElementSendKeys(By.CSS_SELECTOR, "#div_id_druh_nalezu  div.bs-searchbox > input", Keys.ENTER)
-
-        self.ElementClick(By.CSS_SELECTOR, "#div_id_specifikace button")
-        self.ElementSendKeys(By.CSS_SELECTOR, "#div_id_specifikace input", "jantar")
-        self.ElementSendKeys(By.CSS_SELECTOR, "#div_id_specifikace  div.bs-searchbox > input", Keys.ENTER)
+        self.select_dynamic_selectpicker_option("id_obdobi", "kultura púchovská")
+        self.select_dynamic_selectpicker_option("id_druh_nalezu", "lahev", wait_ajax=True)
+        self.select_dynamic_selectpicker_option("id_specifikace", "jantar")
         with WaitForPageLoad(self.driver):
             self.ElementClick(By.ID, "newEntitySubmitBtn")
         return self.driver.current_url.split("/")[-1]
@@ -149,17 +141,9 @@ class AkceSamostatneNalezy(BaseSeleniumTestClass):
         self.driver.find_element(By.ID, "visible_x2").send_keys("49,2941092")
         self.ElementSendKeys(By.ID, "id_lokalizace", "test")
 
-        self.ElementClick(By.CSS_SELECTOR, "#div_id_obdobi  button")
-        self.ElementSendKeys(By.CSS_SELECTOR, "#div_id_obdobi  div.bs-searchbox > input", "kultura púchovská")
-        self.ElementSendKeys(By.CSS_SELECTOR, "#div_id_obdobi  div.bs-searchbox > input", Keys.ENTER)
-
-        self.ElementClick(By.CSS_SELECTOR, "#div_id_druh_nalezu  button")
-        self.ElementSendKeys(By.CSS_SELECTOR, "#div_id_druh_nalezu  div.bs-searchbox > input", "lahev")
-        self.ElementSendKeys(By.CSS_SELECTOR, "#div_id_druh_nalezu  div.bs-searchbox > input", Keys.ENTER)
-
-        self.ElementClick(By.CSS_SELECTOR, "#div_id_specifikace button")
-        self.ElementSendKeys(By.CSS_SELECTOR, "#div_id_specifikace input", "jantar")
-        self.ElementSendKeys(By.CSS_SELECTOR, "#div_id_specifikace  div.bs-searchbox > input", Keys.ENTER)
+        self.select_dynamic_selectpicker_option("id_obdobi", "kultura púchovská")
+        self.select_dynamic_selectpicker_option("id_druh_nalezu", "lahev")
+        self.select_dynamic_selectpicker_option("id_specifikace", "jantar")
         with WaitForPageLoad(self.driver, 5):
             self.ElementClick(By.ID, "newEntitySubmitBtn")
         SN_count_new = SamostatnyNalez.objects.count()
@@ -546,7 +530,7 @@ class AkceSamostatneNalezy(BaseSeleniumTestClass):
 
         TestData:
         M-202105907
-        M-202101534
+        M-202301170
         test.jpg
         test1.jpg
 

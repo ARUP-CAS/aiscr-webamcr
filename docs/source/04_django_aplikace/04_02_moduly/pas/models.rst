@@ -370,13 +370,13 @@ Třídy
 Funkce
 ------
 
-.. py:function:: _zaradit_skryti_igsn(novy_ident, puvodni_ident, puvodni_igsn)
+.. py:function:: _zaradit_skryti_igsn(pk, puvodni_ident, puvodni_igsn)
 
    Zařadí po commitu přesunu úlohu, která skryje původní IGSN v DataCite (s opakováním při chybě).
 
    Selhání zařazení (např. nedostupný broker) se zaloguje jako chyba s původním identem a IGSN; přesun je už hotový.
 
-   :param novy_ident: Ident nálezu po přesunu.
+   :param pk: Primární klíč přesunutého nálezu (stabilní i při dalším přesunu).
    :param puvodni_ident: Ident nálezu před přesunem.
    :param puvodni_igsn: IGSN nálezu před přesunem.
 
