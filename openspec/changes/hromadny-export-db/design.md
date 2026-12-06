@@ -71,6 +71,27 @@ sync.
   a warning and documented manual removal, and the permissions of the settings
   item are accepted as implemented. D2, D5, D8, D9, D11 and D12 are revised, D13
   and D14 are new, and the rollback gains the scheduler entry.
+- The third review of the implementation in
+  [ARUP-CAS/aiscr-webamcr#4582](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4582#pullrequestreview-6164500151)
+  (head `61210cc25`) found that a scheduled refresh failing before it held the
+  import lock kept its day claim, that leftover schemas held by readers stayed
+  invisible on the copy page, and that an unlisted member holding only
+  `ADMIN OPTION` can grant the reader role to itself. The maintainer decided on
+  2026-12-04 to report such a refresh as not started, to list the leftovers
+  read-only on the copy page, and to keep admin-only memberships, with the
+  reader role created by a superuser and the self-grant covered by a test. D5,
+  D8, D9, D11 and D14 are revised.
+- The fourth review of the implementation in
+  [ARUP-CAS/aiscr-webamcr#4582](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4582#pullrequestreview-6188836120)
+  (head `0ba39e708`) found passages of D9 and the Migration Plan, and the code
+  docstring of reader access, that did not name a superuser as the creator of
+  the reader role. Meanwhile
+  [ARUP-CAS/aiscr-webamcr#4602](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4602)
+  made the module documentation generator remove pages without a source, which
+  would have removed the copy's generated pages. The maintainer decided on
+  2026-12-06 to merge `test` into this change's branch and to name the IT
+  administrators acting as the target server's superuser; D9, D14 and the
+  Migration Plan are revised.
 
 ## Goals / Non-Goals
 
@@ -309,9 +330,10 @@ Alternatives considered:
 
 ### D9 — Reader access through one role the application only fills
 
-IT administrators create the reader role (no login), the reader accounts with
-their passwords, and grant the writer account `ADMIN OPTION` on the reader role,
-which PostgreSQL 16 requires for granting and revoking its membership. At the
+IT administrators, connected as the target server's superuser, create the
+reader role (no login) and the reader accounts with their passwords, and grant
+the writer account `ADMIN OPTION` on the reader role, which PostgreSQL 16
+requires for granting and revoking its membership. At the
 start of every refresh and snapshot, before production is read, the job grants
 the role to every listed account that exists, reports listed accounts that do
 not exist as a warning, and grants the role `USAGE` and `SELECT` on every schema
@@ -512,7 +534,12 @@ table of `secrets.rst`. The page cites no change or task identifiers.
 so the copy's package has no generated pages. The generator gains an explicit
 list of packages whose modules it documents, holding only the copy's package;
 their pages are generated into the owning app's directory and listed in its
-index like any other module.
+index like any other module. Since
+[ARUP-CAS/aiscr-webamcr#4602](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4602)
+the generator deletes every page in an app's directory that belongs to no
+source it processes and builds the index from the pages that remain; the
+package's modules count among the processed sources, so their pages stay and
+the index lists them.
 
 Alternatives considered:
 
@@ -521,8 +548,8 @@ Alternatives considered:
   and document `core/templatetags` and `heslar/ruian_sync`, which are outside
   this change.
 - *A hand-written module page under `04_02_moduly/core/`.* Rejected: the
-  generator rebuilds that directory's index from the pages it generates, so the
-  page would fall out of the table of contents.
+  generator deletes every page in that directory that belongs to no source it
+  processes, so a hand-written page would be removed at the next regeneration.
 - *Keep the procedures in the issue comment.* Rejected: the comment is not
   versioned with the code it describes.
 
@@ -559,21 +586,22 @@ Alternatives considered:
 
 ## Migration Plan
 
-1. IT administrators prepare the target server: the copy database, the writer
-   account (owner of the copy database, `ADMIN OPTION` on the reader role), the
-   reader role, and the reader accounts, which receive the role only from the
-   job (D9). Network access from the Celery workers to the target server.
+1. IT administrators, connected as the target server's superuser, prepare the
+   target server: the copy database, the writer account (owner of the copy
+   database, `ADMIN OPTION` on the reader role), the reader role, and the reader
+   accounts, which receive the role only from the job (D9). Network access from
+   the Celery workers to the target server.
 2. Add the writer password under the new key in `/run/secrets/db_conf` on each
    environment.
 3. Deploy the application; create the settings item in the administration;
    run "Obnovit nyní" once and check the copy page and a reader connection.
 4. Set the refresh time.
 
-Changing the reader role: the IT administrators create the new role and grant
-the writer account `ADMIN OPTION` on it; a superadmin changes the role in the
-settings; after the next refresh or snapshot has completed, the IT
-administrators run `DROP OWNED BY <old role>` in the copy database and drop the
-old role.
+Changing the reader role: the IT administrators, connected as the target
+server's superuser, create the new role and grant the writer account
+`ADMIN OPTION` on it; a superadmin changes the role in the settings; after the
+next refresh or snapshot has completed, the IT administrators run
+`DROP OWNED BY <old role>` in the copy database and drop the old role.
 
 Rollback: remove the refresh time from the settings item so that no scheduled
 refresh starts; wait until the copy page shows no running copy job (the page

@@ -79,6 +79,20 @@ documented, without listing such schemas on the copy page. The permissions that
 the generic `CustomAdminSettings` admin applies to the copy settings item are
 accepted as implemented. See `design.md` (Context).
 
+Decided after the third implementation review (2026-12-04): the findings of the
+review of
+[ARUP-CAS/aiscr-webamcr#4582](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4582#pullrequestreview-6164500151)
+are fixed in this change. Contrary to the second-review decision, the copy page
+now lists the leftover staging and retired schemas read-only, with their size
+and whether a session holds them. Memberships of the reader role that hold only
+`ADMIN OPTION` stay in place, and the reader role is created by a superuser. See
+`design.md` (Context).
+
+Decided after the fourth implementation review (2026-12-06): its documentation
+findings are fixed in this change, and the branch is merged with `test`, whose
+module documentation generator now removes pages without a source. See
+`design.md` (Context).
+
 Out of scope:
 
 - Downloading a ZIP of CSV files in the bulk-import format (possible follow-up).
@@ -95,8 +109,9 @@ Out of scope:
   the same trusted internal network as the Celery workers.
 - Revoking the privileges of a reader role that is no longer configured; IT
   administrators do it when they retire the role.
-- Listing or deleting leftover staging and retired schemas on the copy page; a
-  warning of the job and documented manual removal cover them.
+- Deleting leftover staging and retired schemas from the copy page; the page
+  lists them read-only, every job warns about the ones a reader holds, and
+  their manual removal is documented.
 - A superuser-only gate on the copy settings item beyond the model permissions
   that `CustomAdminSettings` already applies.
 

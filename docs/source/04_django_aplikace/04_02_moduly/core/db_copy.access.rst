@@ -19,15 +19,22 @@ Neuvedený člen role (kromě zapisujícího účtu), jehož členství mu dovol
 (``INHERIT`` nebo ``SET``), o členství přijde, i když má ``ADMIN OPTION``. PostgreSQL 16 dovolí
 zapisujícímu účtu odebrat jen členství, která sám udělil; jiná ponechá s varováním. Proto se členství
 po odebrání načtou znovu, a může-li neuvedený člen roli dál používat, slaďování selže s jeho názvem
-a úloha skončí dřív, než čte produkci. Čtecí účty proto dostávají roli jen od úloh kopie. Členství jen
-s ``ADMIN OPTION`` (bez ``INHERIT`` a ``SET``) zůstává, protože kopii číst nedovolí; takové členství
-PostgreSQL 16 dává správci bez práv superuživatele, který roli založil s ``CREATEROLE``.
+a úloha skončí dřív, než čte produkci. Čtecí účty proto dostávají roli jen od úloh kopie.
 
-Změna čtecí role: IT admini založí novou roli bez přihlášení (``NOLOGIN``) a zapisujícímu účtu ji
-udělí s ``ADMIN OPTION``; superadmin novou roli zapíše do nastavení kopie. Příští obnova nebo snapshot
-udělí novou roli uvedeným účtům a práva na všechna zveřejněná schémata kopie, takže účty čtou i dříve
-vytvořené snapshoty. Práva staré role aplikace neodebírá: po dokončení té úlohy je IT admini odstraní
-příkazem ``DROP OWNED BY <stará role>`` v databázi kopie a starou roli smažou.
+Členství jen s ``ADMIN OPTION`` (bez ``INHERIT`` a ``SET``) zůstává, protože samo kopii číst nedovolí.
+Jeho držitel ale může roli udělit jinému účtu i sám sobě. Udělí-li ji účtu, který v seznamu není,
+zapisující účet takové členství neudělil a nemůže ho odebrat: příští úloha skončí dřív, než čte
+produkci, a uvede název účtu. ``ADMIN OPTION`` na čtecí roli proto má jen zapisující účet. Čtecí roli
+zakládají IT admini pod účtem superuživatele cílového serveru, aby takové členství nedostal žádný
+správce: správce bez práv superuživatele, který roli založí s ``CREATEROLE``, ho od PostgreSQL 16
+dostane automaticky.
+
+Změna čtecí role: IT admini pod účtem superuživatele cílového serveru založí novou roli bez přihlášení
+(``NOLOGIN``) a zapisujícímu účtu ji udělí s ``ADMIN OPTION``; superadmin novou roli zapíše do
+nastavení kopie. Příští obnova nebo snapshot udělí novou roli uvedeným účtům a práva na všechna
+zveřejněná schémata kopie, takže účty čtou i dříve vytvořené snapshoty. Práva staré role aplikace
+neodebírá: po dokončení té úlohy je IT admini odstraní příkazem ``DROP OWNED BY <stará role>``
+v databázi kopie a starou roli smažou.
 
 Funkce
 ------
