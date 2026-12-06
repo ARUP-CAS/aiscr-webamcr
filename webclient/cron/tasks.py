@@ -61,7 +61,7 @@ from core.import_data_mappers import (
     UzivatelNotifikaceMapper,
     UzivatelOpravneniMapper,
 )
-from core.import_settings import get_redis_result_flush_seconds
+from core.import_settings import get_import_tuning
 from core.models import AntivirusCheckResult, Soubor, SouborVazby
 from core.news_feed import _parse_feed
 from core.news_feed_config import fetch_configuration_fingerprint, get_news_feed_cache_keys, get_news_feed_config
@@ -2188,8 +2188,9 @@ def run_data_import(job_id, user_id, lock_token):
             logger.warning("cron.tasks.run_data_import.lock_not_owned", extra={"job_id": job_id})
             return
 
-        # Read once per run: every phase throttles its whole-map Redis writes with the same interval.
-        result_flush_seconds = get_redis_result_flush_seconds()
+        # Read once per run: a change in the admin applies to the next import, never mid-run.
+        import_tuning = get_import_tuning()
+        result_flush_seconds = import_tuning.result_flush_seconds
 
         # Gate the whole run on a usable report directory (defense in depth — core.admin_sites
         # already checks this before accepting the upload, but settings can change between the
@@ -3566,7 +3567,7 @@ def run_data_import(job_id, user_id, lock_token):
                 for fedora_index, item, outcome in run_parallel(
                     fedora_target_items,
                     write_fedora_target,
-                    workers=settings.FEDORA_IMPORT_WORKERS,
+                    workers=import_tuning.fedora_workers,
                     should_stop=should_stop_parallel_phase,
                 ):
                     if outcome.status is OutcomeStatus.UNATTEMPTED:
@@ -4009,7 +4010,7 @@ def run_data_import(job_id, user_id, lock_token):
                     for _owner_index, owner_group, outcome in run_parallel(
                         list(owner_groups.values()),
                         upload_owner_files,
-                        workers=settings.FEDORA_IMPORT_FILE_WORKERS,
+                        workers=import_tuning.fedora_file_workers,
                         should_stop=should_stop_parallel_phase,
                         abort_event=files_abort,
                     ):
@@ -4115,7 +4116,7 @@ def run_data_import(job_id, user_id, lock_token):
                         for _related_index, ((obj_class, obj_pk), entry), outcome in run_parallel(
                             list(pending_related_metadata.items()),
                             refresh_related_metadata,
-                            workers=settings.FEDORA_IMPORT_FILE_WORKERS,
+                            workers=import_tuning.fedora_file_workers,
                             should_stop=should_stop_parallel_phase,
                         ):
                             if outcome.status is OutcomeStatus.UNATTEMPTED:

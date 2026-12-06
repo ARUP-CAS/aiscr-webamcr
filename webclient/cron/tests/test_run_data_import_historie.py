@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from core.constants import IMPORT
 from core.forms import ImportDataAdminForm
+from core.import_settings import ImportTuning
 from cron.tests._run_data_import_mapper_base import JOB_ID, RunDataImportMapperTestBase
 from django.utils import timezone
 from historie.models import Historie
@@ -117,7 +118,12 @@ class RunDataImportHistorieTest(RunDataImportMapperTestBase):
         fake_redis, _ = self.run_import_records(
             HISTORIE_FILE_KEY,
             [{**self._base_payload(), "poznamka": f"batched-{index}"} for index in range(3)],
-            extra_patches=[patch("cron.tasks.get_redis_result_flush_seconds", return_value=0)],
+            extra_patches=[
+                patch(
+                    "cron.tasks.get_import_tuning",
+                    return_value=ImportTuning(result_flush_seconds=0, fedora_workers=1, fedora_file_workers=1),
+                )
+            ],
         )
 
         self.assert_import_success(fake_redis)

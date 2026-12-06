@@ -3317,11 +3317,11 @@ msgid ""
 "core.import_data_mappers.ExterniZdrojMapper.typ_dokumentu.limit_choices"
 msgstr "dokument_typ"
 
-#: core/import_settings.py:45 core/import_settings.py:47
+#: core/import_settings.py:62 core/import_settings.py:64
 msgid "core.import_settings.validate_import_setting.invalid_json"
 msgstr "Hodnota nastavení importu musí být JSON objekt."
 
-#: core/import_settings.py:27
+#: core/import_settings.py:68
 msgid "core.import_settings.validate_import_setting.positive_integer_required"
 msgstr "Hodnota {key} v nastavení importu musí být kladné celé číslo."
 
