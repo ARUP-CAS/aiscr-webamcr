@@ -3,6 +3,8 @@ PROJEKT modely
 
 Definice modelů.
 
+.. py:currentmodule:: projekt.models
+
 Třídy
 ------
 

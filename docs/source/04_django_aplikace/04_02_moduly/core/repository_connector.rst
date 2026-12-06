@@ -3,6 +3,8 @@ CORE repository_connector
 
 Modul repository_connector.
 
+.. py:currentmodule:: core.repository_connector
+
 Třídy
 ------
 
@@ -1165,7 +1167,7 @@ Funkce
 
    :return: Nakonfigurovaná ``requests.Session`` instance.
 
-.. py:function:: _get_fedora_session()
+.. py:function:: _get_fedora_session(*, admin)
 
    Vrátí Fedora session pro aktuální vlákno a zadanou identitu.
 

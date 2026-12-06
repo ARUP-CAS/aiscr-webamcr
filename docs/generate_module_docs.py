@@ -6,16 +6,22 @@ a jejich uložení do docs/source/04_django_aplikace/04_02_moduly/
 Skript extrahuje docstringy z modulů a generuje podrobnou
 reStructuredText dokumentaci pro každý adresář modulu.
 
-Použití:
+Použití::
+
     python3 generate_module_docs.py [--build] [--mode MODE] [--module MODULE]
+                                    [--dependency-docs-only] [--verbose]
 
     Volby:
         --build         Také sestaví HTML dokumentaci (vyžaduje sphinx-build)
-        --mode MODE     Režim generování: 'autodoc' (výchozí) nebo 'explicit'
-                       - autodoc: Používá direktivy Sphinx autodoc
-                       - explicit: Zapisuje docstringy přímo do RST
+        --mode MODE     Režim generování: 'explicit' (výchozí) nebo 'autodoc'
+                        - explicit: Zapisuje docstringy přímo do RST
+                        - autodoc: Používá direktivy Sphinx autodoc
         --module MODULE Konkrétní modul ke zpracování (např. 'adb', 'core')
-                       Pokud není zadáno, zpracuje všechny moduly
+                        Pokud není zadáno, zpracuje všechny moduly
+        --dependency-docs-only
+                        Obnoví jen stránky závislostí v 12_zavislosti (Docker
+                        image, JavaScript knihovny, inventář GitHub Actions)
+        --verbose       Podrobnější výstup o zpracování souborů a modulů
 
     Příklad s virtuálním prostředím:
         source .venv/bin/activate && python3 generate_module_docs.py --build
@@ -40,6 +46,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote
 
 import yaml
+from yaml.nodes import MappingNode, ScalarNode, SequenceNode
+from yaml.tokens import ScalarToken
 
 sys.stdout.reconfigure(encoding="utf-8")
 
@@ -265,10 +273,12 @@ def generate_url_routing_rst() -> bool:
 
         # Add URL patterns
         for url_info in url_patterns:
+            # Prázdný vzor (kořen aplikace) by jako ```` vytvořil neplatný inline literál.
+            pattern = url_info["pattern"] or '""'
             rst_lines.extend(
                 [
                     f"   * - ``{url_info['name']}``",
-                    f"     - ``{url_info['pattern']}``",
+                    f"     - ``{pattern}``",
                     f"     - ``{url_info['view']}``",
                 ]
             )
@@ -1172,8 +1182,12 @@ def generate_export_structure_rst() -> bool:
 def has_meaningful_code(source_file: Path) -> bool:
     """Zkontroluje, zda soubor Python obsahuje smysluplný kód (nejen komentáře).
 
+    Soubor, který nejde přečíst nebo naparsovat, se počítá jako smysluplný: generátor se pokusí
+    vytvořit jeho stránku a chybu ohlásí, ale dosavadní stránku zdroje, který dál existuje, nesmaže.
+
     :param source_file: Cesta k souboru.
-    :return: rue, pokud soubor obsahuje smysluplný kód, False v opačném případě.
+    :return: True, pokud soubor obsahuje smysluplný kód nebo ho nejde naparsovat; False, pokud
+        obsahuje jen komentáře a docstringy.
     """
     try:
         with open(source_file, "r", encoding="utf-8") as f:
@@ -1192,8 +1206,8 @@ def has_meaningful_code(source_file: Path) -> bool:
 
         return has_code
     except Exception as e:
-        print(f"  ⚠ Warning: Could not parse {source_file}: {e}")
-        return False
+        print(f"  ⚠ Warning: Could not parse {source_file}: {e}; its page is kept")
+        return True
 
 
 def extract_docstrings(source_file: Path) -> Tuple[Optional[str], List[Dict[str, Any]], List[Dict[str, Any]]]:
@@ -1218,7 +1232,7 @@ def extract_docstrings(source_file: Path) -> Tuple[Optional[str], List[Dict[str,
             methods = []
 
             for item in node.body:
-                if isinstance(item, ast.FunctionDef):
+                if isinstance(item, ast.FunctionDef) and not _is_property_accessor(item):
                     method_doc = ast.get_docstring(item) or ""
                     methods.append({"name": item.name, "docstring": method_doc, "lineno": item.lineno})
 
@@ -1227,11 +1241,62 @@ def extract_docstrings(source_file: Path) -> Tuple[Optional[str], List[Dict[str,
         elif isinstance(node, ast.FunctionDef):
             # Pouze funkce nejvyšší úrovně (ne metody).
             docstring = ast.get_docstring(node) or "Popis není k dispozici."
-            # Získá signaturu funkce.
-            args = [arg.arg for arg in node.args.args]
-            functions.append({"name": node.name, "docstring": docstring, "args": args, "lineno": node.lineno})
+            functions.append(
+                {
+                    "name": node.name,
+                    "docstring": docstring,
+                    "args": _signature_parameters(node.args),
+                    "lineno": node.lineno,
+                }
+            )
 
     return module_doc, classes, functions
+
+
+def _is_property_accessor(function: ast.FunctionDef) -> bool:
+    """Rozpozná setter nebo deleter vlastnosti, jejíž popis nese už getter.
+
+    Setter a deleter mají stejný název jako getter; kdyby se vypsaly jako další metody,
+    Sphinx by stejný objekt popsal dvakrát a ohlásil duplicitní popis. Rozpozná i setter
+    vlastnosti zděděné od předka (``@Predek.<název>.setter``), jejíž getter popisuje předek.
+
+    :param function: Uzel definice metody třídy.
+    :return: True, pokud je metoda dekorovaná ``@<název>.setter`` nebo ``@<název>.deleter``,
+        případně ``@<předek>.<název>.setter`` nebo ``@<předek>.<název>.deleter``.
+    """
+    for decorator in function.decorator_list:
+        if not isinstance(decorator, ast.Attribute) or decorator.attr not in ("setter", "deleter"):
+            continue
+        prop = decorator.value
+        if isinstance(prop, ast.Name) and prop.id == function.name:
+            return True
+        if isinstance(prop, ast.Attribute) and prop.attr == function.name:
+            return True
+    return False
+
+
+def _signature_parameters(arguments: ast.arguments) -> List[str]:
+    """Vrátí parametry funkce v pořadí signatury bez výchozích hodnot.
+
+    Zachová pouze poziční parametry s oddělovačem ``/``, ``*args``, holou
+    ``*`` před pouze pojmenovanými parametry bez ``*args`` a ``**kwargs``,
+    aby direktiva ``py:function`` odpovídala skutečné signatuře.
+
+    :param arguments: Uzel ``ast.arguments`` dokumentované funkce.
+    :return: Položky signatury v pořadí zdrojového kódu.
+    """
+    parameters = [arg.arg for arg in arguments.posonlyargs]
+    if arguments.posonlyargs:
+        parameters.append("/")
+    parameters += [arg.arg for arg in arguments.args]
+    if arguments.vararg:
+        parameters.append(f"*{arguments.vararg.arg}")
+    elif arguments.kwonlyargs:
+        parameters.append("*")
+    parameters += [arg.arg for arg in arguments.kwonlyargs]
+    if arguments.kwarg:
+        parameters.append(f"**{arguments.kwarg.arg}")
+    return parameters
 
 
 def _looks_like_sphinx_fieldlist(docstring: str) -> bool:
@@ -1339,6 +1404,10 @@ def format_docstring_for_rst(docstring: str, indent: str = "") -> List[str]:
         """
         if not text.endswith(":"):
             return False
+        # Direktiva RST (``.. list-table::``) ani úvod doslovného bloku (``Příklad::``) nejsou nadpisy sekcí;
+        # jejich odsazený obsah se musí zachovat beze změny.
+        if text.startswith(".. ") or text.endswith("::"):
+            return False
         # Nesmí to být známá sekce.
         if text in all_section_keywords:
             return False
@@ -1358,10 +1427,44 @@ def format_docstring_for_rst(docstring: str, indent: str = "") -> List[str]:
         name_without_colon = section_name.rstrip(":")
         return section_translations.get(name_without_colon, name_without_colon)
 
+    def section_continues(line_index: int) -> bool:
+        """Ověří, zda po prázdném řádku pokračuje obsah sekce.
+
+        :param line_index: Index prázdného řádku v docstringu.
+        :return: True, pokud je nejbližší další neprázdný řádek odsazený, a patří tedy ještě do sekce.
+        """
+        for next_line in lines[line_index + 1 :]:
+            if next_line.strip():
+                return next_line.startswith("    ") or next_line.startswith("\t")
+        return False
+
+    # Odsazení řádku, který otevřel doslovný blok (``…::``) nebo direktivu (``.. …::``); dokud trvá,
+    # řádky se předávají beze změny a nehledají se v nich sekce (např. ukázkový docstring s ``Notes:``).
+    literal_indent: Optional[int] = None
+    # Počet znaků odsazení, o který se blok posune doleva (u sekcí, jejichž text se jinak zarovnává).
+    literal_shift = 0
+
     i = 0
     while i < len(lines):
         line = lines[i]
         stripped = line.strip()
+        line_indent = len(line) - len(line.lstrip())
+
+        if literal_indent is not None:
+            if not stripped or line_indent > literal_indent:
+                result.append(f"{indent}{line[literal_shift:].rstrip()}" if stripped else "")
+                i += 1
+                continue
+            literal_indent = None
+
+        opens_literal = stripped.endswith("::") or stripped.startswith(".. ")
+        in_field_section = in_args_section or in_returns_like or in_status_codes_section or in_process_section
+        if opens_literal and not in_field_section and not in_custom_section:
+            literal_indent = line_indent
+            literal_shift = line_indent if in_other_section else 0
+            result.append(f"{indent}{line[literal_shift:].rstrip()}")
+            i += 1
+            continue
 
         # Ověří, zda vstupujeme do nové sekce.
         if is_section_keyword(stripped):
@@ -1388,9 +1491,7 @@ def format_docstring_for_rst(docstring: str, indent: str = "") -> List[str]:
 
         # Ověří, zda vstupujeme do vlastní sekce (např. „Rozdíly oproti NewFileUploadView:“).
         # Vlastní sekce detekuje jen tehdy, když už nejsme uvnitř známé sekce.
-        in_any_section = (
-            in_args_section or in_returns_like or in_status_codes_section or in_process_section or in_custom_section
-        )
+        in_any_section = in_field_section or in_custom_section
         if not in_any_section and is_custom_section(stripped, i):
             in_args_section = False
             args_variant = ""
@@ -1408,6 +1509,20 @@ def format_docstring_for_rst(docstring: str, indent: str = "") -> List[str]:
             result.append("")
             i += 1
             continue
+
+        # Prázdný řádek ukončí sekci, pokud za ním nepokračuje odsazený obsah sekce; následující text,
+        # doslovný blok (``Příklad::``) i direktiva se pak zpracují jako běžný text mimo sekci.
+        # Prázdný řádek uvnitř sekce (např. mezi argumenty) se vynechá. Sekce Returns, Raises a Yields
+        # skončí u každého prázdného řádku: odsazený odstavec ani ukázka za ním nejsou další položka
+        # (``typ: popis``), a jako běžný text proto zůstanou pokračováním posledního pole.
+        if not stripped and (in_returns_like or (in_any_section and not section_continues(i))):
+            in_args_section = False
+            args_variant = ""
+            in_returns_like = False
+            returns_variant = ""
+            in_status_codes_section = False
+            in_process_section = False
+            in_custom_section = False
 
         # Zpracuje sekce typu Args – převod na Sphinx :param / :ivar (+ :type).
         if in_args_section and stripped:
@@ -1443,9 +1558,6 @@ def format_docstring_for_rst(docstring: str, indent: str = "") -> List[str]:
                         break
                     i += 1
                 continue
-            elif not stripped:
-                in_args_section = False
-                args_variant = ""
 
         # Zpracuje sekci Response Status Codes – formátuje ji jako seznam se zpětnými apostrofy kolem kódů.
         if in_status_codes_section and stripped:
@@ -1472,8 +1584,6 @@ def format_docstring_for_rst(docstring: str, indent: str = "") -> List[str]:
                         break
                     i += 1
                 continue
-            elif not stripped:
-                in_status_codes_section = False
 
         # Handle Process Description section - format as numbered list
         if in_process_section and stripped:
@@ -1500,8 +1610,6 @@ def format_docstring_for_rst(docstring: str, indent: str = "") -> List[str]:
                         break
                     i += 1
                 continue
-            elif not stripped:
-                in_process_section = False
 
         # Zpracuje vlastní sekce – formátuje odrážky a číslované seznamy.
         if in_custom_section and stripped:
@@ -1551,54 +1659,48 @@ def format_docstring_for_rst(docstring: str, indent: str = "") -> List[str]:
                         break
                     i += 1
                 continue
-            elif not stripped:
-                in_custom_section = False
 
         # Returns / Raises / Yields → Sphinx :return, :raises, :yields
-        if in_returns_like:
-            if not stripped:
-                in_returns_like = False
-                returns_variant = ""
-            else:
-                # Ověří, zda to odpovídá formátu typ: popis.
-                # Supports: Type, Type[inner], Type | Type2, Optional[Type], etc.
-                ret_match = re.match(r"^([\w\[\], |]+)\s*:\s*(.*)$", stripped)
-                if ret_match:
-                    ret_type = ret_match.group(1).strip()
-                    ret_desc = ret_match.group(2)
-                    if returns_variant == "Returns:":
-                        result.append(f"{indent}:return: {ret_desc}")
-                        result.append(f"{indent}:rtype: {ret_type}")
-                    elif returns_variant == "Raises:":
-                        result.append(f"{indent}:raises {ret_type}: {ret_desc}")
-                    elif returns_variant == "Yields:":
-                        body = f"*{ret_type}*: {ret_desc}" if ret_desc else f"``{ret_type}``"
-                        result.append(f"{indent}:yields: {body}")
-
-                    # Ověří navazující řádky.
-                    i += 1
-                    while i < len(lines):
-                        next_line = lines[i]
-                        next_stripped = next_line.strip()
-                        if not next_stripped or is_section_keyword(next_stripped):
-                            break
-                        if next_line.startswith("    ") or next_line.startswith("\t"):
-                            # Ověří, zda jde o novou položku typu.
-                            if re.match(r"^\s+[\w\[\], |]+\s*:", next_line):
-                                break
-                            result.append(f"{field_cont}{next_stripped}")
-                        else:
-                            break
-                        i += 1
-                    continue
+        if in_returns_like and stripped:
+            # Ověří, zda to odpovídá formátu typ: popis.
+            # Supports: Type, Type[inner], Type | Type2, Optional[Type], etc.
+            ret_match = re.match(r"^([\w\[\], |]+)\s*:\s*(.*)$", stripped)
+            if ret_match:
+                ret_type = ret_match.group(1).strip()
+                ret_desc = ret_match.group(2)
                 if returns_variant == "Returns:":
-                    result.append(f"{indent}:return: {stripped}")
+                    result.append(f"{indent}:return: {ret_desc}")
+                    result.append(f"{indent}:rtype: {ret_type}")
                 elif returns_variant == "Raises:":
-                    result.append(f"{indent}{stripped}")
+                    result.append(f"{indent}:raises {ret_type}: {ret_desc}")
                 elif returns_variant == "Yields:":
-                    result.append(f"{indent}:yields: {stripped}")
+                    body = f"*{ret_type}*: {ret_desc}" if ret_desc else f"``{ret_type}``"
+                    result.append(f"{indent}:yields: {body}")
+
+                # Ověří navazující řádky.
                 i += 1
+                while i < len(lines):
+                    next_line = lines[i]
+                    next_stripped = next_line.strip()
+                    if not next_stripped or is_section_keyword(next_stripped):
+                        break
+                    if next_line.startswith("    ") or next_line.startswith("\t"):
+                        # Ověří, zda jde o novou položku typu.
+                        if re.match(r"^\s+[\w\[\], |]+\s*:", next_line):
+                            break
+                        result.append(f"{field_cont}{next_stripped}")
+                    else:
+                        break
+                    i += 1
                 continue
+            if returns_variant == "Returns:":
+                result.append(f"{indent}:return: {stripped}")
+            elif returns_variant == "Raises:":
+                result.append(f"{indent}{stripped}")
+            elif returns_variant == "Yields:":
+                result.append(f"{indent}:yields: {stripped}")
+            i += 1
+            continue
 
         # Handle other sections or regular text
         if in_other_section and stripped:
@@ -1610,7 +1712,9 @@ def format_docstring_for_rst(docstring: str, indent: str = "") -> List[str]:
             and not in_process_section
             and not in_custom_section
         ):
-            result.append(f"{indent}{stripped}" if stripped else "")
+            # Běžný text si ponechá relativní odsazení, jinak by se rozpadly volby a obsah direktiv,
+            # pokračování položek seznamu i doslovné bloky.
+            result.append(f"{indent}{line.rstrip()}" if stripped else "")
 
         i += 1
 
@@ -1621,14 +1725,23 @@ def generate_rst_explicit(source_file: Path, module_name: str, module_title: str
     """Vygeneruje soubor RST s explicitním obsahem docstringu.
 
     :param source_file: Cesta k zdrojovému souboru.
-    :param module_name: Plně kvalifikovaný název modulu.
+    :param module_name: Plně kvalifikovaný název modulu; třídy a funkce stránky se v Sphinxu zařadí do něj,
+        takže se stejnojmenné objekty z různých modulů nepřekrývají.
     :param module_title: Název souboru RST.
     :param module_description: Popis modulu.
     :return: Vygenerovaný obsah RST.
     """
     module_doc, classes, functions = extract_docstrings(source_file)
 
-    rst_lines = [module_title, "=" * len(module_title), "", module_description, ""]
+    rst_lines = [
+        module_title,
+        "=" * len(module_title),
+        "",
+        module_description,
+        "",
+        f".. py:currentmodule:: {module_name}",
+        "",
+    ]
 
     if module_doc and module_doc.strip():
         overview = "Přehled modulu"
@@ -1762,44 +1875,32 @@ def generate_rst_for_file(
         return False
 
 
-def generate_index_rst(module_dir_name: str, generated_files: List[str], output_dir: Path) -> bool:
-    """Vygeneruje soubor index.rst s toctree všech vygenerovaných modulů.
+def generate_index_rst(module_dir_name: str, pages: List[str], output_dir: Path) -> bool:
+    """Vygeneruje soubor index.rst s toctree všech stránek modulu.
 
     :param module_dir_name: Název adresáře modulu.
-    :param generated_files: Seznam vygenerovaných názvů souborů Python.
+    :param pages: Názvy stránek modulu bez přípony, které v adresáři zůstaly.
     :param output_dir: Výstupní adresář.
     :return: True v případě úspěchu, False v opačném případě
     """
     global changes_detected
     index_file = output_dir / "index.rst"
 
-    # Sort files in a logical order: models, forms, views, signals, admin, others
+    # Stránky seřadí logicky: models, forms, views, signals, admin, …, ostatní abecedně.
     order = [
-        "models.py",
-        "forms.py",
-        "views.py",
-        "signals.py",
-        "admin.py",
-        "managers.py",
-        "serializers.py",
-        "permissions.py",
-        "filters.py",
-        "widgets.py",
+        "models",
+        "forms",
+        "views",
+        "signals",
+        "admin",
+        "managers",
+        "serializers",
+        "permissions",
+        "filters",
+        "widgets",
     ]
-    sorted_files = []
-
-    # Add files in preferred order
-    for preferred in order:
-        if preferred in generated_files:
-            sorted_files.append(preferred)
-
-    # Add any remaining files
-    for f in sorted(generated_files):
-        if f not in sorted_files:
-            sorted_files.append(f)
-
-    # Vytvoří položky toctree (bez přípony .py)
-    toctree_entries = [f.removesuffix(".py") for f in sorted_files]
+    toctree_entries = [page for page in order if page in pages]
+    toctree_entries += [page for page in sorted(pages) if page not in toctree_entries]
 
     # Module display name
     module_display = module_dir_name.upper()
@@ -1832,12 +1933,52 @@ Dokumentace modulu {module_dir_name}.
         return False
 
 
+def _remove_page(page: Path) -> None:
+    """Smaže stránku RST, vypíše to a nastaví ``changes_detected``, takže hook ohlásí změnu jako u nové stránky.
+
+    :param page: Cesta ke stránce, která se smaže.
+    """
+    global changes_detected
+    page.unlink()
+    changes_detected = True
+    print(f"    - Removed page without source: {page.parent.name}/{page.name}")
+
+
+def remove_stale_pages(output_dir: Path, page_stems: List[str]) -> List[str]:
+    """Smaže stránky RST, ke kterým už ve zdrojích není soubor, a vrátí stránky, které zůstaly.
+
+    Zachová ``index.rst`` a stránky všech zdrojů, které generátor zpracovává, i když se jejich
+    stránku tentokrát nepodařilo vygenerovat. Ostatní soubory ``*.rst`` zbyly po smazaném nebo
+    přeskočeném zdroji: nevede na ně žádný toctree a Sphinx by je hlásil jako osiřelé.
+
+    Index se pak sestaví z vrácených stránek, ne ze zdrojů, jejichž stránka vznikla v tomto běhu:
+    ponechaná stránka zdroje, jehož generování selhalo, tak v indexu zůstane, a stránka, která
+    nevznikla vůbec, se do indexu nedostane.
+
+    :param output_dir: Výstupní adresář jedné skupiny stránek (modul, skripty v ``docs/`` nebo ``scripts/``).
+    :param page_stems: Názvy stránek bez přípony, které patří zpracovaným zdrojům.
+    :return: Seřazené názvy stránek bez přípony, které v adresáři zůstaly, kromě ``index``.
+    """
+    kept = set(page_stems) | {"index"}
+    remaining = []
+    for page in sorted(output_dir.glob("*.rst")):
+        if page.stem not in kept:
+            _remove_page(page)
+        elif page.stem != "index":
+            remaining.append(page.stem)
+    return remaining
+
+
 def process_module(module_dir_name: str, mode: str = "autodoc") -> bool:
     """Zpracuje jeden adresář modulu.
 
+    Index modulu vypíše stránky, které po smazání stránek bez zdroje zůstaly. Nezůstane-li žádná,
+    smaže se i ``index.rst``, takže modul vypadne i z nadřazeného indexu, který uvádí adresáře
+    modulů s ``index.rst``.
+
     :param module_dir_name: Název adresáře modulu.
     :param mode: Režim generování (``autodoc`` nebo ``explicit``).
-    :return: True, pokud byly vygenerovány nějaké soubory.
+    :return: True, pokud modulu zůstala aspoň jedna stránka.
     """
     source_dir = webclient_dir / module_dir_name
     output_dir = output_base_dir / module_dir_name
@@ -1856,6 +1997,7 @@ def process_module(module_dir_name: str, mode: str = "autodoc") -> bool:
 
     generated_files = []
     skipped_files = []
+    page_stems = []
 
     # Získá všechny Python soubory v adresáři modulu.
     py_files = sorted(source_dir.glob("*.py"))
@@ -1878,6 +2020,7 @@ def process_module(module_dir_name: str, mode: str = "autodoc") -> bool:
             continue
 
         # Generate RST
+        page_stems.append(source_file.stem)
         if generate_rst_for_file(source_file, module_dir_name, output_dir, mode):
             generated_files.append(filename)
 
@@ -1887,16 +2030,20 @@ def process_module(module_dir_name: str, mode: str = "autodoc") -> bool:
             if source_file.name in SKIP_FILES or not has_meaningful_code(source_file):
                 skipped_files.append(f"{package}/{source_file.name}")
                 continue
+            page_stems.append(f"{package}.{source_file.stem}")
             if generate_rst_for_file(source_file, module_dir_name, output_dir, mode, package=package):
                 generated_files.append(f"{package}.{source_file.name}")
 
-    # Generate index.rst
-    if generated_files:
-        generate_index_rst(module_dir_name, generated_files, output_dir)
+    pages = remove_stale_pages(output_dir, page_stems)
+    index_file = output_dir / "index.rst"
+    if pages:
+        generate_index_rst(module_dir_name, pages, output_dir)
+    elif index_file.exists():
+        _remove_page(index_file)
 
     vprint(f"    Generated: {len(generated_files)}, Skipped: {len(skipped_files)}")
 
-    return len(generated_files) > 0
+    return bool(pages)
 
 
 def get_all_modules() -> List[str]:
@@ -1913,12 +2060,36 @@ def get_all_modules() -> List[str]:
     return modules
 
 
+def remove_stale_module_dirs(modules: List[str]) -> None:
+    """Smaže stránky RST v adresářích, ke kterým ve webovém klientu není zpracovávaný modul.
+
+    Takový adresář zbyl po smazané nebo přeskočené aplikaci. Nadřazený index se sestavuje z adresářů
+    s ``index.rst``, takže by jeho zastaralé stránky uvedl. Adresář se smaže, pokud v něm po
+    stránkách nic dalšího nezůstalo.
+
+    :param modules: Názvy modulů, jejichž adresáře stránek zůstanou.
+    """
+    if not output_base_dir.is_dir():
+        return
+    for output_dir in sorted(output_base_dir.iterdir()):
+        if not output_dir.is_dir() or output_dir.name in modules:
+            continue
+        for page in sorted(output_dir.glob("*.rst")):
+            _remove_page(page)
+        if not any(output_dir.iterdir()):
+            output_dir.rmdir()
+
+
 def generate_all_modules(mode: str = "autodoc", specific_module: Optional[str] = None) -> bool:
     """Vygeneruje soubory RST pro všechny moduly nebo konkrétní modul.
 
+    V každém běhu pak smaže stránky aplikací, které ze zdrojů zmizely, a přepíše nadřazený index
+    podle adresářů modulů, které mají ``index.rst``. Běh jen pro jeden modul tak nadřazený index
+    nerozbije ani nezúží.
+
     :param mode: Režim generování (``autodoc`` nebo ``explicit``).
     :param specific_module: Konkrétní modul, který se má zpracovat, nebo None pro všechny.
-    :return: True, pokud byla vygenerována nějaká dokumentace.
+    :return: True, pokud má stránky aspoň jeden zpracovaný modul.
     """
     print("Generating documentation for webclient modules")
     vprint(f"Mode: {mode}")
@@ -1958,21 +2129,19 @@ def generate_all_modules(mode: str = "autodoc", specific_module: Optional[str] =
         for m in successful_modules:
             print(f"    - {m}")
 
-    # Update the top-level index only when all modules are (re)processed so the
-    # index stays in sync with whatever modules exist in the webclient tree.
-    if not specific_module:
-        _update_modules_index_rst(successful_modules)
+    # Modul zadaný přes --module zůstane, i když ho get_all_modules nevrací.
+    remove_stale_module_dirs(get_all_modules() + modules)
+    _update_modules_index_rst()
 
     return total_generated > 0
 
 
-def _update_modules_index_rst(processed_modules: List[str]) -> None:
+def _update_modules_index_rst() -> None:
     """Přepíše docs/source/04_django_aplikace/04_02_moduly/index.rst.
 
-    Kategorizuje zpracované moduly na doménové a systémové/integrační.
-    Soubor se zapíše pouze tehdy, pokud se obsah změní.
-
-    :param processed_modules: Seznam názvů modulů úspěšně zpracovaných v tomto běhu.
+    Uvede každý adresář modulu, ve kterém je ``index.rst``, a rozdělí moduly na doménové
+    a systémové/integrační. Index tak odpovídá stránkám, které existují, ať běh zpracoval všechny
+    moduly, nebo jen jeden. Změnu obsahu ohlásí nastavením ``changes_detected``.
     """
     global changes_detected
 
@@ -2007,7 +2176,8 @@ def _update_modules_index_rst(processed_modules: List[str]) -> None:
         "xml_generator",
     }
 
-    module_set = set(processed_modules)
+    module_dirs = output_base_dir.iterdir() if output_base_dir.is_dir() else []
+    module_set = {module_dir.name for module_dir in module_dirs if (module_dir / "index.rst").is_file()}
     domain = sorted(m for m in module_set if m in domain_modules)
     system = sorted(m for m in module_set if m in system_modules)
     other = sorted(m for m in module_set if m not in domain_modules and m not in system_modules)
@@ -2109,16 +2279,16 @@ def generate_rst_for_docs_script(source_file: Path, output_dir: Path, mode: str 
         return False
 
 
-def generate_docs_scripts_index_rst(generated_files: List[str], output_dir: Path) -> bool:
+def generate_docs_scripts_index_rst(pages: List[str], output_dir: Path) -> bool:
     """Vygeneruje index.rst pro dokumentační skripty v docs/.
 
-    :param generated_files: Seznam vygenerovaných názvů souborů Python.
+    :param pages: Názvy stránek skriptů bez přípony, které v adresáři zůstaly.
     :param output_dir: Výstupní adresář.
     :return: True v případě úspěchu, False v opačném případě.
     """
     global changes_detected
     index_file = output_dir / "index.rst"
-    toctree_entries = [f.replace(".py", "") for f in sorted(generated_files)]
+    toctree_entries = sorted(pages)
 
     index_content = """Dokumentační skripty
 ====================
@@ -2162,6 +2332,7 @@ def generate_docs_scripts_docs(mode: str = "autodoc") -> bool:
 
     generated_files = []
     skipped_files = []
+    page_stems = []
 
     py_files = sorted(docs_dir.glob("*.py"))
     if not py_files:
@@ -2177,11 +2348,12 @@ def generate_docs_scripts_docs(mode: str = "autodoc") -> bool:
             skipped_files.append(source_file.name)
             continue
 
+        page_stems.append(source_file.stem)
         if generate_rst_for_docs_script(source_file, output_dir, mode):
             generated_files.append(source_file.name)
 
-    if generated_files:
-        generate_docs_scripts_index_rst(generated_files, output_dir)
+    # Index se zapíše vždy, i prázdný: odkazuje na něj ručně psaný ``03_vyvoj/index.rst``.
+    generate_docs_scripts_index_rst(remove_stale_pages(output_dir, page_stems), output_dir)
 
     vprint(f"  Generated: {len(generated_files)}, Skipped: {len(skipped_files)}")
     return len(generated_files) > 0
@@ -2283,7 +2455,7 @@ Automaticky generovaná dokumentace skriptu ``scripts/{source_file.name}``.
 def generate_project_scripts_index_rst(toctree_entries: List[str], output_dir: Path) -> bool:
     """Vygeneruje index.rst pro skripty v adresáři scripts/.
 
-    :param toctree_entries: Parametr ``toctree_entries`` předává se do volání ``sorted()``.
+    :param toctree_entries: Názvy stránek souborů bez přípony, které v adresáři zůstaly.
     :param output_dir: Parametr ``output_dir`` slouží jako vstup pro logiku funkce ``generate_project_scripts_index_rst``.
     :return: Vrací hodnotu typu ``bool`` podle vyhodnocení podmínek.
     """
@@ -2291,7 +2463,7 @@ def generate_project_scripts_index_rst(toctree_entries: List[str], output_dir: P
     index_file = output_dir / "index.rst"
 
     index_content = """Projektové skripty
-=================
+==================
 
 Tato sekce obsahuje automaticky generovanou dokumentaci souborů v adresáři ``scripts/``.
 
@@ -2338,13 +2510,13 @@ def generate_project_scripts_docs() -> bool:
         vprint("  ⊝ No files found in scripts/")
         return False
 
-    for source_file in script_files:
-        doc_name = get_script_doc_name(source_file.name)
+    page_stems = [get_script_doc_name(source_file.name) for source_file in script_files]
+    for source_file, doc_name in zip(script_files, page_stems):
         if generate_rst_for_project_script(source_file, output_dir):
             generated_entries.append(doc_name)
 
-    if generated_entries:
-        generate_project_scripts_index_rst(generated_entries, output_dir)
+    # Index se zapíše vždy, i prázdný: odkazuje na něj ručně psaný ``03_vyvoj/index.rst``.
+    generate_project_scripts_index_rst(remove_stale_pages(output_dir, page_stems), output_dir)
 
     vprint(f"  Generated: {len(generated_entries)}, Skipped: {len(script_files) - len(generated_entries)}")
     return len(generated_entries) > 0
@@ -2564,14 +2736,15 @@ class DockerImageScanner:
 
     @staticmethod
     def _base_image(full_tag: str) -> str:
-        """Vrátí základní název image bez tagu.
+        """Vrátí základní název image bez tagu a bez případného digestu.
 
-        :param full_tag: Plný tag image (např. ``redis:8.4.0``).
+        :param full_tag: Plný tag image (např. ``redis:8.4.0`` nebo ``redis:8.4.0@sha256:…``).
         :type full_tag: str
         :return: Název image bez tagu (např. ``redis``).
         :rtype: str
         """
-        return full_tag.rsplit(":", 1)[0] if ":" in full_tag else full_tag
+        reference = _strip_digest(full_tag)
+        return reference.rsplit(":", 1)[0] if ":" in reference else reference
 
 
 def _parse_compose_versions(project_root: Path) -> Dict[str, str]:
@@ -2734,7 +2907,8 @@ def generate_docker_images_rst() -> bool:
         "   nebo ``python docs/licenses/convert_to_rst.py``.",
         "",
     ]
-    new_content = "\n".join(banner_lines) + "Docker images\n=============\n\n" + "\n".join(content_lines) + "\n"
+    # Komentář banneru musí od nadpisu oddělovat prázdný řádek, jinak docutils ohlásí neukončený blok.
+    new_content = "\n".join(banner_lines) + "\nDocker images\n=============\n\n" + "\n".join(content_lines) + "\n"
 
     if check_content_changed(new_content, output_file):
         output_file.parent.mkdir(parents=True, exist_ok=True)
@@ -2827,17 +3001,29 @@ def _build_image_block(
     return lines
 
 
-def _extract_version(full_tag: str) -> str:
-    """Extrahuje verzi tagu z plného tagu Docker image.
+def _strip_digest(full_tag: str) -> str:
+    """Odstraní z odkazu na image připnutý digest, aby tag zůstal čitelný.
 
-    :param full_tag: Plný tag image (např. ``redis:8.4.0``).
+    :param full_tag: Odkaz na image, případně ve tvaru ``název:tag@sha256:…``.
+    :type full_tag: str
+    :return: Odkaz bez části za ``@``.
+    :rtype: str
+    """
+    return full_tag.split("@", 1)[0]
+
+
+def _extract_version(full_tag: str) -> str:
+    """Extrahuje verzi tagu z plného tagu Docker image; připnutý digest ignoruje.
+
+    :param full_tag: Plný tag image (např. ``redis:8.4.0`` nebo ``redis:8.4.0@sha256:…``).
     :type full_tag: str
     :return: Verze tagu (např. ``8.4.0``), nebo ``latest`` pokud tag není přítomen.
     :rtype: str
     """
     if not full_tag:
         return ""
-    return full_tag.rsplit(":", 1)[-1] if ":" in full_tag else "latest"
+    reference = _strip_digest(full_tag)
+    return reference.rsplit(":", 1)[-1] if ":" in reference else "latest"
 
 
 BEGIN_MARKER = ".. BEGIN GENERATED NODEJS LIBRARIES"
@@ -3277,6 +3463,200 @@ def insert_generated_block(
     return block + "\n" + content
 
 
+GITHUB_ACTIONS_BEGIN = ".. BEGIN GENERATED GITHUB ACTIONS"
+GITHUB_ACTIONS_END = ".. END GENERATED GITHUB ACTIONS"
+ACTION_PIN = re.compile(r"[\w.-]+/[\w.-]+(?:/[\w.-]+)*@[0-9a-f]{40}\Z", re.ASCII)
+ACTION_VERSION = re.compile(r"#\s*(v\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)(?:\s|$)")
+
+
+@dataclass(frozen=True)
+class WorkflowAction:
+    """Ověřený tvar externího odkazu a jeho umístění ve zdroji workflow."""
+
+    action: str
+    commit: str
+    version: str
+    filename: str
+    line: int
+
+
+def mapping_value(node, key):
+    """Vrátí položku YAML mapy bez převodu klíče ``on`` na boolean.
+
+    :param node: Uzel mapy nebo jiný YAML uzel.
+    :param key: Hledaný název položky.
+    :return: Uzel hodnoty, nebo ``None`` při chybějící položce.
+    """
+    if isinstance(node, MappingNode):
+        return next((value for name, value in node.value if name.value == key), None)
+    return None
+
+
+def action_nodes(document):
+    """Vybere volání akcí a reusable workflows, nikoli text shellu.
+
+    :param document: Kořen parsovaného workflow.
+    :return: Iterátor uzlů ``uses`` na úrovni jobů a jejich kroků.
+    """
+    jobs = mapping_value(document, "jobs")
+    if not isinstance(jobs, MappingNode):
+        return
+    for _, job in jobs.value:
+        reference = mapping_value(job, "uses")
+        if reference is not None:
+            yield reference
+        steps = mapping_value(job, "steps")
+        if isinstance(steps, SequenceNode):
+            for step in steps.value:
+                reference = mapping_value(step, "uses")
+                if reference is not None:
+                    yield reference
+
+
+def parse_workflow_actions(text: str, filename: str = "workflow.yml") -> List[WorkflowAction]:
+    """Načte externí akce s úplným SHA a skutečným komentářem vydání.
+
+    :param text: Úplný zdroj workflow v YAML.
+    :param filename: Název zdroje uváděný v záznamech a diagnostice.
+    :return: Odkazy v pořadí zdroje; lokální volání jsou vynechána.
+    :raises ValueError: Při neplatném YAML, mutabilním odkazu či chybějící verzi.
+    """
+    try:
+        document = yaml.compose(text, Loader=yaml.BaseLoader)
+        scalars = [token for token in yaml.scan(text, Loader=yaml.BaseLoader) if isinstance(token, ScalarToken)]
+    except yaml.YAMLError as exc:
+        mark = getattr(exc, "problem_mark", None)
+        line = mark.line + 1 if mark else 1
+        raise ValueError(f"{filename}:{line}: invalid workflow YAML: {exc}") from exc
+    errors = []
+    pending = [document]
+    visited = set()
+    while pending:
+        node = pending.pop()
+        if id(node) in visited:
+            continue
+        visited.add(id(node))
+        if isinstance(node, MappingNode):
+            keys = set()
+            for key, value in node.value:
+                if isinstance(key, ScalarNode):
+                    if key.value in keys:
+                        errors.append(f"{filename}:{key.start_mark.line + 1}: duplicate YAML key {key.value!r}")
+                    keys.add(key.value)
+                pending.append(value)
+        elif isinstance(node, SequenceNode):
+            pending.extend(node.value)
+    if errors:
+        raise ValueError("\n".join(errors))
+
+    nodes = list(action_nodes(document))
+    external_by_line = {}
+    for node in nodes:
+        if isinstance(node, ScalarNode) and not node.value.startswith("./"):
+            external_by_line.setdefault(node.end_mark.line, set()).add(id(node))
+    references = []
+    for node in nodes:
+        line = node.start_mark.line + 1
+        location = f"{filename}:{line}"
+        if isinstance(node, ScalarNode) and node.value.startswith("./"):
+            continue
+        if not isinstance(node, ScalarNode) or not ACTION_PIN.fullmatch(node.value):
+            errors.append(f"{location}: external uses must be owner/repository[/path]@<40-character SHA>")
+            continue
+        if node.start_mark.line != node.end_mark.line:
+            errors.append(f"{location}: external uses and its release comment must be on one line")
+            continue
+        if len(external_by_line.get(node.end_mark.line, ())) > 1:
+            errors.append(f"{location}: ambiguous release comment shared by multiple external uses on one line")
+            continue
+        # Komentář musí být skutečný YAML komentář, ne část dalšího řetězce.
+        end = text.find("\n", node.end_mark.index)
+        end = len(text) if end < 0 else end
+        comment = ""
+        for match in re.finditer("#", text[node.end_mark.index : end]):
+            position = node.end_mark.index + match.start()
+            if not any(token.start_mark.index <= position < token.end_mark.index for token in scalars):
+                comment = text[position:end]
+                break
+        version = ACTION_VERSION.match(comment)
+        if not version:
+            errors.append(f"{location}: missing same-line release version comment (# vX.Y.Z)")
+            continue
+        action, commit = node.value.rsplit("@", 1)
+        references.append(WorkflowAction(action, commit, version.group(1), filename, line))
+    if errors:
+        raise ValueError("\n".join(errors))
+    return references
+
+
+def action_reference_errors(text: str, filename: str = "workflow.yml") -> List[str]:
+    """Vrátí diagnostiku stejného parseru, který používá inventář.
+
+    :param text: Úplný zdroj workflow v YAML.
+    :param filename: Název uváděný v diagnostice spolu s číslem řádku.
+    :return: Seznam chyb; existenci SHA v upstream repozitáři neověřuje.
+    """
+    try:
+        parse_workflow_actions(text, filename)
+    except ValueError as exc:
+        return str(exc).splitlines()
+    return []
+
+
+def generate_github_actions_rst() -> bool:
+    """Obnoví inventář GitHub Actions ze skutečných YAML odkazů bez síťových volání.
+
+    :return: True po úspěšném zpracování včetně prázdného inventáře.
+    :raises ValueError: Při neplatném workflow nebo odkazu; dokumentaci nepřepíše.
+    """
+    global changes_detected
+    inventory = {}
+    for path in sorted((project_root / ".github/workflows").glob("*")):
+        if path.suffix not in (".yml", ".yaml"):
+            continue
+        filename = path.relative_to(project_root).as_posix()
+        for ref in parse_workflow_actions(path.read_text(encoding="utf-8"), filename):
+            key = (ref.action, ref.commit, ref.version)
+            inventory.setdefault(key, set()).add(f"{ref.filename}:{ref.line}")
+    lines = [
+        GITHUB_ACTIONS_BEGIN,
+        "",
+        ".. list-table:: Aktivní externí GitHub Actions",
+        "   :header-rows: 1",
+        "",
+        "   * - Akce",
+        "     - Vlastník",
+        "     - Vydání",
+        "     - Commit a zdroj",
+        "     - Workflow",
+    ]
+    for (action, commit, version), locations in sorted(inventory.items()):
+        owner, repository, *subpath = action.split("/")
+        upstream = f"https://github.com/{owner}/{repository}"
+        source = f"{upstream}/tree/{commit}" + ("/" + "/".join(subpath) if subpath else "")
+        lines.extend(
+            [
+                f"   * - ``{action}``",
+                f"     - `{owner} <https://github.com/{owner}>`__",
+                f"     - `{version} <{upstream}/releases/tag/{version}>`__",
+                f"     - `{commit} <{source}>`__",
+                "     - " + ", ".join(f"``{location}``" for location in sorted(locations)),
+            ]
+        )
+    if not inventory:
+        # Prázdná list-table bez datových řádků není platná RST tabulka.
+        lines = [GITHUB_ACTIONS_BEGIN, "", "Žádné aktivní externí akce."]
+    block = "\n".join([*lines, "", GITHUB_ACTIONS_END, ""])
+    output_file = docs_dir / "source/12_zavislosti/github_actions.rst"
+    content = output_file.read_text(encoding="utf-8") if output_file.exists() else ""
+    updated = insert_generated_block(content, block, GITHUB_ACTIONS_BEGIN, GITHUB_ACTIONS_END)
+    if check_content_changed(updated, output_file):
+        output_file.parent.mkdir(parents=True, exist_ok=True)
+        output_file.write_text(updated, encoding="utf-8")
+        changes_detected = True
+    return True
+
+
 def generate_js_libraries_rst() -> bool:
     """Vygeneruje tabulku Node.js JavaScript knihoven pro javascript_knihovny.rst.
 
@@ -3352,6 +3732,21 @@ def generate_js_libraries_rst() -> bool:
     return True
 
 
+def generate_dependency_docs() -> None:
+    """Obnoví generované stránky závislostí v ``docs/source/12_zavislosti/``.
+
+    Postupně obnoví stránku Docker image, stránku JavaScript knihoven a inventář
+    GitHub Actions. Volá ji plný běh generátoru i volba ``--dependency-docs-only``,
+    kterou pre-commit CI spouští před hooky; změněný soubor nastaví
+    ``changes_detected``.
+
+    :raises ValueError: Při neplatném odkazu na externí akci ve workflow; inventář se nepřepíše.
+    """
+    generate_docker_images_rst()
+    generate_js_libraries_rst()
+    generate_github_actions_rst()
+
+
 def main() -> None:
     """Hlavní funkce pro spuštění generátoru dokumentace."""
     parser = argparse.ArgumentParser(description="Generate Sphinx documentation for Django modules in webclient/")
@@ -3365,9 +3760,12 @@ def main() -> None:
         help="Specific module to process (e.g., 'adb', 'core'). If not specified, processes all modules.",
     )
     parser.add_argument(
-        "--docker-images-only",
+        "--dependency-docs-only",
         action="store_true",
-        help="Only regenerate docs/source/12_zavislosti/docker_images.rst (compose + docker_images_meta.yaml).",
+        help=(
+            "Only regenerate the dependency pages in docs/source/12_zavislosti/ "
+            "(Docker images, JavaScript libraries, GitHub Actions inventory)."
+        ),
     )
     parser.add_argument(
         "--verbose",
@@ -3378,8 +3776,8 @@ def main() -> None:
     global VERBOSE
     VERBOSE = args.verbose
 
-    if args.docker_images_only:
-        generate_docker_images_rst()
+    if args.dependency_docs_only:
+        generate_dependency_docs()
         if changes_detected:
             print("\n⚠ Documentation changes detected!")
             print("The documentation files have been updated.")
@@ -3413,11 +3811,8 @@ def main() -> None:
     # Generate export structure documentation
     generate_export_structure_rst()
 
-    # Generate Docker images documentation
-    generate_docker_images_rst()
-
-    # Generate Node.js JavaScript libraries documentation
-    generate_js_libraries_rst()
+    # Docker image, JavaScript knihovny a inventář GitHub Actions obnoví i hook.
+    generate_dependency_docs()
 
     # Build documentation if requested
     if args.build:

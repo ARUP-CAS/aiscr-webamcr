@@ -158,6 +158,7 @@ class Command(BaseCommand):
     - uložené hodnoty ``doi`` a ``igsn`` na prefix cílové instance.
 
     Parametry:
+
     - --potvrzuji-testovaci-server: Povinné potvrzení, že běh míří na testovací server.
     - --ocekavana-databaze: Název databáze, se kterým se musí shodovat cílová databáze.
     - --dry-run: Pouze vypíše počty dotčených záznamů, nic neuloží. U sekce
@@ -171,6 +172,7 @@ class Command(BaseCommand):
     - --seed: Zrno generátoru náhody pro reprodukovatelný běh.
 
     Poznámka:
+
     - Záznamy se zapisují přes ``QuerySet.update()`` a ``bulk_update`` se
       zapnutým ``suppress_signal``, takže nevznikají zápisy do Fedory ani
       záznamy v historii. Metadata se stejně generují znovu až po anonymizaci.
@@ -214,10 +216,10 @@ class Command(BaseCommand):
 
     Příklady použití::
 
-    python manage.py anonymizace_dat --potvrzuji-testovaci-server --dry-run
-    python manage.py anonymizace_dat --potvrzuji-testovaci-server
-    python manage.py anonymizace_dat --potvrzuji-testovaci-server --jen uzivatele,logy
-    python manage.py anonymizace_dat --potvrzuji-testovaci-server --jen geometrie --min-posun-m 250
+        python manage.py anonymizace_dat --potvrzuji-testovaci-server --dry-run
+        python manage.py anonymizace_dat --potvrzuji-testovaci-server
+        python manage.py anonymizace_dat --potvrzuji-testovaci-server --jen uzivatele,logy
+        python manage.py anonymizace_dat --potvrzuji-testovaci-server --jen geometrie --min-posun-m 250
     """
 
     help = "Anonymizuje data v databázi testovacího serveru po migraci z produkce."

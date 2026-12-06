@@ -3,6 +3,8 @@ CORE db_copy.config
 
 Modul db_copy.config.
 
+.. py:currentmodule:: core.db_copy.config
+
 Přehled modulu
 --------------
 

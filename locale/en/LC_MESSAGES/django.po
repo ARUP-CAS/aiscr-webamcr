@@ -757,6 +757,10 @@ msgid "arch_z.filters.ArchZaznamFilter.ident_cely.label"
 msgstr "ID"
 
 #: arch_z/filters.py:132
+msgid "arch_z.filters.ArchZaznamFilter.oblast.label"
+msgstr "Territorial jurisdiction"
+
+#: arch_z/filters.py:132
 msgid "arch_z.filters.ArchZaznamFilter.pristupnost.label"
 msgstr "Accessibility"
 
@@ -6632,7 +6636,7 @@ msgstr "Original material"
 
 #: dokument/filters.py:660
 msgid "dokument.filters.dokumentFilter.uzemniPrislusnost.label"
-msgstr "Region"
+msgstr "Territorial jurisdiction"
 
 #: dokument/filters.py:662
 msgid "dokument.filters.dokumentFilter.uzemniPrislusnost.M.option"
@@ -11449,6 +11453,10 @@ msgstr "Identification number of the find within the organisation."
 #: pas/forms.py:112
 msgid "pas.forms.potvrditNalezForm.predanoOrganizace.tooltip"
 msgstr "The organisation where the find will be permanently stored."
+
+#: pas/forms.py:151
+msgid "pas.forms.potvrditNalezForm.predanoOrganizace.prefillNotice"
+msgstr "Prefilled from the project's organisation."
 
 #: pas/forms.py:113
 msgid "pas.forms.potvrditNalezForm.pristupnost.tooltip"

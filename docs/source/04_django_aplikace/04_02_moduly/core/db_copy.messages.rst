@@ -3,6 +3,8 @@ CORE db_copy.messages
 
 Modul db_copy.messages.
 
+.. py:currentmodule:: core.db_copy.messages
+
 Přehled modulu
 --------------
 

@@ -33,7 +33,7 @@ class Command(BaseCommand):
 
     Příklady použití::
 
-    python manage.py check_pian_properties
+        python manage.py check_pian_properties
     """
 
     help = _("core.management.commands.check_pian_properties.Command.help")

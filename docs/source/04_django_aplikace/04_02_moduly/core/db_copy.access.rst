@@ -3,6 +3,8 @@ CORE db_copy.access
 
 Modul db_copy.access.
 
+.. py:currentmodule:: core.db_copy.access
+
 Přehled modulu
 --------------
 

@@ -3,6 +3,8 @@ PAS tables
 
 Modul tables.
 
+.. py:currentmodule:: pas.tables
+
 Třídy
 ------
 

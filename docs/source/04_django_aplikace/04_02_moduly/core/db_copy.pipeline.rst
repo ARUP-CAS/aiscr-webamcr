@@ -3,6 +3,8 @@ CORE db_copy.pipeline
 
 Modul db_copy.pipeline.
 
+.. py:currentmodule:: core.db_copy.pipeline
+
 Přehled modulu
 --------------
 
@@ -11,17 +13,17 @@ Sestavení schématu kopie DB z jednoho snapshotu produkce a jeho zveřejnění.
 Postup:
 
 1. Smažou se označená pracovní a vyřazená schémata, která zanechaly přerušené běhy; běh drží zámek
-importu, takže je žádný jiný běh nepoužívá. Schéma, které ještě drží čtenář, zůstane do příštího
-běhu a běh ho ohlásí upozorněním s jeho názvem.
+   importu, takže je žádný jiný běh nepoužívá. Schéma, které ještě drží čtenář, zůstane do příštího
+   běhu a běh ho ohlásí upozorněním s jeho názvem.
 2. Vedoucí spojení do produkce otevře transakci ``REPEATABLE READ READ ONLY`` a exportuje snapshot.
 3. Pracovní spojení převezmou snapshot (``SET TRANSACTION SNAPSHOT``) a každou tabulku přenesou
-proudově z ``COPY (dotaz) TO STDOUT`` do ``COPY ... FROM STDIN`` v pracovním schématu cílové DB.
+   proudově z ``COPY (dotaz) TO STDOUT`` do ``COPY ... FROM STDIN`` v pracovním schématu cílové DB.
 4. Do pracovního schématu se doplní primární a cizí klíče, indexy cizích klíčů, pohledy rozšířené
-varianty a metadata běhu.
+   varianty a metadata běhu.
 5. Zveřejnění je jedna transakce přejmenování schémat s časovým limitem zámků; čtenáři do té doby
-vidí předchozí verzi. Těsně před potvrzením se znovu ověří zámek importu: běh, který ho ztratil,
-transakci odvolá a nic nezveřejní. Potvrzením této transakce je běh úspěšný; následné smazání
-vyřazeného schématu je jen úklid, jehož selhání se ohlásí jako upozornění.
+   vidí předchozí verzi. Těsně před potvrzením se znovu ověří zámek importu: běh, který ho ztratil,
+   transakci odvolá a nic nezveřejní. Potvrzením této transakce je běh úspěšný; následné smazání
+   vyřazeného schématu je jen úklid, jehož selhání se ohlásí jako upozornění.
 
 Chyby PostgreSQL se logují jen souhrnem z :func:`error_summary`: text chyby může citovat hodnoty
 řádků produkce.

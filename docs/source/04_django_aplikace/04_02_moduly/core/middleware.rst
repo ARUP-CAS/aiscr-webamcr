@@ -3,6 +3,8 @@ CORE middleware
 
 Modul middleware.
 
+.. py:currentmodule:: core.middleware
+
 Třídy
 ------
 

@@ -3,6 +3,8 @@ Skript pre_commit_report.py
 
 Automaticky generovaná dokumentace skriptu ``scripts/pre_commit_report.py``.
 
+.. py:currentmodule:: scripts.pre_commit_report
+
 Přehled modulu
 --------------
 
@@ -15,7 +17,7 @@ Metadata workflow a diagnostický text se předávají pouze přes proměnné pr
 Funkce
 ------
 
-.. py:function:: git_output()
+.. py:function:: git_output(*args)
 
    Načte údaje indexu bez shellové interpolace a závislosti na locale.
 

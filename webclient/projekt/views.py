@@ -654,12 +654,12 @@ def _lock_projekt_nowait(projekt: Projekt, check_stav: bool = True) -> Projekt:
     Čekání by skončilo po ``statement_timeout`` a Fedora transakce otevřená před zápisem by zůstala viset,
     proto se zámek bere před vytvořením Fedora transakce a bez čekání.
 
-    :param projekt: Projekt načtený dříve v požadavku; z něj se použije ``pk``, ``ident_cely`` a ``stav``.
-    :param check_stav: Pokud je ``True``, ověří se, že stav projektu pod zámkem odpovídá stavu načtenému dříve.
-    :return: Čerstvě načtený projekt zamčený do konce transakce požadavku.
     Zamykací dotaz běží ve vlastním savepointu: při ``ATOMIC_REQUESTS`` by jeho selhání (``55P03``) jinak
     nechalo transakci celého požadavku přerušenou a další přístup do DB by selhal.
 
+    :param projekt: Projekt načtený dříve v požadavku; z něj se použije ``pk``, ``ident_cely`` a ``stav``.
+    :param check_stav: Pokud je ``True``, ověří se, že stav projektu pod zámkem odpovídá stavu načtenému dříve.
+    :return: Čerstvě načtený projekt zamčený do konce transakce požadavku.
     :raises _ProjektNedostupnyError: Pokud řádek drží jiná transakce, projekt mezitím někdo smazal
         nebo se jeho stav změnil.
     """
@@ -1344,8 +1344,8 @@ def archivovat(request, ident_cely):
                 return JsonResponse({"redirect": reverse("projekt:detail", kwargs={"ident_cely": ident_cely})})
         except (DoiWriteError, FedoraError) as err:
             logger.info("projekt.views.archivovat.post_error", extra={"error": err, "ident_cely": projekt.ident_cely})
-            transaction.set_rollback(True)
             fedora_transaction.rollback_transaction()
+            # Kompenzace čtou z DB (``refresh_from_db``), proto musí proběhnout před ``set_rollback(True)``.
             for item in projekt_casti_dokumentu:
                 item: DokumentCast
                 if item.dokument.doi and item.dokument.stav == D_STAV_ARCHIVOVANY:
@@ -1354,6 +1354,7 @@ def archivovat(request, ident_cely):
                 item: SamostatnyNalez
                 if item.igsn and item.stav == SN_ARCHIVOVANY:
                     item.igsn_update(False, True)
+            transaction.set_rollback(True)
         return JsonResponse({"redirect": reverse("projekt:detail", kwargs={"ident_cely": ident_cely})})
     else:
         warnings = projekt.check_pred_archivaci()

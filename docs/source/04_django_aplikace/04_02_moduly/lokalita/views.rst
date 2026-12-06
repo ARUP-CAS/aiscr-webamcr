@@ -3,6 +3,8 @@ LOKALITA views
 
 Definice views.
 
+.. py:currentmodule:: lokalita.views
+
 Třídy
 ------
 

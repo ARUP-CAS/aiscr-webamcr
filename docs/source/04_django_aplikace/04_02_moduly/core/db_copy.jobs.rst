@@ -3,6 +3,8 @@ CORE db_copy.jobs
 
 Modul db_copy.jobs.
 
+.. py:currentmodule:: core.db_copy.jobs
+
 Přehled modulu
 --------------
 

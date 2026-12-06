@@ -3,40 +3,56 @@ Skript generate_selenium_test_docs
 
 Dokumentace skriptu ``docs/generate_selenium_test_docs.py``.
 
+.. py:currentmodule:: docs.generate_selenium_test_docs
+
 Přehled modulu
 --------------
 
 Generátor dokumentace Selenium testů z Google‑style docstringů.
 
 Pravidla:
+
 - Každá testovací metoda Selenium (funkce začínající na `test_`) musí mít docstring.
 - Docstring musí obsahovat alespoň sekce `Steps:` a `Expected:` (neprázdné).
 - Testy se grupují podle Django appky (adresář před `/tests/`) a řadí podle čísla testu.
 - Výstup do RST:
-(A) Přehledová tabulka s odkazy na jednotlivé testy (bez sloupce „popis“ – popis je v tooltipu),
-(B) detailní textová dokumentace ke každému testu.
+
+  (A) Přehledová tabulka s odkazy na jednotlivé testy (bez sloupce „popis“ – popis je v tooltipu),
+  (B) detailní textová dokumentace ke každému testu.
 
 Přehledová tabulka:
+
 - Test č.
 - Modul
 - Uživ. role (pokud je rolí více, každá se vypíše na vlastní řádek)
 - Název (odkaz; krátký popis se zobrazí po najetí myší)
 
-Doporučený formát docstringu (Google‑style):
+Doporučený formát docstringu (Google‑style)::
 
+    def test_001_neco(self):
+        """Test 001 Krátký název scénáře.
 
-**def test_001_neco(self):**
+        Krátký popis (volitelné) – text mezi názvem a první sekcí se používá jako tooltip v přehledu.
 
-- Uživatel je přihlášen.
-- Libovolná data, která pomůžou test reprodukovat.
-1. Udělej toto
-2. Udělej tamto
-- Něco se stane
+        Role:
+            Archeolog, Archivář
 
-**Poznámky:**
+        Preconditions:
+            - Uživatel je přihlášen.
 
-- Volitelné poznámky
-"""
+        TestData:
+            - Libovolná data, která pomůžou test reprodukovat.
+
+        Steps:
+            1. Udělej toto
+            2. Udělej tamto
+
+        Expected:
+            - Něco se stane
+
+        Notes:
+            - Volitelné poznámky
+        """
 
 Třídy
 ------

@@ -3,6 +3,8 @@ HISTORIE filtry
 
 Definice filtrů.
 
+.. py:currentmodule:: historie.filters
+
 Třídy
 ------
 

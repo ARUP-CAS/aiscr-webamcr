@@ -3,6 +3,8 @@ XML_GENERATOR tests
 
 Modul tests.
 
+.. py:currentmodule:: xml_generator.tests
+
 Přehled modulu
 --------------
 

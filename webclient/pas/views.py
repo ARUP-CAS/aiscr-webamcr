@@ -498,6 +498,9 @@ def edit_ulozeni(request, ident_cely):
     Funkce pohledu pro editaci uložení samostatného nálezu pomocí modalu.
 
     Pole ``predano_organizace`` je zobrazeno jako editovatelné; archeolog může zvolit cílovou organizaci (muzeum) nezávisle na organizaci projektu.
+    Při otevření modalu (GET) se prázdné pole předvyplní organizací projektu, pokud je tato organizace typu muzeum
+    (``SamostatnyNalez.navrh_predano_organizace()``), a pod polem se zobrazí upozornění. Předvyplnění nic
+    neukládá; uloží se až hodnota odeslaná formulářem (POST).
 
     :param request: Parametr ``request`` se předává do volání ``check_stav_changed()``, ``PotvrditNalezForm()``, pracuje se s atributy ``method``, ``POST``, ovlivňuje větvení podmínek, vstupuje do návratové hodnoty.
     :param ident_cely: Parametr ``ident_cely`` se předává do volání ``get_object_or_404()``, ``JsonResponse()``, vstupuje do návratové hodnoty.
@@ -536,6 +539,7 @@ def edit_ulozeni(request, ident_cely):
             predano_required=predano_required,
             initial={"old_stav": sn.stav},
             predano_hidden=False,
+            predano_prefill=True,
             prefix="edit-ulozeni",
         )
     context = {
@@ -578,19 +582,26 @@ def vratit(request, ident_cely):
             duvod = form.cleaned_data["reason"]
             fedora_transaction = sn.create_transaction(request.user, SAMOSTATNY_NALEZ_VRACEN)
             try:
-                if sn.stav == SN_ARCHIVOVANY:
-                    sn.igsn_hide()
-                sn.set_vracen(request.user, sn.stav - 1, duvod)
-                sn.close_active_transaction_when_finished = True
-                sn.save()
-                Mailer.send_en03_en04(samostatny_nalez=sn, reason=duvod)
-                return JsonResponse({"redirect": reverse("pas:detail", kwargs={"ident_cely": ident_cely})})
+                with transaction.atomic():
+                    if sn.stav == SN_ARCHIVOVANY:
+                        sn.igsn_hide()
+                    sn.set_vracen(request.user, sn.stav - 1, duvod)
+                    sn.close_active_transaction_when_finished = True
+                    sn.save()
+                    Mailer.send_en03_en04(samostatny_nalez=sn, reason=duvod)
+                    return JsonResponse({"redirect": reverse("pas:detail", kwargs={"ident_cely": ident_cely})})
             except (DoiWriteError, FedoraError) as err:
                 logger.info("pas.views.vratit.error", extra={"error": err})
-                transaction.set_rollback(True)
                 fedora_transaction.rollback_transaction()
                 if isinstance(err, FedoraError):
-                    sn.igsn_publish(False)
+                    # Savepoint z ``atomic()`` je odrolovaný, záznam v paměti ale nese stav změněný před chybou
+                    # (``set_vracen``). Publikace serializuje z DB a musí proběhnout před ``set_rollback(True)``.
+                    # ``igsn_publish`` stav nekontroluje a u nenalezeného záznamu by IGSN rovnou vytvořila a
+                    # zveřejnila; obnovuje se proto jen IGSN, které před vrácením skrýval ``igsn_hide``.
+                    sn.refresh_from_db()
+                    if sn.stav == SN_ARCHIVOVANY:
+                        sn.igsn_publish(False)
+                transaction.set_rollback(True)
             return JsonResponse({"redirect": reverse("pas:detail", kwargs={"ident_cely": ident_cely})})
         else:
             logger.info("pas.views.vratit.form_invalid", extra={"error": hodnota_pro_log(form.errors)})
@@ -676,7 +687,10 @@ def potvrdit(request, ident_cely):
     """
     Funkce pohledu pro potvrzení samostatného nálezu pomocí modalu.
 
-    Při potvrzení zobrazí formulář včetně pole ``predano_organizace``, které archeolog může vyplnit výběrem cílové organizace. Hodnota není odvozena od organizace projektu, ale uložena přímo z formuláře.
+    Při potvrzení zobrazí formulář včetně pole ``predano_organizace``, které archeolog může vyplnit výběrem cílové organizace.
+    Při otevření modalu (GET) se prázdné pole předvyplní organizací projektu, pokud je tato organizace typu muzeum
+    (``SamostatnyNalez.navrh_predano_organizace()``), a pod polem se zobrazí upozornění. Předvyplnění nic
+    neukládá; uloží se hodnota odeslaná formulářem (POST), kterou uživatel může před odesláním změnit.
 
     :param request: Parametr ``request`` se předává do volání ``add_message()``, ``check_stav_changed()``, pracuje se s atributy ``session``, ``method``, ovlivňuje větvení podmínek, vstupuje do návratové hodnoty.
     :param ident_cely: Parametr ``ident_cely`` se předává do volání ``get_object_or_404()``, ``JsonResponse()``, vstupuje do návratové hodnoty.
@@ -721,6 +735,7 @@ def potvrdit(request, ident_cely):
             initial={"old_stav": sn.stav},
             predano_hidden=False,
             predano_required=True,
+            predano_prefill=True,
             prefix="potvrdit",
         )
     context = {
@@ -776,10 +791,10 @@ def archivovat(request, ident_cely):
             return JsonResponse({"redirect": reverse("pas:detail", kwargs={"ident_cely": ident_cely})})
         except (DoiWriteError, FedoraError) as err:
             logger.info("pas.views.archivovat.error", extra={"error": err, "ident_cely": ident_cely})
-            transaction.set_rollback(True)
             fedora_transaction.rollback_transaction()
             if isinstance(err, FedoraError):
                 sn.igsn_hide(False)
+            transaction.set_rollback(True)
         return JsonResponse({"redirect": reverse("pas:detail", kwargs={"ident_cely": ident_cely})})
     else:
         # TODO: doplnit případné kontroly (warnings = sn.check_pred_archivaci()).

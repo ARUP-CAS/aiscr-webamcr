@@ -3,6 +3,8 @@ EZ tables
 
 Modul tables.
 
+.. py:currentmodule:: ez.tables
+
 Třídy
 ------
 

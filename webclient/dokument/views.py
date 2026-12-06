@@ -480,7 +480,7 @@ class DokumentListView(SearchListView):
             .prefetch_related(
                 Prefetch(
                     "soubory__soubory",
-                    queryset=Soubor.objects.only("id", "nazev", "vazba"),
+                    queryset=Soubor.objects.only("id", "nazev", "vazba", "sha_512"),
                     to_attr="soubory_nahled",
                 ),
                 Prefetch(
@@ -1519,8 +1519,10 @@ class DokumentCastOdpojitView(TransakceView):
                 "dokument.views.DokumentCastOdpojitView.post.post_error",
                 extra={"error": err, "ident_cely": cast.ident_cely},
             )
-            transaction.set_rollback(True)
             fedora_transaction.rollback_transaction()
+            # Kompenzace v DataCite čtou z DB (dotazy na FK, ``refresh_from_db``), proto musí proběhnout
+            # před ``set_rollback(True)``; potom by každý dotaz skončil ``TransactionManagementError``.
+            # Savepoint z ``atomic()`` je v tuto chvíli už odrolovaný a spojení je použitelné.
             if (
                 archeologicky_zaznam
                 and archeologicky_zaznam.typ_zaznamu == ArcheologickyZaznam.TYP_ZAZNAMU_LOKALITA
@@ -1530,6 +1532,7 @@ class DokumentCastOdpojitView(TransakceView):
                 archeologicky_zaznam.lokalita.igsn_update(check_status=False)
             if cast.dokument.stav == D_STAV_ARCHIVOVANY and cast.dokument.doi:
                 cast.dokument.doi_update(False, True)
+            transaction.set_rollback(True)
         return JsonResponse({"redirect": cast.get_absolute_url()})
 
 
@@ -1594,10 +1597,11 @@ class DokumentCastSmazatView(TransakceView):
                 "dokument.views.DokumentCastSmazatView.post.post_error",
                 extra={"error": err, "ident_cely": dokument.ident_cely},
             )
-            transaction.set_rollback(True)
             cast.active_transaction.rollback_transaction()
+            # Obnova IGSN čte z DB, proto musí proběhnout před ``set_rollback(True)``.
             if lokalita_update:
                 lokalita_update.igsn_update(False, True)
+            transaction.set_rollback(True)
         return JsonResponse({"redirect": dokument.get_absolute_url()})
 
 
@@ -2242,18 +2246,25 @@ def archivovat(request, ident_cely):
                 return JsonResponse({"redirect": get_detail_json_view(dokument.ident_cely)})
         except (DoiWriteError, FedoraError) as err:
             logger.info("dokument.views.archivovat.post_error", extra={"error": err, "ident_cely": ident_cely})
-            transaction.set_rollback(True)
-            fedora_transaction.rollback_transaction()
-            dokument.doi_hide(False)
-            for item in dokument_casti:
-                item: DokumentCast
-                if (
-                    item.archeologicky_zaznam
-                    and item.archeologicky_zaznam.typ_zaznamu == ArcheologickyZaznam.TYP_ZAZNAMU_LOKALITA
-                    and item.archeologicky_zaznam.stav == AZ_STAV_ARCHIVOVANY
-                    and item.archeologicky_zaznam.lokalita.igsn
-                ):
-                    item.archeologicky_zaznam.lokalita.igsn_update(False, True)
+            try:
+                # Kompenzace čtou z DB (FK ``archeologicky_zaznam``, ``refresh_from_db``), proto musí proběhnout
+                # před ``set_rollback(True)``; savepoint z ``atomic()`` je už odrolovaný a spojení je použitelné.
+                dokument.doi_hide(False)
+                for item in dokument_casti:
+                    item: DokumentCast
+                    if (
+                        item.archeologicky_zaznam
+                        and item.archeologicky_zaznam.typ_zaznamu == ArcheologickyZaznam.TYP_ZAZNAMU_LOKALITA
+                        and item.archeologicky_zaznam.stav == AZ_STAV_ARCHIVOVANY
+                        and item.archeologicky_zaznam.lokalita.igsn
+                    ):
+                        item.archeologicky_zaznam.lokalita.igsn_update(False, True)
+            finally:
+                # Výsledek transakce se do Redis ukládá pod identifikátorem záznamu; po odrolování DB platí
+                # původní identifikátor, pod kterým hlášku o odmítnutí archivace načte middleware na detailu.
+                dokument.ident_cely = old_ident
+                fedora_transaction.rollback_transaction()
+                transaction.set_rollback(True)
         return JsonResponse({"redirect": get_detail_json_view(ident_cely)})
     else:
         warnings = dokument.check_pred_archivaci()
@@ -2297,21 +2308,28 @@ def vratit(request, ident_cely):
         if form.is_valid():
             fedora_transaction = dokument.create_transaction(request.user, DOKUMENT_USPESNE_VRACEN)
             try:
-                if dokument.stav == D_STAV_ARCHIVOVANY:
-                    dokument.doi_hide()
-                duvod = form.cleaned_data["reason"]
-                before_save_state = dokument.stav
-                dokument.set_vraceny(request.user, dokument.stav - 1, duvod)
-                dokument.close_active_transaction_when_finished = True
-                dokument.save()
-                if before_save_state == D_STAV_ODESLANY:
-                    Mailer.send_ek02(document=dokument, reason=duvod)
-                return JsonResponse({"redirect": get_detail_json_view(ident_cely)})
+                with transaction.atomic():
+                    if dokument.stav == D_STAV_ARCHIVOVANY:
+                        dokument.doi_hide()
+                    duvod = form.cleaned_data["reason"]
+                    before_save_state = dokument.stav
+                    dokument.set_vraceny(request.user, dokument.stav - 1, duvod)
+                    dokument.close_active_transaction_when_finished = True
+                    dokument.save()
+                    if before_save_state == D_STAV_ODESLANY:
+                        Mailer.send_ek02(document=dokument, reason=duvod)
+                    return JsonResponse({"redirect": get_detail_json_view(ident_cely)})
             except (DoiWriteError, FedoraError) as err:
                 logger.info("dokument.views.vratit.post_error", extra={"error": err, "ident_cely": ident_cely})
                 fedora_transaction.rollback_transaction()
                 if isinstance(err, FedoraError):
-                    dokument.doi_publish(False)
+                    # Savepoint z ``atomic()`` je odrolovaný, záznam v paměti ale nese stav změněný před chybou
+                    # (``set_vraceny``). Publikace serializuje z DB a musí proběhnout před ``set_rollback(True)``.
+                    # Obnovuje se jen DOI, které před vrácením skrýval ``doi_hide``; ``doi_publish`` stav
+                    # nekontroluje a u nearchivovaného dokumentu by DOI vytvořila a zveřejnila.
+                    dokument.refresh_from_db()
+                    if dokument.stav == D_STAV_ARCHIVOVANY:
+                        dokument.doi_publish(False)
                 transaction.set_rollback(True)
                 return JsonResponse({"redirect": get_detail_json_view(ident_cely)})
         else:

@@ -3,6 +3,8 @@ ADB formuláře
 
 Definice formulářů.
 
+.. py:currentmodule:: adb.forms
+
 Třídy
 ------
 

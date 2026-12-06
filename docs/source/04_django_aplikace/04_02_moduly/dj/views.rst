@@ -3,6 +3,8 @@ DJ views
 
 Definice views.
 
+.. py:currentmodule:: dj.views
+
 Třídy
 ------
 

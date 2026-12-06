@@ -3,6 +3,8 @@ CORE db_copy.drift
 
 Modul db_copy.drift.
 
+.. py:currentmodule:: core.db_copy.drift
+
 Přehled modulu
 --------------
 

@@ -3,6 +3,8 @@ Skript test_check_db_copy_drift.py
 
 Automaticky generovaná dokumentace skriptu ``scripts/test_check_db_copy_drift.py``.
 
+.. py:currentmodule:: scripts.test_check_db_copy_drift
+
 Přehled modulu
 --------------
 

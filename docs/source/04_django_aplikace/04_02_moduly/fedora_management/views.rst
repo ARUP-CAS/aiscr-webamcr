@@ -3,6 +3,8 @@ FEDORA_MANAGEMENT views
 
 Definice views.
 
+.. py:currentmodule:: fedora_management.views
+
 Třídy
 ------
 
