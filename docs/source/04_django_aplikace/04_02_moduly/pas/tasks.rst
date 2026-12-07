@@ -3,6 +3,8 @@ PAS tasks
 
 Modul tasks.
 
+.. py:currentmodule:: pas.tasks
+
 Funkce
 ------
 
