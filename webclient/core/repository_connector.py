@@ -1245,13 +1245,25 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         by je zdědil jako své. Každý potomek ``file`` se proto smaže (``DELETE``, tombstone se nepurguje; nové soubory
         dostávají nové UUID, takže na tombstone nenarazí). Podkontejner ``file`` zůstává prázdný. Původní obsah
         zůstává dostupný v dřívějších verzích záznamu (``fcr:versions``), protože ``record/<ident>`` je
-        ``ArchivalGroup``. Chybějící podkontejner se přeskočí.
+        ``ArchivalGroup``. Chybějící podkontejner (404, 410) se přeskočí.
+
+        :raises FedoraError: Pokud výpis podkontejneru ``file`` selže jinak než 404 nebo 410 (chyba spojení, 403, 5xx).
+            Staré soubory by jinak zůstaly a nový záznam by je zdědil; Fedora transakce se tak vrátí zpět.
         """
         url = self._get_request_url(FedoraRequestType.GET_BINARY_FILE_CONTAINER)
-        result = self._send_request(url, FedoraRequestType.GET_BINARY_FILE_CONTAINER)
-        if result is None or result.status_code != 200:
+        result = self._send_request(
+            url, FedoraRequestType.GET_BINARY_FILE_CONTAINER, headers={"Accept": "application/n-triples"}
+        )
+        if result is not None and result.status_code in (404, 410):
             return
-        for child_url in dict.fromkeys(re.findall(r"ldp:contains\s+<([^>]+)>", result.text)):
+        if result is None or str(result.status_code)[0] != "2":
+            raise FedoraError(
+                url,
+                "core_repository_connector._delete_stale_files.container_unavailable",
+                result.status_code if result is not None else None,
+                fedora_transaction=self.transaction,
+            )
+        for child_url in dict.fromkeys(self._parse_ldp_children(result.text)):
             uuid = child_url.rstrip("/").rsplit("/", 1)[-1]
             logger.info(
                 "core_repository_connector._delete_stale_files",

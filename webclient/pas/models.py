@@ -636,6 +636,11 @@ class SamostatnyNalez(ExportModelOperationsMixin("samostatny_nalez"), ModelWithM
         self.projekt = novy_projekt
         self.ident_cely = new_ident
         self.save()
+        if puvodni_igsn:
+            # Registrováno jako první ``on_commit`` callback, před zápisy do Fedory (``record_ident_change``,
+            # metadata projektů, zavření transakce): Django po výjimce v callbacku už další nespustí, takže selhání
+            # Fedory po commitu DB nesmí zabránit skrytí původního IGSN (selhání commitu DB callbacky nespustí vůbec).
+            transaction.on_commit(lambda: _zaradit_skryti_igsn(self.pk, old_ident, puvodni_igsn))
         self.record_ident_change(old_ident, fedora_transaction, delete_container=False)
         poznamka = f"{old_ident} -> {new_ident}"
         zapsani = self.historie.historie_set.filter(typ_zmeny=ZAPSANI_SN).order_by("datum_zmeny", "pk").first()
@@ -650,10 +655,6 @@ class SamostatnyNalez(ExportModelOperationsMixin("samostatny_nalez"), ModelWithM
             projekt.set_pristupnost()
             projekt.active_transaction = fedora_transaction
             projekt.save()
-        if puvodni_igsn:
-            # Registrováno před callbackem zavírajícím Fedora transakci: DB už je v té chvíli commitnutá, takže
-            # selhání Fedory nesmí zabránit skrytí původního IGSN (selhání commitu DB callbacky nespustí vůbec).
-            transaction.on_commit(lambda: _zaradit_skryti_igsn(self.pk, old_ident, puvodni_igsn))
         # Zavření Fedora transakce se zaregistruje až jako poslední ``on_commit`` callback, jinak by se předchozí
         # zápisy (``dcterms:replaces``, metadata projektů) spouštěly na už uzavřené transakci.
         self.close_active_transaction_when_finished = True

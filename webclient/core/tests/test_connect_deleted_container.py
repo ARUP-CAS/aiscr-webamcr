@@ -7,7 +7,7 @@ kontejneru se soubory zbylé po předchozím záznamu smažou (původní obsah z
 
 from unittest import mock
 
-from core.repository_connector import FedoraRepositoryConnector, FedoraRequestType
+from core.repository_connector import FedoraError, FedoraRepositoryConnector, FedoraRequestType
 from django.test import SimpleTestCase
 
 
@@ -40,7 +40,8 @@ class DeleteStaleFilesAfterRestoreTest(SimpleTestCase):
 
     def _requests(self, connector, status, children=()):
         """Provede ``_delete_stale_files`` a vrátí všechna volání ``_send_request``."""
-        text = "".join(f"    ldp:contains <{self.BASE}{c}>;\n" for c in children)
+        parent = self.BASE.rstrip("/")
+        text = "".join(f"<{parent}> <http://www.w3.org/ns/ldp#contains> <{self.BASE}{c}> .\n" for c in children)
         response = mock.Mock(status_code=status, text=text)
         with mock.patch.object(connector, "_send_request", return_value=response) as send:
             connector._delete_stale_files()
@@ -64,11 +65,29 @@ class DeleteStaleFilesAfterRestoreTest(SimpleTestCase):
         )
 
     def test_chybejici_nebo_prazdny_podkontejner_se_preskoci(self):
-        """Bez podkontejneru ``file`` (404) ani bez souborů se nic nemaže."""
-        for status, children in ((404, ()), (200, ())):
+        """Bez podkontejneru ``file`` (404, 410) ani bez souborů se nic nemaže."""
+        for status, children in ((404, ()), (410, ()), (200, ())):
             with self.subTest(status=status):
                 calls = self._requests(self._connector(), status, children)
                 self.assertEqual([c.args[1] for c in calls], [FedoraRequestType.GET_BINARY_FILE_CONTAINER])
+
+    def test_vypis_se_pta_na_n_triples(self):
+        """Potomci se čtou z ``application/n-triples`` stejně jako u ostatních průchodů kontejneru."""
+        calls = self._requests(self._connector(), 200, ("uuid-1",))
+        self.assertEqual(calls[0].kwargs["headers"], {"Accept": "application/n-triples"})
+
+    def test_selhani_vypisu_vyvola_fedora_error(self):
+        """Jiný výsledek než 2xx, 404 a 410 (i žádná odpověď) nesmí tiše nechat staré soubory na místě."""
+        for status in (None, 403, 429, 500):
+            with self.subTest(status=status):
+                connector = self._connector()
+                response = None if status is None else mock.Mock(status_code=status, text="")
+                with mock.patch.object(connector, "_send_request", return_value=response) as send:
+                    with self.assertRaises(FedoraError):
+                        connector._delete_stale_files()
+                self.assertEqual(
+                    [c.args[1] for c in send.call_args_list], [FedoraRequestType.GET_BINARY_FILE_CONTAINER]
+                )
 
     def test_obnova_kontejneru_smaze_stare_soubory_po_obnoveni(self):
         """``_check_container`` po obnově kontejneru označeného jako smazaný smaže staré soubory."""

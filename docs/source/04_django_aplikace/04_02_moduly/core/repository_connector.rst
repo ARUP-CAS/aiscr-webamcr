@@ -320,7 +320,10 @@ Třídy
       by je zdědil jako své. Každý potomek ``file`` se proto smaže (``DELETE``, tombstone se nepurguje; nové soubory
       dostávají nové UUID, takže na tombstone nenarazí). Podkontejner ``file`` zůstává prázdný. Původní obsah
       zůstává dostupný v dřívějších verzích záznamu (``fcr:versions``), protože ``record/<ident>`` je
-      ``ArchivalGroup``. Chybějící podkontejner se přeskočí.
+      ``ArchivalGroup``. Chybějící podkontejner (404, 410) se přeskočí.
+
+      :raises FedoraError: Pokud výpis podkontejneru ``file`` selže jinak než 404 nebo 410 (chyba spojení, 403, 5xx).
+          Staré soubory by jinak zůstaly a nový záznam by je zdědil; Fedora transakce se tak vrátí zpět.
 
    .. py:method:: _check_container()
 

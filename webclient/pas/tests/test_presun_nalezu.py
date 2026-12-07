@@ -172,6 +172,13 @@ class PresunNalezuDoProjektuTest(SimpleTestCase):
             self._presun(nalez_save=lambda *a, **k: order.append("save"))
         self.assertEqual(order, ["save", "on_commit", "save"])
 
+    def test_skryti_igsn_se_zaregistruje_pred_zapisy_do_fedory(self):
+        """Selhání Fedora callbacku po commitu nesmí potlačit skrytí IGSN: registruje se před ``record_ident_change``."""
+        order = []
+        with patch("pas.models.transaction.on_commit", side_effect=lambda cb: order.append("on_commit")):
+            self._presun(record_ident_change=lambda *a, **k: order.append("record_ident_change"))
+        self.assertEqual(order[:2], ["on_commit", "record_ident_change"])
+
     def test_zmeni_projekt_a_ident(self):
         """Nález dostane cílový projekt a nový ident."""
         self._presun()
