@@ -20,7 +20,7 @@ from core.message_constants import (
     TRANSLATION_EDIT_TARGET_CHANGED,
     TRANSLATION_UPLOAD_SUCCESS,
 )
-from core.translation import CATALOG_REVISION_FILENAME, publish_catalog_revision
+from core.translation import CATALOG_REVISION_FILENAME, import_translation_catalog, publish_catalog_revision
 from core.utils import find_pos_with_backup
 from core.views import TranslationFormWithBackupView, TranslationImportView
 from django.conf import settings
@@ -430,6 +430,47 @@ class TranslationImportViewAccessTest(SimpleTestCase):
                 with binary.open("rb") as catalog:
                     self.assertEqual(gettext.GNUTranslations(catalog).gettext("key"), "Původní")
                 self.assertNotEqual(self.revision_path.read_bytes(), previous_revision)
+
+    def test_unchanged_edit_republishes_after_overlapping_import(self):
+        """Rozpracované uložení oznámí svůj výsledný katalog, pokud mezitím proběhl import."""
+        binary = self._compile_catalog()
+        original_save = polib.POFile.save
+        revisions = []
+
+        def save_after_import(catalog, *args, **kwargs):
+            """Oznámí import ve chvíli, kdy už Rosetta drží svůj katalog v paměti."""
+            self.assertEqual(catalog.find("key").msgstr, "Původní")
+            uploaded = SimpleUploadedFile("cs.po", CATALOG_TEXT.replace("Původní", "Importovaný").encode("utf-8"))
+            import_translation_catalog(self.po_path, uploaded)
+            revisions.append(self.revision_path.read_bytes())
+            with binary.open("rb") as source:
+                self.assertEqual(gettext.GNUTranslations(source).gettext("key"), "Importovaný")
+            return original_save(catalog, *args, **kwargs)
+
+        with mock.patch.object(polib.POFile, "save", save_after_import):
+            _request, response = self._submit_edit("Původní")
+
+        self.assertEqual(response.status_code, 302)
+        (imported_revision,) = revisions
+        self.assertNotEqual(imported_revision, self.original_revision)
+        self.assertNotEqual(self.revision_path.read_bytes(), imported_revision)
+        with binary.open("rb") as source:
+            self.assertEqual(gettext.GNUTranslations(source).gettext("key"), "Původní")
+
+    def test_unchanged_edit_publishes_when_revision_is_unknown(self):
+        """I u shodných překladů zveřejní revizi, pokud předchozí záznam není dostupný."""
+        self._compile_catalog()
+        self.revision_path.unlink()
+        _request, response = self._submit_edit("Původní")
+        self.assertEqual(response.status_code, 302)
+        previous_revision = self.revision_path.read_bytes()
+        self.assertNotEqual(previous_revision, self.original_revision)
+
+        with mock.patch("core.translation._read_catalog_revision", side_effect=PermissionError):
+            _request, response = self._submit_edit("Původní")
+
+        self.assertEqual(response.status_code, 302)
+        self.assertNotEqual(self.revision_path.read_bytes(), previous_revision)
 
     def test_plural_and_fuzzy_edits_publish_changed_compiled_lookups(self):
         """Změna množného čísla nebo označení hesla k revizi se projeví v binárním katalogu."""

@@ -57,6 +57,15 @@ Funkce
    :return: Slovník cest k revizím a jejich metadat. Starší svazek bez záznamu se vynechá.
    :raises OSError: Chyba při kontrole existujícího záznamu.
 
+.. py:function:: _read_catalog_revision(path)
+
+   Načte identifikátor zveřejněné revize ze záznamu.
+
+   :param path: Cesta k záznamu revize.
+   :return: Identifikátor revize.
+   :raises OSError: Záznam se nedá přečíst.
+   :raises ValueError: Záznam neobsahuje platný identifikátor.
+
 .. py:function:: _read_catalog_revisions(revision_metadata)
 
    Načte hodnoty revizí pro právě ověřované zveřejnění.
@@ -148,6 +157,13 @@ Funkce
    :param write_content: Funkce, která dostane cestu dočasného souboru a zapíše do něj obsah.
    :param mode_source: Soubor, jehož práva dočasný soubor převezme; ``None`` = cílový soubor.
    :return: Cesta k připravenému dočasnému souboru.
+
+.. py:function:: current_catalog_revision(locale_root)
+
+   Zjistí revizi pro porovnání před uložením katalogu v Rosettě a po něm.
+
+   :param locale_root: Kořen runtime katalogů na sdíleném svazku.
+   :return: Identifikátor revize nebo ``None``, pokud se revizi nepodaří zjistit.
 
 .. py:function:: compiled_catalog_content(po_file_path)
 

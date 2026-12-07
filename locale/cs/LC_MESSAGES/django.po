@@ -4493,7 +4493,7 @@ msgstr "Aplikace úspěšně restartována."
 msgid "core.message.ZADOST_SMAZANI_UZIVATELE_SUCCESS.text"
 msgstr "Žádost o odstranění uživatelského účtu úspěšně odeslána."
 
-#: core/message_constants.py:276
+#: core/message_constants.py:277
 msgid "common.message.CHYBA_SPOJENI_REPOZITAR.text"
 msgstr ""
 "Došlo k chybě při komunikaci s repozitářem. V případě opakujících se "

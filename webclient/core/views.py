@@ -68,6 +68,7 @@ from core.soubor_naming import (
 from core.translation import (
     CatalogRevisionPublicationError,
     compiled_catalog_content,
+    current_catalog_revision,
     format_message,
     import_translation_catalog,
     publish_catalog_revision,
@@ -2703,25 +2704,32 @@ class TranslationFormWithBackupView(RosettaFileLevelMixinWithBackup, LoginRequir
 
     def _publish_saved_catalog(self, request, **kwargs):
         """
-        Oznámí změnu zkompilovaných překladů v aktuálním požadavku Rosetty.
+        Oznámí dokončený zápis, pokud nelze potvrdit shodu překladů a revize před uložením a po něm.
 
         :param request: Požadavek, který Rosetta předala se signálem ``post_save``.
         :param kwargs: Další argumenty signálu Rosetty.
         """
         if request is not self.request:
             return
+        locale_root = Path(self.runtime_po_file_path).parents[2]
         previous_content = self._catalog_before_save
-        if previous_content is not None and previous_content == compiled_catalog_content(self.runtime_po_file_path):
+        previous_revision = self._revision_before_save
+        if (
+            previous_revision is not None
+            and previous_content is not None
+            and previous_content == compiled_catalog_content(self.runtime_po_file_path)
+            and previous_revision == current_catalog_revision(locale_root)
+        ):
             return
         try:
-            publish_catalog_revision(Path(self.runtime_po_file_path).parents[2])
+            publish_catalog_revision(locale_root)
         except OSError:
             logger.exception("core.views.TranslationFormWithBackupView.publish_catalog_revision")
             messages.error(request, TRANSLATION_CATALOG_REVISION_ERROR)
 
     def post(self, request, *args, **kwargs):
         """
-        Předá Rosettě úpravy katalogu a po úspěšné kompilaci změněných překladů zveřejní revizi.
+        Zaznamená revizi a překlady před úpravou katalogu a po potvrzení Rosetty posoudí jejich změnu.
 
         :param request: Požadavek s úpravami překladu.
         :param args: Poziční argumenty předané pohledu Rosetty.
@@ -2737,6 +2745,7 @@ class TranslationFormWithBackupView(RosettaFileLevelMixinWithBackup, LoginRequir
             return redirect("rosetta-file-list", po_filter=self.po_filter)
         if not rosetta_settings.AUTO_COMPILE or self.runtime_po_file_path is None:
             return super().post(request, *args, **kwargs)
+        self._revision_before_save = current_catalog_revision(Path(self.runtime_po_file_path).parents[2])
         self._catalog_before_save = compiled_catalog_content(self.runtime_po_file_path)
         rosetta_post_save.connect(self._publish_saved_catalog)
         try:

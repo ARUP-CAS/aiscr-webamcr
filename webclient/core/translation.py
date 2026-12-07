@@ -110,6 +110,18 @@ def _catalog_revision_metadata():
     return metadata
 
 
+def _read_catalog_revision(path):
+    """
+    Načte identifikátor zveřejněné revize ze záznamu.
+
+    :param path: Cesta k záznamu revize.
+    :return: Identifikátor revize.
+    :raises OSError: Záznam se nedá přečíst.
+    :raises ValueError: Záznam neobsahuje platný identifikátor.
+    """
+    return UUID(path.read_text(encoding="ascii").strip())
+
+
 def _read_catalog_revisions(revision_metadata):
     """
     Načte hodnoty revizí pro právě ověřované zveřejnění.
@@ -119,7 +131,7 @@ def _read_catalog_revisions(revision_metadata):
     :raises OSError: Záznam zmizel nebo se nedá přečíst.
     :raises ValueError: Záznam neobsahuje platný identifikátor.
     """
-    return tuple(UUID(path.read_text(encoding="ascii").strip()) for path in revision_metadata)
+    return tuple(_read_catalog_revision(path) for path in revision_metadata)
 
 
 def _ordered_language_codes():
@@ -340,6 +352,19 @@ def _prepare_temporary_file(target_path, write_content, mode_source=None):
             os.unlink(temp_path)
         raise
     return temp_path
+
+
+def current_catalog_revision(locale_root):
+    """
+    Zjistí revizi pro porovnání před uložením katalogu v Rosettě a po něm.
+
+    :param locale_root: Kořen runtime katalogů na sdíleném svazku.
+    :return: Identifikátor revize nebo ``None``, pokud se revizi nepodaří zjistit.
+    """
+    try:
+        return _read_catalog_revision(Path(locale_root) / CATALOG_REVISION_FILENAME)
+    except (OSError, ValueError):
+        return None
 
 
 def compiled_catalog_content(po_file_path):

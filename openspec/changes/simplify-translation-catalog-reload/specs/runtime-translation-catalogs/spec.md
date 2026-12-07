@@ -24,9 +24,16 @@ With automatic reload enabled, each running web worker SHALL adopt valid runtime
 
 #### Scenario: An unchanged Rosetta save leaves the current revision in place
 
-- **GIVEN** the selected runtime catalog has valid compiled translations
-- **WHEN** Rosetta saves and recompiles it and the effective translations remain equivalent
+- **GIVEN** the selected runtime catalog has valid compiled translations and a readable revision record
+- **WHEN** Rosetta saves and recompiles it and both the effective translations and the shared revision remain unchanged
 - **THEN** the save completes and the publication record retains its current revision
+
+#### Scenario: An import publishes during an unchanged Rosetta save
+
+- **GIVEN** Rosetta has loaded the previous runtime catalog for an individual save
+- **WHEN** another writer imports and publishes an updated catalog before Rosetta writes its loaded version back
+- **THEN** Rosetta publishes a fresh revision after its successful save
+- **AND** workers that saw either earlier revision adopt the final compiled catalogs at their next eligible check
 
 #### Scenario: A running process adopts the catalogs produced by a deployment
 

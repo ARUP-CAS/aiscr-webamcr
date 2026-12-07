@@ -37,6 +37,12 @@
 - [x] 5.7 Document coordinated web and Celery rollback and the recovery steps for failed publication or manual binary replacement in the administration guide. Link to that procedure from the translations guide. [Review F2](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4614#discussion_r4818787083) · [Review F8](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4614#pullrequestreview-6213149513)
 - [x] 5.8 Rerun the focused Django tests and pinned uWSGI and Celery probe. Verify that a real edit and a re-import reach running consumers and that an unchanged edit leaves the revision in place. Regenerate affected module docs and run `msgfmt --check-format` for both catalogs, pre-commit, and OpenSpec validation after the final artifact edits. Record the results against this change.
 
+## 6. Address the second PR review
+
+- [x] 6.1 Require a known unchanged shared revision as well as equivalent compiled translations before an individual Rosetta save skips publication. Read the selected locale root's revision before Rosetta loads the catalog and after it compiles the save. Interleave a real import after Rosetta loads its source and before it writes, then verify that the save publishes a fresh revision and consumers on either earlier revision converge. Cover a stable revision with an unchanged save and a missing or unreadable revision record. [Review F9](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4614#discussion_r4819687194)
+- [x] 6.2 Align the extraction reference for `common.message.CHYBA_SPOJENI_REPOZITAR.text` in both source catalogs with the string literal in `core/message_constants.py`. Verify the affected references and run `msgfmt --check-format` for both catalogs. [Review F10](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4614#pullrequestreview-6214180056)
+- [x] 6.3 Rerun the focused Rosetta and translation suites and record the overlap regression results. Regenerate affected module docs and run scoped pre-commit and OpenSpec validation after the final artifact edits.
+
 ## Verification of the publication and task-hook baseline
 
 - The 83 focused Django translation and Rosetta tests passed with the repository's pinned test requirements in a disposable Python 3.12.15 container. Both source catalogs passed `msgfmt --check-format`.
@@ -59,6 +65,13 @@
 - With uWSGI 2.0.31, two workers, and `enable-threads = false`, real Rosetta edits and imports reached already-running web and Celery processes. An unchanged save rewrote the binary headers and retained the revision. After a forced publication error, the same processes kept their prior translations, then adopted the saved catalog after it was exported from Rosetta and re-imported.
 - A second uWSGI run recovered a missed watch event and retried a failed load after a fixture-shortened cooldown. It accepted a new revision during cooldown. Czech and English requests through the configured middleware performed zero reload calls, revision lookups, or reload-lock acquisitions across two recovery ticks. The fixture stubbed unrelated Redis and database lookups.
 - The core module pages were regenerated. Both catalogs passed `msgfmt --check-format` and the three source reference checks. Scoped pre-commit, strict change validation, repository-wide OpenSpec validation, and `git diff --check` passed.
+
+## Verification of the second review follow-up
+
+- The 85 focused Django translation and Rosetta tests passed with the pinned test dependencies in a disposable Python 3.12.15 container. The edit regressions cover an unchanged save with a stable revision, a missing or unreadable revision record, and a real import after Rosetta has loaded its source catalog.
+- In the overlap probe, one Django consumer adopted the intervening import while a second retained the original revision. The editor then wrote its loaded catalog and published a new revision. Both independent processes adopted the final catalog. A countercheck that hid the intervening revision from the editor left those consumers using different translations under the same revision.
+- The affected core module pages were regenerated. The five extraction references affected by the original insertion matched their source literals in each catalog, and both catalogs passed `msgfmt --check-format`.
+- Scoped pre-commit, strict change validation, repository-wide OpenSpec validation, and `git diff --check` passed.
 
 ## Workflow follow-up
 

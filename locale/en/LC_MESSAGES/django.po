@@ -4517,7 +4517,7 @@ msgstr "The application has been successfully restarted."
 msgid "core.message.ZADOST_SMAZANI_UZIVATELE_SUCCESS.text"
 msgstr "Request for account deletion successfully sent."
 
-#: core/message_constants.py:276
+#: core/message_constants.py:277
 msgid "common.message.CHYBA_SPOJENI_REPOZITAR.text"
 msgstr ""
 "An error occurred while communicating with the repository. If the problem "
