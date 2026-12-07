@@ -4833,6 +4833,10 @@ msgstr "pas_vratit"
 msgid "core.models.permissions.actionChoices.pas_smazat"
 msgstr "pas_smazat"
 
+#: core/models.py:1472
+msgid "core.models.permissions.actionChoices.pas_presunout"
+msgstr "pas_presunout"
+
 #: core/models.py:1435
 msgid "core.models.permissions.actionChoices.pas_ulozeni_edit"
 msgstr "pas_ulozeni_edit"
