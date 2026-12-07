@@ -14,6 +14,7 @@ Prvním krokem je spuštění termínálu.
 Pro generování identů je použita funkce `get_random_string`.
 
 .. code:: py
+
     import random
     import string
 
@@ -24,6 +25,7 @@ Pro generování identů je použita funkce `get_random_string`.
 **delete_connected_komponenta_vazby_relations**
 
 .. code:: py
+
     from komponenta.models import KomponentaVazby, Komponenta
     from heslar.models import Heslar
     kv = KomponentaVazby(typ_vazby="dokumentacni_jednotka")
@@ -36,6 +38,7 @@ Pro generování identů je použita funkce `get_random_string`.
 **delete_connected_komponenty_relations**
 
 .. code:: py
+
     from komponenta.models import KomponentaVazby, KomponentaAktivita, Komponenta
     from heslar.models import Heslar
     kv = KomponentaVazby(typ_vazby="dokumentacni_jednotka")
@@ -74,6 +77,7 @@ Pro generování identů je použita funkce `get_random_string`.
 **delete_related_dokument_cast**
 
 .. code:: py
+
     from dokument.models import Dokument, DokumentCast
     from heslar.models import Heslar
     from uzivatel.models import Organizace
@@ -114,6 +118,7 @@ Pro generování identů je použita funkce `get_random_string`.
 **delete_related_neident_vedouci**
 
 .. code:: py
+
     from dokument.models import Dokument, DokumentCast
     from heslar.models import Heslar
     from neidentakce.models import NeidentAkce, NeidentAkceVedouci
@@ -133,6 +138,7 @@ Pro generování identů je použita funkce `get_random_string`.
 **delete_unconfirmed_pian**
 
 .. code:: py
+
     from heslar.models import Heslar
     from pian.models import Pian
     p_1 = Pian.objects.first()

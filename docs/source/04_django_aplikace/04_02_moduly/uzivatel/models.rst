@@ -3,6 +3,8 @@ UZIVATEL modely
 
 Definice modelů.
 
+.. py:currentmodule:: uzivatel.models
+
 Třídy
 ------
 

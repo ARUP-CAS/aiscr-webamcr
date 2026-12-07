@@ -25,10 +25,10 @@ class Command(BaseCommand):
 
     Příklady použití::
 
-    python manage.py transform_to_sjtsk pian
-    python manage.py transform_to_sjtsk nalez
-    python manage.py transform_to_sjtsk projekt
-    python manage.py transform_to_sjtsk dokument
+        python manage.py transform_to_sjtsk pian
+        python manage.py transform_to_sjtsk nalez
+        python manage.py transform_to_sjtsk projekt
+        python manage.py transform_to_sjtsk dokument
     """
 
     help = _("core.management.commands.transform_to_sjtsk.Command.help")

@@ -3,6 +3,8 @@ HISTORIE signály
 
 Definice signálů.
 
+.. py:currentmodule:: historie.signals
+
 Funkce
 ------
 

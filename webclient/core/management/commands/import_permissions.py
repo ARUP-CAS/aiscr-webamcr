@@ -27,7 +27,7 @@ class Command(BaseCommand):
 
     Příklady použití::
 
-    python manage.py import_permissions
+        python manage.py import_permissions
     """
 
     help = _("core.management.commands.import_permissions.Command.help")

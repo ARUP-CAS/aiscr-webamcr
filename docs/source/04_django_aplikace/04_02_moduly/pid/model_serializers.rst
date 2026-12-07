@@ -3,6 +3,8 @@ PID model_serializers
 
 Modul model_serializers.
 
+.. py:currentmodule:: pid.model_serializers
+
 Třídy
 ------
 

@@ -3,6 +3,8 @@ Skript pre_commit_report.py
 
 Automaticky generovaná dokumentace skriptu ``scripts/pre_commit_report.py``.
 
+.. py:currentmodule:: scripts.pre_commit_report
+
 Přehled modulu
 --------------
 

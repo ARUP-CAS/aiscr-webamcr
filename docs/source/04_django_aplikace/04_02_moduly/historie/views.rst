@@ -3,6 +3,8 @@ HISTORIE views
 
 Definice views.
 
+.. py:currentmodule:: historie.views
+
 Třídy
 ------
 

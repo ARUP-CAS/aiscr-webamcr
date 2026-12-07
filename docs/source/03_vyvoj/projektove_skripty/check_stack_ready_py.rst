@@ -3,6 +3,8 @@ Skript check_stack_ready.py
 
 Automaticky generovaná dokumentace skriptu ``scripts/check_stack_ready.py``.
 
+.. py:currentmodule:: scripts.check_stack_ready
+
 Přehled modulu
 --------------
 

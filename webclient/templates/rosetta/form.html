@@ -5,7 +5,7 @@
     {{block.super}}
     <div id="user-tools">
         <p>
-            <span>{% if rosetta_i18n_write %}<a href="{% url 'core:rosetta-import-file' po_filter=po_filter lang_id=lang_id idx=idx %}">{% trans "templates.rosetta.form.import.text" %}</a> /{% endif %}
+            <span>{% if rosetta_i18n_import %}<a href="{% url 'core:rosetta-import-file' po_filter=po_filter lang_id=lang_id idx=idx %}">{% trans "templates.rosetta.form.import.text" %}</a> /{% endif %}
             <a href="{% url 'rosetta-file-list' po_filter=po_filter %}">{% trans "Pick another file" %}</a> /
             <a href="{% url 'rosetta-download-file' po_filter=po_filter lang_id=lang_id idx=idx %}">{% trans "Download this catalog" %}</a></span>
         </p>
@@ -71,6 +71,7 @@
 
         <form method="post" action="" class="results">
             {% csrf_token %}
+            <input type="hidden" name="target_token" value="{{ target_token }}">
             <table id="result_list">
                 <thead>
                     <tr>

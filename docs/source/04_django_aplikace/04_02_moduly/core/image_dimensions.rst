@@ -3,6 +3,8 @@ CORE image_dimensions
 
 Modul image_dimensions.
 
+.. py:currentmodule:: core.image_dimensions
+
 Přehled modulu
 --------------
 

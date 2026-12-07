@@ -3,6 +3,8 @@ UZIVATEL serializers
 
 Definice serializérů.
 
+.. py:currentmodule:: uzivatel.serializers
+
 Třídy
 ------
 

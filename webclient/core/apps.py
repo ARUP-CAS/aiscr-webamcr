@@ -15,7 +15,10 @@ class CoreConfig(AppConfig):
 
     def ready(self):
         """
-        Registruje signály modulu core a nastaví limit dekompresní bomby Pillow.
+        Registruje signály modulu core, připojí kontrolu překladových katalogů a nastaví limit dekompresní bomby.
+
+        Kromě signálů modelů připojí kontrolu runtime překladových katalogů na signál Celery
+        ``task_prerun``, aby úlohy překládaly podle aktuálních katalogů bez restartu workeru.
 
         Výchozí ``Image.MAX_IMAGE_PIXELS`` (cca 89 Mpx; Pillow varuje nad ním a odmítá nad dvojnásobkem) by
         odmítl i fotografie ze současných telefonů. Limit se proto sjednotí s prahem pro generování náhledů
@@ -29,3 +32,6 @@ class CoreConfig(AppConfig):
         Image.MAX_IMAGE_PIXELS = MAX_THUMBNAIL_PIXELS
         # noinspection PyUnresolvedReferences
         import core.signals
+        from core.translation import connect_translation_catalog_signals
+
+        connect_translation_catalog_signals()

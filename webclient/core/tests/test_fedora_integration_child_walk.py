@@ -8,15 +8,16 @@ výpis ``ldp:contains`` v n-triples, rozlišení kontejneru podle 404 na ``fcr:m
 ``ebucore:filename`` z ``Content-Disposition``. Test toto chování ověří na skutečné instanci, takže
 odhalí změnu protokolu, kvůli které by kterýkoli z obou průchodů přestal fungovat.
 
-Vyžaduje ``settings.FEDORA_INTEGRATION_TESTS=True``; výchozí hodnota z ``get_secret``
-je False, ve vývojovém ``dev.py`` je True. Zapisuje do Fedory nastavené v ``settings``. Pod vlastním dočasným
+Vyžaduje ``settings.FEDORA_INTEGRATION_TESTS=True`` z ``get_secret``; výchozí hodnota je False
+a žádný settings modul ji nepřepisuje. Zapisuje do Fedory nastavené v ``settings``. Pod vlastním dočasným
 záznamem si postaví strom souboru a po testu ho smaže i s tombstonem::
 
     docker compose -f docker-compose-dev-local-db-all-containers.yml exec \\
         web python manage.py test core.tests.test_fedora_integration_child_walk --debug-mode
 
-Při úplném běhu Selenium testů (``run_tests.py``) jsou součástí výběru testů proti jejich
-testové Fedoře; spustí se pouze při splnění společné kontroly prostředí.
+Spouští se jen tímto ručním příkazem. Úplný běh ``run_tests.py`` obsahuje jen Selenium testy,
+protože běhy neúspěšných a číslovaných testů vybírají z tabulky jejich výsledků a tento modul
+do ní řádky nezapisuje.
 Nespouštět proti produkční Fedoře. Společná pojistka ověřuje SITE_URL a DEBUG před zápisem.
 Při lokálním SITE_URL vyžaduje DEBUG=True; bez něj se test přeskočí.
 """

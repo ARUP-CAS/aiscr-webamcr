@@ -3,6 +3,8 @@ CORE gps_strip
 
 Modul gps_strip.
 
+.. py:currentmodule:: core.gps_strip
+
 Přehled modulu
 --------------
 

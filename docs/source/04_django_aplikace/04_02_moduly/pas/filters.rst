@@ -3,6 +3,8 @@ PAS filtry
 
 Definice filtrů.
 
+.. py:currentmodule:: pas.filters
+
 Třídy
 ------
 
@@ -59,13 +61,13 @@ Třídy
 
    .. py:method:: filter_by_oblast()
 
-      Metoda pro filtrování podle oblasti.
+      Filtruje samostatné nálezy podle územní příslušnosti určené úvodním segmentem identifikátoru.
 
-      :param queryset: Parametr ``queryset`` pracuje se s atributy ``filter``, vstupuje do návratové hodnoty.
-      :param name: Parametr ``name`` slouží jako vstup pro logiku funkce ``filter_by_oblast``.
-      :param value: Parametr ``value`` ovlivňuje větvení podmínek.
+      :param queryset: QuerySet samostatných nálezů k filtrování.
+      :param name: Jméno pole filtru, nepoužívá se.
+      :param value: Vybraná oblast (``OBLAST_CECHY`` nebo ``OBLAST_MORAVA``).
 
-      :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``filter()``, proměnná ``queryset``.
+      :return: Nálezy vybrané oblasti; bez výběru nezměněný ``queryset``.
 
    .. py:method:: filter_organizace_nalezu()
 
