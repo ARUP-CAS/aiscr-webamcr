@@ -243,6 +243,35 @@ class GitHubActionsInventoryTests(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             self.assertIsNone(generator.main())
 
+    def test_dependency_docs_only_refreshes_only_dependency_pages(self):
+        """Volba pro CI obnoví jen stránky závislostí, změnu ohlásí kódem 1 a po obnově vrátí 0."""
+        self.write_workflow()
+        called = []
+        for name in ("generate_docker_images_rst", "generate_js_libraries_rst"):
+            self.enterContext(patch.object(generator, name, side_effect=lambda n=name: called.append(n) or True))
+        # Moduly, skripty ani sestavení dokumentace se při této volbě spustit nesmějí.
+        for name in (
+            "generate_all_modules",
+            "generate_docs_scripts_docs",
+            "generate_project_scripts_docs",
+            "generate_url_routing_rst",
+            "generate_signals_rst",
+            "generate_permissions_rst",
+            "generate_management_commands_rst",
+            "generate_export_structure_rst",
+            "build_docs",
+        ):
+            self.enterContext(patch.object(generator, name, side_effect=AssertionError(name)))
+        self.enterContext(patch.object(sys, "argv", ["docs/generate_module_docs.py", "--dependency-docs-only"]))
+        with redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as result:
+            generator.main()
+        self.assertEqual(result.exception.code, 1)
+        self.assertEqual(called, ["generate_docker_images_rst", "generate_js_libraries_rst"])
+        self.assertIn("``owner/action``", self.output.read_text(encoding="utf-8"))
+        generator.changes_detected = False
+        with redirect_stdout(io.StringIO()):
+            self.assertIsNone(generator.main())
+
     def test_existing_ci_discovers_dependency_generation_tests(self):
         """Sdílený CI job spouští Actions i JavaScript testy bez zvláštního workflow."""
         workflow = yaml.load(

@@ -3,6 +3,8 @@ PAS formuláře
 
 Definice formulářů.
 
+.. py:currentmodule:: pas.forms
+
 Třídy
 ------
 

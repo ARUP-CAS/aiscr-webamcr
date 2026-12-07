@@ -3,6 +3,8 @@ HESLAR modely
 
 Definice modelů.
 
+.. py:currentmodule:: heslar.models
+
 Třídy
 ------
 

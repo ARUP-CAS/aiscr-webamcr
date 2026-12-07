@@ -3,6 +3,8 @@ NALEZ signály
 
 Definice signálů.
 
+.. py:currentmodule:: nalez.signals
+
 Funkce
 ------
 

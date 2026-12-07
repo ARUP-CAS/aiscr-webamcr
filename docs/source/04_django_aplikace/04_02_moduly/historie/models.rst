@@ -3,6 +3,8 @@ HISTORIE modely
 
 Definice modelů.
 
+.. py:currentmodule:: historie.models
+
 Třídy
 ------
 

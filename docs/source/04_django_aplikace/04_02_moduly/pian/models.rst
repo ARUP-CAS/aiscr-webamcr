@@ -3,6 +3,8 @@ PIAN modely
 
 Definice modelů.
 
+.. py:currentmodule:: pian.models
+
 Třídy
 ------
 

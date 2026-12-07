@@ -3,6 +3,8 @@ DJ formuláře
 
 Definice formulářů.
 
+.. py:currentmodule:: dj.forms
+
 Třídy
 ------
 

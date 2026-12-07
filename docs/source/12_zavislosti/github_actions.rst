@@ -51,12 +51,12 @@ Zdrojem verze a commitu jsou workflow, nikoli ručně udržovaný seznam.
      - `actions <https://github.com/actions>`__
      - `v3.4.0 <https://github.com/actions/create-github-app-token/releases/tag/v3.4.0>`__
      - `f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc <https://github.com/actions/create-github-app-token/tree/f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc>`__
-     - ``.github/workflows/new-version.yml:265``, ``.github/workflows/new-version.yml:61``, ``.github/workflows/pre_commit.yml:280``
+     - ``.github/workflows/new-version.yml:265``, ``.github/workflows/new-version.yml:61``, ``.github/workflows/pre_commit.yml:290``
    * - ``actions/github-script``
      - `actions <https://github.com/actions>`__
      - `v9.0.0 <https://github.com/actions/github-script/releases/tag/v9.0.0>`__
      - `3a2844b7e9c422d3c10d287c895573f7108da1b3 <https://github.com/actions/github-script/tree/3a2844b7e9c422d3c10d287c895573f7108da1b3>`__
-     - ``.github/workflows/pre_commit.yml:339``
+     - ``.github/workflows/pre_commit.yml:349``
    * - ``actions/setup-python``
      - `actions <https://github.com/actions>`__
      - `v7.1.0 <https://github.com/actions/setup-python/releases/tag/v7.1.0>`__
@@ -157,9 +157,12 @@ regresní testy jsou v ``scripts/test_pre_commit_actions_trust.py`` a
 ``scripts/test_generate_github_actions.py`` a spouští je existující CI test job.
 
 Sdílené CI dokumentace vynechává větve Dependabotu a dalších botů. Inventář
-se proto nemusí změnit už v prvním diffu Dependabot PR; obnovuje se při běžném
-spuštění pre-commit nebo existujícím obnovení dokumentace závislostí při vydání.
-Nevzniká samostatný údržbový workflow ani další pravidelná revize.
+se proto nemusí změnit už v prvním diffu Dependabot PR. Workflow ``Pre-commit``
+ho při dalším běhu v každém režimu obnoví před hooky
+(``docs/generate_module_docs.py --dependency-docs-only``) a změnu nabídne
+v opravném PR, aniž by kvůli ní check selhal. Neplatný odkaz na akci check
+dál shodí, protože ho znovu ohlásí hook. Nevzniká samostatný údržbový workflow
+ani další pravidelná revize.
 
 Při ručním přidání či opravě pinu lze zjistit commit vydání pomocí
 ``gh api repos/OWNER/REPO/git/ref/tags/vX.Y.Z``. Je-li ``object.type`` rovno

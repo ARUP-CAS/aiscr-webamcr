@@ -3,6 +3,8 @@ KOMPONENTA views
 
 Definice views.
 
+.. py:currentmodule:: komponenta.views
+
 Funkce
 ------
 

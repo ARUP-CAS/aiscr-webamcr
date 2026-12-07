@@ -3,6 +3,8 @@ PROJEKT rtf_utils
 
 Modul rtf_utils.
 
+.. py:currentmodule:: projekt.rtf_utils
+
 Třídy
 ------
 

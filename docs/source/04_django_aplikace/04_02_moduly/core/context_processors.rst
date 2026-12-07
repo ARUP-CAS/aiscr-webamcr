@@ -3,6 +3,8 @@ CORE context_processors
 
 Modul context_processors.
 
+.. py:currentmodule:: core.context_processors
+
 Funkce
 ------
 

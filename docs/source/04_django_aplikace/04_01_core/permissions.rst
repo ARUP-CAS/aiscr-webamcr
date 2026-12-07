@@ -4,7 +4,7 @@ Oprávnění
 Oprávnění využívá modely ``Permissions`` a ``PermissionsSkip`` a umožňuje řídit přístup k pohledům a záznamům.
 
 Model Permissions
----------------
+-----------------
 
 V modelu ``Permissions`` se nastavují konkrétní oprávnění která se mají pro adresu a roli zkontrolovat:
 
@@ -17,7 +17,7 @@ V modelu ``Permissions`` se nastavují konkrétní oprávnění která se mají 
 * ``accessibility`` - nastavení přístupu podle přístupnosti záznamu.
 
 Model PermissionsSkip
--------------------
+---------------------
 
 V modelu ``PermissionsSkip`` se nastavují výjimky z pravidel nastavených v modelu ``Permissions``. Pokud je pro danou identifikátor záznamu a roli nalezena shoda v tomto modelu, v modelu ``Permissions`` se aplikují pravidla tak, jako by šlo o vlastníka záznamu.
 
@@ -64,7 +64,7 @@ Hodnoty v jednotlivých sloupcích oprávnění:
 * ``x (my)`` / ``x (ours)`` = podmínka pro ignorování přístupnosti pro vlastní záznamy / záznamy stejné organizace¨ daného typu (x - viz přehled výše)
 
 Způsob určování vlastnictví
------------------------
+---------------------------
 
 .. list-table::
    :header-rows: 1

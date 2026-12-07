@@ -12,6 +12,7 @@ Migrace souborů
 Soubory je možné migrovat z napojeného disku. Adresář disku je potřeba připojit v souboru `docker-compose.yml`
 
 .. code::
+
     volumes:
       - static_data:/vol/web
       - locale_data:/vol/web/locale
@@ -21,6 +22,7 @@ Soubory je možné migrovat z napojeného disku. Adresář disku je potřeba př
 Dále je potřeba pomocí `docker ps` zjistit jméno kontejneru `web`.
 
 .. code::
+
   CONTAINER ID   IMAGE                                                  COMMAND                  CREATED             STATUS                       PORTS                                       NAMES
   e194b701484f   docker.elastic.co/kibana/kibana:8.7.0                  "/bin/tini -- /usr/l…"   About an hour ago   Up About an hour             5601/tcp                                    swarm_webamcr_kibana.1.4px4trp5xijig0ejcqz1acg5d
   3402cefa27e7   docker.elastic.co/logstash/logstash:8.7.0              "/usr/local/bin/dock…"   About an hour ago   Up About an hour             5044/tcp, 9600/tcp                          swarm_webamcr_logstash.1.71klpmeb3q272lzcc1pakoqjf
@@ -44,11 +46,13 @@ Např. v tomto případě je název `swarm_webamcr_web.1.1q93chcyn82p3zdo8iu984u
 pro spuštění Django shellu.
 
 .. code::
+
   docker exec -it swarm_webamcr_web.1.1q93chcyn82p3zdo8iu984uri python3 manage.py shell --settings=webclient.settings.production
 
 Poté je potřeba provést import třídy `FedoraRepositoryConnector`.
 
 .. code:: py
+
   from core.repository_connector import FedoraRepositoryConnector
 
 Pro migraci konkrétního souboru je potřeba zavolat metodu `save_single_file_from_storage` třídy `FedoraRepositoryConnector`.
@@ -56,10 +60,12 @@ Prvním argumentem je ID záznamu, druhým namapovaný adresář v kontejneru. V
 ve formátu `ID.ext`, např. `646372.txt`.
 
 .. code:: py
+
   FedoraRepositoryConnector.save_single_file_from_storage(646372, "/vol/data-migrace")
 
 Pro import většího množství souborů je možné použít metodu `save_files_from_storage`. Prvním argumentem musí být
 iterovatelný objekt, např. seznam nebo rozsah.
 
 .. code:: py
+
   FedoraRepositoryConnector.save_files_from_storage(range(646372, 646373), "/vol/data-migrace")

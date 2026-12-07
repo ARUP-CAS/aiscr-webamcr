@@ -3,6 +3,8 @@ DOKUMENT views
 
 Definice views.
 
+.. py:currentmodule:: dokument.views
+
 Třídy
 ------
 

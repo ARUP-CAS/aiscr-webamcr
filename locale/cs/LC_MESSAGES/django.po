@@ -747,6 +747,10 @@ msgid "arch_z.filters.ArchZaznamFilter.ident_cely.label"
 msgstr "ID"
 
 #: arch_z/filters.py:132
+msgid "arch_z.filters.ArchZaznamFilter.oblast.label"
+msgstr "Územní příslušnost"
+
+#: arch_z/filters.py:132
 msgid "arch_z.filters.ArchZaznamFilter.pristupnost.label"
 msgstr "Přístupnost"
 
@@ -4434,6 +4438,10 @@ msgid "core.message_constants.translationUploadSucces.text"
 msgstr "Soubor s překlady úspěšně importován."
 
 #: core/message_constants.py:257
+msgid "core.message_constants.translationUploadError.text"
+msgstr "Soubor s překlady se nepodařilo importovat."
+
+#: core/message_constants.py:257
 msgid "core.message_constants.translationDeleteCannotMain.text"
 msgstr "Používaný autoritní soubor s překlady nelze smazat."
 
@@ -4449,9 +4457,21 @@ msgstr "Nepodařilo se smazat soubor s překlady."
 msgid "core.message_constants.translationFileTooSmall.text"
 msgstr "Soubor s překlady je příliš malý, pravděpodobně neobsahuje data."
 
-#: core/message_constants.py:261
+#: core/message_constants.py:262
+msgid "core.message_constants.translationFileTooLarge.text"
+msgstr "Soubor s překlady je příliš velký. Nejvyšší povolená velikost je %(limit_mib)d MiB."
+
+#: core/message_constants.py:263
 msgid "core.message_constants.translationFileWrongFormat.text"
 msgstr "Soubor s překlady je není ve formátu *.po."
+
+#: core/message_constants.py:264
+msgid "core.message_constants.translationImportTargetChanged.text"
+msgstr "Cílový katalog se mohl změnit. Otevřete formulář importu znovu ze seznamu katalogů."
+
+#: core/message_constants.py:265
+msgid "core.message_constants.translationEditTargetChanged.text"
+msgstr "Cílový katalog se mohl změnit. Před uložením jej znovu otevřete ze seznamu katalogů."
 
 #: core/message_constants.py:264
 msgid "core.message_constants.applicationRestartError.text"
@@ -6335,7 +6355,7 @@ msgstr "Materiál originálu"
 
 #: dokument/filters.py:660
 msgid "dokument.filters.dokumentFilter.uzemniPrislusnost.label"
-msgstr "Region"
+msgstr "Územní příslušnost"
 
 #: dokument/filters.py:662
 msgid "dokument.filters.dokumentFilter.uzemniPrislusnost.M.option"

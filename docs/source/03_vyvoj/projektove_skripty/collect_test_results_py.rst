@@ -3,6 +3,8 @@ Skript collect_test_results.py
 
 Automaticky generovaná dokumentace skriptu ``scripts/collect_test_results.py``.
 
+.. py:currentmodule:: scripts.collect_test_results
+
 Přehled modulu
 --------------
 

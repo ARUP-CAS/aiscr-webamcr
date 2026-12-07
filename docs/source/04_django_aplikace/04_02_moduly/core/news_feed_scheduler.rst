@@ -3,6 +3,8 @@ CORE news_feed_scheduler
 
 Modul news_feed_scheduler.
 
+.. py:currentmodule:: core.news_feed_scheduler
+
 Přehled modulu
 --------------
 

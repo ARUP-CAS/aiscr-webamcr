@@ -153,7 +153,7 @@ CORE
      - URL
      - Cíl
    * - ``home``
-     - ````
+     - ``""``
      - ``views.index``
    * - ``post_upload``
      - ``soubor/nahrat/odeslat/<str:typ_vazby>/<str:ident_cely>``
@@ -295,7 +295,7 @@ DOKUMENT
      - URL
      - Cíl
    * - ``index``
-     - ````
+     - ``""``
      - ``views.DokumentIndexView.as_view()``
    * - ``detail``
      - ``detail/<str:ident_cely>``
@@ -408,7 +408,7 @@ EZ
      - URL
      - Cíl
    * - ``index``
-     - ````
+     - ``""``
      - ``views.ExterniZdrojIndexView.as_view()``
    * - ``create``
      - ``zapsat``
@@ -484,7 +484,7 @@ HEALTHCHECK
      - URL
      - Cíl
    * - ``healthcheck``
-     - ````
+     - ``""``
      - ``views.HealthCheckView.as_view()``
 
 HESLAR
@@ -612,7 +612,7 @@ LOKALITA
      - URL
      - Cíl
    * - ``index``
-     - ````
+     - ``""``
      - ``views.LokalitaIndexView.as_view()``
    * - ``create``
      - ``zapsat``
@@ -687,7 +687,7 @@ NOTIFIKACE_PROJEKTY
      - URL
      - Cíl
    * - ``list``
-     - ````
+     - ``""``
      - ``PesListView.as_view()``
    * - ``zapsat``
      - ``zapsat/``
@@ -707,7 +707,7 @@ OZNAMENI
      - URL
      - Cíl
    * - ``index``
-     - ````
+     - ``""``
      - ``OznameniZapsatView.as_view()``
    * - ``index``
      - ``zapsat/<str:ident_cely>``
@@ -736,7 +736,7 @@ PAS
      - URL
      - Cíl
    * - ``index``
-     - ````
+     - ``""``
      - ``views.index``
    * - ``create``
      - ``zapsat``
@@ -874,7 +874,7 @@ PROJEKT
      - URL
      - Cíl
    * - ``index``
-     - ````
+     - ``""``
      - ``index``
    * - ``detail``
      - ``detail/<str:ident_cely>``

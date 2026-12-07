@@ -3,6 +3,8 @@ CORE utils
 
 Modul utils.
 
+.. py:currentmodule:: core.utils
+
 Třídy
 ------
 

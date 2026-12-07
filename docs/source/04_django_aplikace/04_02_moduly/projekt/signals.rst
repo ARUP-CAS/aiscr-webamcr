@@ -3,6 +3,8 @@ PROJEKT signály
 
 Definice signálů.
 
+.. py:currentmodule:: projekt.signals
+
 Funkce
 ------
 

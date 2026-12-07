@@ -589,19 +589,26 @@ def vratit(request, ident_cely):
             duvod = form.cleaned_data["reason"]
             fedora_transaction = sn.create_transaction(request.user, SAMOSTATNY_NALEZ_VRACEN)
             try:
-                if sn.stav == SN_ARCHIVOVANY:
-                    sn.igsn_hide()
-                sn.set_vracen(request.user, sn.stav - 1, duvod)
-                sn.close_active_transaction_when_finished = True
-                sn.save()
-                Mailer.send_en03_en04(samostatny_nalez=sn, reason=duvod)
-                return JsonResponse({"redirect": reverse("pas:detail", kwargs={"ident_cely": ident_cely})})
+                with transaction.atomic():
+                    if sn.stav == SN_ARCHIVOVANY:
+                        sn.igsn_hide()
+                    sn.set_vracen(request.user, sn.stav - 1, duvod)
+                    sn.close_active_transaction_when_finished = True
+                    sn.save()
+                    Mailer.send_en03_en04(samostatny_nalez=sn, reason=duvod)
+                    return JsonResponse({"redirect": reverse("pas:detail", kwargs={"ident_cely": ident_cely})})
             except (DoiWriteError, FedoraError) as err:
                 logger.info("pas.views.vratit.error", extra={"error": err})
-                transaction.set_rollback(True)
                 fedora_transaction.rollback_transaction()
                 if isinstance(err, FedoraError):
-                    sn.igsn_publish(False)
+                    # Savepoint z ``atomic()`` je odrolovaný, záznam v paměti ale nese stav změněný před chybou
+                    # (``set_vracen``). Publikace serializuje z DB a musí proběhnout před ``set_rollback(True)``.
+                    # ``igsn_publish`` stav nekontroluje a u nenalezeného záznamu by IGSN rovnou vytvořila a
+                    # zveřejnila; obnovuje se proto jen IGSN, které před vrácením skrýval ``igsn_hide``.
+                    sn.refresh_from_db()
+                    if sn.stav == SN_ARCHIVOVANY:
+                        sn.igsn_publish(False)
+                transaction.set_rollback(True)
             return JsonResponse({"redirect": reverse("pas:detail", kwargs={"ident_cely": ident_cely})})
         else:
             logger.info("pas.views.vratit.form_invalid", extra={"error": hodnota_pro_log(form.errors)})
@@ -791,10 +798,10 @@ def archivovat(request, ident_cely):
             return JsonResponse({"redirect": reverse("pas:detail", kwargs={"ident_cely": ident_cely})})
         except (DoiWriteError, FedoraError) as err:
             logger.info("pas.views.archivovat.error", extra={"error": err, "ident_cely": ident_cely})
-            transaction.set_rollback(True)
             fedora_transaction.rollback_transaction()
             if isinstance(err, FedoraError):
                 sn.igsn_hide(False)
+            transaction.set_rollback(True)
         return JsonResponse({"redirect": reverse("pas:detail", kwargs={"ident_cely": ident_cely})})
     else:
         # TODO: doplnit případné kontroly (warnings = sn.check_pred_archivaci()).

@@ -2,6 +2,7 @@
 
 Source: [ARUP-CAS/aiscr-webamcr#4394](https://github.com/ARUP-CAS/aiscr-webamcr/issues/4394).
 Pull request: [ARUP-CAS/aiscr-webamcr#4544](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4544).
+Follow-up pull request: [ARUP-CAS/aiscr-webamcr#4602](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4602).
 
 ## Why
 
@@ -81,6 +82,15 @@ trustworthy.
   directories.
 - Remove `set -eo pipefail` from `scripts/prod_deploy.sh`.
 
+### Dependency documentation drift (found after delivery)
+
+- Refresh the generated dependency pages (the Actions inventory, the Docker
+  image page and the JavaScript library page) in pre-commit CI before the
+  hooks, in every mode, so drift left by an earlier merge is proposed through
+  the fix PR instead of failing the check.
+- Keep the `generate-module-docs` hook unchanged for local commits and as the
+  validator of action references and Docker metadata.
+
 ### Scope freeze
 
 Further review findings are fixed in this PR only when this PR introduced them
@@ -97,7 +107,8 @@ actions, automatic rollback, and other repositories.
 ### New Capabilities
 
 - `github-actions-trust`: Immutable action references, workflow SSH key
-  handling, safe workflow inputs, the generated inventory, retained-action
+  handling, safe workflow inputs, the generated inventory and its drift
+  refresh in CI, retained-action
   rationale, ordinary maintenance and the enforcement runbook.
 - `ci-test-results`: DEV test runs publish only results produced by the
   current run, with complete counts and reliable Selenium cleanup.
@@ -119,7 +130,9 @@ None. The repository has no durable capability specs yet.
   and new `scripts/deployment_helpers.sh`, `scripts/ssh_arguments.sh` and
   `scripts/check_stack_ready.py`.
 - Documentation: `docs/generate_module_docs.py`,
-  `docs/source/12_zavislosti/github_actions.rst`, the deployment and Selenium
+  `docs/licenses/convert_to_rst.py`,
+  `docs/source/12_zavislosti/github_actions.rst`,
+  `docs/source/03_vyvoj/kodovaci_standardy.rst`, the deployment and Selenium
   guides, generated script pages, and `CONTRIBUTING.md`.
 - Tests: focused regression suites under `scripts/`, run by the existing CI
   test job.
@@ -127,6 +140,5 @@ None. The repository has no durable capability specs yet.
   baseline recorded in `.agents/delivery-manifest.json`. This change needs no
   hub delivery or sync.
 
-Follow-up outside this change includes the DEV and TEST live checks, an
-observed Dependabot update, promotion to `main`, and policy activation with
-its probes. See [tasks.md](tasks.md#workflow-follow-up).
+Follow-up outside this change includes the DEV and TEST live checks,
+promotion to `main`, and policy activation with its probes. See [tasks.md](tasks.md#workflow-follow-up).
