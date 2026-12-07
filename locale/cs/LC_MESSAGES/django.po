@@ -735,7 +735,7 @@ msgstr "Fotografii se nepodařilo bezpečně zbavit GPS metadat, a proto nebyla 
 
 #: core/exceptions.py:164
 msgid "core.views.post_upload.pas_image_too_large"
-msgstr "Některá strana fotografie PAS přesahuje maximální povolený rozměr. Zmenšete ji prosím a zkuste to znovu."
+msgstr "Některá strana fotografie přesahuje maximální povolený rozměr. Zmenšete ji prosím a zkuste to znovu."
 
 #: api/views.py:3492 api/views.py:3501 api/views.py:3510 api/views.py:3519
 msgid "api.views.SamostatnyNalezFotografieUploadView.post.internal_error"
@@ -3473,6 +3473,13 @@ msgid ""
 msgstr ""
 "Cesta k CSV souboru se seznamem umístění souborů ve sloupci \"record\" "
 "(repository path)."
+
+#: core/management/commands/generate_thumbs.py:72
+msgid ""
+"core.management.commands.generate_thumbs.Command.add_arguments.force_help"
+msgstr ""
+"Přegenerovat i existující náhledy (pro opravu náhledů vzniklých z ikony typu "
+"místo z obrázku)."
 
 #: core/management/commands/generate_thumbs.py:80
 msgid "core.management.commands.generate_thumbs.argument_error"

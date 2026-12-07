@@ -3475,6 +3475,13 @@ msgstr ""
 "Path to the CSV file with the list of file locations in the \"record\" "
 "column (repository path)."
 
+#: core/management/commands/generate_thumbs.py:72
+msgid ""
+"core.management.commands.generate_thumbs.Command.add_arguments.force_help"
+msgstr ""
+"Regenerate existing thumbnails as well (to repair thumbnails created from the "
+"file-type icon instead of the image)."
+
 #: core/management/commands/generate_thumbs.py:80
 msgid "core.management.commands.generate_thumbs.argument_error"
 msgstr "Incorrect arguments entered."
