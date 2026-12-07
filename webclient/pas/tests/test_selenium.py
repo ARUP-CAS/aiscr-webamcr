@@ -52,17 +52,9 @@ class AkceSamostatneNalezy(BaseSeleniumTestClass):
         self.ElementClick(By.ID, "id_lokalizace")
         self.ElementSendKeys(By.ID, "id_lokalizace", "test")
 
-        self.ElementClick(By.CSS_SELECTOR, "#div_id_obdobi  button")
-        self.ElementSendKeys(By.CSS_SELECTOR, "#div_id_obdobi  div.bs-searchbox > input", "kultura púchovská")
-        self.ElementSendKeys(By.CSS_SELECTOR, "#div_id_obdobi  div.bs-searchbox > input", Keys.ENTER)
-
-        self.ElementClick(By.CSS_SELECTOR, "#div_id_druh_nalezu  button")
-        self.ElementSendKeys(By.CSS_SELECTOR, "#div_id_druh_nalezu  div.bs-searchbox > input", "lahev")
-        self.ElementSendKeys(By.CSS_SELECTOR, "#div_id_druh_nalezu  div.bs-searchbox > input", Keys.ENTER)
-
-        self.ElementClick(By.CSS_SELECTOR, "#div_id_specifikace button")
-        self.ElementSendKeys(By.CSS_SELECTOR, "#div_id_specifikace input", "jantar")
-        self.ElementSendKeys(By.CSS_SELECTOR, "#div_id_specifikace  div.bs-searchbox > input", Keys.ENTER)
+        self.select_dynamic_selectpicker_option("id_obdobi", "kultura púchovská")
+        self.select_dynamic_selectpicker_option("id_druh_nalezu", "lahev", wait_ajax=True)
+        self.select_dynamic_selectpicker_option("id_specifikace", "jantar")
         with WaitForPageLoad(self.driver):
             self.ElementClick(By.ID, "newEntitySubmitBtn")
         return self.driver.current_url.split("/")[-1]
@@ -149,17 +141,9 @@ class AkceSamostatneNalezy(BaseSeleniumTestClass):
         self.driver.find_element(By.ID, "visible_x2").send_keys("49,2941092")
         self.ElementSendKeys(By.ID, "id_lokalizace", "test")
 
-        self.ElementClick(By.CSS_SELECTOR, "#div_id_obdobi  button")
-        self.ElementSendKeys(By.CSS_SELECTOR, "#div_id_obdobi  div.bs-searchbox > input", "kultura púchovská")
-        self.ElementSendKeys(By.CSS_SELECTOR, "#div_id_obdobi  div.bs-searchbox > input", Keys.ENTER)
-
-        self.ElementClick(By.CSS_SELECTOR, "#div_id_druh_nalezu  button")
-        self.ElementSendKeys(By.CSS_SELECTOR, "#div_id_druh_nalezu  div.bs-searchbox > input", "lahev")
-        self.ElementSendKeys(By.CSS_SELECTOR, "#div_id_druh_nalezu  div.bs-searchbox > input", Keys.ENTER)
-
-        self.ElementClick(By.CSS_SELECTOR, "#div_id_specifikace button")
-        self.ElementSendKeys(By.CSS_SELECTOR, "#div_id_specifikace input", "jantar")
-        self.ElementSendKeys(By.CSS_SELECTOR, "#div_id_specifikace  div.bs-searchbox > input", Keys.ENTER)
+        self.select_dynamic_selectpicker_option("id_obdobi", "kultura púchovská")
+        self.select_dynamic_selectpicker_option("id_druh_nalezu", "lahev")
+        self.select_dynamic_selectpicker_option("id_specifikace", "jantar")
         with WaitForPageLoad(self.driver, 5):
             self.ElementClick(By.ID, "newEntitySubmitBtn")
         SN_count_new = SamostatnyNalez.objects.count()
@@ -546,6 +530,7 @@ class AkceSamostatneNalezy(BaseSeleniumTestClass):
 
         TestData:
         M-202105907
+        M-202301170
         test.jpg
         test1.jpg
 
@@ -557,6 +542,8 @@ class AkceSamostatneNalezy(BaseSeleniumTestClass):
         - Smazání souboru
         - Editace záznamu Uložení
         - Smazání záznamu PAS
+        - Přesun záznamu PAS do jiného projektu (M-202301170)
+        - Přesun záznamu PAS zpět (M-202105907)
 
         Expected:
         - zápis dat do Fedory
@@ -630,6 +617,41 @@ class AkceSamostatneNalezy(BaseSeleniumTestClass):
         with WaitForPageLoad(self.driver):
             self.ElementClick(By.ID, "submit-btn")
         self.check_fedora_change(time, "pas/tests/resources/test_147/delete_PAS")
+
+        # Přesun záznamu PAS do jiného projektu
+        self.createFedoraRecord("M-202105907-N00891", "badatel1")
+        self.createFedoraRecord("M-202301170")
+        self.uploadFileToFedora(643237, "dokument/tests/resources/test.jpg")
+        self.goToAddress("/id/M-202105907-N00891")
+        time = self.getTime()
+        puvodni_ident = "M-202105907-N00891"
+        self.ElementClick(By.ID, "otherOptions")
+        self.ElementClick(By.ID, "pas-presunout")
+        self.select_dynamic_selectpicker_option("id_presun-projekt", "M-202301170")
+        with WaitForPageLoad(self.driver):
+            self.ElementClick(By.ID, "submit-btn")
+        ident = self.driver.current_url.split("/")[-1]
+        self.assertNotEqual(ident, puvodni_ident)
+        self.assertTrue(ident.startswith("M-202301170-N"))
+        self.assertFalse(SamostatnyNalez.objects.filter(ident_cely=puvodni_ident).exists())
+        self.assertEqual(SamostatnyNalez.objects.get(ident_cely=ident).projekt.ident_cely, "M-202301170")
+        self.check_fedora_change(time, "pas/tests/resources/test_147/move_PAS")
+
+        # Přesun záznamu PAS zpět
+        time = self.getTime()
+        puvodni_ident = ident
+        self.ElementClick(By.ID, "otherOptions")
+        self.ElementClick(By.ID, "pas-presunout")
+        self.select_dynamic_selectpicker_option("id_presun-projekt", "M-202105907")
+        with WaitForPageLoad(self.driver):
+            self.ElementClick(By.ID, "submit-btn")
+        ident = self.driver.current_url.split("/")[-1]
+        self.assertNotEqual(ident, puvodni_ident)
+        self.assertTrue(ident.startswith("M-202105907-N"))
+        self.assertFalse(SamostatnyNalez.objects.filter(ident_cely=puvodni_ident).exists())
+        self.assertEqual(SamostatnyNalez.objects.get(ident_cely=ident).projekt.ident_cely, "M-202105907")
+        self.check_fedora_change(time, "pas/tests/resources/test_147/move_PAS_1")
+        self.check_fedora_delete(["model/deleted/member/M-202105907-N00891"])
 
         logger.info("AkceSamostatneNalezy.test_147_test_Fedora_PAS_001.end")
 

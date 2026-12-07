@@ -313,6 +313,20 @@ Třídy
       :return: True pokud odkaz existuje, False pokud byl smazán.
       :raises FedoraNoResponseError: Vyvolá se, pokud repozitář nevrátí odpověď.
 
+   .. py:method:: _delete_stale_files()
+
+      Odstraní z obnoveného kontejneru soubory, které v něm zůstaly po předchozím záznamu.
+
+      Kontejner označený jako smazaný (smazání záznamu, přesun nálezu na jiný ident) si ponechává podkontejner
+      ``file`` se soubory původního záznamu, zatímco v databázi už žádné nejsou. Nový záznam se stejným identem
+      by je zdědil jako své. Každý potomek ``file`` se proto smaže (``DELETE``, tombstone se nepurguje; nové soubory
+      dostávají nové UUID, takže na tombstone nenarazí). Podkontejner ``file`` zůstává prázdný. Původní obsah
+      zůstává dostupný v dřívějších verzích záznamu (``fcr:versions``), protože ``record/<ident>`` je
+      ``ArchivalGroup``. Chybějící podkontejner (404, 410) se přeskočí.
+
+      :raises FedoraError: Pokud výpis podkontejneru ``file`` selže jinak než 404 nebo 410 (chyba spojení, 403, 5xx).
+          Staré soubory by jinak zůstaly a nový záznam by je zdědil; Fedora transakce se tak vrátí zpět.
+
    .. py:method:: _check_container()
 
       Ověří container.

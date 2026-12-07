@@ -58,6 +58,9 @@
           {% if show.smazat %}
           <button id="pas-smazat" class="dropdown-item" type="button" name="button">{% trans "templates.toolbarPas.smazatNalez.label" %}</button>
           {% endif %}
+          {% if show.presunout %}
+          <button id="pas-presunout" class="dropdown-item" type="button" name="button">{% trans "templates.toolbarPas.presunoutNalez.label" %}</button>
+          {% endif %}
           {% if show.arch_links%}
           <a class="dropdown-item" href="{{Digi_archiv_link|add:sn.ident_cely}}" target="_blank" rel="noopener noreferrer">{% trans "templates.toolbarPas.digiArchivLink.label" %}</a>          
           {% endif %}
