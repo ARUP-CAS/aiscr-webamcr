@@ -3,6 +3,8 @@ Skript test_pre_commit_deployment_execution.py
 
 Automaticky generovaná dokumentace skriptu ``scripts/test_pre_commit_deployment_execution.py``.
 
+.. py:currentmodule:: scripts.test_pre_commit_deployment_execution
+
 Přehled modulu
 --------------
 
@@ -106,6 +108,14 @@ Třídy
    .. py:method:: test_production_help_validates_before_setup()
 
       Nápověda má přednost před platnými operacemi, ne před validací.
+
+   .. py:method:: test_verified_digests_pin_every_image_or_stop_before_docker()
+
+      Tři ověřené digesty připnou stažení i stack; neúplná či chybná sada skončí před Dockerem.
+
+   .. py:method:: test_without_digests_images_stay_tag_based()
+
+      Volající bez digestů, například starší wrapper, nasadí image podle tagu jako dříve.
 
    .. py:method:: test_production_operation_order_tag_selection_and_guidance()
 

@@ -3,6 +3,8 @@ Skript test_generate_js_libraries.py
 
 Automaticky generovaná dokumentace skriptu ``scripts/test_generate_js_libraries.py``.
 
+.. py:currentmodule:: scripts.test_generate_js_libraries
+
 Přehled modulu
 --------------
 

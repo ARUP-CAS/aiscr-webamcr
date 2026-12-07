@@ -30,18 +30,22 @@ Tato sekce obsahuje automaticky generovanou dokumentaci souborů v adresáři ``
    run_healthcheck_celery_beat_sh
    run_healthcheck_celery_sh
    run_healthcheck_sh
+   ssh_agent_sh
    ssh_arguments_sh
    start_selenium_tests_sh
    test_check_container_image_reference_parity_py
    test_check_static_vendor_manifest_py
    test_deploy_sh
+   test_generate_docker_images_py
    test_generate_github_actions_py
    test_generate_js_libraries_py
+   test_generate_module_pages_py
    test_generate_script_signatures_py
    test_pre_commit_actions_trust_py
    test_pre_commit_deployment_execution_py
    test_pre_commit_execution_pipeline_py
    test_pre_commit_execution_py
+   test_pre_commit_release_metadata_py
    test_pre_commit_report_py
    test_pre_commit_selenium_lifecycle_py
    test_pre_commit_stack_ready_py

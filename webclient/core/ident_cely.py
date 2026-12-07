@@ -1,6 +1,6 @@
 import logging
 import re
-from typing import Optional, Type
+from typing import Iterable, Optional, Type
 
 from adb.models import Adb, AdbSekvence, Kladysm5, VyskovyBod
 from arch_z.models import ArcheologickyZaznam
@@ -16,6 +16,7 @@ from dj.models import DokumentacniJednotka
 from django.contrib.gis.db.models.functions import Centroid
 from django.contrib.gis.geos import LineString, Point, Polygon
 from django.db import connection, connections
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from dokument.models import Dokument, Let
 from ez.models import ExterniZdroj
@@ -42,6 +43,25 @@ def get_next_sequence(sequence_name: str) -> str:
     cursor = connections["urgent"].cursor()
     cursor.execute(query, [sequence_name])
     return cursor.fetchone()[0]
+
+
+def get_uzemni_prislusnost_q(oblasti: Iterable[str], lookup: str = "ident_cely") -> Q:
+    """
+    Sestaví podmínku pro filtrování podle územní příslušnosti.
+
+    Příslušnost určuje pouze úvodní segment identifikátoru: ``C-`` nebo ``X-C-`` pro Čechy,
+    ``M-`` nebo ``X-M-`` pro Moravu a Slezsko. Pozdější výskyty a úvodní ``3D-`` se neberou v úvahu.
+
+    :param oblasti: Vybrané oblasti (``OBLAST_CECHY``, ``OBLAST_MORAVA``).
+    :param lookup: Cesta v ORM k poli s identifikátorem.
+
+        :return: Sjednocení prefixových podmínek; pro prázdný výběr prázdný objekt ``Q``.
+    """
+    query = Q()
+    for oblast in oblasti:
+        for prefix in (f"{oblast}-", f"{IDENTIFIKATOR_DOCASNY_PREFIX}{oblast}-"):
+            query |= Q(**{f"{lookup}__startswith": prefix})
+    return query
 
 
 def get_temporary_project_ident(region: str) -> str:

@@ -3,6 +3,8 @@ KOMPONENTA formuláře
 
 Definice formulářů.
 
+.. py:currentmodule:: komponenta.forms
+
 Třídy
 ------
 

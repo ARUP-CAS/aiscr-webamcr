@@ -3,6 +3,8 @@ Skript test_generate_script_signatures.py
 
 Automaticky generovaná dokumentace skriptu ``scripts/test_generate_script_signatures.py``.
 
+.. py:currentmodule:: scripts.test_generate_script_signatures
+
 Přehled modulu
 --------------
 

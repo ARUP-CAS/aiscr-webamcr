@@ -3,6 +3,8 @@ API signály
 
 Definice signálů.
 
+.. py:currentmodule:: api.signals
+
 Funkce
 ------
 

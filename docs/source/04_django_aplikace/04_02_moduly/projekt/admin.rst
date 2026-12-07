@@ -3,6 +3,8 @@ PROJEKT admin
 
 Konfigurace Django admin.
 
+.. py:currentmodule:: projekt.admin
+
 Třídy
 ------
 

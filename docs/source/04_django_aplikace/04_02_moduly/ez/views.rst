@@ -3,6 +3,8 @@ EZ views
 
 Definice views.
 
+.. py:currentmodule:: ez.views
+
 Třídy
 ------
 

@@ -3,6 +3,8 @@ PIAN signály
 
 Definice signálů.
 
+.. py:currentmodule:: pian.signals
+
 Funkce
 ------
 

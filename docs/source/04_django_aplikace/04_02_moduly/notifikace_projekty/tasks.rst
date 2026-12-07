@@ -3,6 +3,8 @@ NOTIFIKACE_PROJEKTY tasks
 
 Modul tasks.
 
+.. py:currentmodule:: notifikace_projekty.tasks
+
 Funkce
 ------
 

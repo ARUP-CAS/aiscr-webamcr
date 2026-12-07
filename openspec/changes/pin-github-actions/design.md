@@ -341,6 +341,40 @@ existing pre-commit and release documentation points, because the
 documentation CI skips bot branches. No Actions-only schedule, review dates
 or privileged bot path is added.
 
+### Inherited dependency-documentation drift (found after delivery)
+
+Release PR [ARUP-CAS/aiscr-webamcr#4498](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4498)
+failed its [pre-commit job](https://github.com/ARUP-CAS/aiscr-webamcr/actions/runs/47205314133/job/144610936446)
+at `d039388c1` after Dependabot merged
+[ARUP-CAS/aiscr-webamcr#4589](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4589) and
+[ARUP-CAS/aiscr-webamcr#4590](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4590)
+into `test` without refreshing the inventory. The `generate-module-docs` hook
+rewrote `github_actions.rst` and exited 1, which keeps the check red until the
+fix PR merges. In docs and refresh mode, `docs/licenses/convert_to_rst.py`
+already refreshed `docker_images.rst` before the hooks with
+`--docker-images-only`, so Docker drift never failed those runs. The Actions
+inventory and the JavaScript page had no such step, and checks mode refreshed
+nothing before the hooks.
+
+The dependency-documentation step of `pre_commit.yml` now runs in every mode
+and refreshes the generated dependency pages before the hooks:
+
+- `docs/generate_module_docs.py --dependency-docs-only` replaces
+  `--docker-images-only` and refreshes the Docker image page, the JavaScript
+  library page and the Actions inventory. Exit code 1 still means that a file
+  changed.
+- Docs and refresh mode run `convert_to_rst.py`, which calls the new flag after
+  the Python library table. Checks mode runs the flag alone and accepts exit
+  code 1, as `convert_to_rst.py` does.
+- The hook is unchanged. It still refreshes the pages on local commits, and in
+  CI it reruns the generators after the refresh, so an invalid action reference
+  or missing Docker metadata still fails the check.
+
+Rejected: refreshing only in docs and refresh mode, which leaves development
+PRs red on drift they did not cause; and removing the three pages from the
+hook, which loses the local refresh and moves the Docker metadata validation.
+Delivered in [ARUP-CAS/aiscr-webamcr#4602](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4602).
+
 ### Scope freeze
 
 From this revision on, a review finding is fixed in this PR only if this PR
@@ -436,7 +470,14 @@ environment. Attempt 2 passed deployment, readiness, test 1 and publication.
   first tagged deployment. → Deploy to TEST first and verify the version and
   readiness before production.
 - **Dependabot inventory lags.** A Dependabot diff can update pins before the
-  inventory. → The next normal refresh corrects it.
+  inventory. → The next pre-commit CI run refreshes it before the hooks and
+  proposes it through the fix PR without failing the check.
+- **Exit code 1 is ambiguous.** The generator returns 1 both when it changes a
+  file and when it crashes. → The refresh step accepts 1; the hook reruns the
+  generator and reports the error.
+- **A contributor's own stale page no longer fails CI.** → The fix PR proposes
+  it, the local hook still refreshes it on commit, and the release refresh
+  catches anything left behind.
 - **A sanitised cause could still carry a path.** A path in a form the
   sanitiser does not recognise could appear in a message. → The root is
   replaced in three forms, fixtures cover a secret-backed root and a resolved
@@ -471,8 +512,8 @@ environment. Attempt 2 passed deployment, readiness, test 1 and publication.
    first live run of `prod_deploy.sh` and `deploy_server.sh`. Verify the
    deployed version and stack readiness independently, before any production
    deployment.
-4. Observe a real Dependabot pin update, promote the pinned workflows to
-   `main`, and audit every other ref intended to run.
+4. Promote the pinned workflows to `main`, and audit every other ref intended
+   to run.
 5. With separate approval, enable only `sha_pinning_required`, read it back,
    and run a pinned control and a tag-pinned probe. The probes use no secrets
    or write tokens.
@@ -487,7 +528,7 @@ safe; an older runner ignores `current/` and `previous/`.
 | --- | --- | --- |
 | SHA pins with version comments | Complete pins, parser and tests | Normal delivery |
 | Native SSH, DEV connection works | Native agent with fixture tests | DEV run (migration step 1) |
-| Dependabot updates SHA and comment | Configuration kept and tested | Observed Dependabot PR |
+| Dependabot updates SHA and comment | Configuration kept and tested | Observed in [ARUP-CAS/aiscr-webamcr#4589](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4589), [ARUP-CAS/aiscr-webamcr#4590](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4590) |
 | Enforcement on, tag run rejected | Runbook | Rollout, activation, probes |
 | Registry of retained actions | Generated inventory and rationale | Normal dependency review |
 | Trivy and Cosign decisions | Recorded rationale and assessment | Normal dependency review |
@@ -522,6 +563,7 @@ round before. Pre-commit and CodeQL passed on each delivered head from
 | 12 | `f09a38ccb` | [review](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4544#pullrequestreview-6094573096) | 0 | 0 (round-eleven Medium fixed; O19 recorded) | Setup errors record a row; failures without a row end as an error |
 | 13 | `d9a696354` | Review round thirteen | 2 (Low, record/spec) | 1 (O19) | `_ErrorHolder` guard; spec single-class case and change record aligned |
 | Simplification | `f11aa5629` | Exploration on 2026-11-26 | - | - | Retention replaced, v1 code and `set -e` removed, specs split |
+| CI (release PR) | `d039388c1` | [pre-commit job](https://github.com/ARUP-CAS/aiscr-webamcr/actions/runs/47205314133/job/144610936446) | 1 (inherited drift fails check) | 0 | Dependency pages refreshed before the hooks in every mode |
 
 ## Sources
 

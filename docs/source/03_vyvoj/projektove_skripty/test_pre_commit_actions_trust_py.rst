@@ -3,6 +3,8 @@ Skript test_pre_commit_actions_trust.py
 
 Automaticky generovaná dokumentace skriptu ``scripts/test_pre_commit_actions_trust.py``.
 
+.. py:currentmodule:: scripts.test_pre_commit_actions_trust
+
 Přehled modulu
 --------------
 
@@ -78,6 +80,35 @@ Třídy
       Oba SSH kroky používají společné uvozování a DEV operace sdílejí zámek.
 
 
+.. py:class:: CredentialScopeTests
+
+   Ověří, že přihlašovací údaje vydání a aplikace pre-commit čtou jen jejich joby.
+
+   **Metody:**
+
+   .. py:method:: jobs()
+
+      Načte všechny joby všech workflow.
+
+      :return: Trojice názvu souboru, identifikátoru jobu a jeho definice.
+
+   .. py:method:: test_release_credentials_stay_in_release_jobs()
+
+      Jen joby vydání deklarují release a jen ony čtou klíč vydání nebo zapisovací token Docker Hub.
+
+   .. py:method:: test_deployment_jobs_read_uniform_secrets_from_their_environment()
+
+      Nasazení volí prostředí podle vstupu, testy DEV čtou DEV a žádný job nečte secret s příponou prostředí.
+
+   .. py:method:: test_pre_commit_fixes_and_scout_use_their_own_credentials()
+
+      Opravné PR mintuje aplikace pre-commit a Docker Scout čte samostatný token mimo prostředí.
+
+   .. py:method:: test_publishing_job_may_create_attestation_storage_records()
+
+      Publikační job deklaruje artifact-metadata: write a volající job vydání mu ho předává.
+
+
 .. py:class:: SSHTestCase
 
    Připraví izolované prostředí pro skutečný agent a náhrady síťových operací.
@@ -118,14 +149,21 @@ Třídy
 
       Ukončí pouze testem vytvořený agent i při selhání assertion.
 
+   .. py:method:: workflow_source()
+
+      Ověří checkout revize workflow a vrátí soubory, které z ní deployment čte.
+
+      :param steps: Kroky deployment workflow.
+      :return: Cílová složka checkoutu a relativní cesty jeho sparse checkoutu.
+
    .. py:method:: deployment_workspace()
 
       Připraví dvě oddělené složky podle deklarace checkoutu v deployment workflow.
 
       :param steps: Kroky deployment workflow.
       :param tag: Název testovaného tagu.
-      :param helper: Zda je dostupný soubor z revize workflow.
-      :param tag_has_helper: Zda stejný soubor obsahuje také tag.
+      :param helper: Zda jsou dostupné soubory z revize workflow.
+      :param tag_has_helper: Zda stejné soubory obsahuje také tag.
       :return: Kořen lokálního checkoutu tagu.
 
    .. py:method:: agent_environment()
@@ -136,10 +174,18 @@ Třídy
 
    .. py:method:: workflow_script()
 
-      Izoluje known_hosts a nahradí vstupy bez změny řízení SSH kroku.
+      Nahradí vstupy GitHub Actions bez změny řízení SSH kroku.
+
+      Domovská složka je pro každý test dočasná, takže ``known_hosts`` zapisuje sdílený pomocník mimo uživatelský profil.
 
       :param script: Zdroj shellového kroku se vstupy GitHub Actions.
-      :return: Blok workflow se syntetickým hostem a dočasnou cestou known_hosts.
+      :return: Blok workflow se syntetickým hostem.
+
+   .. py:method:: assert_trusted_host()
+
+      Ověří záznamy hostitele a na POSIX i oprávnění 700 a 644.
+
+      :param lines: Očekávané řádky souboru ``known_hosts``.
 
    .. py:method:: assert_agent_stopped()
 
@@ -167,6 +213,29 @@ Třídy
    .. py:method:: test_cleanup_is_safe_when_setup_did_not_run()
 
       Chyba VPN před inicializací nesmí poškodit cizí agent.
+
+
+.. py:class:: SSHHelperTests
+
+   Spustí sdílený pomocník SSH samostatně, se skutečným agentem a dočasným domovem.
+
+   **Metody:**
+
+   .. py:method:: test_load_key_strips_carriage_returns()
+
+      Klíč s CRLF se načte do agenta, který volající uklidí svým trapem.
+
+   .. py:method:: test_invalid_key_reports_annotation_and_caller_trap_stops_agent()
+
+      Neplatný klíč vrátí chybu s anotací, bez obsahu klíče, a trap volajícího agent ukončí.
+
+   .. py:method:: test_trust_host_appends_with_restricted_modes()
+
+      Záznam hostitele se připojí a nastaví 700 pro složku i 644 pro soubor, i když složka existovala volněji.
+
+   .. py:method:: test_workflows_load_keys_and_hosts_only_through_the_helper()
+
+      Žádný krok obou workflow nenačítá klíč ani nezapisuje host mimo sdílený pomocník.
 
 
 .. py:class:: SummaryResultTests
@@ -237,6 +306,97 @@ Třídy
       Úspěch, chyba SSH i neplatný klíč zachovají výsledek a uvolní agent.
 
 
+.. py:class:: VPNTests
+
+   Spustí skutečné kroky VPN s náhradou OpenVPN, která řeší cesty jako skutečný klient.
+
+   **Metody:**
+
+   .. py:method:: setUp()
+
+      Načte kroky obou workflow a nahradí sudo, OpenVPN a ping záznamem volání.
+
+   .. py:method:: step()
+
+      Vrátí krok workflow podle názvu.
+
+      :param workflow: Název workflow bez přípony.
+      :param name: Název kroku.
+      :return: Definice kroku.
+
+   .. py:method:: checkout()
+
+      Připraví checkout, ze kterého daný workflow spouští VPN.
+
+      Deployment dostane checkout tagu s cizí konfigurací a symbolickým odkazem na místě klíče
+      a oddělenou revizi workflow podle sparse checkoutu. Workflow testů čte vlastní revizi.
+
+      :param workflow: Název workflow bez přípony.
+      :return: Kořen checkoutu a cesta konfigurace, kterou má OpenVPN použít.
+
+   .. py:method:: run_vpn()
+
+      Spustí nastavení a připojení VPN s hodnotami secrets pouze v prostředí kroku.
+
+      :param workflow: Název workflow bez přípony.
+      :param workspace: Kořen checkoutu jako GITHUB_WORKSPACE.
+      :return: Výsledky kroků nastavení a připojení.
+
+   .. py:method:: test_vpn_steps_take_values_only_from_their_environment()
+
+      Kroky VPN nemají výraz ve zdroji shellu a kontrola vložený výraz odhalí.
+
+   .. py:method:: test_openvpn_uses_workflow_revision_config_and_private_key_material()
+
+      OpenVPN čte konfiguraci revize workflow a soubory VPN jen z vlastní složky běhu.
+
+   .. py:method:: test_wait_step_passes_the_server_address_as_data()
+
+      Adresa serveru z prostředí dojde do ping beze změny a nic z ní se nevykoná.
+
+
+.. py:class:: ProvenanceTests
+
+   Spustí kontrolu původu nad skutečným repozitářem Git a náhradou ``gh``, která zaznamená volání.
+
+   **Metody:**
+
+   .. py:method:: setUp()
+
+      Připraví repozitář s tagem v historii main i mimo ni a načte kroky nasazení.
+
+   .. py:method:: verify()
+
+      Spustí skutečný krok kontroly původu v checkoutu tagu.
+
+      :param tag: Tag vydání s předponou ``v``.
+      :param source: Zdroj image ze vstupu workflow.
+      :param values: Další proměnné náhrady ``gh``.
+      :return: Výsledek kroku.
+
+   .. py:method:: calls()
+
+      Načte argumenty volání ``gh`` oddělené znakem NUL.
+
+      :return: Seznam argumentů každého volání.
+
+   .. py:method:: test_provenance_runs_before_any_credential_and_feeds_the_ssh_step()
+
+      Kontrola předchází VPN i SSH a krok SSH bere digesty jen z jejích výstupů.
+
+   .. py:method:: test_tag_from_main_with_attested_images_yields_three_digests()
+
+      Tag v historii main a ověřené image dají tři digesty pro oba registry.
+
+   .. py:method:: test_tag_outside_main_is_refused_before_any_image_check()
+
+      Tag mimo historii main skončí chybou dřív, než se ověří jakýkoli image.
+
+   .. py:method:: test_image_without_provenance_or_with_ambiguous_digest_is_refused()
+
+      Chybějící atestace i nejednoznačný digest zastaví nasazení s názvem image.
+
+
 .. py:class:: WorkflowInputTests
 
    Spustí validaci a dvě shellové interpretace transportu bez připojení k serveru.
@@ -277,13 +437,42 @@ Třídy
 
       Čtení stdin reprodukuje původní přeskočení testů; chyba nasazení testy zastaví.
 
+   .. py:method:: digest_values()
+
+      Sestaví proměnné kroku SSH s ověřenými digesty.
+
+      :param overrides: Náhrady jednotlivých digestů.
+      :return: Proměnné ``WEB_DIGEST``, ``PROXY_DIGEST`` a ``REDIS_DIGEST`` a cesta záznamu.
+
    .. py:method:: test_deployment_transport_preserves_source_and_tag_arguments()
 
-      Deployment předá normalizovaný tag a oba zdroje beze změny přes vzdálený shell.
+      Deployment předá normalizovaný tag, oba zdroje a ověřené digesty beze změny přes vzdálený shell.
+
+   .. py:method:: test_malformed_digest_stops_the_remote_body_before_deployment()
+
+      Digest mimo tvar sha256 se odmítne na serveru dřív, než se změní pracovní kopie či stack.
 
    .. py:method:: test_missing_workflow_helper_stops_before_ssh()
 
-      Chybějící pomocník workflow zastaví SSH i při dostupné kopii v tagu.
+      Chybějící pomocníci workflow zastaví krok před agentem i při dostupné kopii v tagu.
+
+
+Funkce
+------
+
+.. py:function:: vpn_expression_steps(steps)
+
+   Vrátí kroky VPN, jejichž shellový zdroj obsahuje výraz GitHub Actions.
+
+   :param steps: Kroky jobu workflow.
+   :return: Názvy kroků VPN s ``${{`` ve zdroji shellu.
+
+.. py:function:: tree_snapshot(path)
+
+   Zachytí obsah složky včetně cílů symbolických odkazů.
+
+   :param path: Kořen sledované složky.
+   :return: Slovník relativních cest na obsah souboru nebo cíl odkazu.
 
 Zdrojový kód
 ------------

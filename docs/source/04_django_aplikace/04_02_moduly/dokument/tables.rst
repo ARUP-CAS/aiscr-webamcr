@@ -3,6 +3,8 @@ DOKUMENT tables
 
 Modul tables.
 
+.. py:currentmodule:: dokument.tables
+
 Třídy
 ------
 

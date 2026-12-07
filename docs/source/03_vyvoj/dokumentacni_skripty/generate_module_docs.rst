@@ -3,6 +3,8 @@ Skript generate_module_docs
 
 Dokumentace skriptu ``docs/generate_module_docs.py``.
 
+.. py:currentmodule:: docs.generate_module_docs
+
 Přehled modulu
 --------------
 
@@ -12,13 +14,26 @@ a jejich uložení do docs/source/04_django_aplikace/04_02_moduly/
 Skript extrahuje docstringy z modulů a generuje podrobnou
 reStructuredText dokumentaci pro každý adresář modulu.
 
+Použití::
 
-**Použití:**
+    python3 generate_module_docs.py [--build] [--mode MODE] [--module MODULE]
+                                    [--dependency-docs-only] [--verbose]
 
-- autodoc: Používá direktivy Sphinx autodoc
-- explicit: Zapisuje docstringy přímo do RST
-  --module MODULE Konkrétní modul ke zpracování (např. 'adb', 'core')
-  Pokud není zadáno, zpracuje všechny moduly
+    Volby:
+        --build         Také sestaví HTML dokumentaci (vyžaduje sphinx-build)
+        --mode MODE     Režim generování: 'explicit' (výchozí) nebo 'autodoc'
+                        - explicit: Zapisuje docstringy přímo do RST
+                        - autodoc: Používá direktivy Sphinx autodoc
+        --module MODULE Konkrétní modul ke zpracování (např. 'adb', 'core')
+                        Pokud není zadáno, zpracuje všechny moduly
+        --dependency-docs-only
+                        Obnoví jen stránky závislostí v 12_zavislosti (Docker
+                        image, JavaScript knihovny, inventář GitHub Actions)
+        --verbose       Podrobnější výstup o zpracování souborů a modulů
+
+    Příklad s virtuálním prostředím:
+        source .venv/bin/activate && python3 generate_module_docs.py --build
+        source .venv/bin/activate && python3 generate_module_docs.py --module core
 
 Třídy
 ------
@@ -86,9 +101,9 @@ Třídy
 
    .. py:method:: _base_image()
 
-      Vrátí základní název image bez tagu.
+      Vrátí základní název image bez tagu a bez případného digestu.
 
-      :param full_tag: Plný tag image (např. ``redis:8.4.0``).
+      :param full_tag: Plný tag image (např. ``redis:8.4.0`` nebo ``redis:8.4.0@sha256:…``).
       :type full_tag: str
       :return: Název image bez tagu (např. ``redis``).
       :rtype: str
@@ -293,8 +308,12 @@ Funkce
 
    Zkontroluje, zda soubor Python obsahuje smysluplný kód (nejen komentáře).
 
+   Soubor, který nejde přečíst nebo naparsovat, se počítá jako smysluplný: generátor se pokusí
+   vytvořit jeho stránku a chybu ohlásí, ale dosavadní stránku zdroje, který dál existuje, nesmaže.
+
    :param source_file: Cesta k souboru.
-   :return: rue, pokud soubor obsahuje smysluplný kód, False v opačném případě.
+   :return: True, pokud soubor obsahuje smysluplný kód nebo ho nejde naparsovat; False, pokud
+       obsahuje jen komentáře a docstringy.
 
 .. py:function:: extract_docstrings(source_file)
 
@@ -302,6 +321,18 @@ Funkce
 
    :param source_file: Cesta ke zdrojovému souboru.
    :return: tuple: (docstring modulu nebo None, třídy, funkce); třídy a funkce jsou seznamy slovníků.
+
+.. py:function:: _is_property_accessor(function)
+
+   Rozpozná setter nebo deleter vlastnosti, jejíž popis nese už getter.
+
+   Setter a deleter mají stejný název jako getter; kdyby se vypsaly jako další metody,
+   Sphinx by stejný objekt popsal dvakrát a ohlásil duplicitní popis. Rozpozná i setter
+   vlastnosti zděděné od předka (``@Predek.<název>.setter``), jejíž getter popisuje předek.
+
+   :param function: Uzel definice metody třídy.
+   :return: True, pokud je metoda dekorovaná ``@<název>.setter`` nebo ``@<název>.deleter``,
+       případně ``@<předek>.<název>.setter`` nebo ``@<předek>.<název>.deleter``.
 
 .. py:function:: _signature_parameters(arguments)
 
@@ -338,7 +369,8 @@ Funkce
    Vygeneruje soubor RST s explicitním obsahem docstringu.
 
    :param source_file: Cesta k zdrojovému souboru.
-   :param module_name: Plně kvalifikovaný název modulu.
+   :param module_name: Plně kvalifikovaný název modulu; třídy a funkce stránky se v Sphinxu zařadí do něj,
+       takže se stejnojmenné objekty z různých modulů nepřekrývají.
    :param module_title: Název souboru RST.
    :param module_description: Popis modulu.
    :return: Vygenerovaný obsah RST.
@@ -370,22 +402,48 @@ Funkce
    :param mode: Režim generování (``autodoc`` nebo ``explicit``).
    :return: True v případě úspěchu, False v opačném případě.
 
-.. py:function:: generate_index_rst(module_dir_name, generated_files, output_dir)
+.. py:function:: generate_index_rst(module_dir_name, pages, output_dir)
 
-   Vygeneruje soubor index.rst s toctree všech vygenerovaných modulů.
+   Vygeneruje soubor index.rst s toctree všech stránek modulu.
 
    :param module_dir_name: Název adresáře modulu.
-   :param generated_files: Seznam vygenerovaných názvů souborů Python.
+   :param pages: Názvy stránek modulu bez přípony, které v adresáři zůstaly.
    :param output_dir: Výstupní adresář.
    :return: True v případě úspěchu, False v opačném případě
+
+.. py:function:: _remove_page(page)
+
+   Smaže stránku RST, vypíše to a nastaví ``changes_detected``, takže hook ohlásí změnu jako u nové stránky.
+
+   :param page: Cesta ke stránce, která se smaže.
+
+.. py:function:: remove_stale_pages(output_dir, page_stems)
+
+   Smaže stránky RST, ke kterým už ve zdrojích není soubor, a vrátí stránky, které zůstaly.
+
+   Zachová ``index.rst`` a stránky všech zdrojů, které generátor zpracovává, i když se jejich
+   stránku tentokrát nepodařilo vygenerovat. Ostatní soubory ``*.rst`` zbyly po smazaném nebo
+   přeskočeném zdroji: nevede na ně žádný toctree a Sphinx by je hlásil jako osiřelé.
+
+   Index se pak sestaví z vrácených stránek, ne ze zdrojů, jejichž stránka vznikla v tomto běhu:
+   ponechaná stránka zdroje, jehož generování selhalo, tak v indexu zůstane, a stránka, která
+   nevznikla vůbec, se do indexu nedostane.
+
+   :param output_dir: Výstupní adresář jedné skupiny stránek (modul, skripty v ``docs/`` nebo ``scripts/``).
+   :param page_stems: Názvy stránek bez přípony, které patří zpracovaným zdrojům.
+   :return: Seřazené názvy stránek bez přípony, které v adresáři zůstaly, kromě ``index``.
 
 .. py:function:: process_module(module_dir_name, mode)
 
    Zpracuje jeden adresář modulu.
 
+   Index modulu vypíše stránky, které po smazání stránek bez zdroje zůstaly. Nezůstane-li žádná,
+   smaže se i ``index.rst``, takže modul vypadne i z nadřazeného indexu, který uvádí adresáře
+   modulů s ``index.rst``.
+
    :param module_dir_name: Název adresáře modulu.
    :param mode: Režim generování (``autodoc`` nebo ``explicit``).
-   :return: True, pokud byly vygenerovány nějaké soubory.
+   :return: True, pokud modulu zůstala aspoň jedna stránka.
 
 .. py:function:: get_all_modules()
 
@@ -393,22 +451,35 @@ Funkce
 
    :return: Seznam názvů adresářů modulů.
 
+.. py:function:: remove_stale_module_dirs(modules)
+
+   Smaže stránky RST v adresářích, ke kterým ve webovém klientu není zpracovávaný modul.
+
+   Takový adresář zbyl po smazané nebo přeskočené aplikaci. Nadřazený index se sestavuje z adresářů
+   s ``index.rst``, takže by jeho zastaralé stránky uvedl. Adresář se smaže, pokud v něm po
+   stránkách nic dalšího nezůstalo.
+
+   :param modules: Názvy modulů, jejichž adresáře stránek zůstanou.
+
 .. py:function:: generate_all_modules(mode, specific_module)
 
    Vygeneruje soubory RST pro všechny moduly nebo konkrétní modul.
 
+   V každém běhu pak smaže stránky aplikací, které ze zdrojů zmizely, a přepíše nadřazený index
+   podle adresářů modulů, které mají ``index.rst``. Běh jen pro jeden modul tak nadřazený index
+   nerozbije ani nezúží.
+
    :param mode: Režim generování (``autodoc`` nebo ``explicit``).
    :param specific_module: Konkrétní modul, který se má zpracovat, nebo None pro všechny.
-   :return: True, pokud byla vygenerována nějaká dokumentace.
+   :return: True, pokud má stránky aspoň jeden zpracovaný modul.
 
-.. py:function:: _update_modules_index_rst(processed_modules)
+.. py:function:: _update_modules_index_rst()
 
    Přepíše docs/source/04_django_aplikace/04_02_moduly/index.rst.
 
-   Kategorizuje zpracované moduly na doménové a systémové/integrační.
-   Soubor se zapíše pouze tehdy, pokud se obsah změní.
-
-   :param processed_modules: Seznam názvů modulů úspěšně zpracovaných v tomto běhu.
+   Uvede každý adresář modulu, ve kterém je ``index.rst``, a rozdělí moduly na doménové
+   a systémové/integrační. Index tak odpovídá stránkám, které existují, ať běh zpracoval všechny
+   moduly, nebo jen jeden. Změnu obsahu ohlásí nastavením ``changes_detected``.
 
 .. py:function:: generate_rst_for_docs_script(source_file, output_dir, mode)
 
@@ -419,11 +490,11 @@ Funkce
    :param mode: Režim generování (``autodoc`` nebo ``explicit``).
    :return: True v případě úspěchu, False v opačném případě.
 
-.. py:function:: generate_docs_scripts_index_rst(generated_files, output_dir)
+.. py:function:: generate_docs_scripts_index_rst(pages, output_dir)
 
    Vygeneruje index.rst pro dokumentační skripty v docs/.
 
-   :param generated_files: Seznam vygenerovaných názvů souborů Python.
+   :param pages: Názvy stránek skriptů bez přípony, které v adresáři zůstaly.
    :param output_dir: Výstupní adresář.
    :return: True v případě úspěchu, False v opačném případě.
 
@@ -460,7 +531,7 @@ Funkce
 
    Vygeneruje index.rst pro skripty v adresáři scripts/.
 
-   :param toctree_entries: Parametr ``toctree_entries`` předává se do volání ``sorted()``.
+   :param toctree_entries: Názvy stránek souborů bez přípony, které v adresáři zůstaly.
    :param output_dir: Parametr ``output_dir`` slouží jako vstup pro logiku funkce ``generate_project_scripts_index_rst``.
    :return: Vrací hodnotu typu ``bool`` podle vyhodnocení podmínek.
 
@@ -584,11 +655,20 @@ Funkce
    :return: Seznam řádků RST bloku pro daný image.
    :rtype: List[str]
 
+.. py:function:: _strip_digest(full_tag)
+
+   Odstraní z odkazu na image připnutý digest, aby tag zůstal čitelný.
+
+   :param full_tag: Odkaz na image, případně ve tvaru ``název:tag@sha256:…``.
+   :type full_tag: str
+   :return: Odkaz bez části za ``@``.
+   :rtype: str
+
 .. py:function:: _extract_version(full_tag)
 
-   Extrahuje verzi tagu z plného tagu Docker image.
+   Extrahuje verzi tagu z plného tagu Docker image; připnutý digest ignoruje.
 
-   :param full_tag: Plný tag image (např. ``redis:8.4.0``).
+   :param full_tag: Plný tag image (např. ``redis:8.4.0`` nebo ``redis:8.4.0@sha256:…``).
    :type full_tag: str
    :return: Verze tagu (např. ``8.4.0``), nebo ``latest`` pokud tag není přítomen.
    :rtype: str
@@ -842,6 +922,17 @@ Funkce
 
    :return: True v případě úspěchu, False v opačném případě.
    :rtype: bool
+
+.. py:function:: generate_dependency_docs()
+
+   Obnoví generované stránky závislostí v ``docs/source/12_zavislosti/``.
+
+   Postupně obnoví stránku Docker image, stránku JavaScript knihoven a inventář
+   GitHub Actions. Volá ji plný běh generátoru i volba ``--dependency-docs-only``,
+   kterou pre-commit CI spouští před hooky; změněný soubor nastaví
+   ``changes_detected``.
+
+   :raises ValueError: Při neplatném odkazu na externí akci ve workflow; inventář se nepřepíše.
 
 .. py:function:: main()
 

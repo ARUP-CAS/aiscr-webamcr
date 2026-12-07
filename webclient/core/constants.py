@@ -195,6 +195,7 @@ PRISTUPNOST_MIN_RAZENI = 1  # Nejnižší hodnota přístupnosti podle řazení.
 
 MAX_POCET_SOUBORU_PROJEKTU = 40
 MAX_PAS_API_FOTOGRAFIE_FILE_SIZE_BYTES = 250 * 1024 * 1024  # 250 MiB pro jednu PAS fotografii přes API
+MAX_TRANSLATION_CATALOG_FILE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MiB pro import katalogu v Rosettě
 
 LIMIT_PRVKU_ZOBRAZENI_HEATMAP = 7_000  # Počet prvků v mapovém výřezu, při kterém se už má zobrazit heatmap
 

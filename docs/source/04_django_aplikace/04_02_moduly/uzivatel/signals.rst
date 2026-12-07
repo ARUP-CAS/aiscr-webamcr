@@ -3,6 +3,8 @@ UZIVATEL signály
 
 Definice signálů.
 
+.. py:currentmodule:: uzivatel.signals
+
 Funkce
 ------
 

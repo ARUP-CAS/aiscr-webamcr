@@ -3,6 +3,8 @@ HESLAR signály
 
 Definice signálů.
 
+.. py:currentmodule:: heslar.signals
+
 Funkce
 ------
 

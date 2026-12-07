@@ -3,6 +3,8 @@ CORE news_feed_config
 
 Modul news_feed_config.
 
+.. py:currentmodule:: core.news_feed_config
+
 Přehled modulu
 --------------
 

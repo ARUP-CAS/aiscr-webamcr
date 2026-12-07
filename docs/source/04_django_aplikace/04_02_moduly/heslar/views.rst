@@ -3,6 +3,8 @@ HESLAR views
 
 Definice views.
 
+.. py:currentmodule:: heslar.views
+
 Třídy
 ------
 

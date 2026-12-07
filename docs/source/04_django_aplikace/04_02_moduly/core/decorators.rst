@@ -3,6 +3,8 @@ CORE decorators
 
 Modul decorators.
 
+.. py:currentmodule:: core.decorators
+
 Přehled modulu
 --------------
 

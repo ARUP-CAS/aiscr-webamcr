@@ -3,6 +3,8 @@ CORE signály
 
 Definice signálů.
 
+.. py:currentmodule:: core.signals
+
 Funkce
 ------
 

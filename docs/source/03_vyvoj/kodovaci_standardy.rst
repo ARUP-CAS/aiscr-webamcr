@@ -99,6 +99,13 @@ hooky, bez nesouvisejících upgradů pinů. Běžné PR do ``test`` používaj�
 ``checks``: kompilace bez upgradu a standardní kontroly. Přímé piny v
 ``requirements*.in`` se automaticky neupgradují.
 
+V každém režimu se před hooky obnoví stránky Docker image, JavaScript knihoven
+a inventář GitHub Actions
+(``docs/generate_module_docs.py --dependency-docs-only``, v režimech ``docs``
+a ``refresh`` přes ``docs/licenses/convert_to_rst.py``). Drift, který v nich zanechal dřívější
+merge, například PR Dependabotu, tak skončí v opravném PR a check sám neshodí.
+Chybu generátoru znovu ohlásí hook ``generate-module-docs``.
+
 Ruční vstup ``mode`` nabízí ``checks`` (kontroly), ``docs`` (kontroly a
 dokumentace bez upgradu; výchozí) a ``refresh`` (kontroly, obnova pinů a
 dokumentace). Samostatný vstup ``bypass_docstring_exclusions`` rozšíří rozsah
@@ -108,8 +115,9 @@ docstring kontroly; neobchází vyloučení celého běhu.
 větve ``dependabot/*``, ``pre-commit-fixes/*`` a historická
 ``deps/python-pins-refresh`` jsou vyloučeny. Job úspěšně skončí bez změn nebo
 opravného PR a vypíše důvod v summary. To platí i při ručním spuštění či
-lidské aktualizaci vyloučeného PR; release push ``CITATION.cff`` tak nezaloží
-opravné PR mezi kroky vydání.
+lidské aktualizaci vyloučeného PR; release commit s ``CITATION.cff``,
+``package.json`` a ``package-lock.json`` tak nezaloží opravné PR mezi kroky
+vydání.
 
 Checkout používá zdrojový SHA původního PR, u pushů a ručních běhů SHA události.
 Neimportuje historii cílové větve. Po všech generátorech a hookách se změny
