@@ -370,7 +370,7 @@
 
         .login-news-heading {
             font-weight: 700;
-            margin-bottom: 1rem;
+            margin-bottom: 1.5rem;
             padding-bottom: 0.5rem;
             border-bottom: 1px solid $gray-300;
         }
@@ -393,6 +393,11 @@
                     background: linear-gradient(to bottom, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.95));
                     pointer-events: none;
                 }
+
+                // Rozbalená novinka sahající ke spodnímu okraji bloku se nesmí ztrácet v přechodu
+                &.has-expanded-overflow::after {
+                    display: none;
+                }
             }
 
             h4,
@@ -407,9 +412,10 @@
             }
         }
 
+        // Načtení starších novinek je vycentrované, aby se nepletlo s rozbalením jednotlivé novinky
         .login-news-toggle {
-            display: inline-flex;
-            margin-top: 0.0rem;
+            display: block;
+            margin: 1rem auto 0;
             padding: 0;
             font-weight: 700;
             text-decoration: none;
@@ -418,14 +424,45 @@
 
         // ── Rozbalování položky novinky ──
         .news-item {
-            .news-item-html {
-                // HTML obsah je ve výchozím stavu skrytý, dokud uživatel neklikne na tlačítko rozbalení
+            margin-bottom: 1.5rem;
+
+            .news-item-detail {
+                // Detail (HTML a autoři) je ve výchozím stavu skrytý, dokud uživatel neklikne na tlačítko rozbalení
                 display: none;
+                margin-top: 0.5rem;
 
                 img {
                     max-width: 100%;
                     height: auto;
                 }
+
+                > :last-child {
+                    margin-bottom: 0;
+                }
+            }
+
+            // Spodní okraj posledního prvku HTML by odsadil tlačítko jinak než v nerozbaleném stavu
+            .news-item-html > :last-child {
+                margin-bottom: 0;
+            }
+
+            .news-item-expand {
+                display: inline-flex;
+                align-items: center;
+                gap: 0.25rem;
+                margin-top: 0.5rem;
+                padding: 0;
+                font-weight: 700;
+                text-decoration: none;
+
+                .news-item-expand-icon {
+                    font-size: 1.25rem;
+                    transition: transform 0.2s ease;
+                }
+            }
+
+            &.is-expanded .news-item-expand-icon {
+                transform: rotate(180deg);
             }
         }
 
@@ -482,10 +519,15 @@
         }
 
         // ── Autoři položky novinky ──
+        // Autoři jsou méně podstatná informace, proto jen potlačeně v zápatí rozbaleného detailu
         .news-item-authors {
             font-size: 0.875rem;
             color: #6c757d;
             margin: 0;
+        }
+
+        .news-item-html + .news-item-authors {
+            margin-top: 0.75rem;
         }
     }
 }

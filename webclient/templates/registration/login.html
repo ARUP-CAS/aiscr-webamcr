@@ -149,7 +149,7 @@
         <div class="login-news-content" id="loginNewsContent" style="max-height: {{ news_feed_block_height}}px; overflow: hidden;">
           {% if news_feed %}
             {% for item in news_feed %}
-              <div class="news-item" data-has-html="{% if item.html %}true{% else %}false{% endif %}">
+              <div class="news-item" data-has-html="{% if item.html %}true{% else %}false{% endif %}" data-has-authors="{% if item.authors %}true{% else %}false{% endif %}">
                 <div class="row align-items-start">
                   <div class="news-item-date-badge">
                       <span class="material-symbols-outlined news-item-date-icon">calendar_today</span>
@@ -167,23 +167,28 @@
                       <div class="news-item-excerpt">{{ item.excerpt }}</div>
                     {% endif %}
                     {% if item.html or item.authors %}
-                      <div class="news-item-html" id="news-item-html-{{ forloop.counter }}" style="display: none;">
-                        {{ item.html|safe }}
+                      <div class="news-item-detail" id="news-item-detail-{{ forloop.counter }}" style="display: none;">
+                        {% if item.html %}
+                          <div class="news-item-html">
+                            {{ item.html|safe }}
+                          </div>
+                        {% endif %}
+                        {% if item.authors %}
+                          <div class="news-item-authors">
+                            <span class="news-item-author">{{ item.authors }}</span>
+                          </div>
+                        {% endif %}
                       </div>
-                      {% if item.authors %}
-                      <div class="news-item-authors">
-                          <span class="news-item-author">{{ item.authors }}</span>
-                      </div>
-                    {% endif %}
                       <button
                         type="button"
                         class="btn btn-link news-item-expand"
                         data-expand-label="{% trans 'templates.registration.login.novinky.showMore' %}"
                         data-collapse-label="{% trans 'templates.registration.login.novinky.showLess' %}"
                         aria-expanded="false"
-                        aria-controls="news-item-html-{{ forloop.counter }}"
+                        aria-controls="news-item-detail-{{ forloop.counter }}"
                       >
-                        {% trans "templates.registration.login.novinky.showMore" %}
+                        <span class="material-symbols-outlined news-item-expand-icon" aria-hidden="true">expand_more</span>
+                        <span class="news-item-expand-label">{% trans "templates.registration.login.novinky.showMore" %}</span>
                       </button>
                     {% endif %}
                   </div>
@@ -204,13 +209,13 @@
         <button
           type="button"
           id="loginNewsToggle"
-          class="btn btn-link login-news-toggle d-none col-md-12"
+          class="btn btn-link login-news-toggle d-none"
           aria-controls="loginNewsContent"
           aria-expanded="false"
-          data-more-label="{% trans 'templates.registration.login.novinky.showMore' %}"
-          data-less-label="{% trans 'templates.registration.login.novinky.showLess' %}"
+          data-more-label="{% trans 'templates.registration.login.novinky.loadOlder' %}"
+          data-less-label="{% trans 'templates.registration.login.novinky.hideOlder' %}"
         >
-          {% trans "templates.registration.login.novinky.showMore" %}
+          {% trans "templates.registration.login.novinky.loadOlder" %}
         </button>
       </div>
     </div>
@@ -255,7 +260,7 @@
 
       const setCollapsedState = function () {
         newsContent.classList.add("is-collapsed");
-        newsContent.classList.remove("is-expanded");
+        newsContent.classList.remove("is-expanded", "has-expanded-overflow");
         newsContent.style.maxHeight = collapsedHeight + "px";
         newsToggle.textContent = newsToggle.dataset.moreLabel;
         newsToggle.setAttribute("aria-expanded", "false");
@@ -263,7 +268,7 @@
 
       const setExpandedState = function () {
         newsContent.classList.add("is-expanded");
-        newsContent.classList.remove("is-collapsed");
+        newsContent.classList.remove("is-collapsed", "has-expanded-overflow");
         newsContent.style.maxHeight = newsContent.scrollHeight + "px";
         newsToggle.textContent = newsToggle.dataset.lessLabel;
         newsToggle.setAttribute("aria-expanded", "true");
@@ -280,19 +285,25 @@
         } else {
           newsToggle.classList.add("d-none");
           newsContent.style.maxHeight = "";
-          newsContent.classList.remove("is-collapsed", "is-expanded");
+          newsContent.classList.remove("is-collapsed", "is-expanded", "has-expanded-overflow");
         }
       };
 
       const updateCollapsedHeight = function () {
         const newsContentTop = newsContent.getBoundingClientRect().top;
         let maxHeight = collapsedHeight;
+        let expandedItemReachesBottom = false;
 
         newsContent.querySelectorAll(".news-item.is-expanded").forEach(function (item) {
           const itemBottom = item.getBoundingClientRect().bottom - newsContentTop;
+          if (itemBottom >= collapsedHeight) {
+            expandedItemReachesBottom = true;
+          }
           maxHeight = Math.max(maxHeight, itemBottom);
         });
 
+        // Rozbalená položka sahající ke spodnímu okraji bloku nesmí být překrytá přechodem do průhlednosti
+        newsContent.classList.toggle("has-expanded-overflow", expandedItemReachesBottom);
         newsContent.style.maxHeight = maxHeight + "px";
       };
 
@@ -309,7 +320,7 @@
 
       updateToggleVisibility();
 
-      newsContent.querySelectorAll(".news-item-html img").forEach(function (image) {
+      newsContent.querySelectorAll(".news-item-detail img").forEach(function (image) {
         image.addEventListener("load", recalculateAfterImageLoad);
         if (image.complete && image.naturalWidth > 0) {
           recalculateAfterImageLoad();
@@ -336,26 +347,29 @@
       const newsItems = document.querySelectorAll(".news-item");
       newsItems.forEach(function (item) {
         const expandBtn = item.querySelector(".news-item-expand");
-        const htmlContent = item.querySelector(".news-item-html");
+        const detail = item.querySelector(".news-item-detail");
 
-        if (!expandBtn || !htmlContent) {
+        if (!expandBtn || !detail) {
           return;
         }
 
-        const hasHtml = item.dataset.hasHtml === "true";
+        const expandLabel = expandBtn.querySelector(".news-item-expand-label");
+        const htmlContent = detail.querySelector(".news-item-html");
+        const hasAuthors = item.dataset.hasAuthors === "true";
         const excerpt = item.querySelector(".news-item-excerpt");
 
-        if (!hasHtml) {
-          expandBtn.remove();
-          return;
+        // HTML, které jen opakuje perex, nepřidává žádný obsah a v detailu se nezobrazí
+        if (htmlContent) {
+          const excerptText = excerpt ? excerpt.textContent.trim() : "";
+          if (excerptText === htmlContent.textContent.trim()) {
+            htmlContent.remove();
+          }
         }
 
-        // Ověří, zda HTML přidává obsah nad rámec perexu
-        const excerptText = excerpt ? excerpt.textContent.trim() : "";
-        const htmlText = htmlContent.textContent.trim();
-
-        if (excerptText === htmlText) {
+        // Tlačítko má smysl jen tehdy, když detail obsahuje doplňující HTML nebo autory
+        if (!detail.querySelector(".news-item-html") && !hasAuthors) {
           expandBtn.remove();
+          detail.remove();
           return;
         }
 
@@ -369,15 +383,15 @@
             // Sbalí položku
             item.classList.remove("is-expanded");
             item.classList.add("is-collapsed");
-            htmlContent.style.display = "none";
-            expandBtn.textContent = expandBtn.dataset.expandLabel;
+            detail.style.display = "none";
+            expandLabel.textContent = expandBtn.dataset.expandLabel;
             expandBtn.setAttribute("aria-expanded", "false");
           } else {
             // Rozbalí položku
             item.classList.remove("is-collapsed");
             item.classList.add("is-expanded");
-            htmlContent.style.display = "block";
-            expandBtn.textContent = expandBtn.dataset.collapseLabel;
+            detail.style.display = "block";
+            expandLabel.textContent = expandBtn.dataset.collapseLabel;
             expandBtn.setAttribute("aria-expanded", "true");
           }
 

@@ -14951,16 +14951,23 @@ msgstr ""
 msgid "templates.registration.login.novinky.header"
 msgstr "News"
 
-#: templates/registration/login.html:181 templates/registration/login.html:186
-#: templates/registration/login.html:210 templates/registration/login.html:213
+#: templates/registration/login.html:185 templates/registration/login.html:191
 msgid "templates.registration.login.novinky.showMore"
 msgstr "Show more"
 
-#: templates/registration/login.html:182 templates/registration/login.html:211
+#: templates/registration/login.html:186
 msgid "templates.registration.login.novinky.showLess"
 msgstr "Show less"
 
-#: templates/registration/login.html:201
+#: templates/registration/login.html:215 templates/registration/login.html:218
+msgid "templates.registration.login.novinky.loadOlder"
+msgstr "Load older news..."
+
+#: templates/registration/login.html:216
+msgid "templates.registration.login.novinky.hideOlder"
+msgstr "Hide older news..."
+
+#: templates/registration/login.html:206
 msgid "templates.registration.login.novinky.noNews"
 msgstr "No news is available."
 
