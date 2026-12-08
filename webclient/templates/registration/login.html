@@ -149,7 +149,7 @@
         <div class="login-news-content" id="loginNewsContent" style="max-height: {{ news_feed_block_height}}px; overflow: hidden;">
           {% if news_feed %}
             {% for item in news_feed %}
-              <div class="news-item" data-has-html="{% if item.html %}true{% else %}false{% endif %}" data-has-authors="{% if item.authors %}true{% else %}false{% endif %}">
+              <div class="news-item" data-has-authors="{% if item.authors %}true{% else %}false{% endif %}">
                 <div class="row align-items-start">
                   <div class="news-item-date-badge">
                       <span class="material-symbols-outlined news-item-date-icon">calendar_today</span>
@@ -260,7 +260,7 @@
 
       const setCollapsedState = function () {
         newsContent.classList.add("is-collapsed");
-        newsContent.classList.remove("is-expanded", "has-expanded-overflow");
+        newsContent.classList.remove("is-expanded");
         newsContent.style.maxHeight = collapsedHeight + "px";
         newsToggle.textContent = newsToggle.dataset.moreLabel;
         newsToggle.setAttribute("aria-expanded", "false");
@@ -268,10 +268,17 @@
 
       const setExpandedState = function () {
         newsContent.classList.add("is-expanded");
-        newsContent.classList.remove("is-collapsed", "has-expanded-overflow");
+        newsContent.classList.remove("is-collapsed");
         newsContent.style.maxHeight = newsContent.scrollHeight + "px";
         newsToggle.textContent = newsToggle.dataset.lessLabel;
         newsToggle.setAttribute("aria-expanded", "true");
+      };
+
+      // Celý obsah se vejde do bloku, proto se skryje tlačítko i přechod a blok se neomezuje
+      const setNeutralState = function () {
+        newsToggle.classList.add("d-none");
+        newsContent.style.maxHeight = "";
+        newsContent.classList.remove("is-collapsed", "is-expanded");
       };
 
       const updateToggleVisibility = function () {
@@ -283,28 +290,47 @@
             newsContent.style.maxHeight = newsContent.scrollHeight + "px";
           }
         } else {
-          newsToggle.classList.add("d-none");
-          newsContent.style.maxHeight = "";
-          newsContent.classList.remove("is-collapsed", "is-expanded", "has-expanded-overflow");
+          setNeutralState();
         }
       };
 
       const updateCollapsedHeight = function () {
         const newsContentTop = newsContent.getBoundingClientRect().top;
+        // Výška přechodu do průhlednosti se čte ze stylů, aby nebyla duplikovaná ve skriptu
+        const fadeHeight = parseFloat(window.getComputedStyle(newsContent, "::after").height) || 0;
         let maxHeight = collapsedHeight;
-        let expandedItemReachesBottom = false;
 
         newsContent.querySelectorAll(".news-item.is-expanded").forEach(function (item) {
           const itemBottom = item.getBoundingClientRect().bottom - newsContentTop;
-          if (itemBottom >= collapsedHeight) {
-            expandedItemReachesBottom = true;
+          // Rozbalená položka končící v pásmu přechodu prodlouží blok tak, aby přechod ležel až pod ní
+          if (itemBottom > collapsedHeight - fadeHeight) {
+            maxHeight = Math.max(maxHeight, itemBottom + fadeHeight);
           }
-          maxHeight = Math.max(maxHeight, itemBottom);
         });
 
-        // Rozbalená položka sahající ke spodnímu okraji bloku nesmí být překrytá přechodem do průhlednosti
-        newsContent.classList.toggle("has-expanded-overflow", expandedItemReachesBottom);
+        // Prodloužený blok zobrazí celý obsah, takže už nic nezbývá k načtení a přechod by překryl poslední novinku
+        if (maxHeight >= newsContent.scrollHeight) {
+          setNeutralState();
+          return;
+        }
+
         newsContent.style.maxHeight = maxHeight + "px";
+      };
+
+      // Rozbalí nebo sbalí detail jedné novinky
+      const setItemExpanded = function (item, expanded) {
+        const expandBtn = item.querySelector(".news-item-expand");
+        const detail = item.querySelector(".news-item-detail");
+        if (!expandBtn || !detail) {
+          return;
+        }
+        const expandLabel = expandBtn.querySelector(".news-item-expand-label");
+
+        item.classList.toggle("is-expanded", expanded);
+        item.classList.toggle("is-collapsed", !expanded);
+        detail.style.display = expanded ? "block" : "none";
+        expandLabel.textContent = expanded ? expandBtn.dataset.collapseLabel : expandBtn.dataset.expandLabel;
+        expandBtn.setAttribute("aria-expanded", expanded ? "true" : "false");
       };
 
       const recalculateAfterImageLoad = function () {
@@ -318,32 +344,8 @@
         });
       };
 
-      updateToggleVisibility();
-
-      newsContent.querySelectorAll(".news-item-detail img").forEach(function (image) {
-        image.addEventListener("load", recalculateAfterImageLoad);
-        if (image.complete && image.naturalWidth > 0) {
-          recalculateAfterImageLoad();
-        }
-      });
-
-      newsToggle.addEventListener("click", function () {
-        if (newsContent.classList.contains("is-collapsed")) {
-          setExpandedState();
-          return;
-        }
-
-        setCollapsedState();
-      });
-
-      window.addEventListener("resize", function () {
-        updateToggleVisibility();
-        if (newsContent.classList.contains("is-collapsed")) {
-          updateCollapsedHeight();
-        }
-      });
-
       // Obsluha rozbalování jednotlivých položek
+      // Probíhá před prvním výpočtem výšky, aby se do něj nezapočítala tlačítka a detaily, které se odstraní
       const newsItems = document.querySelectorAll(".news-item");
       newsItems.forEach(function (item) {
         const expandBtn = item.querySelector(".news-item-expand");
@@ -353,7 +355,6 @@
           return;
         }
 
-        const expandLabel = expandBtn.querySelector(".news-item-expand-label");
         const htmlContent = detail.querySelector(".news-item-html");
         const hasAuthors = item.dataset.hasAuthors === "true";
         const excerpt = item.querySelector(".news-item-excerpt");
@@ -379,27 +380,44 @@
 
         // Přidá obsluhu kliknutí pro rozbalení jednotlivé položky
         expandBtn.addEventListener("click", function () {
-          if (item.classList.contains("is-expanded")) {
-            // Sbalí položku
-            item.classList.remove("is-expanded");
-            item.classList.add("is-collapsed");
-            detail.style.display = "none";
-            expandLabel.textContent = expandBtn.dataset.expandLabel;
-            expandBtn.setAttribute("aria-expanded", "false");
-          } else {
-            // Rozbalí položku
-            item.classList.remove("is-collapsed");
-            item.classList.add("is-expanded");
-            detail.style.display = "block";
-            expandLabel.textContent = expandBtn.dataset.collapseLabel;
-            expandBtn.setAttribute("aria-expanded", "true");
-          }
+          setItemExpanded(item, !item.classList.contains("is-expanded"));
 
           updateToggleVisibility();
           if (newsContent.classList.contains("is-collapsed")) {
             updateCollapsedHeight();
           }
         });
+      });
+
+      updateToggleVisibility();
+
+      newsContent.querySelectorAll(".news-item-detail img, .news-item-image-img").forEach(function (image) {
+        image.addEventListener("load", recalculateAfterImageLoad);
+        if (image.complete && image.naturalWidth > 0) {
+          recalculateAfterImageLoad();
+        }
+      });
+
+      newsToggle.addEventListener("click", function () {
+        if (newsContent.classList.contains("is-collapsed")) {
+          setExpandedState();
+          return;
+        }
+
+        // Skrytí starších novinek vrací blok do výchozího stavu včetně sbalení všech novinek
+        newsContent.querySelectorAll(".news-item.is-expanded").forEach(function (item) {
+          setItemExpanded(item, false);
+        });
+        setCollapsedState();
+        // Po sbalení všech novinek se obsah může vejít do bloku, pak tlačítko ani přechod nemají smysl
+        updateToggleVisibility();
+      });
+
+      window.addEventListener("resize", function () {
+        updateToggleVisibility();
+        if (newsContent.classList.contains("is-collapsed")) {
+          updateCollapsedHeight();
+        }
       });
     });
   </script>
