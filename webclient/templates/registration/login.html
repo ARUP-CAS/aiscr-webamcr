@@ -224,6 +224,10 @@
   
 {% endblock %}
 
+{% block footer %}
+  {% include "footer.html" %}
+{% endblock %}
+
 {% block script %}
   <script>
     document.getElementById("id_username").addEventListener("change", function () {

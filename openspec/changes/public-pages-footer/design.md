@@ -159,7 +159,7 @@ is needed and both catalogues stay unchanged.
   one; release versions are published on GitHub anyway.
 - [A public page added later on `base.html` gets no footer] → accepted (D1).
 - [Selenium tests that drive the login page may meet a longer page] → the
-  Selenium suite runs where available, as part of the tasks.
+  Selenium suite runs on DEV, listed under Workflow follow-up in the tasks.
 
 ## Migration Plan
 

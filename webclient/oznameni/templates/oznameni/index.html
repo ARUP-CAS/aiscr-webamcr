@@ -133,6 +133,10 @@
   </form>
 {% endblock %}
 
+{% block footer %}
+  {% include "footer.html" %}
+{% endblock %}
+
 {% block script %}
   <script >
     const static_url = "{% get_static_prefix %}";
