@@ -4881,6 +4881,10 @@ msgid "core.models.permissions.actionChoices.pas_smazat"
 msgstr "pas_smazat"
 
 #: core/models.py:1472
+msgid "core.models.permissions.actionChoices.pas_presunout"
+msgstr "pas_presunout"
+
+#: core/models.py:1435
 msgid "core.models.permissions.actionChoices.pas_ulozeni_edit"
 msgstr "pas_ulozeni_edit"
 
@@ -11179,6 +11183,14 @@ msgid "pas.forms.te_uzivatel_email.error.wrongGroup"
 msgstr ""
 "User with email address {email} does not exist or cannot be a manager."
 
+#: pas/forms.py:94
+msgid "pas.forms.presunNalezForm.projekt.tooltip"
+msgstr "Project to which the find will be moved."
+
+#: pas/forms.py:95
+msgid "pas.forms.presunNalezForm.projekt.label"
+msgstr "Project"
+
 #: pas/forms.py:80
 msgid "pas.forms.potvrditNalezForm.prenado.choice.ano"
 msgstr "Yes"
@@ -11951,6 +11963,14 @@ msgstr "Our records"
 #: pas/views.py:876
 msgid "pas.views.samostatnyNalezListView.header.default"
 msgstr "Select"
+
+#: pas/views.py:1027
+msgid "pas.views.presunout.title.text"
+msgstr "Move individual find"
+
+#: pas/views.py:1029
+msgid "pas.views.presunout.submitButton.text"
+msgstr "Move"
 
 #: pas/views.py:1037
 msgid "pas.views.smazat.title.text"
@@ -14951,16 +14971,23 @@ msgstr ""
 msgid "templates.registration.login.novinky.header"
 msgstr "News"
 
-#: templates/registration/login.html:181 templates/registration/login.html:186
-#: templates/registration/login.html:210 templates/registration/login.html:213
+#: templates/registration/login.html:185 templates/registration/login.html:191
 msgid "templates.registration.login.novinky.showMore"
 msgstr "Show more"
 
-#: templates/registration/login.html:182 templates/registration/login.html:211
+#: templates/registration/login.html:186
 msgid "templates.registration.login.novinky.showLess"
 msgstr "Show less"
 
-#: templates/registration/login.html:201
+#: templates/registration/login.html:215 templates/registration/login.html:218
+msgid "templates.registration.login.novinky.loadOlder"
+msgstr "Load older news"
+
+#: templates/registration/login.html:216
+msgid "templates.registration.login.novinky.hideOlder"
+msgstr "Hide older news"
+
+#: templates/registration/login.html:206
 msgid "templates.registration.login.novinky.noNews"
 msgstr "No news is available."
 
@@ -15468,6 +15495,10 @@ msgstr "History"
 #: templates/toolbar_pas.html:59
 msgid "templates.toolbarPas.smazatNalez.label"
 msgstr "Delete find"
+
+#: templates/toolbar_pas.html:62
+msgid "templates.toolbarPas.presunoutNalez.label"
+msgstr "Move find"
 
 #: templates/toolbar_pas.html:62
 msgid "templates.toolbarPas.digiArchivLink.label"

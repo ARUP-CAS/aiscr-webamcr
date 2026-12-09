@@ -1236,6 +1236,42 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
             raise FedoraNoResponseError(url, "No Fedora response", None, fedora_transaction=self.transaction)
         return result.status_code != 404
 
+    def _delete_stale_files(self):
+        """
+        Odstraní z obnoveného kontejneru soubory, které v něm zůstaly po předchozím záznamu.
+
+        Kontejner označený jako smazaný (smazání záznamu, přesun nálezu na jiný ident) si ponechává podkontejner
+        ``file`` se soubory původního záznamu, zatímco v databázi už žádné nejsou. Nový záznam se stejným identem
+        by je zdědil jako své. Každý potomek ``file`` se proto smaže (``DELETE``, tombstone se nepurguje; nové soubory
+        dostávají nové UUID, takže na tombstone nenarazí). Podkontejner ``file`` zůstává prázdný. Původní obsah
+        zůstává dostupný v dřívějších verzích záznamu (``fcr:versions``), protože ``record/<ident>`` je
+        ``ArchivalGroup``. Chybějící podkontejner (404, 410) se přeskočí.
+
+        :raises FedoraError: Pokud výpis podkontejneru ``file`` selže jinak než 404 nebo 410 (chyba spojení, 403, 5xx).
+            Staré soubory by jinak zůstaly a nový záznam by je zdědil; Fedora transakce se tak vrátí zpět.
+        """
+        url = self._get_request_url(FedoraRequestType.GET_BINARY_FILE_CONTAINER)
+        result = self._send_request(
+            url, FedoraRequestType.GET_BINARY_FILE_CONTAINER, headers={"Accept": "application/n-triples"}
+        )
+        if result is not None and result.status_code in (404, 410):
+            return
+        if result is None or str(result.status_code)[0] != "2":
+            raise FedoraError(
+                url,
+                "core_repository_connector._delete_stale_files.container_unavailable",
+                result.status_code if result is not None else None,
+                fedora_transaction=self.transaction,
+            )
+        for child_url in dict.fromkeys(self._parse_ldp_children(result.text)):
+            uuid = child_url.rstrip("/").rsplit("/", 1)[-1]
+            logger.info(
+                "core_repository_connector._delete_stale_files",
+                extra={"ident_cely": self.record.ident_cely, "uuid": uuid, "transaction": self.transaction_uid},
+            )
+            url = self._get_request_url(FedoraRequestType.DELETE_BINARY_FILE_COMPLETELY, uuid=uuid)
+            self._send_request(url, FedoraRequestType.DELETE_BINARY_FILE_COMPLETELY)
+
     def _check_container(self):
         """
         Ověří container.
@@ -1255,6 +1291,7 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
                 extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
             )
             self._connect_deleted_container()
+            self._delete_stale_files()
             self.restored_container = True
         elif result.status_code == 404:
             logger.debug(
@@ -2981,7 +3018,12 @@ INSERT DATA { <> dcterms:type "deleted" .};"""
             headers = {
                 "Content-Type": "application/sparql-update",
             }
-            data = "INSERT DATA {<> <http://purl.org/dc/terms/type> 'deleted'}"
+            # Stejně jako ``record_deletion``: dřívější značka ``restored`` (kontejner byl už jednou obnoven)
+            # se odstraní, aby kontejner nebyl současně ``deleted`` i ``restored``.
+            data = (
+                "DELETE WHERE {<> <http://purl.org/dc/terms/type> 'restored'};"
+                "INSERT DATA {<> <http://purl.org/dc/terms/type> 'deleted'}"
+            )
             self._send_request(url, FedoraRequestType.CHANGE_IDENT_CONNECT_RECORDS_6, headers=headers, data=data)
         logger.debug(
             "core_repository_connector.record_ident_change.end",
