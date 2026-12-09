@@ -290,7 +290,7 @@ Některé soubory jsou modifikovány automaticky skripty nebo hooky:
 
 | Skript | Co generuje |
 | --- | --- |
-| `docs/generate_module_docs.py` | Sphinx dokumentaci modulů, `docs/source/12_zavislosti/docker_images.rst` (tagy z `docker-compose*.yml` / `Dockerfile-DB` a metadata v `docs/docker_images_meta.yaml`) a další generované RST bloky; volba `--dependency-docs-only` obnoví jen stránky závislostí `docker_images.rst`, `javascript_knihovny.rst` a `github_actions.rst` |
+| `docs/generate_module_docs.py` | Sphinx dokumentaci modulů, `docs/source/12_zavislosti/docker_images.rst` (tagy z `docker-compose*.yml` / `Dockerfile-DB` a metadata v `docs/docker_images_meta.yaml`), tabulku služeb compose souborů v `docs/source/02_instalace_nasazeni/nasazovani.rst` (služby z compose souborů režimů nasazení, popisy v `docs/compose_services_meta.yaml`) a další generované RST bloky; volba `--dependency-docs-only` obnoví jen stránky závislostí `docker_images.rst`, `javascript_knihovny.rst` a `github_actions.rst` |
 | `docs/generate_selenium_test_docs.py` | Dokumentaci Selenium testů |
 | `docs/licenses/convert_to_rst.py` | `docs/source/12_zavislosti/python_knihovny.rst` z `pip-licenses`; navíc obnoví `docker_images.rst`, `javascript_knihovny.rst` a `github_actions.rst` voláním `generate_module_docs.py --dependency-docs-only` |
 
@@ -298,7 +298,7 @@ Pravidla:
 
 1. Ručně neupravujte auto-generované bloky.
 2. Po změně Selenium testů spusťte generátor dokumentace.
-3. Po změně závislostí zkontrolujte generování seznamu knihoven. Po změně tagů Docker image v compose nebo v `Dockerfile-DB` spusťte `docs/generate_module_docs.py` (nebo `docs/licenses/convert_to_rst.py`), aby zůstal v souladu soubor `docs/source/12_zavislosti/docker_images.rst`.
+3. Po změně závislostí zkontrolujte generování seznamu knihoven. Po změně tagů Docker image v compose nebo v `Dockerfile-DB` spusťte `docs/generate_module_docs.py` (nebo `docs/licenses/convert_to_rst.py`), aby zůstal v souladu soubor `docs/source/12_zavislosti/docker_images.rst`. Po přidání, odebrání nebo změně zdroje obrazu služby v `docker-compose.yml`, `docker-compose-proxy.yml`, `git_docker-compose.yml`, `git_docker-compose-proxy.yml` nebo `docker-compose-dev-local-db.yml` spusťte `docs/generate_module_docs.py`. Novou službu nejdřív popište v `docs/compose_services_meta.yaml` a popis odebrané služby z něj odstraňte, jinak generátor skončí chybou a tabulku služeb v `nasazovani.rst` nepřepíše.
 4. Tabulka Node.js knihoven (`docs/source/12_zavislosti/javascript_knihovny.rst`): metadata z `node_modules/` se použijí jen při shodě instalované verze s přesným pinem v `package.json`. Při nesouladu generátor vypíše upozornění s doporučením `npm ci` a cizí URL ani licenci nepoužije. Sloupec Odkaz se bere z platných metadat; chybí-li, zůstane odkaz z posledního uloženého generovaného bloku, jinak se doplní URL na npmjs.com. Sloupec Licence se bere z `package-lock.json`, pak z platných metadat a nakonec z posledního uloženého generovaného bloku. Pro aktualizaci odkazů z `homepage` / `repository` spusťte `npm ci` a znovu `docs/generate_module_docs.py`.
 5. Tabulka knihoven vkládaných jako statické soubory ve stejném souboru se generuje z `webclient/static_vendor.json`; upravujte manifest, ne RST.
 

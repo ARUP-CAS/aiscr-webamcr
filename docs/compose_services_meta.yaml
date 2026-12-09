@@ -1,0 +1,30 @@
+# Popisy služeb z compose souborů pro tabulku služeb v
+# docs/source/02_instalace_nasazeni/nasazovani.rst.
+#
+# POZOR: Popisy se udržují ručně. Tabulku vytváří docs/generate_module_docs.py ze služeb
+# definovaných v souborech režimů nasazení (docker-compose.yml, docker-compose-proxy.yml,
+# git_docker-compose.yml, git_docker-compose-proxy.yml, docker-compose-dev-local-db.yml).
+# Služba bez popisu i popis služby, kterou žádný z těchto souborů nedefinuje, generování
+# zastaví, aby se dokumentace nerozešla s compose soubory.
+#
+# Klíčem je název služby, hodnotou český popis zobrazený ve sloupci Popis.
+
+services:
+  web: "Aplikace WebAMČR."
+  sidecar: "Každou minutu kopíruje runtime překlady (``locale``) do zálohy na hostiteli."
+  redis: "Redis: cache aplikace a broker úloh Celery."
+  redis-exporter: "Exportuje metriky Redisu pro Prometheus."
+  celery_worker: "Worker Celery pro asynchronní úlohy."
+  celery_beat: "Plánovač periodických úloh Celery."
+  celery_exporter: "Exportuje metriky Celery pro Prometheus."
+  grafana: "Grafické prostředí pro monitorování."
+  prometheus: "Sběr a ukládání metrik pro monitorování."
+  logstash: "Zpracovává logy aplikace a zapisuje je do Elasticsearch."
+  elasticsearch: "Úložiště logů."
+  kibana: "Grafické prostředí pro prohlížení logů."
+  selenium: "Prohlížeč Chromium pro Selenium testy."
+  cadvisor: "Metriky využití prostředků kontejnerů pro monitorování."
+  postgresql_exporter: "Exportuje metriky databáze PostgreSQL pro Prometheus."
+  proxy: "Reverzní proxy NGINX před aplikací."
+  db: "Lokální databáze PostgreSQL s rozšířením PostGIS."
+  livereload: "Obnoví aplikaci v prohlížeči při změně souborů v lokálním repozitáři."
