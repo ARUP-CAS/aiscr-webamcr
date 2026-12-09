@@ -6,6 +6,12 @@ a jejich uložení do docs/source/04_django_aplikace/04_02_moduly/
 Skript extrahuje docstringy z modulů a generuje podrobnou
 reStructuredText dokumentaci pro každý adresář modulu.
 
+Plný běh obnovuje i další generované stránky a bloky, mimo jiné tabulku služeb
+compose souborů podle režimu nasazení v
+docs/source/02_instalace_nasazeni/nasazovani.rst (popisy služeb jsou ručně
+v docs/compose_services_meta.yaml; služba bez popisu nebo popis bez služby běh
+ukončí kódem 1 a stránku nepřepíše).
+
 Použití::
 
     python3 generate_module_docs.py [--build] [--mode MODE] [--module MODULE]
@@ -33,6 +39,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import posixpath
 import re
 import subprocess
 import sys
@@ -3710,6 +3717,196 @@ def generate_js_libraries_rst() -> bool:
     return True
 
 
+COMPOSE_SERVICES_BEGIN = ".. BEGIN GENERATED COMPOSE SERVICES"
+COMPOSE_SERVICES_END = ".. END GENERATED COMPOSE SERVICES"
+COMPOSE_SERVICES_PAGE = "source/02_instalace_nasazeni/nasazovani.rst"
+COMPOSE_SERVICES_META_FILE = "compose_services_meta.yaml"
+COMPOSE_SERVICE_NOT_RUN = "—"
+
+# Režimy nasazení popsané na stránce nasazovani.rst, každý jako jeden sloupec tabulky.
+# Soubory jednoho režimu skripty nasazení vždy používají společně (prod_deploy.sh,
+# git_prod_deploy.sh, dev_deploy.sh). Výčet je záměrně pevný: nový compose soubor se do
+# tabulky nedostane, dokud ho někdo vědomě nepřiřadí k režimu.
+COMPOSE_DEPLOYMENT_MODES: Tuple[Tuple[str, ...], ...] = (
+    ("docker-compose.yml", "docker-compose-proxy.yml"),
+    ("git_docker-compose.yml", "git_docker-compose-proxy.yml"),
+    ("docker-compose-dev-local-db.yml",),
+)
+
+
+def compose_service_source(definition: Dict[str, Any]) -> Optional[str]:
+    """Popíše, odkud režim nasazení bere obraz služby.
+
+    Klíč ``build`` má přednost před ``image``, protože Compose obraz v takovém případě
+    sestaví a ``image`` použije jen jako jeho název. U sestavení vrátí cestu k Dockerfile
+    relativně ke kořeni repozitáře (výchozí název ``Dockerfile``, kontext ``.`` se
+    vynechá). U staženého obrazu vrátí jeho název bez tagu a digestu, aby aktualizace
+    verzí obrazů tabulku nepřepisovaly.
+
+    :param definition: Definice jedné služby ze sekce ``services`` compose souboru.
+    :type definition: Dict[str, Any]
+    :return: Text buňky tabulky ve tvaru „build <Dockerfile>“ nebo „obraz <název>“
+        (cesta i název jako inline literál), případně None, pokud služba nemá
+        ``build`` ani ``image``.
+    :rtype: Optional[str]
+    """
+    build = definition.get("build")
+    if build is not None:
+        if isinstance(build, dict):
+            context = str(build.get("context") or ".")
+            dockerfile = str(build.get("dockerfile") or "Dockerfile")
+        else:
+            context, dockerfile = str(build), "Dockerfile"
+        return f"build ``{posixpath.normpath(posixpath.join(context, dockerfile))}``"
+    image = definition.get("image")
+    if image:
+        return f"obraz ``{DockerImageScanner._base_image(str(image))}``"
+    return None
+
+
+def collect_compose_services(root: Path) -> Tuple[Dict[str, List[Optional[str]]], List[str]]:
+    """Sestaví řádky tabulky služeb ze souborů všech režimů nasazení.
+
+    Řádky jsou v pořadí prvního výskytu: režimy zleva doprava, soubory v pořadí
+    režimu a služby v pořadí souboru. Každý řádek má jednu buňku za režim; None
+    znamená, že režim službu nespouští. Chybějící nebo nečitelný soubor, službu
+    definovanou v jednom režimu dvakrát a službu bez ``build`` i ``image`` vrátí jako
+    problém.
+
+    :param root: Kořenový adresář projektu s compose soubory.
+    :type root: Path
+    :return: Dvojice (řádky ``{služba: buňky}``, seznam problémů); při neprázdném
+        seznamu problémů nejsou řádky úplné.
+    :rtype: Tuple[Dict[str, List[Optional[str]]], List[str]]
+    """
+    rows: Dict[str, List[Optional[str]]] = {}
+    problems: List[str] = []
+    for column, files in enumerate(COMPOSE_DEPLOYMENT_MODES):
+        defined_in: Dict[str, str] = {}
+        for filename in files:
+            path = root / filename
+            try:
+                data = yaml.safe_load(path.read_text(encoding="utf-8"))
+            except (OSError, yaml.YAMLError) as exc:
+                problems.append(f"{filename} nelze načíst: {exc}")
+                continue
+            services = data.get("services") if isinstance(data, dict) else None
+            if not isinstance(services, dict):
+                problems.append(f"{filename} nemá sekci services")
+                continue
+            for name, definition in services.items():
+                if name in defined_in:
+                    problems.append(f"služba {name} je v jednom režimu definována v {defined_in[name]} i v {filename}")
+                    continue
+                defined_in[name] = filename
+                source = compose_service_source(definition if isinstance(definition, dict) else {})
+                if source is None:
+                    problems.append(f"služba {name} v {filename} nemá build ani image")
+                    continue
+                rows.setdefault(name, [None] * len(COMPOSE_DEPLOYMENT_MODES))[column] = source
+    return rows, problems
+
+
+def load_compose_service_descriptions(meta_file: Path) -> Tuple[Dict[str, str], List[str]]:
+    """Načte ručně psané popisy služeb ze sekce ``services`` metadatového souboru.
+
+    Bílé znaky v popisu sloučí do mezer, aby se popis vešel do jedné buňky tabulky.
+    Prázdný popis vynechá, takže se služba dále hlásí jako služba bez popisu.
+
+    :param meta_file: Cesta k souboru ``docs/compose_services_meta.yaml``.
+    :type meta_file: Path
+    :return: Dvojice (popisy ``{služba: popis}``, seznam problémů se souborem samotným).
+    :rtype: Tuple[Dict[str, str], List[str]]
+    """
+    try:
+        data = yaml.safe_load(meta_file.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        return {}, [f"{meta_file.name} nelze načíst: {exc}"]
+    services = data.get("services") if isinstance(data, dict) else None
+    if not isinstance(services, dict):
+        return {}, [f"{meta_file.name} nemá sekci services"]
+    descriptions = {str(name): " ".join(str(text).split()) for name, text in services.items() if text is not None}
+    return {name: text for name, text in descriptions.items() if text}, []
+
+
+def build_compose_services_block(rows: Dict[str, List[Optional[str]]], descriptions: Dict[str, str]) -> str:
+    """Vytvoří generovaný RST blok s tabulkou služeb včetně značek začátku a konce.
+
+    :param rows: Řádky z :func:`collect_compose_services`.
+    :type rows: Dict[str, List[Optional[str]]]
+    :param descriptions: Popisy z :func:`load_compose_service_descriptions`; musí
+        obsahovat každou službu z ``rows``.
+    :type descriptions: Dict[str, str]
+    :return: Blok ``list-table`` s jedním sloupcem za režim nasazení.
+    :rtype: str
+    """
+    lines = [
+        COMPOSE_SERVICES_BEGIN,
+        "",
+        "Obrazy jsou uvedeny bez tagu a digestu; jejich verze uvádí :doc:`/12_zavislosti/docker_images`.",
+        "",
+        ".. list-table:: Služby podle režimu nasazení",
+        "   :header-rows: 1",
+        "",
+        "   * - Služba",
+        "     - Popis",
+    ]
+    lines.extend("     - " + " + ".join(f"``{name}``" for name in files) for files in COMPOSE_DEPLOYMENT_MODES)
+    for name, cells in rows.items():
+        lines.append(f"   * - ``{name}``")
+        lines.append(f"     - {descriptions[name]}")
+        lines.extend(f"     - {cell or COMPOSE_SERVICE_NOT_RUN}" for cell in cells)
+    return "\n".join([*lines, "", COMPOSE_SERVICES_END, ""])
+
+
+def generate_compose_services_rst() -> bool:
+    """Obnoví tabulku služeb compose souborů na stránce ``nasazovani.rst``.
+
+    Služby čte ze souborů režimů :data:`COMPOSE_DEPLOYMENT_MODES`, popisy
+    z ``docs/compose_services_meta.yaml``. Před zápisem ověří, že každá služba má
+    popis, každý popis patří definované službě a stránka obsahuje obě značky bloku.
+    Při jakémkoli problému vypíše dotčené názvy, nastaví ``changes_detected`` (běh
+    skončí kódem 1) a stránku nepřepíše.
+
+    :return: True, pokud je tabulka aktuální nebo byla přepsána; False při problému.
+    :rtype: bool
+    """
+    global changes_detected
+
+    output_file = docs_dir / COMPOSE_SERVICES_PAGE
+    meta_name = f"docs/{COMPOSE_SERVICES_META_FILE}"
+    rows, problems = collect_compose_services(project_root)
+    descriptions, meta_problems = load_compose_service_descriptions(docs_dir / COMPOSE_SERVICES_META_FILE)
+    problems.extend(meta_problems)
+    if not meta_problems:
+        problems.extend(f"služba {name} nemá popis v {meta_name}" for name in rows if name not in descriptions)
+        problems.extend(
+            f"popis služby {name} v {meta_name} nepatří žádné definované službě"
+            for name in descriptions
+            if name not in rows
+        )
+    content = output_file.read_text(encoding="utf-8") if output_file.exists() else ""
+    if COMPOSE_SERVICES_BEGIN not in content or COMPOSE_SERVICES_END not in content:
+        problems.append(f"{output_file.name} neobsahuje značky {COMPOSE_SERVICES_BEGIN} a {COMPOSE_SERVICES_END}")
+
+    if problems:
+        print("  ✗ Tabulku služeb compose nelze vygenerovat:")
+        for problem in problems:
+            print(f"      - {problem}")
+        changes_detected = True
+        return False
+
+    block = build_compose_services_block(rows, descriptions)
+    updated = insert_generated_block(content, block, COMPOSE_SERVICES_BEGIN, COMPOSE_SERVICES_END)
+    if check_content_changed(updated, output_file):
+        output_file.write_text(updated, encoding="utf-8")
+        changes_detected = True
+        vprint(f"  ✓ Updated {output_file.name} with {len(rows)} compose services")
+    else:
+        vprint(f"  ⊝ {output_file.name} unchanged")
+    return True
+
+
 def generate_dependency_docs() -> None:
     """Obnoví generované stránky závislostí v ``docs/source/12_zavislosti/``.
 
@@ -3788,6 +3985,10 @@ def main() -> None:
 
     # Generate export structure documentation
     generate_export_structure_rst()
+
+    # Tabulka služeb compose v dokumentaci nasazení; mimo --dependency-docs-only, protože
+    # nejde o stránku závislostí.
+    generate_compose_services_rst()
 
     # Docker image, JavaScript knihovny a inventář GitHub Actions obnoví i hook.
     generate_dependency_docs()
