@@ -174,7 +174,10 @@ Třídy
    :ivar http_method_names: Povolené HTTP metody — pouze POST.
    :ivar source_url: Trasa uploadu odvozená z ``typ_vazby`` (``soubor/nahrat/<typ_vazby>/``); podle ní se volí
        whitelist MIME typů. Hodnotu zaslanou klientem server nepoužívá.
-   :ivar fedora_transaction: Instance transakce pro práci s Fedora repository.
+   :ivar fedora_transaction: Instance transakce pro práci s Fedora repository. Zakládá se až po úspěšné
+       validaci souboru, těsně před voláním ``handle_upload()``.
+   :ivar fedora_transaction_close_scheduled: ``True``, pokud ``handle_upload()`` předal transakci k uzavření
+       po commitu databáze (viz ``_close_transaction_after_commit()``); jinak ji ``post()`` odvolá.
    :ivar original_filename: Původní název nahrávaného souboru.
 
    **Metody:**
@@ -187,7 +190,10 @@ Třídy
       - Kontroluje přítomnost souboru v requestu
       - Validuje MIME typ a detekuje šifrované soubory
       - Provádí antivirovou kontrolu obsahu
-      - Deleguje finální zpracování na potomky prostřednictvím handle_upload()
+      - Až po úspěšné validaci založí Fedora transakci a deleguje finální zpracování na potomky
+        prostřednictvím handle_upload()
+      - Pokud handle_upload() transakci nepředá k uzavření (chybová odpověď) nebo vyvolá výjimku,
+        provede rollback dosud aktivní transakce, aby ve Fedoře nezůstala viset otevřená
 
       Response Status Codes:
           200: Soubor byl úspěšně validován a zpracován
@@ -200,6 +206,22 @@ Třídy
 
       :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``_unknown_error_response()``, výsledek volání ``JsonResponse()``, výsledek volání ``handle_upload()``.
 
+   .. py:method:: _close_transaction_after_commit()
+
+      Předá Fedora transakci k uzavření po commitu databáze.
+
+      Nastaví na ``soubor_instance`` příznak, podle kterého signál po následném ``save()`` naplánuje
+      commit transakce, a zaznamená, že ``post()`` už transakci nemá odvolávat.
+
+      :param soubor_instance: Instance ``Soubor``, jejíž následné uložení uzavře aktivní transakci.
+
+   .. py:method:: _rollback_unfinished_transaction()
+
+      Odvolá Fedora transakci uploadu, pokud je stále aktivní.
+
+      Chyba při rollbacku se jen zaloguje, aby nepřekryla původní odpověď nebo výjimku; neodvolaná
+      transakce ve Fedoře později vyprší.
+
    .. py:method:: handle_upload()
 
       Abstraktní metoda pro implementaci konkrétního zpracování nahraného souboru.
@@ -207,6 +229,10 @@ Třídy
       Tato metoda musí být implementována potomky třídy. Je volána z post() metody
       po úspěšné validaci souboru (MIME typ, antivirus). Potomci zde implementují
       specifickou logiku pro nové nahrání nebo aktualizaci existujícího souboru.
+
+      Potomek pracuje s již založenou ``self.fedora_transaction``. Má-li se transakce commitnout, předá ji
+      před posledním ``save()`` záznamu ``Soubor`` přes ``_close_transaction_after_commit()``; jinak ji
+      ``post()`` po návratu odvolá, takže chybové větve rollback samy volat nemusí.
 
       :param request: Parametr ``request`` slouží jako vstup pro logiku funkce ``handle_upload``.
       :param soubor: Nahraný soubor z requestu připravený k uložení.
