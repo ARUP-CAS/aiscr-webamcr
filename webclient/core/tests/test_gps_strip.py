@@ -200,10 +200,21 @@ class JpegGpsStripTests(SimpleTestCase):
         self.assertTrue(changed)
         self.assertEqual(len(original), len(result))
 
-    def test_exif_pointing_outside_block_fails_closed(self):
-        """Odkaz mimo blok EXIF skončí chybou."""
+    def test_gps_pointer_outside_block_is_removed_without_error(self):
+        """Ukazatel GPS celý mimo blok EXIF neodkazuje na žádná data: ukazatel se odstraní, soubor se neodmítne."""
         block = bytearray(build_exif_block())
         struct.pack_into("<I", block, 8 + 2 + 12 + 8, 0x7FFFFFF0)  # GPS ukazatel mimo blok
+        original = with_segments(plain_jpeg(), app1(b"Exif\x00\x00" + bytes(block)))
+        result, changed = remove_gps_lossless(original)
+        self.assertTrue(changed)
+        self.assertEqual(len(result), len(original))
+        self.assertIsNone(read_gps_position(result))
+
+    def test_gps_ifd_truncated_inside_block_fails_closed(self):
+        """GPS IFD, který začíná v bloku, ale jeho záznamy z bloku vybíhají, se odmítne (hodnoty nelze vynulovat)."""
+        block = bytearray(build_exif_block())
+        gps_off = struct.unpack_from("<I", block, 8 + 2 + 12 + 8)[0]
+        struct.pack_into("<H", block, gps_off, 5000)  # IFD slibuje víc záznamů, než se do bloku vejde
         original = with_segments(plain_jpeg(), app1(b"Exif\x00\x00" + bytes(block)))
         with self.assertRaises(GpsStripError):
             remove_gps_lossless(original)
@@ -1141,3 +1152,126 @@ class LeakGapTests(SimpleTestCase):
         result, changed = remove_gps_lossless(data)
         self.assertTrue(changed)
         self.assertIsNone(read_gps_position(result))
+
+
+def build_heif_with_image_item(xmp, overlap):
+    """Složí HEIF s položkou XMP a obrazovou položkou; XMP extent může zasahovat do obrazových dat.
+
+    :param xmp: Obsah XMP.
+    :param overlap: Zda se extent XMP posune do obrazových dat (neplatný soubor).
+    :return: Bajty souboru.
+    """
+    image = bytes(range(200))
+    infe_xmp = box(b"infe", struct.pack(">BBBBHH", 2, 0, 0, 0, 1, 0) + b"mime" + b"x\x00" + b"application/rdf+xml\x00")
+    infe_img = box(b"infe", struct.pack(">BBBBHH", 2, 0, 0, 0, 2, 0) + b"hvc1" + b"y\x00")
+    iinf = box(b"iinf", struct.pack(">BBBBH", 0, 0, 0, 0, 2) + infe_xmp + infe_img)
+    ftyp = box(b"ftyp", b"heic\x00\x00\x00\x00mif1heic")
+
+    def iloc(base):
+        xmp_start = base + len(image) - 10 if overlap else base + len(image)
+        body = struct.pack(">BBBBBBH", 1, 0, 0, 0, 0x44, 0x00, 2)
+        body += struct.pack(">HHHHII", 1, 0, 0, 1, xmp_start, len(xmp))
+        body += struct.pack(">HHHHII", 2, 0, 0, 1, base, len(image))
+        return box(b"iloc", body)
+
+    data_start = len(ftyp) + 8 + 4 + len(iinf) + len(iloc(0)) + 8
+    meta = box(b"meta", b"\x00\x00\x00\x00" + iinf + iloc(data_start))
+    return ftyp + meta + box(b"mdat", image + xmp)
+
+
+class OwnershipAndBudgetTests(SimpleTestCase):
+    """Vlastnictví dat, rozpočty a okrajové případy z posledního kola review PR #4603."""
+
+    def test_truncated_chain_target_shared_by_many_roots_is_checked_once(self):
+        """Zkrácený IFD, na který míří odkazy mnoha kořenů (SubIFD), se prověří jednou, ne pro každý kořen."""
+        import core.gps_strip as module
+
+        roots = 6
+        ifd0_size = 2 + 12 + 4
+        sub_array_off = 8 + ifd0_size
+        roots_off = sub_array_off + 4 * roots
+        empty_size = 2 + 4
+        truncated_off = roots_off + roots * empty_size
+        ifd0 = ifd_bytes([(0x014A, 4, roots, sub_array_off)])
+        sub_array = b"".join(struct.pack("<I", roots_off + i * empty_size) for i in range(roots))
+        empties = b"".join(struct.pack("<HI", 0, truncated_off) for _ in range(roots))
+        truncated = struct.pack("<H", 65000) + struct.pack("<HHII", 0x0112, 3, 1, 1)
+        data = tiff_blob([ifd0], extra=sub_array + empties + truncated)
+        with mock.patch.object(
+            module._Tiff, "_check_truncated_prefix", autospec=True, side_effect=module._Tiff._check_truncated_prefix
+        ) as check:
+            self.assertEqual(remove_gps_lossless(data), (data, False))
+        self.assertEqual(check.call_count, 1)
+
+    def test_zero_gps_pointer_is_removed_without_error(self):
+        """Nulový ukazatel GPS (žádný IFD) se odstraní a soubor se neodmítne."""
+        data = tiff_blob([ifd_bytes([(0x0112, 3, 1, 1), (0x8825, 4, 1, 0)])])
+        result, changed = remove_gps_lossless(data)
+        self.assertTrue(changed)
+        self.assertEqual(struct.unpack("<H", result[8:10])[0], 1)
+
+    def test_tiff_xmp_value_overlapping_image_strip_is_rejected(self):
+        """XMP s GPS, jehož hodnota leží na obrazových datech (pruh), se odmítne, místo aby obraz poškodilo."""
+        ifd_size = 2 + 3 * 12 + 4
+        strip_off = 8 + ifd_size
+        pixels = b"xxGPSxxx" + bytes(24)
+        ifd0 = ifd_bytes([(273, 4, 1, strip_off), (279, 4, 1, len(pixels)), (0x02BC, 1, 8, strip_off)])
+        data = tiff_blob([ifd0], extra=pixels)
+        with self.assertRaises(GpsStripError):
+            remove_gps_lossless(data)
+
+    def test_tiff_xmp_with_gps_in_own_area_is_still_cleaned(self):
+        """XMP s GPS na vlastním místě (mimo obrazová data) se odstraní jako dřív."""
+        ifd_size = 2 + 3 * 12 + 4
+        xmp_off = 8 + ifd_size
+        xmp = b"<GPS12345>"
+        strip_off = xmp_off + len(xmp)
+        ifd0 = ifd_bytes([(273, 4, 1, strip_off), (279, 4, 1, 8), (0x02BC, 1, len(xmp), xmp_off)])
+        data = tiff_blob([ifd0], extra=xmp + bytes(8))
+        result, changed = remove_gps_lossless(data)
+        self.assertTrue(changed)
+        self.assertNotIn(b"GPS", result)
+
+    def test_heif_xmp_extent_overlapping_image_item_is_rejected(self):
+        """Extent XMP, který zasahuje do obrazové položky HEIF, se odmítne; samostatný projde."""
+        xmp = b"<x:xmpmeta exif:GPSLatitude='50,5N'/>"
+        result, changed = remove_gps_lossless(build_heif_with_image_item(xmp, overlap=False))
+        self.assertTrue(changed)
+        with self.assertRaises(GpsStripError):
+            remove_gps_lossless(build_heif_with_image_item(xmp, overlap=True))
+
+    def test_false_soi_before_trailing_exif_is_rejected(self):
+        """Falešné SOI, které pohltí zbytek bez EOI, nesmí skrýt EXIF s GPS za sebou."""
+        gps = gps_ifd_exif("<", gps_entries("<"))
+        data = plain_jpeg() + bytes([0xFF, 0xD8, 0xFF, 0x00]) + b"Exif" + bytes(2) + gps
+        with self.assertRaises(GpsStripError):
+            remove_gps_lossless(data)
+        harmless = plain_jpeg() + bytes([0xFF, 0xD8, 0xFF, 0x00]) + b"junk without metadata"
+        self.assertEqual(remove_gps_lossless(harmless), (harmless, False))
+
+    def test_heif_size_reader_shares_one_work_budget(self):
+        """Čtečka rozměru HEIF používá jeden rozpočet práce pro všechny úrovně vnoření."""
+        data = heif_like_nested(boxes=60)
+        self.assertIsNotNone(image_dimensions(data))
+        with mock.patch("core.gps_strip._MAX_WORK", 20):
+            self.assertIsNone(image_dimensions(data))
+
+    def test_tiff_subifd_of_ifd_type_counts_for_dimensions(self):
+        """SubIFD typu IFD (13) se při zjišťování rozměru prochází stejně jako typ LONG."""
+        sub_off = 8 + 2 + 12 + 4
+        ifd0 = ifd_bytes([(0x014A, 13, 1, sub_off)])
+        sub = ifd_bytes([(256, 4, 1, 25000), (257, 4, 1, 25000)])
+        data = tiff_blob([ifd0, sub])
+        self.assertEqual(image_dimensions(data), (25000, 25000))
+        self.assertTrue(exceeds_max_side(data))
+
+
+def heif_like_nested(boxes):
+    """Složí HEIF s mnoha vnořenými boxy ``ispe`` v ``ipco`` (čtečka rozměru je projde všechny).
+
+    :param boxes: Počet boxů ``ispe`` v ``ipco``.
+    :return: Bajty souboru.
+    """
+    ispe = box(b"ispe", struct.pack(">BBBBII", 0, 0, 0, 0, 320, 240))
+    meta = box(b"meta", bytes(4) + box(b"iprp", box(b"ipco", ispe * boxes)))
+    return box(b"ftyp", b"heic" + bytes(4) + b"mif1heic") + meta

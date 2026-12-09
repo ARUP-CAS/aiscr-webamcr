@@ -112,6 +112,14 @@ const show_pending_messages = () => {
     pending.forEach((m) => show_action_result_message({ name: m.name }, m.result, m.message, m.action));
 };
 
+// Formáty, které prohlížeč neumí zobrazit v <img>, a Dropzone pro ně proto nevytvoří náhled v prohlížeči.
+const isBrowserUndecodableImage = (file) => {
+    const type = (file.type || "").toLowerCase();
+    const name = (file.name || "").toLowerCase();
+    return ["image/tiff", "image/heic", "image/heif"].includes(type)
+        || ["tif", "tiff", "heic", "heif"].some((extension) => name.endsWith("." + extension));
+};
+
 // Klientská kontrola rozměru fotografií PAS (limit musí odpovídat core.image_dimensions.PAS_MAX_IMAGE_SIDE_PX; server ho
 // kontroluje vždy znovu). Rozměr se čte přímo z hlavičky souboru, obraz se v prohlížeči nedekóduje, takže kontrola
 // nezatěžuje paměť ani u velmi velkých fotografií. Při nerozpoznaném formátu nebo chybě čtení se soubor nechá projít
@@ -538,9 +546,10 @@ window.onload = function () {
 
         },
         error: function (file, response) {
-            if (response === this.options.dictThumbnailError) {
-                // Prohlížeč neumí dekódovat formát pro náhled v prohlížeči (TIFF, HEIC/HEIF). Dropzone to hlásí jako
-                // chybu, ale nahrání se nesmí zrušit: server soubor přijme a náhled vytvoří sám.
+            if (response === this.options.dictThumbnailError && isBrowserUndecodableImage(file)) {
+                // Prohlížeč neumí dekódovat TIFF a HEIC/HEIF pro náhled v prohlížeči. Dropzone to hlásí jako chybu,
+                // ale nahrání se nesmí zrušit: server soubor přijme a náhled vytvoří sám. U ostatních formátů
+                // (JPEG, PNG...) chyba náhledu dál znamená poškozený obrázek a zobrazí se uživateli.
                 return;
             }
             console.log(response);

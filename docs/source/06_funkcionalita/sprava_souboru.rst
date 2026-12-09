@@ -82,6 +82,9 @@ pixely, komprese, barevný profil, rozlišení i ostatní metadata zůstanou sho
 nemění. Odstraňuje se ukazatel na GPS IFD včetně jeho hodnot a XMP, které obsahuje GPS. Soubor bez GPS se archivuje
 beze změny.
 
+Modul rozumí i kontejneru AVIF (stejná struktura boxů jako HEIF); PAS ho jako MIME typ nepřijímá, ale odstranění
+GPS (včetně příkazu ``remove_gps_data``) ho zpracuje.
+
 Pokud soubor nelze spolehlivě rozebrat (poškozená struktura, nepodporovaná varianta jako BigTIFF) nebo po úpravě
 GPS obsahuje, vyvolá se ``GpsDataRemovalError`` a soubor se **neuloží**: webové rozhraní i API vrací HTTP 422
 a import dat zastaví s hlášením o selhání odstranění GPS.
@@ -96,7 +99,8 @@ Generování náhledů u všech nahrávaných obrázků:
   jeho dvojnásobkem obrázek nevrátí, proto se JPEG v takovém případě otevře přímo přes ``JpegImageFile`` a platí
   vlastní strop ``THUMB_JPEG_MAX_PIXELS`` (1 miliarda pixelů); nad ním se použije ikona typu. U **progresivního JPEG**
   ``draft`` paměť neušetří (dekodér drží koeficienty celého obrazu, naměřeno +310 MB při 100 milionech pixelů proti
-  +11 MB u baseline), proto pro něj platí nižší strop ``THUMB_PROGRESSIVE_JPEG_MAX_PIXELS`` (100 milionů pixelů).
+  +11 MB u baseline), proto pro něj platí nižší strop ``THUMB_PROGRESSIVE_JPEG_MAX_PIXELS`` (100 milionů pixelů). Totéž platí pro
+  víceskenový baseline JPEG (u velkých obrazů se spočítají segmenty ``SOS``).
 - **Ostatní formáty** (PNG, TIFF, BMP a další) se dekódují celé, a proto se u nich po otevření (jen hlavička)
   hlídá práh ``MAX_THUMBNAIL_PIXELS`` (200 milionů pixelů, šířka krát výška). Větší obrázek se nedekóduje a místo
   náhledu se rovnou použije ikona, jako při neúspěšném generování.
@@ -105,3 +109,11 @@ Generování náhledů u všech nahrávaných obrázků:
 
 Podmínky nahrávání ostatních souborů se tím nemění.
 
+Klientské nahrávání (``dz.js``): prohlížeče neumí zobrazit TIFF a HEIC/HEIF, takže Dropzone pro ně nevytvoří náhled
+v prohlížeči a hlásí chybu náhledu. U těchto formátů se chyba ignoruje a soubor se nahraje (náhled vznikne na serveru).
+U ostatních formátů (JPEG, PNG...) chyba náhledu dál znamená poškozený obrázek, zobrazí se a nahrání se zruší.
+
+Nasazení: fail-closed odstranění GPS musí platit pro všechny procesy, které fotografie PAS zpracovávají (web i Celery
+workery pro import dat). Skript ``scripts/prod_deploy.sh -u`` aktualizuje jen služby ``web`` a ``proxy``; po jeho použití
+je nutné restartovat i workery (nebo použít plné nasazení ``-t``), jinak workery dál používají starou verzi
+``remove_gps_data``, která při chybě vracela původní soubor se GPS, a mají starý limit dekompresní bomby Pillow.

@@ -68,6 +68,7 @@ from core.repository_connector import (
     FedoraRepositoryConnector,
     FedoraTransaction,
     FedoraUpdatedByAnotherTransactionError,
+    rollback_fedora_transaction_safely,
 )
 from core.translation import format_message
 from core.utils import (
@@ -3583,8 +3584,7 @@ def run_data_import(job_id, user_id, lock_token):
                     )
                     failed = True
                 except PasImageRejectedError as err:
-                    if fedora_transaction is not None:
-                        fedora_transaction.rollback_transaction()
+                    rollback_fedora_transaction_safely(fedora_transaction)
                     logger.error(
                         "cron.tasks.run_data_import.files.pas_image_rejected",
                         extra={

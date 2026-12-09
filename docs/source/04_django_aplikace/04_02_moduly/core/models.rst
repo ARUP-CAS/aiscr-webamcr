@@ -233,7 +233,7 @@ Třídy
 
       Úprava probíhá přímo v bajtech souboru (:func:`core.gps_strip.remove_gps_lossless`), obraz se
       nedekóduje ani nepřekóduje, takže pixely, komprese, barevný profil i ostatní metadata zůstanou
-      stejná a délka souboru se nezmění. Podporuje JPEG, PNG, TIFF a HEIF/HEIC.
+      stejná a délka souboru se nezmění. Podporuje JPEG, PNG, TIFF a HEIF/HEIC/AVIF.
 
       Soubor bez GPS se vrací beze změny (stejný objekt). Soubor, který nelze spolehlivě rozebrat
       nebo u něhož nelze prokázat, že GPS neobsahuje, se nikdy nevrací; místo toho se vyvolá výjimka.

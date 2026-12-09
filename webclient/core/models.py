@@ -726,7 +726,7 @@ class Soubor(ExportModelOperationsMixin("soubor"), models.Model):
 
         Úprava probíhá přímo v bajtech souboru (:func:`core.gps_strip.remove_gps_lossless`), obraz se
         nedekóduje ani nepřekóduje, takže pixely, komprese, barevný profil i ostatní metadata zůstanou
-        stejná a délka souboru se nezmění. Podporuje JPEG, PNG, TIFF a HEIF/HEIC.
+        stejná a délka souboru se nezmění. Podporuje JPEG, PNG, TIFF a HEIF/HEIC/AVIF.
 
         Soubor bez GPS se vrací beze změny (stejný objekt). Soubor, který nelze spolehlivě rozebrat
         nebo u něhož nelze prokázat, že GPS neobsahuje, se nikdy nevrací; místo toho se vyvolá výjimka.
@@ -735,8 +735,7 @@ class Soubor(ExportModelOperationsMixin("soubor"), models.Model):
         :return: Stejný objekt, pokud GPS nenese, jinak nový ``BytesIO`` s upraveným obsahem.
         :raises GpsDataRemovalError: Pokud soubor nelze rozebrat nebo po úpravě GPS obsahuje.
         """
-        bytes_io.seek(0)
-        data = bytes_io.read()
+        data = bytes_io.getvalue()
         try:
             result, changed = remove_gps_lossless(data)
         except GpsStripError as err:
@@ -763,8 +762,8 @@ class Soubor(ExportModelOperationsMixin("soubor"), models.Model):
         :raises GpsDataRemovalError: Pokud soubor nelze bezpečně zbavit GPS.
         """
         bytes_io.seek(0)
-        with bytes_io.getbuffer() as view:
-            too_large = exceeds_max_side(view)
+        # ``getvalue()`` u ``BytesIO`` vytvořeného z ``bytes`` obsah nekopíruje; ``getbuffer()`` by ho „odsdílelo“.
+        too_large = exceeds_max_side(bytes_io.getvalue())
         if too_large:
             logger.info("core.models.Soubor.process_pas_photo.too_large", extra={"limit": PAS_MAX_IMAGE_SIDE_PX})
             raise PasImageTooLargeError(f"Maximální povolená strana obrázku je {PAS_MAX_IMAGE_SIDE_PX} px")

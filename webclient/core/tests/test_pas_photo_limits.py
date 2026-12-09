@@ -4,6 +4,7 @@ Testy limitu rozměru fotografií PAS, přeskočení náhledu velkých obrázků
 
 import io
 import struct
+import tracemalloc
 import warnings
 import zlib
 from unittest import mock
@@ -17,8 +18,12 @@ from core.image_dimensions import (
     open_for_thumbnail,
 )
 from core.models import Soubor
-from core.repository_connector import FedoraRepositoryConnector
-from core.tests.test_gps_strip import app1, box, build_exif_block, build_tiff, with_segments
+from core.repository_connector import (
+    FedoraRepositoryConnector,
+    FedoraTransactionStatus,
+    rollback_fedora_transaction_safely,
+)
+from core.tests.test_gps_strip import app1, box, build_exif_block, build_tiff, plain_jpeg, with_segments
 from django.test import SimpleTestCase
 from PIL import Image
 
@@ -296,3 +301,73 @@ class ProgressiveJpegThumbnailTests(SimpleTestCase):
         """Baseline JPEG stejné velikosti se otevře (``draft`` u něj paměť šetří)."""
         opened = open_for_thumbnail(io.BytesIO(jpeg_with_declared_size(12000, 12000)))
         self.assertEqual(opened.size, (12000, 12000))
+
+
+def multi_scan_baseline_jpeg_with_declared_size(width, height):
+    """Vyrobí baseline JPEG se dvěma skeny (druhý ``SOS`` zkopírovaný před ``EOI``) a deklarovaným rozměrem.
+
+    :param width: Rozměr zapsaný do hlavičky.
+    :param height: Rozměr zapsaný do hlavičky.
+    :return: Bajty JPEG; dekódovat se nedá, otevřít ano.
+    """
+    data = bytearray(jpeg_with_declared_size(width, height))
+    sos = data.index(b"\xff\xda")
+    sos_header = bytes(data[sos : sos + 2 + struct.unpack(">H", bytes(data[sos + 2 : sos + 4]))[0]])
+    eoi = data.rindex(b"\xff\xd9")
+    return bytes(data[:eoi]) + sos_header + b"\x00\x00" + bytes(data[eoi:])
+
+
+class MultiScanJpegAndMemoryTests(SimpleTestCase):
+    """Víceskenový baseline JPEG a špička paměti úpravy fotografie PAS (review PR #4603, kolo 4)."""
+
+    def test_multi_scan_baseline_jpeg_above_ceiling_is_rejected(self):
+        """Baseline JPEG s více skeny nad stropem pro progresivní JPEG se odmítne stejně jako progresivní."""
+        data = multi_scan_baseline_jpeg_with_declared_size(12000, 12000)  # 144 Mpx
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            with self.assertRaises(Image.DecompressionBombError):
+                open_for_thumbnail(io.BytesIO(data))
+
+    def test_single_scan_baseline_jpeg_of_same_size_opens(self):
+        """Jednoskenový baseline JPEG stejné velikosti se otevře."""
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            opened = open_for_thumbnail(io.BytesIO(jpeg_with_declared_size(12000, 12000)))
+        self.assertEqual(opened.size, (12000, 12000))
+
+    def test_changed_photo_peak_memory_is_at_most_twice_the_file(self):
+        """Úprava fotografie s GPS vyžaduje nad zdrojem nejvýš dvě kopie souboru (bytearray a výsledek)."""
+        base = plain_jpeg()
+        size = 4 * 1024 * 1024
+        data = base[:2] + app1(b"Exif\x00\x00" + build_exif_block()) + base[2:] + bytes(size)
+        source = io.BytesIO(data)
+        del data
+        tracemalloc.start()
+        try:
+            result = Soubor.process_pas_photo(source)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertIsNot(result, source)
+        self.assertLess(peak, 2.3 * size)
+
+
+class RollbackSafelyTests(SimpleTestCase):
+    """Zrušení Fedora transakce v obslužných větvích odmítnutí fotografie nesmí vyvolat další výjimku."""
+
+    def test_none_and_inactive_transactions_are_ignored(self):
+        """Chybějící nebo neaktivní transakce se nezrušuje."""
+        rollback_fedora_transaction_safely(None)
+        inactive = mock.Mock(status=FedoraTransactionStatus.COMMITTED)
+        rollback_fedora_transaction_safely(inactive)
+        inactive.rollback_transaction.assert_not_called()
+
+    def test_active_transaction_is_rolled_back_and_failure_is_swallowed(self):
+        """Aktivní transakce se zruší; selhání rollbacku se jen zaloguje."""
+        active = mock.Mock(status=FedoraTransactionStatus.ACTIVE)
+        rollback_fedora_transaction_safely(active)
+        active.rollback_transaction.assert_called_once()
+        failing = mock.Mock(status=FedoraTransactionStatus.ACTIVE)
+        failing.rollback_transaction.side_effect = RuntimeError("timeout")
+        rollback_fedora_transaction_safely(failing)
+        failing.rollback_transaction.assert_called_once()

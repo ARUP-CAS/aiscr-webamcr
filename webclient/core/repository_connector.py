@@ -3080,6 +3080,23 @@ class FedoraTransactionResult(Enum):
     ABORTED = 2
 
 
+def rollback_fedora_transaction_safely(transaction) -> None:
+    """
+    Zruší aktivní Fedora transakci a případné selhání rollbacku jen zaloguje.
+
+    Obslužné větve odmítnutí fotografie (HTTP 413/422, zastavení importu) nesmějí kvůli selhání rollbacku
+    vrátit jinou odpověď ani přerušit zpracování dalších souborů.
+
+    :param transaction: Transakce ke zrušení; ``None`` a neaktivní transakce se ignorují.
+    """
+    if transaction is None or transaction.status != FedoraTransactionStatus.ACTIVE:
+        return
+    try:
+        transaction.rollback_transaction()
+    except Exception as err:  # noqa: BLE001
+        logger.warning("core_repository_connector.rollback_failed", extra={"error": str(err)})
+
+
 class FedoraTransactionStatus(Enum):
     """Implementuje komponentu ``FedoraTransactionStatus`` v rámci aplikace."""
 

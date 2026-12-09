@@ -59,6 +59,7 @@ from core.repository_connector import (
     FedoraTransaction,
     FedoraTransactionStatus,
     FedoraUpdatedByAnotherTransactionError,
+    rollback_fedora_transaction_safely,
 )
 from core.soubor_naming import (
     get_free_suffixes,
@@ -883,8 +884,7 @@ class BasePostUploadView(View):
             return self.handle_upload(request, soubor, soubor_data, *args, **kwargs)
         except PasImageRejectedError as err:
             logger.exception("core.views.post_upload.pas_image_rejected", extra={"error_type": type(err).__name__})
-            if self.fedora_transaction.status == FedoraTransactionStatus.ACTIVE:
-                self.fedora_transaction.rollback_transaction()
+            rollback_fedora_transaction_safely(self.fedora_transaction)
             return JsonResponse({"error": _(err.message_id)}, status=err.http_status)
 
     def handle_upload(self, request, soubor, soubor_data, *args, **kwargs):

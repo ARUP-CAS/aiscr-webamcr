@@ -1189,3 +1189,12 @@ Funkce
    :param read_only: ``True`` pro GET mimo transakci (čtení pro zobrazení nebo stažení),
        kde se použije kratší ``FEDORA_GET_READ_TIMEOUT``. Jinak platí ``FEDORA_READ_TIMEOUT``.
    :return: Dvojice ``(connect, read)`` v sekundách pro parametr ``timeout`` knihovny ``requests``.
+
+.. py:function:: rollback_fedora_transaction_safely(transaction)
+
+   Zruší aktivní Fedora transakci a případné selhání rollbacku jen zaloguje.
+
+   Obslužné větve odmítnutí fotografie (HTTP 413/422, zastavení importu) nesmějí kvůli selhání rollbacku
+   vrátit jinou odpověď ani přerušit zpracování dalších souborů.
+
+   :param transaction: Transakce ke zrušení; ``None`` a neaktivní transakce se ignorují.

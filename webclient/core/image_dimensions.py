@@ -5,9 +5,10 @@ Rozměr se čte přímo z bajtů (JPEG ``SOFn``, PNG ``IHDR``, TIFF tagy 256/257
 velmi velký obrázek nezabere paměť ani čas a nenarazí na ochranu Pillow před dekompresními bombami.
 """
 
+import re
 import struct
 
-from core.gps_strip import GpsStripError, iter_boxes
+from core.gps_strip import GpsStripError, iter_boxes, new_budget
 from PIL import Image, JpegImagePlugin
 
 #: Nejdelší povolená strana obrázku v pixelech u fotografií PAS (pravidlo pro uživatele).
@@ -96,7 +97,7 @@ def _tiff_size(data):
         for index in range(count):
             entry = offset + 2 + 12 * index
             tag, type_id, n = struct.unpack(e + "HHI", bytes(data[entry : entry + 8]))
-            if tag == _TIFF_TAG_SUB_IFDS and type_id == 4 and 0 < n <= _MAX_TIFF_SUB_IFDS:
+            if tag == _TIFF_TAG_SUB_IFDS and type_id in (4, 13) and 0 < n <= _MAX_TIFF_SUB_IFDS:
                 total_entries += n
                 if total_entries > _MAX_TIFF_TOTAL_ENTRIES:
                     return None
@@ -129,16 +130,17 @@ def _heif_size(data):
     :return: Dvojice ``(šířka, výška)``, nebo ``None``.
     """
     width = height = 0
-    for box_type, begin, finish in iter_boxes(data, 0, len(data)):
+    budget = new_budget()  # jeden rozpočet práce pro všechny úrovně vnoření
+    for box_type, begin, finish in iter_boxes(data, 0, len(data), budget):
         if box_type != b"meta":
             continue
-        for inner_type, inner_begin, inner_end in iter_boxes(data, begin + 4, finish):
+        for inner_type, inner_begin, inner_end in iter_boxes(data, begin + 4, finish, budget):
             if inner_type != b"iprp":
                 continue
-            for prop_type, prop_begin, prop_end in iter_boxes(data, inner_begin, inner_end):
+            for prop_type, prop_begin, prop_end in iter_boxes(data, inner_begin, inner_end, budget):
                 if prop_type != b"ipco":
                     continue
-                for leaf_type, leaf_begin, leaf_end in iter_boxes(data, prop_begin, prop_end):
+                for leaf_type, leaf_begin, leaf_end in iter_boxes(data, prop_begin, prop_end, budget):
                     if leaf_type == b"ispe" and leaf_end - leaf_begin >= 12:
                         w, h = struct.unpack(">II", bytes(data[leaf_begin + 4 : leaf_begin + 12]))
                         width, height = max(width, w), max(height, h)
@@ -178,10 +180,42 @@ def exceeds_max_side(data, limit=PAS_MAX_IMAGE_SIDE_PX):
     return size is not None and max(size) > limit
 
 
-def _check_jpeg_pixels(opened):
+_JPEG_MARKER_AFTER_FF = re.compile(rb"\xff[^\x00\xd0-\xd7\xff]")
+
+
+def _jpeg_scan_count(data, limit=2):
+    """Spočítá skeny (segmenty ``SOS``) hlavního obrazu JPEG; miniatury uvnitř segmentů se nezapočítávají.
+
+    :param data: Bajty JPEG.
+    :param limit: Při dosažení tohoto počtu se počítání zastaví.
+    :return: Počet skenů (nejvýše ``limit``).
+    """
+    pos = 2
+    scans = 0
+    while scans < limit:
+        marker = _JPEG_MARKER_AFTER_FF.search(data, pos)
+        if marker is None:
+            break
+        code = data[marker.start() + 1]
+        if code == 0xD9:
+            break
+        if code in (0x01, 0xD8):
+            pos = marker.end()
+            continue
+        if marker.end() + 2 > len(data):
+            break
+        length = struct.unpack(">H", bytes(data[marker.end() : marker.end() + 2]))[0]
+        if code == 0xDA:
+            scans += 1
+        pos = marker.end() + max(length, 2)
+    return scans
+
+
+def _check_jpeg_pixels(opened, data=None):
     """Ověří počet pixelů JPEG proti stropům pro náhled (obecnému a pro progresivní kódování).
 
     :param opened: Otevřený, dosud nedekódovaný JPEG.
+    :param data: Bajty JPEG; slouží k rozpoznání víceskenového (nikoli progresivního) kódování u velkých obrazů.
     :raises Image.DecompressionBombError: Pokud JPEG strop překračuje.
     """
     pixels = opened.width * opened.height
@@ -189,7 +223,10 @@ def _check_jpeg_pixels(opened):
         raise Image.DecompressionBombError(
             f"JPEG ({pixels} pixelů) překračuje limit náhledu {THUMB_JPEG_MAX_PIXELS} pixelů."
         )
-    if opened.info.get("progressive") and pixels > THUMB_PROGRESSIVE_JPEG_MAX_PIXELS:
+    multi_scan = (
+        data is not None and pixels > THUMB_PROGRESSIVE_JPEG_MAX_PIXELS and _jpeg_scan_count(data) > 1
+    )  # víceskenový baseline JPEG drží koeficienty celého obrazu stejně jako progresivní
+    if (opened.info.get("progressive") or multi_scan) and pixels > THUMB_PROGRESSIVE_JPEG_MAX_PIXELS:
         raise Image.DecompressionBombError(
             f"Progresivní JPEG ({pixels} pixelů) překračuje limit náhledu "
             f"{THUMB_PROGRESSIVE_JPEG_MAX_PIXELS} pixelů."
@@ -205,7 +242,8 @@ def open_for_thumbnail(image):
     ``THUMB_JPEG_MAX_PIXELS``. JPEG se dekóduje až při ``Image.thumbnail`` (``draft`` jej čte rovnou
     v měřítku 1/8), takže baseline JPEG stojí desítky MB i u stovek Mpx. U progresivního JPEG to neplatí
     (dekodér drží koeficienty celého obrazu), proto pro něj platí nižší strop
-    ``THUMB_PROGRESSIVE_JPEG_MAX_PIXELS``. Víceskenový baseline JPEG, který Pillow neoznačí, se tím nezachytí.
+    ``THUMB_PROGRESSIVE_JPEG_MAX_PIXELS``. Stejný strop platí pro víceskenový baseline JPEG (Pillow ho neoznačí jako
+    progresivní, proto se u velkých obrazů spočítají segmenty ``SOS``).
 
     Ostatní formáty se dekódují celé, proto se u nich po otevření (jen hlavička) hlídá práh
     ``MAX_THUMBNAIL_PIXELS``. Platí i pro formáty, jejichž rozměr známe jen z Pillow (např. BMP).
@@ -222,10 +260,12 @@ def open_for_thumbnail(image):
             raise
         image.seek(0)
         opened = JpegImagePlugin.JpegImageFile(image)
-        _check_jpeg_pixels(opened)
+        _check_jpeg_pixels(opened, image.getvalue())
         return opened
     if opened.format == "JPEG":
-        _check_jpeg_pixels(opened)
+        _check_jpeg_pixels(
+            opened, image.getvalue() if opened.width * opened.height > THUMB_PROGRESSIVE_JPEG_MAX_PIXELS else None
+        )
     elif opened.width * opened.height > MAX_THUMBNAIL_PIXELS:
         raise Image.DecompressionBombError(
             f"Obrázek ({opened.width * opened.height} pixelů) překračuje limit náhledu {MAX_THUMBNAIL_PIXELS} pixelů."

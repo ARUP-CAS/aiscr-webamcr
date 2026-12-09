@@ -123,6 +123,22 @@ Třídy
       :param count: Počet hodnot v poli.
       :param value: Obsah čtyřbajtového pole hodnoty/offsetu.
 
+   .. py:method:: _read_int_array()
+
+      Přečte pole celých čísel (SHORT nebo LONG) z hodnoty tagu, nebo vrátí ``None``, pokud ho nelze bezpečně číst.
+
+      :param entry: Absolutní pozice záznamu IFD.
+      :param type_id: Typ pole TIFF.
+      :param count: Počet hodnot.
+      :param value: Obsah čtyřbajtového pole hodnoty/offsetu.
+      :return: Seznam čísel, nebo ``None``.
+
+   .. py:method:: _claim_image_data()
+
+      Zaznamená bajty obrazových dat (pruhy a dlaždice) tohoto IFD, aby do nich metadata nezasahovala.
+
+      :param image_tags: Záznamy tagů pruhů a dlaždic ``{tag: (záznam, typ, počet, hodnota)}``.
+
    .. py:method:: _merged_claims()
 
       Sloučí zaznamenané rozsahy do nepřekrývajících se seřazených intervalů.
@@ -226,6 +242,12 @@ Třídy
 
 Funkce
 ------
+
+.. py:function:: new_budget()
+
+   Vytvoří stav průchodu jen pro čtení, jehož rozpočet práce lze sdílet mezi čtečkami struktury souboru.
+
+   :return: Nový stav průchodu (bez úprav a sběru GPS).
 
 .. py:function:: _xmp_has_gps(data)
 
