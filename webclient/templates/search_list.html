@@ -206,8 +206,8 @@ $('#export-progress-modal').on('show.bs.modal', (event) => {
     updateProgressBar(0);
     const triggerElement = $(event.relatedTarget);
     const export_suffix_string = generateExportSuffixString();
-    const rawEmail = "{{ request.user.email }}";
-    const email = rawEmail.replace("@", "(at)");
+    const rawEmail = "{{ request.user.email|escapejs }}";
+    const email = rawEmail.replaceAll("@", "(at)");
     const url = triggerElement.data('url') + `&export_suffix_string=${export_suffix_string}`;
     const redis_variable_name = `export_${email}_${export_suffix_string}`
     {% if table.paginator.count >= 50000 %}

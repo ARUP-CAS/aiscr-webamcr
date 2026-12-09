@@ -2425,11 +2425,15 @@ class ExportTempValueMixin(LoginRequiredMixin):
         """
         Vrací ``temp_name`` z GET parametrů, pokud patří přihlášenému uživateli.
 
-        :return: Jméno dočasné hodnoty, nebo ``None`` pokud nemá prefix ``export_<e-mail>_``.
+        Shoda je přesná: za prefixem ``export_<e-mail>_`` musí následovat právě 20 alfanumerických znaků
+        (suffix generovaný v ``search_list.html``), takže e-mail, který je jen delším prefixem cizího e-mailu,
+        nemůže získat přístup ke klíčům jiného uživatele.
+
+        :return: Jméno dočasné hodnoty, nebo ``None`` pokud neodpovídá ``export_<e-mail>_<suffix>``.
         """
         temp_name = self.request.GET.get("temp_name", "")
         prefix = f"export_{self.request.user.email.replace('@', '(at)')}_"
-        if temp_name.startswith(prefix):
+        if re.fullmatch(re.escape(prefix) + r"[A-Za-z0-9]{20}", temp_name):
             return temp_name
         return None
 

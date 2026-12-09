@@ -1,6 +1,7 @@
 """Testy autorizace pohledů pro dočasné hodnoty exportu v Redis (issue #4557)."""
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -9,8 +10,8 @@ from core.tests.fake_redis import FakeRedis
 from django.test import RequestFactory, SimpleTestCase
 
 EMAIL = "uzivatel@example.cz"
-VLASTNI = "export_uzivatel(at)example.cz_ABCDEF"
-CIZI = "export_jiny(at)example.cz_ABCDEF"
+VLASTNI = "export_uzivatel(at)example.cz_ABCDEFGHIJ0123456789"
+CIZI = "export_jiny(at)example.cz_ABCDEFGHIJ0123456789"
 
 
 class TempValueViewsAuthTest(SimpleTestCase):
@@ -77,14 +78,53 @@ class TempValueViewsAuthTest(SimpleTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIsNone(self.redis.get(VLASTNI))
 
-    def test_email_s_plusem_a_zakodovany_klic(self):
-        """E-mail s ``+`` funguje, pokud klient klíč zakóduje (``encodeURIComponent`` v export_modal.html)."""
-        email = "jan+test@example.cz"
-        klic = "export_jan+test(at)example.cz_ABCDEF"
+    def _read_s_emailem(self, email, klic):
+        """Zavolá ``ReadTempValueView`` pro daný e-mail a klíč a vrátí odpověď."""
         self.redis.set(klic, b'{"percent": 7, "text": "y"}')
         request = self.factory.get("/x", {"temp_name": klic})
-        self.assertIn("%2B", request.META["QUERY_STRING"])
         request.user = SimpleNamespace(is_authenticated=True, email=email)
-        response = views.ReadTempValueView.as_view()(request)
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(json.loads(response.content)["percent"], 7)
+        return views.ReadTempValueView.as_view()(request)
+
+    def test_email_se_specialnimi_znaky_funguje(self):
+        """Server přijme vlastní klíč i pro e-mail s ``+``, ``'`` a ``&`` (klient jej posílá zakódovaný)."""
+        for email in ("jan+test@example.cz", "o'brien@example.cz", "a&b@example.cz"):
+            with self.subTest(email=email):
+                klic = f"export_{email.replace('@', '(at)')}_ABCDEFGHIJ0123456789"
+                self.assertEqual(self._read_s_emailem(email, klic).status_code, 200)
+
+    def test_prefix_cizi_emailu_nedava_pristup(self):
+        """E-mail, který je prefixem cizího e-mailu, nezíská cizí klíče (přesná shoda suffixu)."""
+        # Oběť má e-mail ``a@example.cz_xyz``; její klíč začíná prefixem uživatele ``a@example.cz``.
+        klic_obeti = "export_a(at)example.cz_xyz_ABCDEFGHIJ0123456789"
+        self.redis.set(klic_obeti, b"cizi")
+        for temp_name in (
+            klic_obeti,
+            "export_a(at)example.cz_ABCDEFGHIJ0123456789_dalsi",
+            "export_a(at)example.cz_kratky",
+        ):
+            with self.subTest(temp_name=temp_name):
+                request = self.factory.get("/x", {"temp_name": temp_name})
+                request.user = SimpleNamespace(is_authenticated=True, email="a@example.cz")
+                self.assertEqual(views.ReadTempValueView.as_view()(request).status_code, 403)
+
+
+class ExportTemplatesTest(SimpleTestCase):
+    """Šablony musí klíč exportu sestavit tak, aby odpovídal serverové kontrole (zdrojová kontrola šablon)."""
+
+    WEBCLIENT = Path(__file__).resolve().parents[2]
+
+    def _zdroj(self, *cesta):
+        """Načte zdroj šablony relativně ke kořenu ``webclient``."""
+        return self.WEBCLIENT.joinpath(*cesta).read_text(encoding="utf-8")
+
+    def test_export_modal_kodovani_temp_name(self):
+        """Všechna tři volání ``fetch`` kódují ``temp_name`` přes ``encodeURIComponent``."""
+        zdroj = self._zdroj("core", "templates", "core", "export_modal.html")
+        self.assertEqual(zdroj.count("temp_name=${encodeURIComponent(redis_variable_name)}"), 3)
+        self.assertNotIn("temp_name=${redis_variable_name}", zdroj)
+
+    def test_search_list_klic_odpovida_serveru(self):
+        """Klient escapuje e-mail pro JavaScript a nahrazuje všechny ``@``, stejně jako server."""
+        zdroj = self._zdroj("templates", "search_list.html")
+        self.assertIn('"{{ request.user.email|escapejs }}"', zdroj)
+        self.assertIn('rawEmail.replaceAll("@", "(at)")', zdroj)

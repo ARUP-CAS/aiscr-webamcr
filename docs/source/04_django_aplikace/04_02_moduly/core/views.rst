@@ -575,7 +575,11 @@ Třídy
 
       Vrací ``temp_name`` z GET parametrů, pokud patří přihlášenému uživateli.
 
-      :return: Jméno dočasné hodnoty, nebo ``None`` pokud nemá prefix ``export_<e-mail>_``.
+      Shoda je přesná: za prefixem ``export_<e-mail>_`` musí následovat právě 20 alfanumerických znaků
+      (suffix generovaný v ``search_list.html``), takže e-mail, který je jen delším prefixem cizího e-mailu,
+      nemůže získat přístup ke klíčům jiného uživatele.
+
+      :return: Jméno dočasné hodnoty, nebo ``None`` pokud neodpovídá ``export_<e-mail>_<suffix>``.
 
    .. py:method:: forbidden_response()
 
