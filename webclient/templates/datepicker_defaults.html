@@ -1,0 +1,14 @@
+{% load i18n %}
+{% get_current_language as LANGUAGE_CODE %}
+{# Společné výchozí nastavení kalendářů. Včleňuje se za načtení jQuery, pluginu bootstrap-datepicker a lokalizace datepicker-cs.js. #}
+<script>
+  // Výchozí nastavení všech kalendářů: jazyk podle jazyka rozhraní, formát a první den týdne jsou pro oba jazyky stejné.
+  // Hodnoty zadané při inicializaci konkrétního kalendáře mají přednost před těmito výchozími.
+  $.extend($.fn.datepicker.defaults, {
+    language: '{% if "en" in LANGUAGE_CODE %}en{% else %}cs{% endif %}',
+    format: 'd.m.yyyy',
+    weekStart: 1,
+    // Měsíce v JavaScriptu začínají od nuly, proto 11 = prosinec (nejzazší datum je 31. 12. 2100).
+    endDate: new Date(2100, 11, 31)
+  });
+</script>

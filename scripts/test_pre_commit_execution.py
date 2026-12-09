@@ -381,13 +381,100 @@ class ExecutionTests(unittest.TestCase):
             with redirect_stdout(io.StringIO()):
                 self.assertEqual(runner.main(["-f", "--results-root", str(self.root), "--attempt-id", "123-1"]), 0)
             migrate.assert_not_called()
-            self.assertEqual(runner.select_tests("konkretni", "42", previous), ["sample.tests.test_one"])
-            with self.assertRaises(ValueError):
-                runner.select_tests("konkretni", "43", previous)
         record = protocol.load_record(self.root / "current", "123-1", "neuspesne", "")
         self.assertEqual(record["state"], "no-tests")
         self.assertEqual(protocol.validate_bundle(self.root / "current", record), (0, 0))
         self.assertEqual(previous.read_bytes(), b"previous-input")
+
+    def test_numbered_selection_rejects_unknown_and_duplicate_numbers(self):
+        """Neznámé nebo nejednoznačné číslo selže před migrací a zachová tabulku."""
+        (self.root / "suite.py").write_text(
+            "class First:\n    def test_042_one(self): pass\nclass Second:\n    def test_42_two(self): pass\n",
+            encoding="utf-8",
+        )
+        workbook = self.root / "results.xlsx"
+        workbook.write_bytes(b"previous-input")
+        for attempt, number in enumerate(("42", "43"), start=1):
+            with self.subTest(number=number):
+                identity = f"123-{attempt}"
+                with ExitStack() as stack:
+                    stack.enter_context(patch.object(runner, "__file__", str(self.root / "run_tests.py")))
+                    stack.enter_context(patch.object(runner, "DEFAULT_TESTS", ["suite"]))
+                    migrate = stack.enter_context(patch.object(runner.subprocess, "run"))
+                    execute = stack.enter_context(patch.object(runner, "execute_tests"))
+                    stack.enter_context(redirect_stdout(io.StringIO()))
+                    stack.enter_context(redirect_stderr(io.StringIO()))
+                    self.assertEqual(
+                        runner.main(["-t", number, "--results-root", str(self.root), "--attempt-id", identity]), 1
+                    )
+                migrate.assert_not_called()
+                execute.assert_not_called()
+                record = protocol.load_record(self.root / "current", identity, "konkretni", number)
+                self.assertEqual(record["state"], "error")
+                self.assertIn(f"(selection): ValueError: Test {number} nebyl jednoznačně nalezen", record["message"])
+                self.assertEqual(workbook.read_bytes(), b"previous-input")
+
+    def test_numbered_run_creates_or_updates_root_workbook(self):
+        """Číslovaný test doplní chybějící výsledek nebo nahradí dřívější záznam."""
+        import pandas
+
+        columns = ["index", "date", "test name", "result"]
+        retained = (162, "old", NON_ASCII_TESTS[1], "OK")
+        stale = (117, "old", "sample.tests.Old.test_117_stary", "OK")
+        recorded = (117, "now", NON_ASCII_TESTS[0], "FAIL")
+
+        def execute(labels, directory, file_logging):
+            """Zapíše výsledek jediného číslovaného testu.
+
+            :param labels: Výběr testů.
+            :param directory: Adresář pokusu.
+            :param file_logging: Režim logování.
+            :return: Neúspěšný úplný souhrn testu.
+            """
+            self.assertEqual(labels, [NON_ASCII_TESTS[0]])
+            pandas.DataFrame([recorded], columns=columns).to_excel(directory / "results.xlsx", index=False)
+            return 1, "Ran 1 test in 1s\n\nFAILED (failures=1)\n"
+
+        for case, before, expected in (
+            ("first", None, [recorded]),
+            ("missing-row", [retained], [recorded, retained]),
+            ("stale-label", [retained, stale], [recorded, retained]),
+        ):
+            with self.subTest(case=case):
+                root = self.root / case
+                root.mkdir()
+                workbook = root / "results.xlsx"
+                if before is not None:
+                    pandas.DataFrame(before, columns=columns).to_excel(workbook, index=False)
+                arguments = ["-t", "0117", "--results-root", str(root), "--attempt-id", "123-1"]
+                with patch.object(runner.subprocess, "run", return_value=SimpleNamespace(returncode=0)), patch.object(
+                    runner, "execute_tests", side_effect=execute
+                ), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    self.assertEqual(runner.main(arguments), 1)
+                directory = root / "current"
+                outcome = protocol.load_record(directory, "123-1", "konkretni", "117")
+                self.assertEqual(outcome["state"], "completed")
+                self.assertEqual(protocol.validate_bundle(directory, outcome), (0, 1))
+                self.assertEqual(list(pandas.read_excel(workbook).itertuples(index=False, name=None)), expected)
+                self.assertEqual(runner.select_tests("neuspesne", "", workbook), [NON_ASCII_TESTS[0]])
+
+    def test_numbered_publication_preserves_unreadable_or_invalid_workbook(self):
+        """Poškozenou nebo nečitelnou předchozí tabulku číslovaný běh nezmění."""
+        import pandas
+
+        workbook = self.root / "results.xlsx"
+        directory = protocol.prepare_current(self.root)
+        pandas.DataFrame(
+            [(117, "now", NON_ASCII_TESTS[0], "OK")], columns=["index", "date", "test name", "result"]
+        ).to_excel(directory / "results.xlsx", index=False)
+        invalid = io.BytesIO()
+        pandas.DataFrame([[117]]).to_excel(invalid, index=False)
+        for content in (b"unreadable-workbook", invalid.getvalue()):
+            with self.subTest(content_size=len(content)):
+                workbook.write_bytes(content)
+                with self.assertRaises(ValueError):
+                    runner.selection_content(self.root, directory, "konkretni", 0, "117")
+                self.assertEqual(workbook.read_bytes(), content)
 
     def test_missing_and_malformed_selection_fail(self):
         """Chybějící nebo neplatný vstup výběru není no-op."""

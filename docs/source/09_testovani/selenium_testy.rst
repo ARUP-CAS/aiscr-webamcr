@@ -18,7 +18,7 @@ Skript podporuje tyto volby.
 
 * ``-a`` spustí všechny testy (výchozí volba).
 * ``-f`` spustí neúspěšné testy podle výběrové tabulky.
-* ``-t <číslo>`` spustí test se zadaným číslem.
+* ``-t <číslo>`` spustí jeden test se zadaným číslem z nasazené sady Selenium.
 * ``-b`` spustí všechny testy na pozadí. Spouštěcí skript přidává výstup
   do ``/opt/selenium_test/run.log`` a nečeká na dokončení běhu.
 * ``-h`` zobrazí nápovědu.
@@ -29,7 +29,8 @@ Na začátku každého běhu se tento adresář přesune do
 testů se zapisuje do ``test_output.log``. Tabulka výsledků ``results.xlsx``
 a snímky obrazovky se ukládají do stejného adresáře, pokud je testy vytvoří.
 Kořenová tabulka ``/opt/selenium_test/results.xlsx`` průběžně uchovává
-výsledky pro výběr testů v dalších bězích.
+výsledky pro opakování neúspěšných testů. Dokončený běh jednoho testu
+doplní nebo aktualizuje jeho řádek a v případě potřeby tabulku založí.
 
 Nespouštějte testy na serveru ručně, zatímco běží testy z Github Actions.
 Oba běhy by zapisovaly do stejného adresáře ``current/``.
@@ -51,7 +52,9 @@ Tlačítkem Run workflow otevřeme dialog, kde nahoře vybereme větev (Branch),
 
 * `vsechny`     Spustí všechny testy
 * `neuspesne`   Spustí pouze testy, které nebyly při minulém testování úspěšné
-* `konkretni`   Spustí jeden konkrétní test, jehož číslo se zapíše do textového rámečku pod výběrem
+* ``konkretni`` Spustí jeden test podle hodnoty zadané do pole **Číslo testu**.
+  Číslo se vyhledá v nasazené verzi, takže lze spustit i nově přidaný test
+  bez předchozího výsledku.
 
 Ve spodní části je ještě zaškrtávací políčko Nasadit aktuální verzi před testováním. 
 Tato volba způsobí, že se před začátkem testování nasadí větev, kterou uživatel zvolil, jinak se testování spustí rovnou, bez nasazení.
@@ -1430,6 +1433,14 @@ Přehled testů
        .. raw:: html
        
           <a class="reference internal" href="#selenium-test-core-165-test-165-distribuce-a-paradata-p-i-zm-n-identu-z-znamu-po" title="Test odeslání dokumentu s dočasným identem, jehož soubor má alternativní distribuci">Distribuce a paradata při změně identu záznamu (pozitivní scénář 1)</a>
+
+   * - 166
+     - arch_z
+     - | Badatel
+     -
+       .. raw:: html
+       
+          <a class="reference internal" href="#selenium-test-arch-z-166-test-166-kalend-u-akce-jazyk-rozhran-a-p-epnut-specifik" title="Test ověřuje, že kalendáře pro datum zahájení a ukončení akce mají jazyk rozhraní (česky i anglicky)">Kalendář u akce – jazyk rozhraní a přepnutí specifikace data (pozitivní scénář 1)</a>
 
 Arch Z
 ------
@@ -3731,6 +3742,53 @@ Stav testu
 
 Implementován v
 ``webclient.arch_z.tests.test_selenium.AkceSamostatneAkce.test_157_smazani_samostatne_akce_p_001``.
+
+
+.. _selenium-test-arch-z-166-test-166-kalend-u-akce-jazyk-rozhran-a-p-epnut-specifik:
+
+Test 166 Kalendář u akce – jazyk rozhraní a přepnutí specifikace data (pozitivní scénář 1)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Test ověřuje, že kalendáře pro datum zahájení a ukončení akce mají jazyk rozhraní (česky i anglicky)
+a že si ho ponechají i po přepnutí specifikace data mezi roky a přesným datem (issue #4545).
+
+Uživatelská role
+^^^^^^^^^^^^^^^^
+
+Badatel
+
+Předpoklady
+^^^^^^^^^^^
+
+- Uživatel je přihlášen.
+
+Uživatelské kroky
+^^^^^^^^^^^^^^^^^
+
+- Uživatel se přihlásí
+- Uživatel vstoupí do modulu Samostatné akce pro zápis nové akce
+- Samostatné akce → Zapsat
+- Uživatel zadá datum zahájení i ukončení “7.3.2024” a otevře kalendář
+- Uživatel přepne specifikaci data na “v letech přesně” a znovu otevře kalendář
+- Uživatel přepne specifikaci data zpět na přesné datum a znovu otevře kalendář
+- Uživatel přepne rozhraní do angličtiny tlačítkem v záhlaví a zopakuje otevření kalendáře
+  před i po přepnutí specifikace data
+
+Očekávané výsledky
+^^^^^^^^^^^^^^^^^^
+
+- V českém rozhraní kalendář zobrazuje české zkratky dnů začínající pondělím (Po, Út, St, Čt, Pá, So, Ne),
+  a to i po návratu na přesné datum.
+- Po přepnutí na “v letech přesně” se v polích ponechají jen roky (“2024”) a kalendář nabízí výběr roku.
+- Po návratu na přesné datum jsou v polích “1.1.2024” a “31.12.2024” a kalendář zobrazuje dny.
+- V anglickém rozhraní kalendář zobrazuje anglické zkratky dnů začínající pondělím (Mo, Tu, We, Th, Fr, Sa, Su),
+  před i po přepnutí specifikace data.
+
+Stav testu
+^^^^^^^^^^
+
+Implementován v
+``webclient.arch_z.tests.test_selenium.AkceSamostatneAkce.test_166_kalendar_akce_jazyk_a_specifikace_data_p_001``.
 
 
 Core

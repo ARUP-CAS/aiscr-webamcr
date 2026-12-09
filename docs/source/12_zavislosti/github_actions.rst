@@ -286,8 +286,10 @@ a kontroluje následné spuštění všech režimů i zastavení po chybě nasaz
 Runner ověřuje návratový kód migrace i testovacího procesu a před vyhodnocením
 dočte oba výstupní proudy. Chybějící či rozporný souhrn, chyba startu a nulový
 běžný běh znamenají chybu. Jen režim neúspěšných testů s platným předchozím
-vstupem a prázdným výběrem smí skončit jako výslovné ``no-tests``. Chybějící
-tabulka nebo nenalezené číslo testu jsou chyby, nikoli úspěšné prázdné běhy.
+vstupem a prázdným výběrem smí skončit jako výslovné ``no-tests``. V režimu
+``neuspesne`` chybějící nebo neplatná kořenová tabulka zastaví výběr s chybou.
+V režimu ``konkretni`` výběr selže, pokud požadované číslo neurčuje právě
+jeden test v nasazené sadě Selenium.
 
 Vlastní diagnostika runneru uvádí ověřenou identitu pokusu, pevně pojmenovanou
 fázi selhání, typ výjimky a její zprávu, například
@@ -308,11 +310,14 @@ spuštění vygeneruje lokální identitu. Na začátku běhu runner přesune ad
 a vytvoří prázdný ``current/``. Je-li ``current/`` nebo ``previous/`` odkaz či
 junction, běh skončí chybou a nic nesmaže. Runner předá ``current/``
 testovacímu nastavení přes ``AMCR_TEST_OUTPUT_DIR``; souhrn, nová tabulka,
-snímky a výstup tak patří jedinému běhu. Kořenový ``results.xlsx`` zůstává
-vstupem výběru. Po dokončení se tento vstup obnoví; selektivní běh neztratí
-ostatní známé testy. Záznam ``outcome.json`` s identitou, režimem, stavem
-a otisky souborů se atomicky zveřejní poslední. Adresář ``previous/`` slouží
-jen k diagnostice; výběr testů ani workflow jej nečtou.
+snímky a výstup tak patří jedinému běhu. Kořenový ``results.xlsx`` poskytuje
+výsledky pro výběr v režimu ``neuspesne``. Režim ``konkretni`` vyhledá číslo
+ve zdrojových souborech nasazené sady Selenium. Po dokončeném dílčím běhu se
+aktualizují řádky spuštěných testů a ostatní výsledky se zachovají. Dokončený
+číslovaný běh kořenovou tabulku založí, pokud dosud chybí. Záznam
+``outcome.json`` s identitou, režimem, stavem a otisky souborů se atomicky
+zveřejní poslední. Adresář ``previous/`` uchovává výstup předchozího běhu
+pro diagnostiku.
 
 Souběh běhů z CI vylučuje concurrency skupina DEV. Ruční spuštění testů na
 serveru během běhu z CI podporováno není, protože oba běhy sdílejí

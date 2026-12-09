@@ -37,6 +37,51 @@ class AkceTestClass(BaseSeleniumTestClass):
         """Přejde na stránku výběru akcí (samostatné akce, seřazené podle katastru a identifikátoru)."""
         self.goToAddress("/arch-z/akce/vyber?zahrnout_projektove=False&sort=hlavni_katastr&sort=ident_cely")
 
+    def precti_kalendar(self, field_id):
+        """
+        Otevře kalendář u datumového pole, přečte jeho zobrazení a kalendář zase zavře.
+
+        :param field_id: Atribut ``id`` datumového pole, u kterého se kalendář otevře.
+        :return: Slovník s klíči ``dny`` (zkratky dnů v týdnu v záhlaví kalendáře, v pořadí zobrazení)
+            a ``pohled`` (``"years"`` nebo ``"days"`` podle viditelné části kalendáře, jinak ``"jiny"``).
+        """
+        self.ElementClick(By.ID, field_id)
+        self.assertTrue(
+            self.wait_for(self.ElementIsClickable, By.CSS_SELECTOR, ".datepicker-dropdown"),
+            f"Kalendář u pole {field_id} se nezobrazil.",
+        )
+        kalendar = self.driver.find_element(By.CSS_SELECTOR, ".datepicker-dropdown")
+        # textContent, protože skrytá část kalendáře (např. dny při zobrazení let) nevrací přes .text nic
+        dny = [
+            den.get_attribute("textContent")
+            for den in kalendar.find_elements(By.CSS_SELECTOR, ".datepicker-days thead th.dow")
+        ]
+        if kalendar.find_element(By.CSS_SELECTOR, ".datepicker-years").is_displayed():
+            pohled = "years"
+        elif kalendar.find_element(By.CSS_SELECTOR, ".datepicker-days").is_displayed():
+            pohled = "days"
+        else:
+            pohled = "jiny"
+        self.driver.find_element(By.ID, field_id).send_keys(Keys.ESCAPE)
+        self.assertTrue(
+            self.wait_for(lambda by, value: not self.findElement(by, value), By.CSS_SELECTOR, ".datepicker-dropdown"),
+            f"Kalendář u pole {field_id} se nezavřel.",
+        )
+        return {"dny": dny, "pohled": pohled}
+
+    def zmen_specifikaci_data(self, specifikace_id):
+        """
+        Nastaví specifikaci data akce a vyvolá událost ``change`` stejně jako změna výběru uživatelem.
+
+        :param specifikace_id: Primární klíč hesla specifikace data, které se v poli ``id_specifikace_data`` nastaví.
+        """
+        self.driver.execute_script(
+            "const specifikace = document.getElementById('id_specifikace_data');"
+            "specifikace.value = String(arguments[0]);"
+            "specifikace.dispatchEvent(new Event('change', {bubbles: true}));",
+            specifikace_id,
+        )
+
     def draw_polygon(self):
         """Nakreslí testovací polygon na mapě dokumentační jednotky pomocí Selenium."""
         self.wait(1)
@@ -3372,3 +3417,76 @@ class AkceSamostatneAkce(AkceTestClass):
             self.ElementClick(By.ID, "submit-btn")
         self.assertEqual(ArcheologickyZaznam.objects.filter(ident_cely="M-9116053A").count(), 0)
         logger.info("AkceSamostatneAkce.test_157_smazani_samostatne_akce_p_001.end")
+
+    def test_166_kalendar_akce_jazyk_a_specifikace_data_p_001(self):
+        """
+        Test 166 Kalendář u akce – jazyk rozhraní a přepnutí specifikace data (pozitivní scénář 1)
+
+        Test ověřuje, že kalendáře pro datum zahájení a ukončení akce mají jazyk rozhraní (česky i anglicky)
+        a že si ho ponechají i po přepnutí specifikace data mezi roky a přesným datem (issue #4545).
+
+        Role:
+        Badatel
+
+        Preconditions:
+        - Uživatel je přihlášen.
+
+        Steps:
+        - Uživatel se přihlásí
+        - Uživatel vstoupí do modulu Samostatné akce pro zápis nové akce
+        - Samostatné akce → Zapsat
+        - Uživatel zadá datum zahájení i ukončení “7.3.2024” a otevře kalendář
+        - Uživatel přepne specifikaci data na “v letech přesně” a znovu otevře kalendář
+        - Uživatel přepne specifikaci data zpět na přesné datum a znovu otevře kalendář
+        - Uživatel přepne rozhraní do angličtiny tlačítkem v záhlaví a zopakuje otevření kalendáře
+          před i po přepnutí specifikace data
+
+        Expected:
+        - V českém rozhraní kalendář zobrazuje české zkratky dnů začínající pondělím (Po, Út, St, Čt, Pá, So, Ne),
+          a to i po návratu na přesné datum.
+        - Po přepnutí na “v letech přesně” se v polích ponechají jen roky (“2024”) a kalendář nabízí výběr roku.
+        - Po návratu na přesné datum jsou v polích “1.1.2024” a “31.12.2024” a kalendář zobrazuje dny.
+        - V anglickém rozhraní kalendář zobrazuje anglické zkratky dnů začínající pondělím (Mo, Tu, We, Th, Fr, Sa, Su),
+          před i po přepnutí specifikace data.
+        """
+        from heslar.hesla_dynamicka import HESLAR_DATUM_SPECIFIKACE_V_LETECH_PRESNE, SPECIFIKACE_DATA_PRESNE
+
+        logger.info("AkceSamostatneAkce.test_166_kalendar_akce_jazyk_a_specifikace_data_p_001.start")
+        dny_cs = ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"]
+        dny_en = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
+        pole = ("id_datum_zahajeni", "id_datum_ukonceni")
+
+        self.login("badatel")
+        self.go_to_Akce_zapsat()
+
+        # Přesné datum zadané ručně; kalendář má být česky, týden začíná pondělím.
+        self.zmen_specifikaci_data(SPECIFIKACE_DATA_PRESNE)
+        for pole_id in pole:
+            self.ElementClick(By.ID, pole_id)
+            self.driver.find_element(By.ID, pole_id).send_keys("7.3.2024")
+            self.assertEqual(self.precti_kalendar(pole_id), {"dny": dny_cs, "pohled": "days"})
+
+        # Specifikace v letech: v polích zůstanou jen roky a kalendář nabízí roky.
+        self.zmen_specifikaci_data(HESLAR_DATUM_SPECIFIKACE_V_LETECH_PRESNE)
+        for pole_id in pole:
+            self.assertEqual(self.driver.find_element(By.ID, pole_id).get_attribute("value"), "2024")
+            self.assertEqual(self.precti_kalendar(pole_id)["pohled"], "years")
+
+        # Návrat na přesné datum: doplní se 1.1. a 31.12. a kalendář musí zůstat česky (původní chyba #4545).
+        self.zmen_specifikaci_data(SPECIFIKACE_DATA_PRESNE)
+        self.assertEqual(self.driver.find_element(By.ID, "id_datum_zahajeni").get_attribute("value"), "1.1.2024")
+        self.assertEqual(self.driver.find_element(By.ID, "id_datum_ukonceni").get_attribute("value"), "31.12.2024")
+        for pole_id in pole:
+            self.assertEqual(self.precti_kalendar(pole_id), {"dny": dny_cs, "pohled": "days"})
+
+        # Anglické rozhraní: kalendář je anglicky před i po přepnutí specifikace data.
+        with WaitForPageLoad(self.driver):
+            self.ElementClick(By.ID, "english")
+        self.zmen_specifikaci_data(SPECIFIKACE_DATA_PRESNE)
+        for pole_id in pole:
+            self.assertEqual(self.precti_kalendar(pole_id), {"dny": dny_en, "pohled": "days"})
+        self.zmen_specifikaci_data(HESLAR_DATUM_SPECIFIKACE_V_LETECH_PRESNE)
+        self.zmen_specifikaci_data(SPECIFIKACE_DATA_PRESNE)
+        for pole_id in pole:
+            self.assertEqual(self.precti_kalendar(pole_id), {"dny": dny_en, "pohled": "days"})
+        logger.info("AkceSamostatneAkce.test_166_kalendar_akce_jazyk_a_specifikace_data_p_001.end")
