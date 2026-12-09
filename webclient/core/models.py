@@ -1445,6 +1445,7 @@ class Permissions(models.Model):
         pas_potvrdit = "pas_potvrdit", _("core.models.permissions.actionChoices.pas_potvrdit")
         pas_vratit = "pas_vratit", _("core.models.permissions.actionChoices.pas_vratit")
         pas_smazat = "pas_smazat", _("core.models.permissions.actionChoices.pas_smazat")
+        pas_presunout = "pas_presunout", _("core.models.permissions.actionChoices.pas_presunout")
         pas_ulozeni_edit = "pas_ulozeni_edit", _("core.models.permissions.actionChoices.pas_ulozeni_edit")
         pas_zapsat_do_projektu = "pas_zapsat_do_projektu", _(
             "core.models.permissions.actionChoices.pas_zapsat_do_projektu"

@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -183,7 +184,7 @@ class ReleaseStepExecutionTests(unittest.TestCase):
         return result.stdout.strip()
 
     def seed(self, path):
-        """Vytvoří repozitář s kopiemi souborů vydání z této revize, s konci řádků LF.
+        """Vytvoří repozitář s kopiemi souborů vydání a pevnou výchozí verzí.
 
         :param path: Složka nového repozitáře.
         :return: Cesta k repozitáři s jedním commitem na větvi ``main``.
@@ -193,6 +194,12 @@ class ReleaseStepExecutionTests(unittest.TestCase):
         for name in RELEASE_FILES:
             content = (ROOT / name).read_bytes().replace(b"\r\n", b"\n")
             (path / name).write_bytes(content)
+        initial_version = "1.0.0"
+        self.write_root_versions(path, (initial_version,) * 3)
+        citation = path / "CITATION.cff"
+        citation_text = citation.read_text(encoding="utf-8")
+        citation_text = re.sub(r"^version:.*$", f'version: "v{initial_version}"', citation_text, flags=re.MULTILINE)
+        citation.write_text(citation_text, encoding="utf-8", newline="\n")
         self.git(path, "add", *RELEASE_FILES)
         self.git(path, "commit", "-q", "-m", "fixture")
         return path

@@ -65,7 +65,7 @@ Třídy
 
    .. py:method:: seed()
 
-      Vytvoří repozitář s kopiemi souborů vydání z této revize, s konci řádků LF.
+      Vytvoří repozitář s kopiemi souborů vydání a pevnou výchozí verzí.
 
       :param path: Složka nového repozitáře.
       :return: Cesta k repozitáři s jedním commitem na větvi ``main``.
