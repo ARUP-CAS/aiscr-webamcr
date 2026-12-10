@@ -24,6 +24,27 @@ Funkce
 
    :return: Vrací výsledek volání ``getattr()``.
 
+.. py:function:: app_version_url(version)
+
+   Vrátí odkaz na zdroj verze nasazené aplikace.
+
+   Verze ve tvaru vydání (``X.Y.Z`` s volitelnou příponou) odkazuje na tag vydání ``v<verze>`` na GitHubu.
+   Verze, která je hashem commitu nebo jím za posledním ``_`` končí (volitelně s příponou
+   ``_with_uncommitted``), odkazuje na tento commit. Jiná verze odkaz nemá.
+
+   :param version: Verze nasazeného obrazu bez okolních mezer; prázdný řetězec znamená neznámou verzi.
+
+   :return: URL tagu vydání nebo commitu v repozitáři aplikace, ``None`` pro prázdnou verzi a verzi jiného tvaru.
+
+.. py:function:: app_version(request)
+
+   Předá šablonám verzi nasazené aplikace ze settings ``APP_VERSION`` a odkaz na její zdroj pro patičku.
+
+   :param request: HTTP požadavek; není přímo využit, ale Django jej předává každému context processoru.
+
+   :return: Slovník s klíčem ``app_version`` (prázdný řetězec, když verze není známá) a ``app_version_url``
+           (výsledek :func:`app_version_url`).
+
 .. py:function:: logout_next_url(request)
 
    Vrátí do kontextu šablony aktuální cestu požadavku pro použití jako ``next`` parametr po odhlášení.

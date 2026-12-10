@@ -367,6 +367,7 @@ TEMPLATES = [
                 "django.contrib.messages.context_processors.messages",
                 "core.context_processors.constants_import",
                 "core.context_processors.digi_links_from_settings",
+                "core.context_processors.app_version",
                 "core.context_processors.logout_next_url",
                 "core.context_processors.auto_logout_client",  # pro automatické odhlášení po nečinnosti
                 "core.context_processors.main_shows",
@@ -662,6 +663,11 @@ DIGI_LINKS = {
     "ARUP_MAIL": '<a href="mailto:oznameni@arup.cas.cz">oznameni@arup.cas.cz</a>',
     "ARUB_MAIL": "<a href='mailto:oznameni@arub.cz'>oznameni@arub.cz</a>",
 }
+
+# Verze nasazeného obrazu zobrazená v patičce. Proměnnou ``VERSION`` nastavuje obraz z build argumentu
+# ``VERSION_APP`` (``ENV VERSION`` v ``Dockerfile`` a ``Dockerfile-DEV``), není to tajná hodnota, proto
+# se nečte přes ``get_secret``. Mimo kontejner je prázdná a patička pak verzi nezobrazí.
+APP_VERSION = os.environ.get("VERSION", "").strip()
 
 # auto logout settings
 AUTO_LOGOUT = {

@@ -1,0 +1,72 @@
+{% load i18n %}
+{% load static %}
+
+<footer class="text-lg-start">
+  <div class="app-footer-wrapper">
+    <div class="app-footer-logos-container">
+      <div class="app-footer-logos-toggle-wrapper" id="app-footer-logos-toggle-container" style="display: none;" data-show-label="{% trans 'templates.baseLogedIn.footer.logos.show' %}" data-hide-label="{% trans 'templates.baseLogedIn.footer.logos.hide' %}">
+        <button type="button" class="app-footer-icon-link app-footer-logos-toggle-btn" id="app-footer-logos-toggle-btn" aria-expanded="false" aria-controls="app-footer-logos-wrapper">
+          <span class="material-icons" id="app-footer-logos-toggle-icon">expand_more</span>
+          <span id="app-footer-logos-toggle-text">{% trans "templates.baseLogedIn.footer.logos.show" %}</span>
+        </button>
+      </div>
+      <div class="app-footer-logos-wrapper" id="app-footer-logos-wrapper">
+        <a href="https://www.re3data.org/repository/r3d100013576" title="{% trans 'templates.baseLogedIn.footer.logo.re3' %}" target="_blank" rel="noopener noreferrer">
+          <img src="{% static 'img/footer/logo-re3.png' %}" alt="{% trans 'templates.baseLogedIn.footer.logo.re3' %}" class="app-footer-logo app-logo-re3" />
+        </a>
+        <a href="https://opjak.cz/" title="{% trans 'templates.baseLogedIn.footer.logo.eu' %}" target="_blank" rel="noopener noreferrer">
+          <img src="{% static 'img/footer/logo-eu.png' %}" alt="{% trans 'templates.baseLogedIn.footer.logo.eu' %}" class="app-footer-logo app-logo-eu" />
+        </a>
+        <a href="https://msmt.gov.cz/" title="{% trans 'templates.baseLogedIn.footer.logo.msmt' %}" target="_blank" rel="noopener noreferrer">
+          <img src="{% static 'img/footer/logo-msmt.png' %}" alt="{% trans 'templates.baseLogedIn.footer.logo.msmt' %}" class="app-footer-logo app-logo-msmt" />
+        </a>
+        <a href="https://www.avcr.cz/" title="{% trans 'templates.baseLogedIn.footer.logo.avcr' %}" target="_blank" rel="noopener noreferrer">
+          <img src="{% static 'img/footer/logo-avcr.png' %}" alt="{% trans 'templates.baseLogedIn.footer.logo.avcr' %}" class="app-footer-logo app-logo-avcr" />
+        </a>
+        <a href="https://www.arub.cz/" title="{% trans 'templates.baseLogedIn.footer.logo.arub' %}" target="_blank" rel="noopener noreferrer">
+          <img src="{% static 'img/footer/logo-arub.png' %}" alt="{% trans 'templates.baseLogedIn.footer.logo.arub' %}" class="app-footer-logo app-logo-arub" />
+        </a>
+        <a href="https://www.arup.cas.cz/" title="{% trans 'templates.baseLogedIn.footer.logo.aru' %}" target="_blank" rel="noopener noreferrer">
+          <img src="{% static 'img/footer/logo-aru.png' %}" alt="{% trans 'templates.baseLogedIn.footer.logo.aru' %}" class="app-footer-logo app-logo-aru" />
+        </a>
+        <a href="https://www.aiscr.cz/" title="{% trans 'templates.baseLogedIn.footer.logo.ais' %}" target="_blank" rel="noopener noreferrer">
+          <img src="{% static 'img/footer/logo-ais.png' %}" alt="{% trans 'templates.baseLogedIn.footer.logo.ais' %}" class="app-footer-logo app-logo-ais" />
+        </a>
+        <a href="https://www.vyzkumne-infrastruktury.cz/" title="{% trans 'templates.baseLogedIn.footer.logo.vvi' %}" target="_blank" rel="noopener noreferrer">
+          <img src="{% static 'img/footer/logo-vvi.png' %}" alt="{% trans 'templates.baseLogedIn.footer.logo.vvi' %}" class="app-footer-logo app-logo-vvi" />
+        </a>
+      </div>
+    </div>
+
+    <div class="app-footer-info-wrapper">
+      <small class="app-footer-info-item">{% trans "templates.baseLogedIn.footer.copyright" %} {% now "Y" %}</small>
+      <span class="app-pipe"></span>
+      <span class="app-footer-info-item">
+        <button type="button" class="app-footer-icon-link" data-bs-toggle="modal" data-bs-target="#footerKontakt" title="{% trans 'templates.baseLogedIn.footer.kontakt' %}" aria-label="{% trans 'templates.baseLogedIn.footer.kontakt' %}">
+          <span>{% trans "templates.baseLogedIn.footer.kontakt" %}</span>
+        </button>
+      </span>
+      <span class="app-pipe"></span>
+      <a href="https://amcr-help.aiscr.cz/" class="app-footer-info-item" target="_blank" rel="noopener noreferrer">{% trans "templates.baseLogedIn.footer.napoveda" %}</a>
+      <span class="app-pipe"></span>
+      <span class="app-footer-info-item app-footer-licence">
+        <button type="button" class="app-footer-icon-link" data-bs-toggle="modal" data-bs-target="#footerLicence" title="{% trans 'templates.baseLogedIn.footer.licence' %}" aria-label="{% trans 'templates.baseLogedIn.footer.licence' %}">
+          <span>{% trans "templates.baseLogedIn.footer.licence" %}: </span>
+        </button>
+        <a href="https://creativecommons.org/licenses/by-nc/4.0/" title="{% trans 'templates.baseLogedIn.footer.licence' %}" target="_blank" rel="noopener noreferrer">
+          <img src="{% static 'img/footer/logo-cc.png' %}" alt="{% trans 'templates.baseLogedIn.footer.licence' %}" class="app-logo-cc" />
+        </a>
+      </span>
+      {% if app_version %}
+      <span class="app-pipe"></span>
+      <small class="app-footer-info-item app-footer-version">
+        {% if app_version_url %}<a href="{{ app_version_url }}">{% trans "templates.baseLogedIn.footer.verze" %}: {{ app_version }}</a>{% else %}{% trans "templates.baseLogedIn.footer.verze" %}: {{ app_version }}{% endif %}
+      </small>
+      {% endif %}
+    </div>
+  </div>
+</footer>
+
+{% include "footer_licence.html" %}
+{% include "footer_kontakt.html" %}
+<script src="{% static 'js/footer_logos.js' %}"></script>

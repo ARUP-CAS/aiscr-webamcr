@@ -14,6 +14,12 @@ a jejich uložení do docs/source/04_django_aplikace/04_02_moduly/
 Skript extrahuje docstringy z modulů a generuje podrobnou
 reStructuredText dokumentaci pro každý adresář modulu.
 
+Plný běh obnovuje i další generované stránky a bloky, mimo jiné tabulku služeb
+compose souborů podle režimu nasazení v
+docs/source/02_instalace_nasazeni/nasazovani.rst (popisy služeb jsou ručně
+v docs/compose_services_meta.yaml; služba bez popisu nebo popis bez služby běh
+ukončí kódem 1 a stránku nepřepíše).
+
 Použití::
 
     python3 generate_module_docs.py [--build] [--mode MODE] [--module MODULE]
@@ -921,6 +927,76 @@ Funkce
    a použijí se stejné záložní zdroje jako při chybějící instalaci.
 
    :return: True v případě úspěchu, False v opačném případě.
+   :rtype: bool
+
+.. py:function:: compose_service_source(definition)
+
+   Popíše, odkud režim nasazení bere obraz služby.
+
+   Klíč ``build`` má přednost před ``image``, protože Compose obraz v takovém případě
+   sestaví a ``image`` použije jen jako jeho název. U sestavení vrátí cestu k Dockerfile
+   relativně ke kořeni repozitáře (výchozí název ``Dockerfile``, kontext ``.`` se
+   vynechá). U staženého obrazu vrátí jeho název bez tagu a digestu, aby aktualizace
+   verzí obrazů tabulku nepřepisovaly.
+
+   :param definition: Definice jedné služby ze sekce ``services`` compose souboru.
+   :type definition: Dict[str, Any]
+   :return: Text buňky tabulky ve tvaru „build <Dockerfile>“ nebo „obraz <název>“
+       (cesta i název jako inline literál), případně None, pokud služba nemá
+       ``build`` ani ``image``.
+   :rtype: Optional[str]
+
+.. py:function:: collect_compose_services(root)
+
+   Sestaví řádky tabulky služeb ze souborů všech režimů nasazení.
+
+   Řádky jsou v pořadí prvního výskytu: režimy zleva doprava, soubory v pořadí
+   režimu a služby v pořadí souboru. Každý řádek má jednu buňku za režim; None
+   znamená, že režim službu nespouští. Chybějící nebo nečitelný soubor, službu
+   definovanou v jednom režimu dvakrát a službu bez ``build`` i ``image`` vrátí jako
+   problém.
+
+   :param root: Kořenový adresář projektu s compose soubory.
+   :type root: Path
+   :return: Dvojice (řádky ``{služba: buňky}``, seznam problémů); při neprázdném
+       seznamu problémů nejsou řádky úplné.
+   :rtype: Tuple[Dict[str, List[Optional[str]]], List[str]]
+
+.. py:function:: load_compose_service_descriptions(meta_file)
+
+   Načte ručně psané popisy služeb ze sekce ``services`` metadatového souboru.
+
+   Bílé znaky v popisu sloučí do mezer, aby se popis vešel do jedné buňky tabulky.
+   Prázdný popis vynechá, takže se služba dále hlásí jako služba bez popisu.
+
+   :param meta_file: Cesta k souboru ``docs/compose_services_meta.yaml``.
+   :type meta_file: Path
+   :return: Dvojice (popisy ``{služba: popis}``, seznam problémů se souborem samotným).
+   :rtype: Tuple[Dict[str, str], List[str]]
+
+.. py:function:: build_compose_services_block(rows, descriptions)
+
+   Vytvoří generovaný RST blok s tabulkou služeb včetně značek začátku a konce.
+
+   :param rows: Řádky z :func:`collect_compose_services`.
+   :type rows: Dict[str, List[Optional[str]]]
+   :param descriptions: Popisy z :func:`load_compose_service_descriptions`; musí
+       obsahovat každou službu z ``rows``.
+   :type descriptions: Dict[str, str]
+   :return: Blok ``list-table`` s jedním sloupcem za režim nasazení.
+   :rtype: str
+
+.. py:function:: generate_compose_services_rst()
+
+   Obnoví tabulku služeb compose souborů na stránce ``nasazovani.rst``.
+
+   Služby čte ze souborů režimů :data:`COMPOSE_DEPLOYMENT_MODES`, popisy
+   z ``docs/compose_services_meta.yaml``. Před zápisem ověří, že každá služba má
+   popis, každý popis patří definované službě a stránka obsahuje obě značky bloku.
+   Při jakémkoli problému vypíše dotčené názvy, nastaví ``changes_detected`` (běh
+   skončí kódem 1) a stránku nepřepíše.
+
+   :return: True, pokud je tabulka aktuální nebo byla přepsána; False při problému.
    :rtype: bool
 
 .. py:function:: generate_dependency_docs()
