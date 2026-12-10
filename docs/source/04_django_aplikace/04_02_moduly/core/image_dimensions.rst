@@ -1,0 +1,97 @@
+CORE image_dimensions
+=====================
+
+Modul image_dimensions.
+
+.. py:currentmodule:: core.image_dimensions
+
+Přehled modulu
+--------------
+
+Zjištění rozměrů obrázku z hlavičky souboru bez dekódování obrazu (issue #4229).
+
+Rozměr se čte přímo z bajtů (JPEG ``SOFn``, PNG ``IHDR``, TIFF tagy 256/257, HEIF ``ispe``), takže ani
+velmi velký obrázek nezabere paměť ani čas a nenarazí na ochranu Pillow před dekompresními bombami.
+
+Funkce
+------
+
+.. py:function:: _jpeg_size(data)
+
+   Najde první rámec JPEG (``SOFn``) a vrátí jeho rozměr.
+
+   :param data: Bajty souboru.
+   :return: Dvojice ``(šířka, výška)``, nebo ``None``.
+
+.. py:function:: _png_size(data)
+
+   Vrátí rozměr PNG z chunku ``IHDR``.
+
+   :param data: Bajty souboru.
+   :return: Dvojice ``(šířka, výška)``, nebo ``None``.
+
+.. py:function:: _tiff_size(data)
+
+   Vrátí největší rozměr ze všech snímků TIFF (řetěz IFD i podsnímky ``SubIFDs``).
+
+   :param data: Bajty souboru.
+   :return: Dvojice ``(šířka, výška)`` s největší šířkou a největší výškou, nebo ``None``.
+
+.. py:function:: _heif_size(data)
+
+   Vrátí největší rozměr z boxů ``ispe`` (rozměry obrazových položek HEIF).
+
+   :param data: Bajty souboru.
+   :return: Dvojice ``(šířka, výška)``, nebo ``None``.
+
+.. py:function:: image_dimensions(data)
+
+   Zjistí rozměr obrázku JPEG, PNG, TIFF nebo HEIF z hlavičky, aniž by se obraz dekódoval.
+
+   :param data: Obsah souboru (``bytes``, ``bytearray`` nebo ``memoryview``).
+   :return: Dvojice ``(šířka, výška)`` v pixelech; ``None``, pokud formát není rozpoznán nebo hlavičku
+       nelze přečíst (poškozený soubor, jiný typ souboru).
+
+.. py:function:: exceeds_max_side(data, limit)
+
+   Zjistí, zda je některá strana obrázku delší než limit.
+
+   :param data: Obsah souboru.
+   :param limit: Nejdelší povolená strana v pixelech.
+   :return: ``True`` jen při prokázaném překročení; u nerozpoznaného rozměru ``False``.
+
+.. py:function:: _jpeg_scan_count(data, limit)
+
+   Spočítá skeny (segmenty ``SOS``) hlavního obrazu JPEG; miniatury uvnitř segmentů se nezapočítávají.
+
+   :param data: Bajty JPEG.
+   :param limit: Při dosažení tohoto počtu se počítání zastaví.
+   :return: Počet skenů (nejvýše ``limit``).
+
+.. py:function:: _check_jpeg_pixels(opened, data)
+
+   Ověří počet pixelů JPEG proti stropům pro náhled (obecnému a pro progresivní kódování).
+
+   :param opened: Otevřený, dosud nedekódovaný JPEG.
+   :param data: Bajty JPEG; slouží k rozpoznání víceskenového (nikoli progresivního) kódování u velkých obrazů.
+   :raises Image.DecompressionBombError: Pokud JPEG strop překračuje.
+
+.. py:function:: open_for_thumbnail(image)
+
+   Otevře obrázek pro generování náhledu; JPEG i nad limitem Pillow, aby šel zmenšit přes ``Image.draft``.
+
+   Pillow kontroluje ``Image.MAX_IMAGE_PIXELS`` už v ``Image.open`` (nad dvojnásobkem limitu vyvolá
+   ``DecompressionBombError`` a obraz nevrátí, takže nejde zavolat ``draft``). U JPEG se proto při této chybě
+   soubor otevře přímo přes ``JpegImageFile``, který kontrolu nedělá, a uplatní se vlastní strop
+   ``THUMB_JPEG_MAX_PIXELS``. JPEG se dekóduje až při ``Image.thumbnail`` (``draft`` jej čte rovnou
+   v měřítku 1/8), takže baseline JPEG stojí desítky MB i u stovek Mpx. U progresivního JPEG to neplatí
+   (dekodér drží koeficienty celého obrazu), proto pro něj platí nižší strop
+   ``THUMB_PROGRESSIVE_JPEG_MAX_PIXELS``. Stejný strop platí pro víceskenový baseline JPEG (Pillow ho neoznačí jako
+   progresivní, proto se u velkých obrazů spočítají segmenty ``SOS``).
+
+   Ostatní formáty se dekódují celé, proto se u nich po otevření (jen hlavička) hlídá práh
+   ``MAX_THUMBNAIL_PIXELS``. Platí i pro formáty, jejichž rozměr známe jen z Pillow (např. BMP).
+
+   :param image: Binární obsah obrázku (``BytesIO``).
+   :return: Otevřený, dosud nedekódovaný obrázek.
+   :raises Image.DecompressionBombError: Pokud obrázek překročí příslušný limit pixelů.

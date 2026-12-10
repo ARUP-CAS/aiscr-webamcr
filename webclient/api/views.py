@@ -37,13 +37,14 @@ from core.constants import (
 )
 from core.coordTransform import transform_geom_to_sjtsk, transform_geom_to_wgs84
 from core.decorators import odstavka_in_progress
+from core.exceptions import PasImageRejectedError
 from core.ident_cely import get_sn_ident
 from core.models import AntivirusCheckResult, Permissions, Soubor, check_permissions
 from core.repository_connector import (
     FedoraError,
     FedoraRepositoryConnector,
     FedoraTransaction,
-    FedoraTransactionStatus,
+    rollback_fedora_transaction_safely,
 )
 from core.setting_models import CustomAdminSettings
 from core.soubor_naming import get_mime_safe_soubor_name, get_next_soubor_name
@@ -164,12 +165,7 @@ def _rollback_fedora_transaction(fedora_transaction) -> None:
     :param fedora_transaction: Transakce, která se má zrušit; neaktivní nebo dosud nevytvořená (``None``)
         transakce se nechá být.
     """
-    if fedora_transaction is None or fedora_transaction.status != FedoraTransactionStatus.ACTIVE:
-        return
-    try:
-        fedora_transaction.rollback_transaction()
-    except Exception as rollback_err:
-        logger.warning("api.views._rollback_fedora_transaction.rollback_failed", extra={"error": rollback_err})
+    rollback_fedora_transaction_safely(fedora_transaction, logger)
 
 
 def _xsd_redis_key(url: str) -> str:
@@ -3458,8 +3454,8 @@ class SamostatnyNalezFotografieUploadView(PasApiBaseView):
                 )
             new_name = get_mime_safe_soubor_name(new_name, new_name, mime_extensions)
 
-            if mimetype in ["image/png", "image/jpeg", "image/tiff"]:
-                binary_data = Soubor.remove_gps_data(binary_data)
+            if mimetype in Soubor.PAS_ACCEPTED_MIMES:
+                binary_data = Soubor.process_pas_photo(binary_data)
 
             fedora_transaction = FedoraTransaction(transaction_user=request.user)
             connector = FedoraRepositoryConnector(instance, fedora_transaction, skip_container_check=False)
@@ -3483,6 +3479,14 @@ class SamostatnyNalezFotografieUploadView(PasApiBaseView):
                 self._create_rearchive_history_record(instance, request.user)
                 soubor_instance.save()
             self._update_igsn_if_archived(instance)
+        except PasImageRejectedError as err:
+            logger.exception(
+                "api.views.SamostatnyNalezFotografieUploadView.post.pas_image_rejected",
+                extra={"error_type": type(err).__name__},
+            )
+            _rollback_fedora_transaction(fedora_transaction)
+            self._release_record_lock(ident_cely, lock_ttl)
+            return self._fail(log_entry, {"detail": _(err.message_id)}, err.http_status)
         except DoiWriteError as err:
             logger.error("api.views.SamostatnyNalezFotografieUploadView.post.igsn_error", extra={"error": err})
             _rollback_fedora_transaction(fedora_transaction)

@@ -23,7 +23,9 @@ Dokumentace modulu core.
    decorators
    distribution_names
    exceptions
+   gps_strip
    ident_cely
+   image_dimensions
    import_data_mappers
    import_maintenance
    log_middleware

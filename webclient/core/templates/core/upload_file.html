@@ -1,5 +1,6 @@
 {% extends "base_logged_in.html" %}
 {% load i18n %}
+{% load l10n %}
 {% load static %}
 {% load template_tags%}
 
@@ -66,6 +67,7 @@
       "rejected_dokument_model" : "{% get_message 'UPLOADFILE_REJECTED_DOKUMENT_MODEL' %}",
       "rejected_all" : "{% get_message 'UPLOADFILE_REJECTED_ALL' %}",
     };
+    const max_image_side_px = {{ max_image_side_px|unlocalize }};
     const upload_error = "{% get_message 'UPLOADFILE_ERROR' %}";
     const dz_trans = {
       descriptionUpload: '{% trans "core.templates.core.upload_file.dz.descriptionUpload" %}',
@@ -81,6 +83,7 @@
       alertsUploadErrorPart1: '{% trans "core.templates.core.upload_file.dz.alertsUploadErrorPart1" %}',
       alertsUploadErrorPart2: '{% trans "core.templates.core.upload_file.dz.alertsUploadErrorPart2" %}',
       fileTooBig: '{% trans "core.templates.core.upload_file.dz.fileTooBig" %}',
+      imageTooLarge: '{% trans "core.templates.core.upload_file.dz.imageTooLarge" %}',
       maxFilesExceeded: '{% trans "core.templates.core.upload_file.dz.maxFilesExceeded" %}',
       alertsDeleteSuccessfulPart1: '{% trans "core.templates.core.upload_file.dz.alertsDeleteSuccessfulPart1" %}',
       alertsDeleteSuccessfulPart2: '{% trans "core.templates.core.upload_file.dz.alertsDeleteSuccessfulPart2" %}',

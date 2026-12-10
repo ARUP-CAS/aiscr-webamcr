@@ -1,7 +1,11 @@
 import logging
 
 import pandas as pd
-from core.repository_connector import FedoraRepositoryConnector, FedoraTransaction
+from core.repository_connector import (
+    FedoraRepositoryConnector,
+    FedoraTransaction,
+    rollback_fedora_transaction_safely,
+)
 from core.translation import format_message
 from django.core.management.base import BaseCommand
 from django.utils.translation import gettext as _
@@ -121,6 +125,7 @@ class Command(BaseCommand):
                     ending="",
                 )
 
+            fedora_transaction = None
             try:
                 record = Soubor.objects.get(path=row["record"])
 
@@ -174,6 +179,7 @@ class Command(BaseCommand):
                 self.stdout.write(self.style.WARNING("\n" + error_msg))
             except Exception as err:
                 error_count += 1
+                rollback_fedora_transaction_safely(fedora_transaction)
                 logger.error(
                     "core.management.commands.remove_gps_data.error",
                     extra={"file": row["record"], "error": str(err)},
