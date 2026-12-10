@@ -216,6 +216,81 @@ class PotomciOdvolajiTransakciTest(SimpleTestCase):
         self.assertFalse(view.fedora_transaction_close_scheduled)
 
 
+class UspesnyUploadPredaTransakciTest(SimpleTestCase):
+    """Úspěšná cesta skutečných handlerů předá transakci k uzavření před posledním uložením ``Soubor``."""
+
+    def _post(self, view, soubor_instance, **kwargs):
+        """
+        Projde ``post()`` až po úspěšný konec ``handle_upload()`` s namockovanou Fedorou a modelem ``Soubor``.
+
+        Při každém ``save()`` záznamu ``Soubor`` zaznamená, zda už byla transakce předána k uzavření.
+        """
+        rep_bin_file = mock.Mock(sha_512="abc", size_mb=0.1, url_without_domain="/x", thumb_writes=[])
+        predano_pri_ulozeni = []
+        soubor_instance.nazev = "X-1-F001.pdf"
+        soubor_instance.pk = 1
+        soubor_instance.save.side_effect = lambda *args, **kw: predano_pri_ulozeni.append(
+            view.fedora_transaction_close_scheduled
+        )
+        patches = [
+            mock.patch("core.views.get_mime_safe_soubor_name", return_value="X-1-F001.pdf"),
+            mock.patch("core.views.SessionIdentifier"),
+            mock.patch("core.views.check_soubor_vazba"),
+            mock.patch("core.views.get_object_or_404", return_value=soubor_instance),
+        ]
+        with mock.patch("core.views.FedoraTransaction") as tx_cls, mock.patch(
+            "core.views.Soubor"
+        ) as soubor_cls, mock.patch("core.views.FedoraRepositoryConnector") as conn_cls:
+            tx = tx_cls.return_value
+            tx.status = FedoraTransactionStatus.ACTIVE
+            soubor_cls.check_mime_for_url.return_value = True
+            soubor_cls.check_antivirus.return_value = AntivirusCheckResult.PASSES
+            soubor_cls.get_mime_types.return_value = "application/pdf"
+            soubor_cls.get_file_extension_by_mime.return_value = ["pdf"]
+            soubor_cls.return_value = soubor_instance
+            soubor_cls.objects.filter.return_value.order_by.return_value.exclude.return_value.exists.return_value = (
+                False
+            )
+            soubor_cls.objects.filter.return_value.exclude.return_value.order_by.return_value.exists.return_value = (
+                False
+            )
+            conn_cls.return_value.save_binary_file.return_value = rep_bin_file
+            conn_cls.return_value.update_binary_file.return_value = rep_bin_file
+            for patch in patches:
+                patch.start()
+            try:
+                resp = view.post(_request(), **kwargs)
+            finally:
+                for patch in patches:
+                    patch.stop()
+        return resp, tx, predano_pri_ulozeni
+
+    def _assert_predano(self, view, resp, tx, soubor_instance, predano_pri_ulozeni):
+        """Ověří 200, předání transakce před posledním ``save()`` a to, že se transakce neodvolala."""
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(view.fedora_transaction_close_scheduled)
+        self.assertTrue(soubor_instance.close_active_transaction_when_finished)
+        self.assertTrue(predano_pri_ulozeni[-1], "transakce musí být předána před posledním save()")
+        tx.rollback_transaction.assert_not_called()
+
+    def test_novy_soubor(self):
+        """``NewFileUploadView`` předá transakci k uzavření a neodvolá ji."""
+        view = NewFileUploadView()
+        soubor_instance = mock.Mock()
+        with mock.patch.object(view, "_resolve_object_and_name", return_value=(mock.Mock(), "X-1-F001.pdf")):
+            resp, tx, predano = self._post(view, soubor_instance, typ_vazby="dokument", ident_cely="X-1")
+        self._assert_predano(view, resp, tx, soubor_instance, predano)
+
+    def test_nahrazeni_souboru(self):
+        """``UpdateExistingFileUploadView`` předá transakci až před posledním uložením a neodvolá ji."""
+        view = UpdateExistingFileUploadView()
+        soubor_instance = mock.Mock(repository_uuid="uuid")
+        with mock.patch.object(view, "_check_update_permissions", return_value=True):
+            resp, tx, predano = self._post(view, soubor_instance, typ_vazby="dokument", ident_cely="X-1", file_id=1)
+        self._assert_predano(view, resp, tx, soubor_instance, predano)
+        self.assertEqual(predano, [False, True])
+
+
 class PredaniTransakceSignalemTest(SimpleTestCase):
     """Příznak z ``_close_transaction_after_commit()`` vede po uložení souboru k odloženému commitu transakce."""
 
