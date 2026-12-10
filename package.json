@@ -29,7 +29,7 @@
     "vanilla-cookieconsent": "3.3.1"
   },
   "devDependencies": {
-    "@fission-ai/openspec": "2.1.1"
+    "@fission-ai/openspec": "2.3.0"
   },
   "overrides": {
     "bootstrap-select": {
