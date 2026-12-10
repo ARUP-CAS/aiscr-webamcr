@@ -36,7 +36,7 @@ djangorestframework==3.18.3
 lxml==6.2.1
 python-magic==0.4.27
 pdf2image==1.17.1
-phonenumbers==9.0.44
+phonenumbers==9.0.45
 py7zr==1.1.4
 rarfile==4.5
 django-cacheops==7.2
