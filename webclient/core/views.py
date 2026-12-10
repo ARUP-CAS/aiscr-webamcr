@@ -837,8 +837,8 @@ class BasePostUploadView(View):
 
         Response Status Codes:
             200: Soubor byl úspěšně validován a zpracován
-            400: Validační chyba (chybějící soubor, šifrovaný, virus, neplatný MIME typ)
-            500: Neznámá chyba při zpracování
+            400: Validační chyba (šifrovaný soubor, virus, selhání antivirové kontroly, neplatný MIME typ)
+            500: Chybějící soubor v requestu nebo neznámá chyba při zpracování
 
         :param request: Parametr ``request`` předává se do volání ``warning()``, ``handle_upload()``, pracuje se s atributem ``FILES``, vstupuje do návratové hodnoty.
         :param args: Parametr ``args`` se předává do volání ``handle_upload()``, vstupuje do návratové hodnoty.
@@ -1331,11 +1331,10 @@ class UpdateExistingFileUploadView(LoginRequiredMixin, BasePostUploadView):
             soubor_instance.save()
             SessionIdentifier(request).add_file_reference(soubor_instance.pk)
             return JsonResponse(response_data, status=200)
-        else:
-            self._close_transaction_after_commit(soubor_instance)
-            soubor_instance.save()
-            logger.error("core.views.post_upload.rep_bin_file_is_none")
-            return self._unknown_error_response()
+        # Soubor bez binárky ve Fedoře (``repository_uuid`` je prázdné) nebylo co aktualizovat: nic se neukládá
+        # a nepředaná transakce se v ``post()`` odvolá.
+        logger.error("core.views.post_upload.rep_bin_file_is_none")
+        return self._unknown_error_response()
 
     def _check_update_permissions(self, request, typ_vazby, ident_cely, file_id):
         """

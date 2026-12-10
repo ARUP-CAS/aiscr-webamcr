@@ -197,8 +197,8 @@ Třídy
 
       Response Status Codes:
           200: Soubor byl úspěšně validován a zpracován
-          400: Validační chyba (chybějící soubor, šifrovaný, virus, neplatný MIME typ)
-          500: Neznámá chyba při zpracování
+          400: Validační chyba (šifrovaný soubor, virus, selhání antivirové kontroly, neplatný MIME typ)
+          500: Chybějící soubor v requestu nebo neznámá chyba při zpracování
 
       :param request: Parametr ``request`` předává se do volání ``warning()``, ``handle_upload()``, pracuje se s atributem ``FILES``, vstupuje do návratové hodnoty.
       :param args: Parametr ``args`` se předává do volání ``handle_upload()``, vstupuje do návratové hodnoty.

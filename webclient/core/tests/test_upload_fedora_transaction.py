@@ -5,14 +5,17 @@ Ověřují, že validační větve uploadu transakci vůbec nezakládají a že 
 nepředá k uzavření nebo při které vyvolá výjimku, ``post()`` odvolá. Testy nepotřebují databázi ani Fedoru.
 """
 
+from types import SimpleNamespace
 from unittest import mock
 
 from core.models import AntivirusCheckResult
 from core.repository_connector import FedoraTransactionCommitFailedError, FedoraTransactionStatus
-from core.views import BasePostUploadView, NewFileUploadView
+from core.signals import soubor_save_update_record_metadata
+from core.views import BasePostUploadView, NewFileUploadView, UpdateExistingFileUploadView
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.http import JsonResponse
 from django.test import RequestFactory, SimpleTestCase
+from xml_generator.models import ModelWithMetadata
 
 
 def _request(with_file=True):
@@ -53,14 +56,24 @@ class ValidaceNezakladaTransakciTest(SimpleTestCase):
         self.assertEqual(resp.status_code, 500)
         tx_cls.assert_not_called()
 
-    def test_nalezeny_virus(self):
-        """Nalezený virus vrátí 400 bez založení transakce."""
+    def test_sifrovany_soubor(self):
+        """Zašifrovaný archiv vrátí 400 bez založení transakce."""
         with mock.patch("core.views.FedoraTransaction") as tx_cls, mock.patch(
-            "core.views.Soubor.check_mime_for_url", return_value=True
-        ), mock.patch("core.views.Soubor.check_antivirus", return_value=AntivirusCheckResult.VIRUS_FOUND):
+            "core.views.Soubor.check_mime_for_url", return_value="encrypted"
+        ):
             resp = NewFileUploadView().post(_request(), typ_vazby="dokument", ident_cely="X-1")
         self.assertEqual(resp.status_code, 400)
         tx_cls.assert_not_called()
+
+    def test_antivirus_odmitne(self):
+        """Nalezený virus i selhání antivirové kontroly vrátí 400 bez založení transakce."""
+        for result in (AntivirusCheckResult.VIRUS_FOUND, AntivirusCheckResult.CHECK_FAILED):
+            with self.subTest(result=result), mock.patch("core.views.FedoraTransaction") as tx_cls, mock.patch(
+                "core.views.Soubor.check_mime_for_url", return_value=True
+            ), mock.patch("core.views.Soubor.check_antivirus", return_value=result):
+                resp = NewFileUploadView().post(_request(), typ_vazby="dokument", ident_cely="X-1")
+            self.assertEqual(resp.status_code, 400)
+            tx_cls.assert_not_called()
 
 
 class HandleUploadTransakceTest(SimpleTestCase):
@@ -130,3 +143,126 @@ class HandleUploadTransakceTest(SimpleTestCase):
         )
         self.assertEqual(resp.status_code, 400)
         tx.rollback_transaction.assert_called_once_with()
+
+
+class PotomciOdvolajiTransakciTest(SimpleTestCase):
+    """Chybové větve ``handle_upload()`` potomků nechají transakci aktivní a ``post()`` ji odvolá."""
+
+    def _post(self, view, extensions, soubor_instance=None, **kwargs):
+        """Projde validací a zavolá ``post()`` s namockovanou transakcí, Fedorou a MIME příponami."""
+        patches = [
+            mock.patch("core.views.Soubor.check_mime_for_url", return_value=True),
+            mock.patch("core.views.Soubor.check_antivirus", return_value=AntivirusCheckResult.PASSES),
+            mock.patch("core.views.Soubor.get_mime_types", return_value="application/pdf"),
+            mock.patch("core.views.Soubor.get_file_extension_by_mime", return_value=extensions),
+            mock.patch("core.views.FedoraRepositoryConnector"),
+            mock.patch("core.views.check_soubor_vazba"),
+            mock.patch("core.views.get_object_or_404", return_value=soubor_instance),
+        ]
+        with mock.patch("core.views.FedoraTransaction") as tx_cls:
+            tx = tx_cls.return_value
+            tx.status = FedoraTransactionStatus.ACTIVE
+            for patch in patches:
+                patch.start()
+            try:
+                resp = view.post(_request(), **kwargs)
+            finally:
+                for patch in patches:
+                    patch.stop()
+        return resp, tx
+
+    def test_novy_soubor_bez_mime_pripony(self):
+        """Nový soubor bez přípony pro zjištěný MIME typ vrátí 400 a transakce se odvolá."""
+        view = NewFileUploadView()
+        with mock.patch.object(view, "_resolve_object_and_name", return_value=(mock.Mock(), "X-1-F001.pdf")):
+            resp, tx = self._post(view, [], typ_vazby="dokument", ident_cely="X-1")
+        self.assertEqual(resp.status_code, 400)
+        tx.rollback_transaction.assert_called_once_with()
+
+    def test_nahrazeni_bez_opravneni(self):
+        """Nahrazení souboru bez oprávnění vrátí 403 a transakce se odvolá."""
+        view = UpdateExistingFileUploadView()
+        denied = JsonResponse({"error": "x"}, status=403)
+        with mock.patch.object(view, "_check_update_permissions", return_value=denied):
+            resp, tx = self._post(view, ["pdf"], typ_vazby="dokument", ident_cely="X-1", file_id=1)
+        self.assertEqual(resp.status_code, 403)
+        tx.rollback_transaction.assert_called_once_with()
+
+    def test_nahrazeni_bez_mime_pripony(self):
+        """Nahrazení souborem bez přípony pro zjištěný MIME typ vrátí 400 a transakce se odvolá."""
+        view = UpdateExistingFileUploadView()
+        soubor_instance = mock.Mock(nazev="X-1-F001.pdf")
+        with mock.patch.object(view, "_check_update_permissions", return_value=True):
+            resp, tx = self._post(
+                view, [], soubor_instance=soubor_instance, typ_vazby="dokument", ident_cely="X-1", file_id=1
+            )
+        self.assertEqual(resp.status_code, 400)
+        tx.rollback_transaction.assert_called_once_with()
+        soubor_instance.save.assert_not_called()
+
+    def test_nahrazeni_souboru_bez_binarky_ve_fedore(self):
+        """Soubor bez ``repository_uuid`` vrátí 500, nic se neuloží a transakce se odvolá místo commitu."""
+        view = UpdateExistingFileUploadView()
+        soubor_instance = mock.Mock(nazev="X-1-F001.pdf", repository_uuid=None)
+        with mock.patch.object(view, "_check_update_permissions", return_value=True), mock.patch(
+            "core.views.get_mime_safe_soubor_name", return_value="X-1-F001.pdf"
+        ):
+            resp, tx = self._post(
+                view, ["pdf"], soubor_instance=soubor_instance, typ_vazby="dokument", ident_cely="X-1", file_id=1
+            )
+        self.assertEqual(resp.status_code, 500)
+        tx.rollback_transaction.assert_called_once_with()
+        soubor_instance.save.assert_not_called()
+        self.assertFalse(view.fedora_transaction_close_scheduled)
+
+
+class PredaniTransakceSignalemTest(SimpleTestCase):
+    """Příznak z ``_close_transaction_after_commit()`` vede po uložení souboru k odloženému commitu transakce."""
+
+    def _soubor(self, navazany_objekt):
+        """Sestaví náhradu ``Soubor`` předanou k uzavření stejně jako v ``handle_upload()``."""
+        view = BasePostUploadView()
+        view.fedora_transaction = mock.Mock()
+        soubor = SimpleNamespace(
+            suppress_signal=False,
+            active_transaction=view.fedora_transaction,
+            close_active_transaction_when_finished=False,
+            vazba=SimpleNamespace(navazany_objekt=navazany_objekt),
+        )
+        view._close_transaction_after_commit(soubor)
+        self.assertTrue(view.fedora_transaction_close_scheduled)
+        return soubor
+
+    def test_zaznam_s_metadaty_preda_uzavreni_do_save_metadata(self):
+        """U záznamu s metadaty signál po uložení předá ``close_transaction=True`` do ``save_metadata()``."""
+        objekt = mock.Mock(spec=ModelWithMetadata)
+        soubor = self._soubor(objekt)
+        soubor_save_update_record_metadata(sender=None, instance=soubor)
+        objekt.save_metadata.assert_called_once_with(soubor.active_transaction, close_transaction=True)
+
+    def test_save_metadata_naplanuje_commit_na_commit_db(self):
+        """``save_metadata(close_transaction=True)`` zaregistruje commit Fedora transakce na commit DB."""
+        tx = mock.Mock()
+        objekt = mock.Mock(
+            spec=ModelWithMetadata,
+            ident_cely="X-1",
+            pk=1,
+            skip_container_check=False,
+            close_active_transaction_when_finished=False,
+        )
+        objekt._get_fedora_transaction.return_value = tx
+        with mock.patch("core.repository_connector.FedoraRepositoryConnector"), mock.patch(
+            "xml_generator.models.transaction.on_commit"
+        ) as on_commit:
+            ModelWithMetadata.save_metadata(objekt, tx, close_transaction=True)
+        on_commit.assert_called_once()
+        tx.mark_transaction_as_closed.assert_not_called()
+        on_commit.call_args.args[0]()
+        tx.mark_transaction_as_closed.assert_called_once_with()
+
+    def test_zaznam_bez_metadat_naplanuje_commit_na_commit_db(self):
+        """U záznamu bez metadat signál po uložení zaregistruje commit transakce na commit DB."""
+        soubor = self._soubor(object())
+        with mock.patch("core.signals.transaction.on_commit") as on_commit:
+            soubor_save_update_record_metadata(sender=None, instance=soubor)
+        on_commit.assert_called_once_with(soubor.active_transaction.mark_transaction_as_closed)
