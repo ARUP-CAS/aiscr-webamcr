@@ -125,9 +125,7 @@ RUN chmod +x /scripts/* && \
     chmod -R 755 /vol/web /code /custom_html && \
     chown -R user:user /vol /code /custom_html && \
     crontab -u user /scripts/crontab.txt && \
-    echo "DATE:$(date +%Y%m%dT%H%M%S),VERSION:${VERSION}" > /version.txt && \
-    sed -i "s/1.0.0/${VERSION}/g" ./templates/base_logged_in.html && \
-    sed -i "s/YYYY/$(date +%Y)/g" ./templates/base_logged_in.html
+    echo "DATE:$(date +%Y%m%dT%H%M%S),VERSION:${VERSION}" > /version.txt
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
     CMD bash /scripts/run-healthcheck.sh

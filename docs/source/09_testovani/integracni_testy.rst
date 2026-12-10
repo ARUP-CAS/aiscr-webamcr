@@ -148,11 +148,12 @@ V běžícím vývojovém Dockeru spusťte oba moduly::
 
 Před příkazem povolte přepínač v připojené konfiguraci přes ``get_secret``.
 Oba moduly se spouštějí jen tímto ručním příkazem. Úplný běh přes
-``webclient/run_tests.py`` na DEV obsahuje jen Selenium testy, protože běhy neúspěšných
-a číslovaných testů vybírají z tabulky jejich výsledků a tyto moduly do ní řádky
-nezapisují. Společná kontrola prostředí platí i při ručním spuštění: pokud je ``SITE_URL``
-lokální a testovací proces má ``DEBUG=False``, Fedora testy se přeskočí, proto příkaz
-používá ``--debug-mode``. Samotný přepínač pravidla adresy a DEBUG neobchází.
+``webclient/run_tests.py`` na DEV obsahuje jen Selenium testy. Číslované běhy
+vybírají z nasazené sady Selenium a opakování neúspěšných testů vychází
+z její tabulky výsledků. Společná kontrola prostředí platí i při ručním spuštění.
+Pokud je ``SITE_URL`` lokální a testovací proces má ``DEBUG=False``, Fedora testy
+se přeskočí. Příkaz proto používá ``--debug-mode``. Samotný přepínač pravidla
+adresy a DEBUG neobchází.
 
 Vyhodnocení výsledků testu
 --------------------------

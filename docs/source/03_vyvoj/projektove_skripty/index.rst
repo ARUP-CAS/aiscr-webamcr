@@ -36,11 +36,13 @@ Tato sekce obsahuje automaticky generovanou dokumentaci souborů v adresáři ``
    test_check_container_image_reference_parity_py
    test_check_static_vendor_manifest_py
    test_deploy_sh
+   test_generate_compose_services_py
    test_generate_docker_images_py
    test_generate_github_actions_py
    test_generate_js_libraries_py
    test_generate_module_pages_py
    test_generate_script_signatures_py
+   test_generate_selenium_test_docs_py
    test_pre_commit_actions_trust_py
    test_pre_commit_deployment_execution_py
    test_pre_commit_execution_pipeline_py

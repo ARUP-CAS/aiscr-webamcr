@@ -1,4 +1,5 @@
 import logging
+import re
 from datetime import datetime
 
 from core.constants import (
@@ -21,6 +22,13 @@ from django.utils.translation import gettext as _
 from django_auto_logout.utils import now, seconds_until_idle_time_end, seconds_until_session_end
 
 logger = logging.getLogger(__name__)
+
+APP_REPOSITORY_URL = "https://github.com/ARUP-CAS/aiscr-webamcr"
+# Tvar tagu vydání bez úvodního ``v``; drží se v souladu se vzorem tagu v ``.github/workflows/new-version.yml``.
+RELEASE_VERSION_PATTERN = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?")
+# Hash commitu samotný (lokální sestavení, ``scripts/build_prod_image.sh``) nebo za posledním ``_``
+# (sestavení přes ``scripts/dev_deploy.sh``, případně s příponou ``_with_uncommitted``).
+COMMIT_VERSION_PATTERN = re.compile(r"(?:^|_)([0-9a-f]{7,40})(?:_with_uncommitted)?$")
 
 
 def constants_import(request):
@@ -55,6 +63,41 @@ def digi_links_from_settings(request):
         :return: Vrací výsledek volání ``getattr()``.
     """
     return getattr(settings, "DIGI_LINKS")
+
+
+def app_version_url(version):
+    """
+    Vrátí odkaz na zdroj verze nasazené aplikace.
+
+    Verze ve tvaru vydání (``X.Y.Z`` s volitelnou příponou) odkazuje na tag vydání ``v<verze>`` na GitHubu.
+    Verze, která je hashem commitu nebo jím za posledním ``_`` končí (volitelně s příponou
+    ``_with_uncommitted``), odkazuje na tento commit. Jiná verze odkaz nemá.
+
+    :param version: Verze nasazeného obrazu bez okolních mezer; prázdný řetězec znamená neznámou verzi.
+
+        :return: URL tagu vydání nebo commitu v repozitáři aplikace, ``None`` pro prázdnou verzi a verzi jiného tvaru.
+    """
+    if not version:
+        return None
+    if RELEASE_VERSION_PATTERN.fullmatch(version):
+        return f"{APP_REPOSITORY_URL}/releases/tag/v{version}"
+    match = COMMIT_VERSION_PATTERN.search(version)
+    if match:
+        return f"{APP_REPOSITORY_URL}/commit/{match.group(1)}"
+    return None
+
+
+def app_version(request):
+    """
+    Předá šablonám verzi nasazené aplikace ze settings ``APP_VERSION`` a odkaz na její zdroj pro patičku.
+
+    :param request: HTTP požadavek; není přímo využit, ale Django jej předává každému context processoru.
+
+        :return: Slovník s klíčem ``app_version`` (prázdný řetězec, když verze není známá) a ``app_version_url``
+            (výsledek :func:`app_version_url`).
+    """
+    version = (getattr(settings, "APP_VERSION", "") or "").strip()
+    return {"app_version": version, "app_version_url": app_version_url(version)}
 
 
 def logout_next_url(request):
