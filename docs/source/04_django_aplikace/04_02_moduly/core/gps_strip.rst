@@ -17,6 +17,10 @@ i ostatní metadata zůstanou shodná s originálem. Odstraňuje se jen:
 * ukazatel na GPS IFD (tag ``0x8825``) a obsah GPS IFD včetně jeho hodnot uložených mimo záznam,
 * XMP, které obsahuje řetězec ``GPS`` (JPEG APP1, PNG ``iTXt``, TIFF tag ``0x02BC``).
 
+Jediná výjimka z „ostatní metadata zůstanou“ je profil ``Raw profile type exif`` / ``APP1`` v textovém chunku PNG
+(výstup ImageMagick): je komprimovaný a uložený jako text, takže ho nelze upravit na místě beze změny délky chunku
+a při nálezu GPS se neutralizuje celý (včetně ostatních tagů). Chunk ``eXIf`` se upravuje na místě.
+
 Podporované formáty: JPEG (včetně obrázků připojených za koncem hlavního obrazu a miniatury v EXIF),
 PNG, TIFF (všechny snímky řetězu IFD) a HEIF/HEIC/AVIF (položky EXIF a XMP v boxu ``meta``). Cokoli, co nelze spolehlivě rozebrat, vyvolá
 :class:`GpsStripError`; funkce nikdy nevrací soubor, o němž by nebylo prokázáno, že GPS neobsahuje.
@@ -206,17 +210,21 @@ Třídy
 
       Vynuluje všechny GPS IFD označené při průchodu a ověří, že nesahají do cizích dat.
 
+      Rozsahy všech GPS IFD (pole záznamů i hodnoty) se nejdřív ověří a sloučí; každý bajt se nuluje nejvýš
+      jednou, takže sdílený rozsah hodnot odkazovaný tisíci záznamy nezpůsobí opakované nulování.
+
       :raises GpsStripError: Pokud GPS IFD nebo jeho hodnoty zasahují do rozsahů jiných struktur (pole záznamů
-          jiných IFD, hodnoty jiných tagů, miniatury).
+          jiných IFD, hodnoty jiných tagů, obrazová data, miniatury).
 
-   .. py:method:: _wipe_gps_ifd()
+   .. py:method:: _gps_ifd_ranges()
 
-      Vynuluje GPS IFD i hodnoty, na které odkazuje.
+      Ověří GPS IFD a vrátí rozsahy bajtů, které se mají vynulovat (pole záznamů a hodnoty mimo záznam).
 
       :param offset: Offset GPS IFD od začátku TIFF bloku.
       :param starts: Začátky sloučených rozsahů obsazených jinými strukturami.
       :param ends: Konce těchto rozsahů.
-      :raises GpsStripError: Pokud IFD nebo hodnota zasahuje do cizích dat.
+      :return: Seznam dvojic ``(začátek, konec)``.
+      :raises GpsStripError: Pokud IFD nebo hodnota zasahuje do cizích dat nebo je záznamů příliš mnoho.
 
    .. py:method:: _compact()
 
@@ -242,6 +250,23 @@ Třídy
 
 Funkce
 ------
+
+.. py:function:: _merge_intervals(intervals)
+
+   Sloučí rozsahy do seřazených nepřekrývajících se intervalů.
+
+   :param intervals: Iterovatelné dvojice ``(začátek, konec)``.
+   :return: Dvojice seznamů ``(začátky, konce)``.
+
+.. py:function:: _intervals_overlap(starts, ends, begin, end)
+
+   Zjistí, zda rozsah zasahuje do některého ze sloučených intervalů (půlením, ne porovnáním se všemi).
+
+   :param starts: Začátky sloučených intervalů (vzestupně).
+   :param ends: Konce sloučených intervalů.
+   :param begin: Začátek zkoumaného rozsahu.
+   :param end: Konec zkoumaného rozsahu.
+   :return: ``True``, pokud se rozsahy překrývají.
 
 .. py:function:: new_budget()
 

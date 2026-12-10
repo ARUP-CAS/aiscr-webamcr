@@ -614,12 +614,7 @@ def _rollback_fedora_transaction_quietly(fedora_transaction):
 
     :param fedora_transaction: Transakce k vrácení zpět nebo ``None``, když ještě nevznikla.
     """
-    if fedora_transaction is None:
-        return
-    try:
-        fedora_transaction.rollback_transaction()
-    except Exception as err:
-        logger.warning("cron.tasks.rollback_fedora_transaction_quietly.failed", extra={"error": str(err)})
+    rollback_fedora_transaction_safely(fedora_transaction, logger)
 
 
 @shared_task

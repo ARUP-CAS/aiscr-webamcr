@@ -8,12 +8,20 @@ EXIF se v testech skládá ručně, aby šlo ověřit obě pořadí bajtů a odk
 import inspect
 import io
 import struct
+import time
 import tracemalloc
 import zlib
 from unittest import mock
 
 import numpy as np
-from core.gps_strip import GpsStripError, iter_boxes, read_gps_position, remove_gps_lossless
+from core.gps_strip import (
+    GpsStripError,
+    _intervals_overlap,
+    _merge_intervals,
+    iter_boxes,
+    read_gps_position,
+    remove_gps_lossless,
+)
 from core.image_dimensions import exceeds_max_side, image_dimensions
 from django.test import SimpleTestCase
 from PIL import ExifTags, Image, ImageCms
@@ -1275,3 +1283,68 @@ def heif_like_nested(boxes):
     ispe = box(b"ispe", struct.pack(">BBBBII", 0, 0, 0, 0, 320, 240))
     meta = box(b"meta", bytes(4) + box(b"iprp", box(b"ipco", ispe * boxes)))
     return box(b"ftyp", b"heic" + bytes(4) + b"mif1heic") + meta
+
+
+def build_heif_exif_and_idat_image(overlap):
+    """Složí HEIF s položkou Exif (metoda 0) a obrazovou položkou uloženou v ``idat`` (metoda 1).
+
+    :param overlap: Zda extent Exif zasahuje do obrazových dat v ``idat`` (neplatný soubor).
+    :return: Bajty souboru.
+    """
+    exif = struct.pack(">I", 0) + build_exif_block("<", False)
+    image = bytes(range(200))
+    infe_exif = box(b"infe", struct.pack(">BBBBHH", 2, 0, 0, 0, 1, 0) + b"Exif" + b"x\x00")
+    infe_img = box(b"infe", struct.pack(">BBBBHH", 2, 0, 0, 0, 2, 0) + b"hvc1" + b"y\x00")
+    iinf = box(b"iinf", struct.pack(">BBBBH", 0, 0, 0, 0, 2) + infe_exif + infe_img)
+    ftyp = box(b"ftyp", b"heic" + bytes(4) + b"mif1heic")
+
+    def iloc(exif_at):
+        body = struct.pack(">BBBBBBH", 1, 0, 0, 0, 0x44, 0x00, 2)
+        body += struct.pack(">HHHHII", 1, 0, 0, 1, exif_at, len(exif))
+        body += struct.pack(">HHHHII", 2, 1, 0, 1, 0, len(image))  # metoda 1: offset 0 uvnitř idat
+        return box(b"iloc", body)
+
+    idat = box(b"idat", image)
+    meta_size = 8 + 4 + len(iinf) + len(iloc(0)) + len(idat)
+    idat_payload_at = len(ftyp) + 8 + 4 + len(iinf) + len(iloc(0)) + 8
+    exif_at = idat_payload_at if overlap else len(ftyp) + meta_size + 8
+    meta = box(b"meta", bytes(4) + iinf + iloc(exif_at) + idat)
+    return ftyp + meta + box(b"mdat", exif)
+
+
+class SharedRangeAndIntervalTests(SimpleTestCase):
+    """Sdílený rozsah hodnot GPS se nuluje jednou; intervalové pomocné funkce a vlastnictví extentů v ``idat``."""
+
+    def test_shared_gps_value_range_is_zeroed_once(self):
+        """Tisíce GPS záznamů sdílejících jeden velký rozsah hodnot nezpůsobí opakované nulování."""
+        count = 20000
+        shared_size = 1_600_000
+        ifd0_size = 2 + 12 + 4
+        gps_off = 8 + ifd0_size
+        gps_size = 2 + 12 * count + 4
+        shared_off = gps_off + gps_size
+        entries = [(0x1000 + (i % 1000), 1, shared_size, shared_off) for i in range(count)]
+        data = tiff_blob([ifd_bytes([(0x8825, 4, 1, gps_off)]), ifd_bytes(entries)], extra=b"G" * shared_size)
+        started = time.perf_counter()
+        result, changed = remove_gps_lossless(data)
+        elapsed = time.perf_counter() - started
+        self.assertTrue(changed)
+        self.assertEqual(result[shared_off : shared_off + shared_size], bytes(shared_size))
+        self.assertLess(elapsed, 3.0)  # opakované nulování by znamenalo desítky GB
+
+    def test_interval_helpers(self):
+        """Sloučení a půlení intervalů dává stejný výsledek jako úplné porovnání."""
+        starts, ends = _merge_intervals([(10, 20), (15, 30), (50, 60), (60, 70)])
+        self.assertEqual((starts, ends), ([10, 50], [30, 70]))
+        self.assertTrue(_intervals_overlap(starts, ends, 25, 40))
+        self.assertTrue(_intervals_overlap(starts, ends, 5, 11))
+        self.assertFalse(_intervals_overlap(starts, ends, 30, 50))
+        self.assertFalse(_intervals_overlap(starts, ends, 70, 80))
+        self.assertFalse(_intervals_overlap(starts, ends, 20, 20))
+
+    def test_heif_exif_overlapping_image_item_in_idat_is_rejected(self):
+        """Exif, jehož extent zasahuje do obrazové položky uložené v ``idat`` (metoda 1), se odmítne."""
+        result, changed = remove_gps_lossless(build_heif_exif_and_idat_image(overlap=False))
+        self.assertFalse(changed)
+        with self.assertRaisesRegex(GpsStripError, "jiných položek"):
+            remove_gps_lossless(build_heif_exif_and_idat_image(overlap=True))

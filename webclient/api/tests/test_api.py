@@ -3387,6 +3387,46 @@ class SamostatnyNalezFotografieUploadViewTests(TestCase):
         self._assert_attached_files(self.nalez, 0)
         self.assertNotEqual(cache.get(f"{_RECORD_LOCK_PREFIX}{IDENT_CELY}"), 1)
 
+    def test_photo_over_pas_side_limit_returns_413(self):
+        """Fotografie se stranou nad limit PAS vrátí HTTP 413, nic se neuloží a zámek záznamu se uvolní."""
+        import struct
+        import zlib
+
+        ihdr = struct.pack(">IIBBBBB", 20001, 1, 8, 0, 0, 0, 0)
+        too_wide = (
+            bytes([0x89])
+            + b"PNG"
+            + bytes([0x0D, 0x0A, 0x1A, 0x0A])
+            + struct.pack(">I", len(ihdr))
+            + b"IHDR"
+            + ihdr
+            + struct.pack(">I", zlib.crc32(b"IHDR" + ihdr))
+        )
+
+        response = self._post_file(IDENT_CELY, too_wide)
+
+        self.assertEqual(response.status_code, 413)
+        self.assertIn("detail", response.data)
+        self._assert_log_entry(API_REQUEST_LOG_STATUS_FAILURE)
+        self._assert_attached_files(self.nalez, 0)
+        self.assertNotEqual(cache.get(f"{_RECORD_LOCK_PREFIX}{IDENT_CELY}"), 1)
+
+    def test_unparsable_photo_returns_422(self):
+        """Fotografie, o níž nelze prokázat, že neobsahuje GPS, vrátí HTTP 422 a nic se neuloží."""
+        import struct
+        import zlib
+
+        photo = self._minimal_photo_bytes()
+        broken_text = struct.pack(">I", 3) + b"tEXt" + b"abc" + struct.pack(">I", zlib.crc32(b"tEXtabc"))
+        iend = photo.rindex(b"IEND") - 4
+        response = self._post_file(IDENT_CELY, photo[:iend] + broken_text + photo[iend:])
+
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("detail", response.data)
+        self._assert_log_entry(API_REQUEST_LOG_STATUS_FAILURE)
+        self._assert_attached_files(self.nalez, 0)
+        self.assertNotEqual(cache.get(f"{_RECORD_LOCK_PREFIX}{IDENT_CELY}"), 1)
+
     def test_mime_validation_uses_pas_api_path(self):
         """Upload předá ``check_mime_for_url`` skutečnou cestu PAS API endpointu."""
         photo = self._minimal_photo_bytes()

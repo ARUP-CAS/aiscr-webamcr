@@ -1204,11 +1204,15 @@ Funkce
        kde se použije kratší ``FEDORA_GET_READ_TIMEOUT``. Jinak platí ``FEDORA_READ_TIMEOUT``.
    :return: Dvojice ``(connect, read)`` v sekundách pro parametr ``timeout`` knihovny ``requests``.
 
-.. py:function:: rollback_fedora_transaction_safely(transaction)
+.. py:function:: rollback_fedora_transaction_safely(transaction, log)
 
    Zruší aktivní Fedora transakci a případné selhání rollbacku jen zaloguje.
 
    Obslužné větve odmítnutí fotografie (HTTP 413/422, zastavení importu) nesmějí kvůli selhání rollbacku
    vrátit jinou odpověď ani přerušit zpracování dalších souborů.
 
+   Je to jediné místo, které toto chování vlastní; ``api.views`` a ``cron.tasks`` na něj jen delegují
+   (a předávají svůj ``logger``, aby se varování zapsalo pod jejich jménem).
+
    :param transaction: Transakce ke zrušení; ``None`` a neaktivní transakce se ignorují.
+   :param log: Logger, kterému se selhání rollbacku zapíše (výchozí je logger tohoto modulu).

@@ -8,6 +8,10 @@ i ostatní metadata zůstanou shodná s originálem. Odstraňuje se jen:
 * ukazatel na GPS IFD (tag ``0x8825``) a obsah GPS IFD včetně jeho hodnot uložených mimo záznam,
 * XMP, které obsahuje řetězec ``GPS`` (JPEG APP1, PNG ``iTXt``, TIFF tag ``0x02BC``).
 
+Jediná výjimka z „ostatní metadata zůstanou“ je profil ``Raw profile type exif`` / ``APP1`` v textovém chunku PNG
+(výstup ImageMagick): je komprimovaný a uložený jako text, takže ho nelze upravit na místě beze změny délky chunku
+a při nálezu GPS se neutralizuje celý (včetně ostatních tagů). Chunk ``eXIf`` se upravuje na místě.
+
 Podporované formáty: JPEG (včetně obrázků připojených za koncem hlavního obrazu a miniatury v EXIF),
 PNG, TIFF (všechny snímky řetězu IFD) a HEIF/HEIC/AVIF (položky EXIF a XMP v boxu ``meta``). Cokoli, co nelze spolehlivě rozebrat, vyvolá
 :class:`GpsStripError`; funkce nikdy nevrací soubor, o němž by nebylo prokázáno, že GPS neobsahuje.
@@ -90,6 +94,36 @@ _FTYP_MAX_SIZE = 1024
 
 class GpsStripError(ValueError):
     """Soubor nelze spolehlivě zbavit GPS metadat, nebo jej nelze rozebrat."""
+
+
+def _merge_intervals(intervals) -> tuple:
+    """Sloučí rozsahy do seřazených nepřekrývajících se intervalů.
+
+    :param intervals: Iterovatelné dvojice ``(začátek, konec)``.
+    :return: Dvojice seznamů ``(začátky, konce)``.
+    """
+    merged = []
+    for begin, end in sorted(intervals):
+        if merged and begin <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([begin, end])
+    return [m[0] for m in merged], [m[1] for m in merged]
+
+
+def _intervals_overlap(starts: list, ends: list, begin: int, end: int) -> bool:
+    """Zjistí, zda rozsah zasahuje do některého ze sloučených intervalů (půlením, ne porovnáním se všemi).
+
+    :param starts: Začátky sloučených intervalů (vzestupně).
+    :param ends: Konce sloučených intervalů.
+    :param begin: Začátek zkoumaného rozsahu.
+    :param end: Konec zkoumaného rozsahu.
+    :return: ``True``, pokud se rozsahy překrývají.
+    """
+    if end <= begin:
+        return False
+    index = bisect.bisect_left(starts, end) - 1
+    return index >= 0 and ends[index] > begin
 
 
 def new_budget() -> "_Context":
@@ -330,13 +364,7 @@ class _Tiff:
 
         :return: Dvojice seznamů ``(začátky, konce)``.
         """
-        merged = []
-        for begin, end in sorted(self.claimed):
-            if merged and begin <= merged[-1][1]:
-                merged[-1][1] = max(merged[-1][1], end)
-            else:
-                merged.append([begin, end])
-        return [m[0] for m in merged], [m[1] for m in merged]
+        return _merge_intervals(self.claimed)
 
     @staticmethod
     def _overlaps(starts: list, ends: list, begin: int, end: int) -> bool:
@@ -348,10 +376,7 @@ class _Tiff:
         :param end: Konec zkoumaného rozsahu.
         :return: ``True``, pokud se rozsahy překrývají.
         """
-        if end <= begin:
-            return False
-        index = bisect.bisect_left(starts, end) - 1
-        return index >= 0 and ends[index] > begin
+        return _intervals_overlap(starts, ends, begin, end)
 
     def _inline_value(self, entry: int, type_id: int) -> int:
         """Vrátí hodnotu pole uloženou přímo v záznamu (typ SHORT je zarovnán na začátek pole).
@@ -519,38 +544,50 @@ class _Tiff:
     def _wipe_pending(self) -> None:
         """Vynuluje všechny GPS IFD označené při průchodu a ověří, že nesahají do cizích dat.
 
+        Rozsahy všech GPS IFD (pole záznamů i hodnoty) se nejdřív ověří a sloučí; každý bajt se nuluje nejvýš
+        jednou, takže sdílený rozsah hodnot odkazovaný tisíci záznamy nezpůsobí opakované nulování.
+
         :raises GpsStripError: Pokud GPS IFD nebo jeho hodnoty zasahují do rozsahů jiných struktur (pole záznamů
-            jiných IFD, hodnoty jiných tagů, miniatury).
+            jiných IFD, hodnoty jiných tagů, obrazová data, miniatury).
         """
         starts, ends = self._merged_claims()
         for begin, finish in self.pending_zero:
             if self._overlaps(starts, ends, begin, finish):
                 raise GpsStripError("Hodnota XMP zasahuje do jiných dat")
             self.buf[begin:finish] = bytes(finish - begin)
+        ranges = []
         for offset in dict.fromkeys(self.pending_wipes):
             if offset in self.seen_ifds:
                 # Ukazatel na GPS IFD míří na IFD, který už se prošel jako běžný (chyba některých zapisovačů).
                 # Nejde o GPS data; ukazatel se odstranil, obsah IFD se nesmí vynulovat.
                 continue
-            self._wipe_gps_ifd(offset, starts, ends)
+            ranges.extend(self._gps_ifd_ranges(offset, starts, ends))
+        zero_starts, zero_ends = _merge_intervals(ranges)
+        for begin, finish in zip(zero_starts, zero_ends):
+            self.buf[begin:finish] = bytes(finish - begin)
 
-    def _wipe_gps_ifd(self, offset: int, starts: list, ends: list) -> None:
-        """Vynuluje GPS IFD i hodnoty, na které odkazuje.
+    def _gps_ifd_ranges(self, offset: int, starts: list, ends: list) -> list:
+        """Ověří GPS IFD a vrátí rozsahy bajtů, které se mají vynulovat (pole záznamů a hodnoty mimo záznam).
 
         :param offset: Offset GPS IFD od začátku TIFF bloku.
         :param starts: Začátky sloučených rozsahů obsazených jinými strukturami.
         :param ends: Konce těchto rozsahů.
-        :raises GpsStripError: Pokud IFD nebo hodnota zasahuje do cizích dat.
+        :return: Seznam dvojic ``(začátek, konec)``.
+        :raises GpsStripError: Pokud IFD nebo hodnota zasahuje do cizích dat nebo je záznamů příliš mnoho.
         """
         buf, e = self.buf, self.e
         base = self.start + offset
         self._need(base, 2)
         count = struct.unpack(e + "H", bytes(buf[base : base + 2]))[0]
         self._need(base, 2 + 12 * count)
+        self.ctx.entries += count
+        if self.ctx.entries > _MAX_TOTAL_ENTRIES:
+            raise GpsStripError("Příliš mnoho záznamů IFD")
         link = self._link_size(base, count)
-        if self._overlaps(starts, ends, base, base + 2 + 12 * count + link):
+        structure = (base, base + 2 + 12 * count + link)
+        if self._overlaps(starts, ends, *structure):
             raise GpsStripError("GPS IFD zasahuje do jiných metadat")
-        ranges = []
+        ranges = [structure]
         for index in range(count):
             entry = base + 2 + 12 * index
             _tag, type_id, n, value = struct.unpack(e + "HHII", bytes(buf[entry : entry + 12]))
@@ -560,9 +597,7 @@ class _Tiff:
             if self._overlaps(starts, ends, begin, finish):
                 raise GpsStripError("Hodnota GPS zasahuje do jiných metadat")
             ranges.append((begin, finish))
-        for begin, finish in ranges:
-            buf[begin:finish] = bytes(finish - begin)
-        buf[base : base + 2 + 12 * count + link] = bytes(2 + 12 * count + link)
+        return ranges
 
     def _compact(self, base: int, count: int, removed: list) -> None:
         """Přestaví IFD bez odstraněných záznamů jedním průchodem; ostatní offsety zůstanou platné.
@@ -969,8 +1004,14 @@ def _heif_items(buf, meta_start: int, meta_end: int, ctx: _Context) -> dict:
         if pos > finish:
             raise GpsStripError("Porušený box iloc")
         if item_id not in kinds:
-            if method == 0 and data_reference == 0:
-                others.extend((base + offset, base + offset + length) for offset, length in found if length)
+            if data_reference == 0 and method in (0, 1):
+                origin = 0
+                if method == 1 and idat is not None:
+                    origin = idat[0]  # extenty v ``idat`` se převedou na pozice v souboru
+                if method == 0 or idat is not None:
+                    others.extend(
+                        (origin + base + offset, origin + base + offset + length) for offset, length in found if length
+                    )
             continue
         if data_reference != 0:
             raise GpsStripError("EXIF/XMP v HEIF je uložen v externím zdroji dat")
@@ -988,7 +1029,8 @@ def _heif_items(buf, meta_start: int, meta_end: int, ctx: _Context) -> dict:
             raise GpsStripError("EXIF/XMP v HEIF leží mimo svůj box nebo soubor")
         items[item_id] = (kinds[item_id], absolute, absolute + found[0][1])
     targets = sorted((b, e) for _kind, b, e in items.values())
-    if any(t_begin < o_end and o_begin < t_end for t_begin, t_end in targets for o_begin, o_end in others) or any(
+    other_starts, other_ends = _merge_intervals(others)
+    if any(_intervals_overlap(other_starts, other_ends, t_begin, t_end) for t_begin, t_end in targets) or any(
         targets[i][1] > targets[i + 1][0] for i in range(len(targets) - 1)
     ):
         raise GpsStripError("EXIF/XMP v HEIF zasahuje do jiných položek")

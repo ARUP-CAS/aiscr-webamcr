@@ -44,7 +44,7 @@ from core.repository_connector import (
     FedoraError,
     FedoraRepositoryConnector,
     FedoraTransaction,
-    FedoraTransactionStatus,
+    rollback_fedora_transaction_safely,
 )
 from core.setting_models import CustomAdminSettings
 from core.soubor_naming import get_mime_safe_soubor_name, get_next_soubor_name
@@ -165,12 +165,7 @@ def _rollback_fedora_transaction(fedora_transaction) -> None:
     :param fedora_transaction: Transakce, která se má zrušit; neaktivní nebo dosud nevytvořená (``None``)
         transakce se nechá být.
     """
-    if fedora_transaction is None or fedora_transaction.status != FedoraTransactionStatus.ACTIVE:
-        return
-    try:
-        fedora_transaction.rollback_transaction()
-    except Exception as rollback_err:
-        logger.warning("api.views._rollback_fedora_transaction.rollback_failed", extra={"error": rollback_err})
+    rollback_fedora_transaction_safely(fedora_transaction, logger)
 
 
 def _xsd_redis_key(url: str) -> str:
