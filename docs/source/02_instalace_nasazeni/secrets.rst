@@ -39,6 +39,8 @@ Jsou definovány následující secrets:
      - Host PostgreSQL
    * - ``DB_PORT``
      - Port PostgreSQL
+   * - ``DB_COPY_PASS``
+     - Nepovinné. Heslo zapisujícího účtu čitelné kopie databáze (viz :doc:`kopie_db`); bez něj úlohy kopie selžou s chybou nastavení
    * - ``RECAPTCHA_PUBLIC_KEY``
      - Veřejný klíč Google reCAPTCHA
    * - ``RECAPTCHA_PRIVATE_KEY``
