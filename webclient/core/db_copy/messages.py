@@ -23,6 +23,7 @@ REASONS = (
     gettext_noop("core.db_copy.failure.reader_not_revoked"),
     gettext_noop("core.db_copy.failure.foreign_schema"),
     gettext_noop("core.db_copy.failure.configuration"),
+    gettext_noop("core.db_copy.failure.connection"),
     gettext_noop("core.db_copy.failure.unexpected"),
     gettext_noop("core.db_copy.snapshot.invalid_name"),
     gettext_noop("core.db_copy.snapshot.reserved_name"),

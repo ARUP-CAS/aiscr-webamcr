@@ -458,6 +458,37 @@ the page never waits on a job. The table offers no
 delete action: a schema that a session holds cannot be dropped from the page
 either, and the next refresh or snapshot drops the others (D12).
 
+When the page cannot read the copy database, it says why with a translated
+reason instead of the exception's class name. A missing writer password gives
+the same configuration reason as a failed job, naming the secret key (D2). The
+connection is opened apart from the queries that read the schemas, and an error
+raised while opening it shows the first line of the text the PostgreSQL client
+library reports: no query has run, so the text cannot carry a row of the copy,
+and it names only the server, port, account and database the page already
+shows, or the address of the application server when `pg_hba.conf` refuses it,
+never the password. Psycopg2 raises a connection that no server answered, such
+as a refused connection or an unknown host, without an SQLSTATE code, so the
+code alone would tell the administrator nothing. An error raised by a query is
+shown by its type only, with the reason that refers to the log, and logged at
+warning level through the helper of D13. A failed job keeps its reason: the
+overview is read on every page load, so while the copy database stays
+unreachable the page shows why next to the job's failure.
+
+Alternatives considered:
+
+- *Show the text of every error the overview catches.* Rejected: it would show
+  the text of query errors, which D13 keeps out of the logs, relying on the
+  overview's queries reading only the catalog.
+- *Show the SQLSTATE code alone.* Rejected: a connection that no server
+  answered has none.
+- *Fixed texts for a missing secret and a failed connection.* Rejected: they do
+  not tell a wrong host or port, a refused password and a missing database
+  apart.
+- *Give a failed job's connection error the same reason, through one function
+  that opens every connection to the copy database.* Deferred: it changes every
+  module that connects to the copy database, while the overview already names
+  the cause on the same page.
+
 ### D12 — Copy schemas carry an ownership marker
 
 Each schema a copy job creates gets the comment `amcr-db-copy` in the same
@@ -506,7 +537,9 @@ the error type, the SQLSTATE code and the schema, table, column and constraint
 names that PostgreSQL reports in the error's diagnostic fields — never the
 message text, and without a traceback. The failure log of a job and the warnings
 of the staging and retired cleanup use the same helper. Errors outside the
-database keep their message and traceback.
+database keep their message and traceback. The copy page applies the same rule
+to errors of its queries and shows the text only of a failed connection, which
+no query has preceded (D11).
 
 Alternatives considered:
 

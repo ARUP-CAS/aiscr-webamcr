@@ -850,6 +850,23 @@ class CopyJobsTest(DbCopyFixtureMixin, TestCase):
         outcome = jobs.run_refresh(tables=TABLES)
         self.assertEqual((outcome.started, outcome.reason["id"]), (False, "core.db_copy.not_configured"))
 
+    def test_overview_names_a_database_the_server_does_not_have(self):
+        """
+        Přehled databáze kopie, kterou server nemá, vrátí důvod spojení, který ji jmenuje a nenese heslo.
+
+        Připojuje se přihlašovací účet třídy s vlastním heslem: server ho ověří dřív, než zjistí, že databáze
+        chybí, a heslo se nepotká s názvem hostitele ani databáze.
+        """
+        missing = f"amcr_dbcopy_chybi_{uuid.uuid4().hex[:8]}"
+        self.update_copy_settings(NAME=missing, USER=self.account_a)
+        with override_settings(DB_COPY_PASS=ACCOUNT_PASSWORD):
+            overview = jobs.target_overview(config.load_settings())
+        self.assertEqual(overview["error"]["id"], "core.db_copy.failure.connection")
+        detail = overview["error"]["params"]["detail"]
+        self.assertIn(missing, detail)
+        self.assertNotIn("\n", detail)
+        self.assertNotIn(ACCOUNT_PASSWORD, detail)
+
     def test_snapshot_created_beside_rolling_copy(self):
         """Snapshot vznikne jako samostatné schéma se všemi tabulkami a pohledy a průběžná kopie se nezmění."""
         self.assertTrue(jobs.run_refresh(tables=TABLES).succeeded)

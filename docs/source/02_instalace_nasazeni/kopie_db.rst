@@ -221,6 +221,24 @@ události s předponou ``core.db_copy``; selhání na úrovni error. Chyby Postg
 chyby, kódem SQLSTATE a názvy schématu, tabulky, sloupce a omezení, nikdy textem zprávy, protože ten
 může obsahovat hodnoty z produkce.
 
+Cílová databáze není dostupná
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Když stránka Kopie DB nemůže databázi kopie přečíst, uvede „Cílová databáze není dostupná“ a za ní
+důvod:
+
+* **Chyba nastavení** s názvem klíče ``DB_COPY_PASS``: v secretu ``db_conf`` chybí heslo
+  zapisujícího účtu. Doplňte ho a nasaďte aplikaci.
+* **Spojení selhalo** s prvním řádkem zprávy, kterou vrátil klient PostgreSQL. Zpráva jmenuje
+  server, port, účet nebo databázi a rozliší neznámého hostitele (``could not translate host
+  name``), nedostupný server nebo port (``Connection refused``, ``timeout expired``), odmítnutý
+  přístup ze serveru aplikace (``no pg_hba.conf entry``), odmítnuté heslo (``password
+  authentication failed``) a chybějící databázi (``database … does not exist``). Heslo zpráva
+  nikdy neobsahuje.
+* **Neočekávaná chyba** jen s typem chyby: spojení se podařilo, ale dotaz na stav kopie selhal. Typ
+  chyby, kód SQLSTATE a názvy objektů jsou v logu pod událostí ``core.db_copy.jobs.overview_failed``
+  na úrovni warning; text chyby stránka neukáže ani se nezaloguje.
+
 Nedostatek místa
 ~~~~~~~~~~~~~~~~
 

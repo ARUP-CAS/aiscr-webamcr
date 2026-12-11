@@ -154,17 +154,37 @@ Funkce
    :data:`OVERVIEW_LOCK_TIMEOUT`, protože ji výhradní zámek (klíče běžící úlohy, rozpracované
    smazání) jinak blokuje; schéma, jehož velikost se v limitu nezjistí, má velikost ``None``.
 
+.. py:function:: _first_line(error)
+
+   První řádek textu výjimky; další řádky libpq jen radí (např. „Is the server running…“).
+
+.. py:function:: _overview_failure(reason)
+
+   Sestaví přehled databáze kopie, kterou nelze přečíst: bez průběžné kopie, snapshotů a zbylých schémat.
+
+   :param reason: Důvod pro stránku kopie ``{"id": ..., "params": ...}``.
+   :return: Přehled ve tvaru výsledku :func:`target_overview` s důvodem v položce ``error``.
+
 .. py:function:: target_overview(copy_settings)
 
    Načte z databáze kopie stav průběžné kopie, seznam snapshotů a schémata čekající na smazání.
 
    Vypisuje jen schémata, která založily úlohy kopie; jiná schémata databáze kopie vynechá.
 
+   Když databázi kopie nelze přečíst, vrátí důvod pro stránku kopie. Spojení se otevírá zvlášť od
+   dotazů: text chyby při otevírání spojení (hostitel, port, účet, databáze, důvod odmítnutí) se
+   ukáže, protože mu nepředchází žádný dotaz a nemůže tedy nést řádek kopie, a heslo libpq do
+   zprávy nevkládá. Chyba dotazu se ukáže jen typem a zaloguje souhrnem
+   :func:`core.db_copy.pipeline.error_summary` bez textu zprávy.
+
    :param copy_settings: Ověřené nastavení kopie DB.
-   :return: ``{"rolling": {...} | None, "snapshots": [...], "leftovers": [...], "error": None | str}``;
+   :return: ``{"rolling": {...} | None, "snapshots": [...], "leftovers": [...], "error": None | dict}``;
        položka ``leftovers`` má klíče ``name``, ``kind`` (:data:`LEFTOVER_STAGING` nebo
        :data:`LEFTOVER_RETIRED`), ``size_bytes`` (``None``, pokud ji výhradní zámek nedovolil zjistit)
-       a ``held`` (schéma drží jiné spojení).
+       a ``held`` (schéma drží jiné spojení). Položka ``error`` je důvod ``{"id": ..., "params": ...}``:
+       ``core.db_copy.failure.configuration`` se zprávou o chybějícím heslu v ``detail``,
+       ``core.db_copy.failure.connection`` s prvním řádkem chyby spojení v ``detail``, nebo
+       ``core.db_copy.failure.unexpected`` s typem chyby dotazu v ``error``.
 
 .. py:function:: snapshot_name_taken(name)
 

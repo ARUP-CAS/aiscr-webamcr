@@ -766,7 +766,7 @@ class AmcrCustomAdminSite(admin.AdminSite):
             rolling=overview["rolling"],
             snapshots=overview["snapshots"],
             leftovers=overview["leftovers"],
-            target_error=overview["error"],
+            target_error=translate(overview["error"]),
         )
         return TemplateResponse(request, "admin/db_copy/db_copy.html", context)
 

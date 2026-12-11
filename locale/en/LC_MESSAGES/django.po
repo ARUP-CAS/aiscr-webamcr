@@ -2574,6 +2574,10 @@ msgid "core.db_copy.failure.configuration"
 msgstr "Configuration error: {detail}"
 
 #: core/db_copy/messages.py
+msgid "core.db_copy.failure.connection"
+msgstr "Connection failed: {detail}"
+
+#: core/db_copy/messages.py
 msgid "core.db_copy.failure.unexpected"
 msgstr "Unexpected error ({error}); see the log for details."
 

@@ -2553,6 +2553,10 @@ msgid "core.db_copy.failure.configuration"
 msgstr "Chyba nastavení: {detail}"
 
 #: core/db_copy/messages.py
+msgid "core.db_copy.failure.connection"
+msgstr "Spojení selhalo: {detail}"
+
+#: core/db_copy/messages.py
 msgid "core.db_copy.failure.unexpected"
 msgstr "Neočekávaná chyba ({error}); podrobnosti jsou v logu."
 

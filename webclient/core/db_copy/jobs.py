@@ -442,25 +442,57 @@ def _leftover_inventory(cursor) -> list[dict]:
     return leftovers
 
 
+def _first_line(error: BaseException) -> str:
+    """První řádek textu výjimky; další řádky libpq jen radí (např. „Is the server running…“)."""
+    return next(iter(str(error).splitlines()), "")
+
+
+def _overview_failure(reason: dict) -> dict:
+    """
+    Sestaví přehled databáze kopie, kterou nelze přečíst: bez průběžné kopie, snapshotů a zbylých schémat.
+
+    :param reason: Důvod pro stránku kopie ``{"id": ..., "params": ...}``.
+    :return: Přehled ve tvaru výsledku :func:`target_overview` s důvodem v položce ``error``.
+    """
+    return {"rolling": None, "snapshots": [], "leftovers": [], "error": reason}
+
+
 def target_overview(copy_settings) -> dict:
     """
     Načte z databáze kopie stav průběžné kopie, seznam snapshotů a schémata čekající na smazání.
 
     Vypisuje jen schémata, která založily úlohy kopie; jiná schémata databáze kopie vynechá.
 
+    Když databázi kopie nelze přečíst, vrátí důvod pro stránku kopie. Spojení se otevírá zvlášť od
+    dotazů: text chyby při otevírání spojení (hostitel, port, účet, databáze, důvod odmítnutí) se
+    ukáže, protože mu nepředchází žádný dotaz a nemůže tedy nést řádek kopie, a heslo libpq do
+    zprávy nevkládá. Chyba dotazu se ukáže jen typem a zaloguje souhrnem
+    :func:`core.db_copy.pipeline.error_summary` bez textu zprávy.
+
     :param copy_settings: Ověřené nastavení kopie DB.
-    :return: ``{"rolling": {...} | None, "snapshots": [...], "leftovers": [...], "error": None | str}``;
+    :return: ``{"rolling": {...} | None, "snapshots": [...], "leftovers": [...], "error": None | dict}``;
         položka ``leftovers`` má klíče ``name``, ``kind`` (:data:`LEFTOVER_STAGING` nebo
         :data:`LEFTOVER_RETIRED`), ``size_bytes`` (``None``, pokud ji výhradní zámek nedovolil zjistit)
-        a ``held`` (schéma drží jiné spojení).
+        a ``held`` (schéma drží jiné spojení). Položka ``error`` je důvod ``{"id": ..., "params": ...}``:
+        ``core.db_copy.failure.configuration`` se zprávou o chybějícím heslu v ``detail``,
+        ``core.db_copy.failure.connection`` s prvním řádkem chyby spojení v ``detail``, nebo
+        ``core.db_copy.failure.unexpected`` s typem chyby dotazu v ``error``.
     """
     try:
-        with psycopg2.connect(**_target_kwargs(copy_settings)) as connection, connection.cursor() as cursor:
+        connection = psycopg2.connect(**_target_kwargs(copy_settings))
+    except config.CopyConfigurationError as error:
+        return _overview_failure(_reason("core.db_copy.failure.configuration", {"detail": str(error)}))
+    except psycopg2.Error as error:
+        return _overview_failure(_reason("core.db_copy.failure.connection", {"detail": _first_line(error)}))
+    try:
+        with connection, connection.cursor() as cursor:
             schemas = _schema_inventory(cursor)
             leftovers = _leftover_inventory(cursor)
+    except psycopg2.Error as error:
+        logger.warning("core.db_copy.jobs.overview_failed", extra={"cause": pipeline.error_summary(error)})
+        return _overview_failure(_reason("core.db_copy.failure.unexpected", {"error": type(error).__name__}))
+    finally:
         connection.close()
-    except (psycopg2.Error, config.CopyConfigurationError) as error:
-        return {"rolling": None, "snapshots": [], "leftovers": [], "error": type(error).__name__}
     rolling = next((item for item in schemas if item["name"] == pipeline.ROLLING_SCHEMA), None)
     snapshots = [item for item in schemas if item["name"] != pipeline.ROLLING_SCHEMA]
     return {"rolling": rolling, "snapshots": snapshots, "leftovers": leftovers, "error": None}

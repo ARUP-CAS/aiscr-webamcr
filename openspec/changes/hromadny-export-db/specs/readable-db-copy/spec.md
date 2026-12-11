@@ -371,6 +371,33 @@ in the administration.
 - **WHEN** a refresh runs
 - **THEN** it fails and the copy page names the missing secret key without revealing any secret value
 
+#### Scenario: Secret missing when the copy page opens
+
+- **GIVEN** the copy is configured and the server secrets hold no password for the writer account
+- **WHEN** a superadmin opens the copy page
+- **THEN** the page states that the copy database is not reachable and names the missing secret key without revealing any secret value
+
+### Requirement: Copy page states why the copy database cannot be read
+
+When the copy page cannot read the state of the copy database, it SHALL say so
+with the reason: for a failed connection, the reason the database client
+reports, which names the server, port, account or database involved; for an
+error of a query, only the error type, with the details in the log and never
+the text of the error. The page SHALL NOT show a password in either case.
+
+#### Scenario: Connection to the copy database fails
+
+- **GIVEN** the copy settings name a host or port where no server accepts the connection, a database the server does not have, or an account whose password the server refuses
+- **WHEN** a superadmin opens the copy page
+- **THEN** the page states that the copy database is not reachable with the reason the database client reports for that connection, without the password
+
+#### Scenario: Query on the copy database fails
+
+- **GIVEN** the connection to the copy database succeeds but a query reading the state of the copy fails
+- **WHEN** a superadmin opens the copy page
+- **THEN** the page states that the copy database is not reachable, names only the error type and shows no text of the error
+- **AND** a warning in the log records the error type and its SQLSTATE code
+
 ### Requirement: Job logs carry no production data
 
 Log entries written by copy jobs SHALL NOT contain values of production rows; a

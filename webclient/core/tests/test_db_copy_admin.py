@@ -259,6 +259,49 @@ class DbCopyAdminPageTest(SimpleTestCase):
         """Bez schémat čekajících na smazání stránka tabulku nevypíše."""
         self.assertNotIn('id="db-copy-leftovers"', self.call().content.decode())
 
+    def test_target_error_reason_is_translated_and_escaped(self):
+        """
+        Důvod, proč databázi kopie nelze přečíst, se ukáže přeložený a escapovaný.
+
+        Testy nemají přeložený katalog, takže ``translate_status_value`` dostane texty s parametry přímo.
+        Důvod nastavení ani spojení neukáže název třídy výjimky.
+        """
+        texts = {
+            "core.db_copy.failure.configuration": "Chyba nastavení: {detail}",
+            "core.db_copy.failure.connection": "Spojení selhalo: {detail}",
+            "core.db_copy.failure.unexpected": "Neočekávaná chyba ({error})",
+        }
+        secret_detail = "The server secret has no DB_COPY_PASS key for the copy writer account."
+        connection_detail = 'connection to server at "copy.internal.example", port 5432 failed: database "<x>" missing'
+        cases = (
+            ("core.db_copy.failure.configuration", {"detail": secret_detail}, f"Chyba nastavení: {secret_detail}"),
+            (
+                "core.db_copy.failure.connection",
+                {"detail": connection_detail},
+                "Spojení selhalo: connection to server at &quot;copy.internal.example&quot;, port 5432 failed: "
+                "database &quot;&lt;x&gt;&quot; missing",
+            ),
+            (
+                "core.db_copy.failure.unexpected",
+                {"error": "InvalidTextRepresentation"},
+                "Neočekávaná chyba (InvalidTextRepresentation)",
+            ),
+        )
+        for reason_id, params, shown in cases:
+            with self.subTest(reason=reason_id):
+                overview = {**OVERVIEW, "snapshots": [], "error": {"id": reason_id, "params": params}}
+                with (
+                    patch("core.db_copy.jobs.target_overview", return_value=overview),
+                    patch("core.utils._", side_effect=lambda text: texts.get(text, text)),
+                ):
+                    content = self.call().content.decode()
+                start = content.index('id="db-copy-target-error"')
+                notice = content[start : content.index("</p>", start)]
+                self.assertIn(f"core.templates.admin.db_copy.target_unavailable ({shown})", notice)
+                self.assertNotIn('"<x>"', content)
+                self.assertNotIn("CopyConfigurationError", notice)
+                self.assertNotIn("OperationalError", notice)
+
     def test_last_failure_and_warnings_are_translated(self):
         """Poslední selhání a upozornění se zobrazí přeložené přes ``translate_status_value``."""
         self.redis.set(

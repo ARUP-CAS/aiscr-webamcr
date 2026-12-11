@@ -15,7 +15,7 @@ from core.connectors import RedisConnector
 from core.db_copy import config, jobs, pipeline
 from core.tests.fake_redis import FakeRedis
 from django.db import OperationalError as DjangoOperationalError
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 from redis.exceptions import ConnectionError as RedisConnectionError
 
 SETTINGS = config.CopySettings(host="h", port=5432, name="d", user="u", reader_role="r")
@@ -344,6 +344,70 @@ class FailureLoggingTest(SimpleTestCase):
         with self.assertLogs("core.db_copy.jobs", level="ERROR") as logs:
             jobs._failure_reason(jobs.JOB_REFRESH, pipeline.CopyJobError("core.db_copy.failure.lock_lost"))
         self.assertIsNone(logs.records[0].cause)
+
+
+class TargetOverviewErrorTest(SimpleTestCase):
+    """Když databázi kopie nelze přečíst, přehled vrátí důvod pro stránku kopie místo názvu třídy výjimky."""
+
+    def assert_empty_overview(self, overview):
+        """
+        Ověří, že přehled bez přístupu k databázi kopie nemá průběžnou kopii, snapshoty ani zbylá schémata.
+
+        :param overview: Výsledek ``target_overview``.
+        """
+        self.assertEqual((overview["rolling"], overview["snapshots"], overview["leftovers"]), (None, [], []))
+
+    @override_settings(DB_COPY_PASS="")
+    def test_missing_secret_names_the_key(self):
+        """Chybějící heslo v secretu vrátí důvod chyby nastavení, který jmenuje klíč secretu, a nic se nepřipojí."""
+        with mock.patch.object(jobs.psycopg2, "connect") as connect:
+            overview = jobs.target_overview(SETTINGS)
+        connect.assert_not_called()
+        self.assertEqual(overview["error"]["id"], "core.db_copy.failure.configuration")
+        self.assertIn(config.SECRET_KEY_NAME, overview["error"]["params"]["detail"])
+        self.assert_empty_overview(overview)
+
+    @override_settings(DB_COPY_PASS="heslo")
+    def test_connection_error_shows_its_first_line(self):
+        """Chyba při otevírání spojení vrátí důvod spojení s prvním řádkem textu chyby, bez rady libpq."""
+        error = psycopg2.OperationalError(
+            'connection to server at "h", port 5432 failed: Connection refused\n'
+            "\tIs the server running on that host and accepting TCP/IP connections?\n"
+        )
+        with mock.patch.object(jobs.psycopg2, "connect", side_effect=error):
+            overview = jobs.target_overview(SETTINGS)
+        self.assertEqual(
+            overview["error"],
+            {
+                "id": "core.db_copy.failure.connection",
+                "params": {"detail": 'connection to server at "h", port 5432 failed: Connection refused'},
+            },
+        )
+        self.assert_empty_overview(overview)
+
+    @override_settings(DB_COPY_PASS="heslo")
+    def test_query_error_shows_only_its_type(self):
+        """Chyba dotazu vrátí jen typ chyby a zaloguje varování souhrnem; text chyby s hodnotou nikam neprojde."""
+        connection = mock.MagicMock()
+        error = psycopg2.errors.InvalidTextRepresentation('invalid input syntax for type integer: "TAJNA-HODNOTA"\n')
+        with (
+            mock.patch.object(jobs.psycopg2, "connect", return_value=connection),
+            mock.patch.object(jobs, "_schema_inventory", side_effect=error),
+            self.assertLogs("core.db_copy.jobs", level="WARNING") as logs,
+        ):
+            overview = jobs.target_overview(SETTINGS)
+        self.assertEqual(
+            overview["error"],
+            {"id": "core.db_copy.failure.unexpected", "params": {"error": "InvalidTextRepresentation"}},
+        )
+        self.assert_empty_overview(overview)
+        record = logs.records[0]
+        self.assertEqual((record.levelno, record.msg), (logging.WARNING, "core.db_copy.jobs.overview_failed"))
+        self.assertEqual(record.cause["type"], "InvalidTextRepresentation")
+        self.assertNotIn("TAJNA-HODNOTA", json.dumps(overview))
+        self.assertNotIn("TAJNA-HODNOTA", logging.Formatter().format(record))
+        self.assertNotIn("TAJNA-HODNOTA", json.dumps(record.cause))
+        connection.close.assert_called_once_with()
 
 
 class ReaderAccessFailureTest(SimpleTestCase):

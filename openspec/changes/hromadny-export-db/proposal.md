@@ -93,6 +93,11 @@ findings are fixed in this change, and the branch is merged with `test`, whose
 module documentation generator now removes pages without a source. See
 `design.md` (Context).
 
+Decided after the fifth implementation review (2026-12-11): following the
+[review comment on ARUP-CAS/aiscr-webamcr#4582](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4582#discussion_r4870613370),
+the copy page names why it cannot read the copy database, while a failed job's
+connection error keeps its existing reason. See `design.md` (D11).
+
 Out of scope:
 
 - Downloading a ZIP of CSV files in the bulk-import format (possible follow-up).
