@@ -2104,6 +2104,42 @@ class ReprezentativniBodTests(SimpleTestCase):
 #: Funkce příkazu ``aktualizuj_ruian_shp`` vracející dnešní datum (nahrazuje se v testech).
 _DNES_PRIKAZU = "heslar.management.commands.aktualizuj_ruian_shp._dnes"
 
+#: Modul příkazu ``aktualizuj_ruian_shp`` pro nahrazování jeho importů v testech.
+_PRIKAZ = "heslar.management.commands.aktualizuj_ruian_shp"
+
+
+def _ctverec_wkt(x0, y0, strana, *, pocatek=0):
+    """
+    Vrátí čtverec jako WKT MULTIPOLYGON v záporné EPSG:5514.
+
+    :param x0: Kladné X levého dolního rohu (posun od základního bodu).
+    :param y0: Kladné Y levého dolního rohu (posun od základního bodu).
+    :param strana: Délka strany v metrech.
+    :param pocatek: Index vrcholu, kterým prstenec začíná – tutéž hranici
+        tak jde zapsat různě, jako ji zapisují VFR a SHP.
+    :return: WKT čtverce.
+    """
+    body = _ctverec(-700000 - x0, -1100000 - y0, -strana)[:-1]
+    body = body[pocatek:] + body[:pocatek]
+    body.append(body[0])
+    return "MULTIPOLYGON(((" + ", ".join(f"{x} {y}" for x, y in body) + ")))"
+
+
+def _udalost_hranice(kod, wkt):
+    """
+    Vrátí událost změnového souboru s novou hranicí katastru.
+
+    :param kod: Kód katastru.
+    :param wkt: Nová hranice jako WKT.
+    :return: :class:`RuianChangeEvent` typu ``upsert``.
+    """
+    return RuianChangeEvent(
+        level=LEVEL_KATASTR,
+        event_type=EVENT_UPSERT,
+        kod=kod,
+        payload=RuianKatastrDTO(kod=kod, nazev=f"KÚ {kod}", okres_kod=1, hranice_wkt=wkt),
+    )
+
 
 class DatumSnapshotuTests(SimpleTestCase):
     """
@@ -2156,73 +2192,30 @@ class DatumSnapshotuTests(SimpleTestCase):
 
         self.assertEqual(self.command._datum_vygenerovani_shp(cesta), datetime.date(2026, 11, 10))
 
-    def test_valid_to_pozdejsi_nez_shp_se_odmitne(self):
+    def test_valid_to_pozdejsi_nez_den_vygenerovani_se_odmitne(self):
         """
-        Kotva ke dni vygenerování SHP (nebo později) se odmítne.
+        Kotva po dni vygenerování SHP se odmítne – pozdější změny archiv obsahovat nemůže.
 
-        Na testu kotva 12. 10. nad SHP vygenerovaným 12. 10. přeskočila
-        změnový soubor z 12. 10. a sousední katastry se pak překrývaly.
+        Platí i pro kotvu zadanou s ``--bez-overeni-obsahu``, kde se obsah
+        neporovnává.
         """
-        from pathlib import Path
-
         from django.core.management.base import CommandError
 
         cesta = self._shp_zip((2026, 8, 13, 20, 27, 14))
         with self.assertRaises(CommandError) as chyceno:
-            self.command._zkontroluj_valid_to(cesta, Path("/d/20260731_ST_UZSZ.xml.zip"), datetime.date(2026, 8, 13))
+            self.command._zkontroluj_valid_to(cesta, Path("/d/20260731_ST_UZSZ.xml.zip"), datetime.date(2026, 8, 14))
 
-        self.assertIn("nejvýš 2026-08-12", str(chyceno.exception))
+        self.assertIn("pozdější než den, kdy ČÚZK archiv vygeneroval", str(chyceno.exception))
 
-    def test_valid_to_den_pred_vygenerovanim_projde(self):
-        """Den před vygenerováním SHP je nejpozdější přípustná kotva."""
-        from pathlib import Path
+    def test_valid_to_v_den_vygenerovani_projde(self):
+        """
+        Den vygenerování SHP je přípustná kotva.
 
+        Archivy z 10. 11. a 9. 12. 2026 obsahovaly i změnový soubor téhož dne;
+        jestli ho obsahuje konkrétní archiv, rozhoduje určení kotvy podle obsahu.
+        """
         cesta = self._shp_zip((2026, 8, 13, 20, 27, 14))
-        self.command._zkontroluj_valid_to(cesta, Path("/d/20260731_ST_UZSZ.xml.zip"), datetime.date(2026, 8, 12))
-
-    def test_adresar_jen_upozorni(self):
-        """U rozbaleného adresáře datum zjistit nejde – jen upozornění, ne chyba."""
-        from pathlib import Path
-
-        self.command._zkontroluj_valid_to(
-            Path(tempfile.gettempdir()), Path("/d/20260731_ST_UZSZ.xml.zip"), datetime.date(2026, 8, 12)
-        )
-
-        self.assertIn("nejde zjistit datum vygenerování SHP", self.vystup.getvalue())
-
-    def test_bez_valid_to_se_kotva_odvodi_z_archivu(self):
-        """Bez ``--valid-to`` je kotvou den před vygenerováním ``1.zip``."""
-        cesta = self._shp_zip((2026, 10, 12, 20, 27, 6), (2026, 10, 12, 20, 31, 14))
-
-        with mock.patch(_DNES_PRIKAZU, return_value=datetime.date(2026, 10, 13)):
-            self.assertEqual(self.command._urci_valid_to(cesta, None), datetime.date(2026, 10, 11))
-        self.assertIn("kotva bude 2026-10-11", self.vystup.getvalue())
-
-    def test_bez_valid_to_kotva_mimo_retenci_se_odmitne(self):
-        """
-        Odvozená kotva, po které by denní sync navazoval souborem mimo retenci ČÚZK, se odmítne.
-
-        Typicky přebalený archiv se starými časy souborů – cron by dny po
-        takové kotvě už nestáhl a kotva by se nikdy neposunula. Prvním
-        potřebným souborem je den vygenerování archivu; ČÚZK drží soubory
-        staré 92 dnů, 93 dnů už ne.
-        """
-        from django.core.management.base import CommandError
-
-        vygenerovano = datetime.date(2026, 10, 12)
-        cesta = self._shp_zip((2026, 10, 12, 20, 27, 6))
-
-        for stari in (91, 92):
-            with self.subTest(stari=stari), mock.patch(
-                _DNES_PRIKAZU, return_value=vygenerovano + datetime.timedelta(days=stari)
-            ):
-                self.assertEqual(self.command._urci_valid_to(cesta, None), datetime.date(2026, 10, 11))
-        with mock.patch(_DNES_PRIKAZU, return_value=vygenerovano + datetime.timedelta(days=93)), self.assertRaises(
-            CommandError
-        ) as chyceno:
-            self.command._urci_valid_to(cesta, None)
-
-        self.assertIn("mimo retenci", str(chyceno.exception))
+        self.command._zkontroluj_valid_to(cesta, Path("/d/20260731_ST_UZSZ.xml.zip"), datetime.date(2026, 8, 13))
 
     def test_rucni_valid_to_mimo_retenci_se_odmitne(self):
         """
@@ -2244,32 +2237,105 @@ class DatumSnapshotuTests(SimpleTestCase):
                     self.command._zkontroluj_valid_to(shp, uzsz, datetime.date(2026, 8, 18))
                 self.assertIn("mimo retenci", str(chyceno.exception))
 
-    def test_zadane_valid_to_ma_prednost(self):
-        """Ručně zadaná kotva se použije, i když by šla odvodit (ověří ji až kontrola)."""
-        cesta = self._shp_zip((2026, 10, 12, 20, 27, 6))
+    def test_bez_valid_to_se_pouzije_kotva_podle_obsahu(self):
+        """Bez ``--valid-to`` je kotvou den určený podle obsahu SHP."""
+        self.assertEqual(self.command._vyber_kotvu(None, datetime.date(2026, 12, 9)), datetime.date(2026, 12, 9))
+        self.assertIn("Podle obsahu SHP bude kotva 2026-12-09", self.vystup.getvalue())
 
-        self.assertEqual(self.command._urci_valid_to(cesta, "2026-10-01"), datetime.date(2026, 10, 1))
+    def test_drivejsi_zadana_kotva_ma_prednost(self):
+        """Ručně zadaná kotva stejná nebo dřívější než určená se použije – dny navíc cron jen zopakuje."""
+        for zadana in (datetime.date(2026, 10, 2), datetime.date(2026, 9, 30)):
+            with self.subTest(zadana=zadana):
+                self.assertEqual(self.command._vyber_kotvu(zadana, datetime.date(2026, 10, 2)), zadana)
 
-    def test_bez_valid_to_u_adresare_se_odmitne(self):
-        """U rozbaleného adresáře datum odvodit nejde, ``--valid-to`` je pak povinné."""
-        from pathlib import Path
+    def test_pozdejsi_zadana_kotva_se_odmitne(self):
+        """
+        Ručně zadaná kotva pozdější než stav podle obsahu SHP se odmítne.
 
+        Přesně tahle chyba rozbila test: archiv vygenerovaný 12. 10. 2026
+        obsahoval změny jen do 2. 10., kotva 11. 10. přeskočila změny z 5.–10. 10.
+        """
         from django.core.management.base import CommandError
 
         with self.assertRaises(CommandError) as chyceno:
-            self.command._urci_valid_to(Path(tempfile.gettempdir()), None)
+            self.command._vyber_kotvu(datetime.date(2026, 10, 11), datetime.date(2026, 10, 2))
 
-        self.assertIn("zadejte proto --valid-to", str(chyceno.exception))
+        self.assertIn("obsahuje změny jen do 2026-10-02", str(chyceno.exception))
 
     def test_neplatny_format_valid_to_se_odmitne(self):
-        """Hodnota mimo ``YYYY-MM-DD`` se odmítne."""
+        """Hodnota mimo ``YYYY-MM-DD`` se odmítne, nezadaná hodnota ne."""
         from django.core.management.base import CommandError
 
-        cesta = self._shp_zip((2026, 10, 12, 20, 27, 6))
+        self.assertIsNone(self.command._parsuj_valid_to(None))
+        self.assertEqual(self.command._parsuj_valid_to("2026-10-01"), datetime.date(2026, 10, 1))
         # Prázdná hodnota (např. nenastavená proměnná shellu) se nebere jako nezadaná.
         for hodnota in ("12.10.2026", ""):
             with self.subTest(hodnota=hodnota), self.assertRaises(CommandError):
-                self.command._urci_valid_to(cesta, hodnota)
+                self.command._parsuj_valid_to(hodnota)
+
+    def test_kotva_podle_obsahu_stahuje_od_dne_vygenerovani(self):
+        """
+        Ověření stahuje změnové soubory od dne vygenerování zpět a vrátí den, jehož změny SHP obsahuje.
+
+        Den vygenerování má změnu, kterou SHP neobsahuje, předchozí den
+        změnu obsaženou – kotvou je předchozí den.
+        """
+        stazene = []
+
+        def stahni(den, adresar):
+            stazene.append(den)
+            return adresar / f"{den:%Y%m%d}.zip"
+
+        def udalosti(cesta):
+            if cesta.name.startswith("20261209"):
+                return [_udalost_hranice(1, _ctverec_wkt(0, 0, 9))]
+            return [_udalost_hranice(2, _ctverec_wkt(100, 0, 10))]
+
+        source = mock.Mock()
+        source.hranice_katastru.side_effect = lambda kody: {
+            k: v for k, v in {1: _ctverec_wkt(0, 0, 10), 2: _ctverec_wkt(100, 0, 10)}.items() if k in kody
+        }
+        with mock.patch(f"{_PRIKAZ}.download_change_file", side_effect=stahni), mock.patch(
+            f"{_PRIKAZ}.parse_changes", side_effect=udalosti
+        ), mock.patch(_DNES_PRIKAZU, return_value=datetime.date(2026, 12, 11)):
+            kotva = self.command._urci_kotvu_podle_obsahu(source, datetime.date(2026, 12, 9))
+
+        self.assertEqual(kotva, datetime.date(2026, 12, 8))
+        self.assertEqual(stazene, [datetime.date(2026, 12, 9), datetime.date(2026, 12, 8)])
+        self.assertIn("2026-12-09: v SHP 0, chybí 1 (např. KÚ 1)", self.vystup.getvalue())
+
+    def test_kotva_podle_obsahu_bez_dukazu_se_odmitne(self):
+        """Když SHP neobsahuje změny žádného dne v okně, sync se odmítne – kotvu nejde ověřit."""
+        from django.core.management.base import CommandError
+
+        with mock.patch(f"{_PRIKAZ}.download_change_file", return_value=None), self.assertRaises(
+            CommandError
+        ) as chyceno:
+            self.command._urci_kotvu_podle_obsahu(mock.Mock(), datetime.date(2026, 8, 31))
+
+        self.assertIn("SHP neobsahuje změny hranic katastrů ze žádného dne", str(chyceno.exception))
+
+    def test_selhani_stahovani_radi_rucni_kotvu(self):
+        """Selhání stažení změnového souboru skončí chybou s radou na ``--bez-overeni-obsahu``."""
+        from django.core.management.base import CommandError
+
+        with mock.patch(f"{_PRIKAZ}.download_change_file", side_effect=OSError("spojení odmítnuto")), self.assertRaises(
+            CommandError
+        ) as chyceno:
+            self.command._urci_kotvu_podle_obsahu(mock.Mock(), datetime.date(2026, 8, 31))
+
+        self.assertIn("--bez-overeni-obsahu", str(chyceno.exception))
+
+    def test_bez_overeni_obsahu_vyzaduje_valid_to(self):
+        """``--bez-overeni-obsahu`` bez ``--valid-to`` se odmítne dřív, než se otevřou vstupy."""
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+
+        adresar = Path(tempfile.gettempdir())
+        with self.assertRaises(CommandError) as chyceno:
+            call_command("aktualizuj_ruian_shp", shp=str(adresar), uzsz=str(adresar), bez_overeni_obsahu=True)
+
+        self.assertIn("vyžaduje --valid-to", str(chyceno.exception))
 
     def test_datum_se_vycte_z_nazvu(self):
         """Očekávaný tvar ``YYYYMMDD_ST_UZSZ.xml.zip``."""
@@ -2325,6 +2391,158 @@ class DatumSnapshotuTests(SimpleTestCase):
         self.command._zkontroluj_valid_to(
             Path("/d/neni_zip"), Path("/d/20260731_ST_UZSZ.xml.zip"), datetime.date(2026, 7, 31)
         )
+
+
+class KotvaPodleObsahuShpTests(SimpleTestCase):
+    """
+    Testy určení kotvy plného synchu podle obsahu SHP (:mod:`heslar.ruian_sync.kotva_shp`).
+
+    Z času souborů v ``1.zip`` stav dat poznat nejde: archiv vygenerovaný
+    12. 10. 2026 obsahoval změny jen do 2. 10., archivy z 10. 11. a 9. 12.
+    i změny téhož dne. Kotva se proto hledá porovnáním SHP se změnovými soubory.
+    """
+
+    def _urci(self, dny, shp, posledni_den=datetime.date(2026, 10, 12), okno_dnu=21):
+        """
+        Spustí :func:`urci_kotvu` nad připravenými změnovými soubory a hranicemi SHP.
+
+        :param dny: Den → seznam událostí; den, který chybí, nemá změnový soubor.
+        :param shp: Kód katastru → WKT hranice v SHP.
+        :param posledni_den: Den, od kterého se hledá zpět.
+        :param okno_dnu: Kolik dní nejvýš prohlédnout.
+        :return: Výsledek :class:`UrceniKotvy`.
+        """
+        from heslar.ruian_sync.kotva_shp import urci_kotvu
+
+        return urci_kotvu(
+            posledni_den,
+            dny.get,
+            lambda kody: {k: shp[k] for k in kody if k in shp},
+            okno_dnu=okno_dnu,
+        )
+
+    def test_shp_pozadu_kotvou_je_posledni_obsazeny_den(self):
+        """
+        Archiv pozadu za časem vygenerování: kotvou je poslední den, jehož změny obsahuje.
+
+        Odpovídá archivu z 12. 10. 2026 – změny z 5. 10. a pozdější v něm
+        nejsou, z 2. 10. ano. Dny bez souboru (víkend) kotvou nejsou.
+        """
+        d = datetime.date
+        dny = {
+            d(2026, 10, 12): [_udalost_hranice(1, _ctverec_wkt(0, 0, 11))],
+            d(2026, 10, 5): [_udalost_hranice(2, _ctverec_wkt(100, 0, 11))],
+            d(2026, 10, 2): [_udalost_hranice(3, _ctverec_wkt(200, 0, 10))],
+            d(2026, 10, 1): [_udalost_hranice(4, _ctverec_wkt(300, 0, 10))],
+        }
+        shp = {k: _ctverec_wkt(100 * (k - 1), 0, 10) for k in (1, 2, 3, 4)}
+
+        urceni = self._urci(dny, shp)
+
+        self.assertEqual(urceni.kotva, d(2026, 10, 2))
+        self.assertEqual([x.den for x in urceni.dny if x.chybi], [d(2026, 10, 12), d(2026, 10, 5)])
+        # Hledání skončí u prvního důkazu, 1. 10. se už nestahuje.
+        self.assertEqual(urceni.dny[-1].den, d(2026, 10, 2))
+
+    def test_shp_s_dnem_vygenerovani_je_kotvou_ten_den(self):
+        """Archiv obsahující i změny dne vygenerování (10. 11. a 9. 12. 2026) má kotvu v ten den."""
+        den = datetime.date(2026, 12, 9)
+        dny = {den: [_udalost_hranice(1, _ctverec_wkt(0, 0, 10, pocatek=2))]}
+
+        urceni = self._urci(dny, {1: _ctverec_wkt(0, 0, 10)}, posledni_den=den)
+
+        self.assertEqual(urceni.kotva, den)
+
+    def test_katastr_zmeneny_pozdeji_se_v_drivejsim_dni_neposuzuje(self):
+        """
+        Stav katastru v SHP určuje jeho nejpozdější změna, dřívější se neposuzuje.
+
+        Katastr 1 se změnil 2. 10. a znovu 6. 10.; SHP má verzi z 2. 10. Den
+        6. 10. proto chybí, ale 2. 10. se katastr 1 už nepočítá ani jako
+        chybějící (SHP ho má), ani jako důkaz – důkazem je katastr 2.
+        """
+        d = datetime.date
+        verze_2_10 = _ctverec_wkt(0, 0, 10)
+        dny = {
+            d(2026, 10, 6): [_udalost_hranice(1, _ctverec_wkt(0, 0, 12))],
+            d(2026, 10, 2): [_udalost_hranice(1, verze_2_10), _udalost_hranice(2, _ctverec_wkt(100, 0, 10))],
+        }
+        shp = {1: verze_2_10, 2: _ctverec_wkt(100, 0, 10)}
+
+        urceni = self._urci(dny, shp, posledni_den=d(2026, 10, 6))
+
+        self.assertEqual(urceni.kotva, d(2026, 10, 2))
+        self.assertEqual(urceni.dny[-1].obsazeno, 1)
+
+    def test_den_jen_s_pozdeji_zmenenymi_katastry_neni_dukaz(self):
+        """Den, ve kterém se posuzovat nemá co, kotvou není – hledá se dál zpět."""
+        d = datetime.date
+        dny = {
+            d(2026, 10, 6): [_udalost_hranice(1, _ctverec_wkt(0, 0, 12))],
+            d(2026, 10, 5): [_udalost_hranice(1, _ctverec_wkt(0, 0, 10))],
+            d(2026, 10, 2): [_udalost_hranice(2, _ctverec_wkt(100, 0, 10))],
+        }
+        shp = {1: _ctverec_wkt(0, 0, 12), 2: _ctverec_wkt(100, 0, 10)}
+
+        urceni = self._urci(dny, shp, posledni_den=d(2026, 10, 6))
+
+        self.assertEqual(urceni.kotva, d(2026, 10, 6))
+        dny[d(2026, 10, 6)] = [_udalost_hranice(1, _ctverec_wkt(0, 0, 13))]
+        self.assertEqual(self._urci(dny, shp, posledni_den=d(2026, 10, 6)).kotva, d(2026, 10, 2))
+
+    def test_den_s_castecne_obsazenymi_zmenami_neni_dukaz(self):
+        """Den, jehož změny SHP obsahuje jen zčásti, kotvou není – opakovat ho je bezpečné."""
+        d = datetime.date
+        dny = {
+            d(2026, 10, 6): [
+                _udalost_hranice(1, _ctverec_wkt(0, 0, 10)),
+                _udalost_hranice(2, _ctverec_wkt(100, 0, 11)),
+            ],
+            d(2026, 10, 5): [_udalost_hranice(3, _ctverec_wkt(200, 0, 10))],
+        }
+        shp = {k: _ctverec_wkt(100 * (k - 1), 0, 10) for k in (1, 2, 3)}
+
+        urceni = self._urci(dny, shp, posledni_den=d(2026, 10, 6))
+
+        self.assertEqual(urceni.kotva, d(2026, 10, 5))
+        self.assertEqual((urceni.dny[0].obsazeno, urceni.dny[0].chybi), (1, [2]))
+
+    def test_zanik_katastru(self):
+        """Zaniklý katastr je obsažen, když v SHP chybí; když v SHP je, změna chybí."""
+        den = datetime.date(2026, 11, 4)
+        dny = {den: [RuianChangeEvent(level=LEVEL_KATASTR, event_type=EVENT_DELETE, kod=7)]}
+
+        self.assertEqual(self._urci(dny, {}, posledni_den=den, okno_dnu=1).kotva, den)
+        self.assertIsNone(self._urci(dny, {7: _ctverec_wkt(0, 0, 10)}, posledni_den=den, okno_dnu=1).kotva)
+
+    def test_novy_katastr_chybejici_v_shp_neni_obsazen(self):
+        """Katastr s hranicí z delty, který v SHP vůbec není, je změna, kterou SHP neobsahuje."""
+        den = datetime.date(2026, 11, 4)
+        dny = {den: [_udalost_hranice(8, _ctverec_wkt(0, 0, 10))]}
+
+        urceni = self._urci(dny, {}, posledni_den=den, okno_dnu=1)
+
+        self.assertIsNone(urceni.kotva)
+        self.assertEqual(urceni.dny[0].chybi, [8])
+
+    def test_bez_souboru_v_okne_neni_kotva(self):
+        """Bez jediného změnového souboru v okně kotvu nic nedokládá."""
+        urceni = self._urci({}, {}, okno_dnu=3)
+
+        self.assertIsNone(urceni.kotva)
+        self.assertEqual(len(urceni.dny), 3)
+        self.assertIn("změnový soubor neexistuje", urceni.popis())
+
+    def test_shoda_hranic_nezavisi_na_zapisu(self):
+        """Tutéž hranici zapsanou od jiného vrcholu nebo s šumem pod milimetr bere jako shodnou."""
+        from heslar.ruian_sync.kotva_shp import hranice_se_shoduji
+
+        zaklad = _ctverec_wkt(0, 0, 10)
+        self.assertTrue(hranice_se_shoduji(zaklad, _ctverec_wkt(0, 0, 10, pocatek=3)))
+        self.assertTrue(hranice_se_shoduji(zaklad, _ctverec_wkt(0.0004, 0, 10)))
+        self.assertFalse(hranice_se_shoduji(zaklad, _ctverec_wkt(0, 0, 10.5)))
+        # Posun o 1 cm na straně 10 m dává rozdíl 0,2 m² – skutečná změna.
+        self.assertFalse(hranice_se_shoduji(zaklad, _ctverec_wkt(0.01, 0, 10)))
 
 
 class PollingProtokolTests(SimpleTestCase):

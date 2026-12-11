@@ -462,6 +462,32 @@ class ShpUzszSource(RuianSource):
             )
         return out
 
+    def hranice_katastru(self, kody: Iterable[int]) -> Dict[int, str]:
+        """
+        Vrátí hranice vybraných katastrů ze ``KATUZE_P.shp``.
+
+        Slouží k ověření kotvy podle obsahu SHP
+        (:func:`heslar.ruian_sync.kotva_shp.urci_kotvu`), které potřebuje jen
+        katastry změněné v několika denních souborech. Vrstva se projde celá,
+        geometrie se ale převádí jen u hledaných kódů, takže se do paměti
+        nenačítá všech 13 000 polygonů. Nepotřebuje ÚZSZ.
+
+        :param kody: Kódy hledaných katastrů.
+        :return: Kód → WKT MULTIPOLYGON v záporné EPSG:5514; kód, který ve
+            vrstvě není, ve výsledku chybí.
+        """
+        hledane = set(kody)
+        out: Dict[int, str] = {}
+        if not hledane:
+            return out
+        for feat in self._iter_shp_features("katastr"):
+            kod = self._safe_int(feat.get("KOD"))
+            if kod in hledane:
+                wkt = self._geom_to_multipolygon_wkt(feat.geom)
+                if wkt:
+                    out[kod] = wkt
+        return out
+
     # ------------------------------------------------------------------
     # SHP – iterace
     # ------------------------------------------------------------------
