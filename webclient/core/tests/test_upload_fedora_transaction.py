@@ -105,9 +105,9 @@ class HandleUploadTransakceTest(SimpleTestCase):
         """Transakce předaná k uzavření po commitu DB se neodvolá, i když odpověď není 200."""
 
         def handler(view):
-            soubor_instance = mock.Mock()
+            soubor_instance = mock.Mock(close_active_transaction_when_finished=False)
             view._close_transaction_after_commit(soubor_instance)
-            self.assertTrue(soubor_instance.close_active_transaction_when_finished)
+            self.assertIs(soubor_instance.close_active_transaction_when_finished, True)
             return JsonResponse({"error": "x"}, status=500)
 
         resp, tx = self._post(handler)
@@ -223,14 +223,16 @@ class UspesnyUploadPredaTransakciTest(SimpleTestCase):
         """
         Projde ``post()`` až po úspěšný konec ``handle_upload()`` s namockovanou Fedorou a modelem ``Soubor``.
 
-        Při každém ``save()`` záznamu ``Soubor`` zaznamená, zda už byla transakce předána k uzavření.
+        Při každém ``save()`` záznamu ``Soubor`` zaznamená dvojici (příznak předání na pohledu, příznak uzavření
+        na ukládaném ``Soubor``); příznak na ``Soubor`` je předvyplněn ``False``, aby šel ověřit cíl předání.
         """
         rep_bin_file = mock.Mock(sha_512="abc", size_mb=0.1, url_without_domain="/x", thumb_writes=[])
         predano_pri_ulozeni = []
         soubor_instance.nazev = "X-1-F001.pdf"
         soubor_instance.pk = 1
+        soubor_instance.close_active_transaction_when_finished = False
         soubor_instance.save.side_effect = lambda *args, **kw: predano_pri_ulozeni.append(
-            view.fedora_transaction_close_scheduled
+            (view.fedora_transaction_close_scheduled, soubor_instance.close_active_transaction_when_finished)
         )
         patches = [
             mock.patch("core.views.get_mime_safe_soubor_name", return_value="X-1-F001.pdf"),
@@ -266,15 +268,18 @@ class UspesnyUploadPredaTransakciTest(SimpleTestCase):
         return resp, tx, predano_pri_ulozeni
 
     def _assert_predano(self, view, resp, tx, soubor_instance, predano_pri_ulozeni):
-        """Ověří 200, předání transakce před posledním ``save()`` a to, že se transakce neodvolala."""
+        """
+        Ověří 200, žádný rollback a předání transakce ukládanému ``Soubor`` právě mezi prvním a posledním
+        ``save()``: dřívější předání by naplánovalo commit dvakrát, pozdější by ho nenaplánovalo vůbec.
+        """
         self.assertEqual(resp.status_code, 200)
-        self.assertTrue(view.fedora_transaction_close_scheduled)
-        self.assertTrue(soubor_instance.close_active_transaction_when_finished)
-        self.assertTrue(predano_pri_ulozeni[-1], "transakce musí být předána před posledním save()")
+        self.assertIs(view.fedora_transaction_close_scheduled, True)
+        self.assertIs(soubor_instance.close_active_transaction_when_finished, True)
+        self.assertEqual(predano_pri_ulozeni, [(False, False), (True, True)])
         tx.rollback_transaction.assert_not_called()
 
     def test_novy_soubor(self):
-        """``NewFileUploadView`` předá transakci k uzavření a neodvolá ji."""
+        """``NewFileUploadView`` předá transakci až před posledním uložením a neodvolá ji."""
         view = NewFileUploadView()
         soubor_instance = mock.Mock()
         with mock.patch.object(view, "_resolve_object_and_name", return_value=(mock.Mock(), "X-1-F001.pdf")):
@@ -288,7 +293,6 @@ class UspesnyUploadPredaTransakciTest(SimpleTestCase):
         with mock.patch.object(view, "_check_update_permissions", return_value=True):
             resp, tx, predano = self._post(view, soubor_instance, typ_vazby="dokument", ident_cely="X-1", file_id=1)
         self._assert_predano(view, resp, tx, soubor_instance, predano)
-        self.assertEqual(predano, [False, True])
 
 
 class PredaniTransakceSignalemTest(SimpleTestCase):
