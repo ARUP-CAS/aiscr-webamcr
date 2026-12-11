@@ -822,7 +822,10 @@ class BasePostUploadView(View):
     :ivar http_method_names: Povolené HTTP metody — pouze POST.
     :ivar source_url: Trasa uploadu odvozená z ``typ_vazby`` (``soubor/nahrat/<typ_vazby>/``); podle ní se volí
         whitelist MIME typů. Hodnotu zaslanou klientem server nepoužívá.
-    :ivar fedora_transaction: Instance transakce pro práci s Fedora repository.
+    :ivar fedora_transaction: Instance transakce pro práci s Fedora repository. Zakládá se až po úspěšné
+        validaci souboru, těsně před voláním ``handle_upload()``.
+    :ivar fedora_transaction_close_scheduled: ``True``, pokud ``handle_upload()`` předal transakci k uzavření
+        po commitu databáze (viz ``_close_transaction_after_commit()``); jinak ji ``post()`` odvolá.
     :ivar original_filename: Původní název nahrávaného souboru.
     """
 
@@ -836,12 +839,15 @@ class BasePostUploadView(View):
         - Kontroluje přítomnost souboru v requestu
         - Validuje MIME typ a detekuje šifrované soubory
         - Provádí antivirovou kontrolu obsahu
-        - Deleguje finální zpracování na potomky prostřednictvím handle_upload()
+        - Až po úspěšné validaci založí Fedora transakci a deleguje finální zpracování na potomky
+          prostřednictvím handle_upload()
+        - Pokud handle_upload() transakci nepředá k uzavření (chybová odpověď) nebo vyvolá výjimku,
+          provede rollback dosud aktivní transakce, aby ve Fedoře nezůstala viset otevřená
 
         Response Status Codes:
             200: Soubor byl úspěšně validován a zpracován
-            400: Validační chyba (chybějící soubor, šifrovaný, virus, neplatný MIME typ)
-            500: Neznámá chyba při zpracování
+            400: Validační chyba (šifrovaný soubor, virus, selhání antivirové kontroly, neplatný MIME typ)
+            500: Chybějící soubor v requestu nebo neznámá chyba při zpracování
 
         :param request: Parametr ``request`` předává se do volání ``warning()``, ``handle_upload()``, pracuje se s atributem ``FILES``, vstupuje do návratové hodnoty.
         :param args: Parametr ``args`` se předává do volání ``handle_upload()``, vstupuje do návratové hodnoty.
@@ -851,7 +857,6 @@ class BasePostUploadView(View):
         """
         # Whitelist MIME typů se volí podle trasy, ne podle hodnoty ``source-url`` zaslané klientem.
         self.source_url = f"soubor/nahrat/{kwargs.get('typ_vazby', '')}/"
-        self.fedora_transaction = FedoraTransaction()
         soubor: TemporaryUploadedFile = request.FILES.get("file")
         if not soubor:
             logger.error("core.views.post_upload.no_file")
@@ -884,7 +889,47 @@ class BasePostUploadView(View):
             help_translation = _("core.views.post_upload.antivirus_check.check_failed")
             return JsonResponse({"error": help_translation}, status=400)
         soubor.seek(0)
-        return self.handle_upload(request, soubor, soubor_data, *args, **kwargs)
+        # Transakce se zakládá až tady: validační větve výše ji nepotřebují a dřív ji nechávaly otevřenou.
+        self.fedora_transaction = FedoraTransaction()
+        self.fedora_transaction_close_scheduled = False
+        try:
+            response = self.handle_upload(request, soubor, soubor_data, *args, **kwargs)
+        except Exception:
+            # Výjimka vrátí DB transakci requestu, takže případně naplánovaný commit Fedory se neprovede.
+            self._rollback_unfinished_transaction()
+            raise
+        if not self.fedora_transaction_close_scheduled:
+            self._rollback_unfinished_transaction()
+        return response
+
+    def _close_transaction_after_commit(self, soubor_instance):
+        """
+        Předá Fedora transakci k uzavření po commitu databáze.
+
+        Nastaví na ``soubor_instance`` příznak, podle kterého signál po následném ``save()`` naplánuje
+        commit transakce, a zaznamená, že ``post()`` už transakci nemá odvolávat.
+
+        :param soubor_instance: Instance ``Soubor``, jejíž následné uložení uzavře aktivní transakci.
+        """
+        soubor_instance.close_active_transaction_when_finished = True
+        self.fedora_transaction_close_scheduled = True
+
+    def _rollback_unfinished_transaction(self):
+        """
+        Odvolá Fedora transakci uploadu, pokud je stále aktivní.
+
+        Chyba při rollbacku se jen zaloguje, aby nepřekryla původní odpověď nebo výjimku; neodvolaná
+        transakce ve Fedoře později vyprší.
+        """
+        if self.fedora_transaction.status != FedoraTransactionStatus.ACTIVE:
+            return
+        try:
+            self.fedora_transaction.rollback_transaction()
+        except FedoraError as err:
+            logger.warning(
+                "core.views.post_upload.rollback_failed",
+                extra={"transaction": self.fedora_transaction.uid, "error": err},
+            )
 
     def handle_upload(self, request, soubor, soubor_data, *args, **kwargs):
         """
@@ -893,6 +938,10 @@ class BasePostUploadView(View):
         Tato metoda musí být implementována potomky třídy. Je volána z post() metody
         po úspěšné validaci souboru (MIME typ, antivirus). Potomci zde implementují
         specifickou logiku pro nové nahrání nebo aktualizaci existujícího souboru.
+
+        Potomek pracuje s již založenou ``self.fedora_transaction``. Má-li se transakce commitnout, předá ji
+        před posledním ``save()`` záznamu ``Soubor`` přes ``_close_transaction_after_commit()``; jinak ji
+        ``post()`` po návratu odvolá, takže chybové větve rollback samy volat nemusí.
 
         :param request: Parametr ``request`` slouží jako vstup pro logiku funkce ``handle_upload``.
         :param soubor: Nahraný soubor z requestu připravený k uložení.
@@ -1065,7 +1114,7 @@ class NewFileUploadView(BasePostUploadView):
         response_data = self._append_rename_message(response_data, renamed, new_name)
         logger.debug("core.views.post_upload.end", extra={"pk": soubor_instance.pk})
         response_data["id"] = soubor_instance.pk
-        soubor_instance.close_active_transaction_when_finished = True
+        self._close_transaction_after_commit(soubor_instance)
         soubor_instance.save()
         SessionIdentifier(request).add_file_reference(soubor_instance.pk)
         return JsonResponse(response_data, status=200)
@@ -1095,7 +1144,6 @@ class NewFileUploadView(BasePostUploadView):
         # Kontrola platnosti typu vazby.
         action = action_map.get(typ_vazby)
         if action is None:
-            self.fedora_transaction.rollback_transaction()
             logger.error(
                 "core.views.post_upload.error.invalid_typ_vazby",
                 extra={"typ_vazby": typ_vazby, "ident_cely": ident_cely},
@@ -1117,7 +1165,6 @@ class NewFileUploadView(BasePostUploadView):
         elif typ_vazby in ("dokument", "model3d"):
             dokument = Dokument.objects.filter(ident_cely=ident_cely).first()
             if dokument and not typ_vazby_odpovida_dokumentu(dokument, typ_vazby):
-                self.fedora_transaction.rollback_transaction()
                 logger.warning(
                     "core.views.post_upload.error.typ_vazby_type_mismatch",
                     extra={"ident_cely": ident_cely, "typ_vazby": typ_vazby},
@@ -1133,7 +1180,6 @@ class NewFileUploadView(BasePostUploadView):
                 new_name = get_next_soubor_name(objekt, filename)
 
         if objekt is None:
-            self.fedora_transaction.rollback_transaction()
             logger.error(
                 "core.views.post_upload.error.object_does_not_exist_or_type_mismatch",
                 extra={"ident_cely": ident_cely, "typ_vazby": typ_vazby},
@@ -1145,7 +1191,6 @@ class NewFileUploadView(BasePostUploadView):
 
         if request.user.is_authenticated:
             if not check_permissions(action, request.user, objekt.ident_cely):
-                self.fedora_transaction.rollback_transaction()
                 logger.warning(
                     "core.views._resolve_object_and_name.permission_denied",
                     extra={"user": request.user.pk, "value": action, "ident_cely": ident_cely},
@@ -1153,7 +1198,6 @@ class NewFileUploadView(BasePostUploadView):
                 return JsonResponse({"error": str(PRISTUP_ZAKAZAN)}, status=403)
 
         if new_name is False:
-            self.fedora_transaction.rollback_transaction()
             # Nejvyšší suffix už nelze přidělit. Pokud jsou nižší sloty volné (vznikly přejmenováním
             # či smazáním), poradíme uživateli je uvolnit přejmenováním; jinak je záznam skutečně plný.
             free_suffixes = []
@@ -1229,7 +1273,6 @@ class UpdateExistingFileUploadView(LoginRequiredMixin, BasePostUploadView):
                 "core.views.post_upload.vazbar_error_update",
                 extra={"ident_cely": ident_cely, "typ_vazby": typ_vazby, "pk": file_id, "error": err},
             )
-            self.fedora_transaction.rollback_transaction()
             return JsonResponse({"error": SPATNY_ZAZNAM_SOUBOR_VAZBA}, status=400)
 
         soubor_instance: Soubor = get_object_or_404(Soubor, id=file_id)
@@ -1238,7 +1281,6 @@ class UpdateExistingFileUploadView(LoginRequiredMixin, BasePostUploadView):
         objekt = soubor_instance.vazba.navazany_objekt
         original_name = soubor.name
         if soubor_instance.vazba.typ_vazby is None:
-            self.fedora_transaction.rollback_transaction()
             logger.error("core.views.post_upload.error.no_vazba")
             return JsonResponse(
                 {"error": _("core.views.post_upload.error.no_vazba")},
@@ -1250,7 +1292,6 @@ class UpdateExistingFileUploadView(LoginRequiredMixin, BasePostUploadView):
         if len(mime_extensions) == 0:
             logger.debug("core.views.post_upload.check_mime_for_url.rejected", extra={"old": original_name})
             help_translation = _("core.views.post_upload.mime_rename_failed")
-            self.fedora_transaction.rollback_transaction()
             return JsonResponse({"error": f"{help_translation}"}, status=400)
         new_name = get_mime_safe_soubor_name(soubor_instance.nazev, soubor.name, mime_extensions)
         # Samotný převod přípony na malá písmena se uživateli jako přejmenování nehlásí.
@@ -1295,15 +1336,14 @@ class UpdateExistingFileUploadView(LoginRequiredMixin, BasePostUploadView):
             response_data = self._append_duplicate_message(response_data, duplikat)
             response_data = self._append_rename_message(response_data, renamed, new_name)
             response_data["id"] = soubor_instance.pk
-            soubor_instance.close_active_transaction_when_finished = True
+            self._close_transaction_after_commit(soubor_instance)
             soubor_instance.save()
             SessionIdentifier(request).add_file_reference(soubor_instance.pk)
             return JsonResponse(response_data, status=200)
-        else:
-            soubor_instance.close_active_transaction_when_finished = True
-            soubor_instance.save()
-            logger.error("core.views.post_upload.rep_bin_file_is_none")
-            return self._unknown_error_response()
+        # Soubor bez binárky ve Fedoře (``repository_uuid`` je prázdné) nebylo co aktualizovat: nic se neukládá
+        # a nepředaná transakce se v ``post()`` odvolá.
+        logger.error("core.views.post_upload.rep_bin_file_is_none")
+        return self._unknown_error_response()
 
     def _check_update_permissions(self, request, typ_vazby, ident_cely, file_id):
         """
@@ -1328,7 +1368,6 @@ class UpdateExistingFileUploadView(LoginRequiredMixin, BasePostUploadView):
         # Kontrola platnosti typu vazby.
         action = action_map.get(typ_vazby)
         if action is None:
-            self.fedora_transaction.rollback_transaction()
             logger.error(
                 "core.views.post_upload.error.invalid_typ_vazby_for_update",
                 extra={"typ_vazby": typ_vazby, "ident_cely": ident_cely, "pk": file_id},
@@ -1352,7 +1391,6 @@ class UpdateExistingFileUploadView(LoginRequiredMixin, BasePostUploadView):
 
         # Kontrola, zda byl objekt nalezen
         if objekt is None:
-            self.fedora_transaction.rollback_transaction()
             logger.error(
                 "core.views.post_upload.error.object_does_not_exist_or_type_mismatch_update",
                 extra={"ident_cely": ident_cely, "typ_vazby": typ_vazby, "pk": file_id},
@@ -1365,7 +1403,6 @@ class UpdateExistingFileUploadView(LoginRequiredMixin, BasePostUploadView):
         # Kontrola oprávnění pro autentifikované uživatele
         if request.user.is_authenticated:
             if not check_permissions(action, request.user, objekt.ident_cely):
-                self.fedora_transaction.rollback_transaction()
                 logger.warning(
                     "core.views._check_update_permissions.permission_denied",
                     extra={"user": request.user.pk, "value": action, "ident_cely": ident_cely, "pk": file_id},
