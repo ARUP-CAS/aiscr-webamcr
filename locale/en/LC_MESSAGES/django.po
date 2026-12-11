@@ -4499,19 +4499,25 @@ msgstr ""
 "The selected catalog may have changed. Reopen it from the catalog list "
 "before saving."
 
-#: core/message_constants.py:268
+#: core/message_constants.py:266
+msgid "core.message_constants.translationCatalogRevisionError.text"
+msgstr ""
+"The catalog was saved. Publishing the change to running processes failed. "
+"After resolving the issue, export the saved catalog and import it again."
+
+#: core/message_constants.py:269
 msgid "core.message_constants.applicationRestartError.text"
 msgstr "An error occurred while restarting the application."
 
-#: core/message_constants.py:269
+#: core/message_constants.py:270
 msgid "core.message_constants.applicationRestartSuccess.text"
 msgstr "The application has been successfully restarted."
 
-#: core/message_constants.py:272
+#: core/message_constants.py:273
 msgid "core.message.ZADOST_SMAZANI_UZIVATELE_SUCCESS.text"
 msgstr "Request for account deletion successfully sent."
 
-#: core/message_constants.py:276
+#: core/message_constants.py:277
 msgid "common.message.CHYBA_SPOJENI_REPOZITAR.text"
 msgstr ""
 "An error occurred while communicating with the repository. If the problem "

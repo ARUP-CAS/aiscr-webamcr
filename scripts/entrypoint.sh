@@ -138,6 +138,18 @@ for lang_item in "${languages[@]}"; do
   find "${code_locale}" -mindepth 1 -maxdepth 1 -type f -delete
 done
 
+# Notify running processes after both compiled catalogs have been installed.
+python3 - "${volume_locale_root}" <<'PY'
+import sys
+
+from core.translation import publish_catalog_revision
+
+try:
+    publish_catalog_revision(sys.argv[1])
+except OSError as error:
+    print(f"Warning: translation catalog revision publication failed after installation ({error})", file=sys.stderr)
+PY
+
 python3 manage.py send_test_emails
 
 python3 manage.py clear_maintenance_cache

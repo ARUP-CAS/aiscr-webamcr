@@ -759,9 +759,16 @@ Třídy
 
    **Metody:**
 
+   .. py:method:: _publish_saved_catalog()
+
+      Oznámí dokončený zápis, pokud nelze potvrdit shodu překladů a revize před uložením a po něm.
+
+      :param request: Požadavek, který Rosetta předala se signálem ``post_save``.
+      :param kwargs: Další argumenty signálu Rosetty.
+
    .. py:method:: post()
 
-      Předá Rosettě úpravy katalogu, pokud odpovídá cíli zobrazeného formuláře.
+      Zaznamená revizi a překlady před úpravou katalogu a po potvrzení Rosetty posoudí jejich změnu.
 
       :param request: Požadavek s úpravami překladu.
       :param args: Poziční argumenty předané pohledu Rosetty.
