@@ -222,6 +222,21 @@ def get_test_env():
 
 
 @register.simple_tag
+def nahled_velky_pristupny(user, typ_vazby, ident_cely):
+    """
+    Zjistí, zda smí uživatel zobrazit velký náhled souboru záznamu.
+
+    :param user: Uživatel, pro kterého se oprávnění vyhodnocuje (neověřený uživatel nemá přístup).
+    :param typ_vazby: Typ vazby souboru (``dokument``, ``model3d``, ``pas`` nebo ``projekt``).
+    :param ident_cely: Identifikátor nadřazeného záznamu.
+    :return: ``True``, pokud je velký náhled přístupný.
+    """
+    from core.models import check_nahled_permissions
+
+    return check_nahled_permissions(typ_vazby, True, user, ident_cely)
+
+
+@register.simple_tag
 def soubor_nahled_url(soubor, typ_vazby, ident_cely):
     """
     Vrátí verzovanou URL malého náhledu souboru (viz ``Soubor.thumbnail_url``).

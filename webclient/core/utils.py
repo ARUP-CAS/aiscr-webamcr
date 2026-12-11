@@ -1354,6 +1354,34 @@ class TwoQueryPaginator(Paginator):
         return self._get_page(page_qs, number, self)
 
 
+def render_nahled_html(thumbnail_url, thumbnail_large_url, velky_pristupny):
+    """
+    Vykreslí HTML malého náhledu souboru v tabulce.
+
+    Pokud je velký náhled uživateli nepřístupný, náhled se nedá otevřít v modalu; zobrazí se přes něj ikona
+    zákazu a tooltip s informací, že je náhled nepřístupný.
+
+    :param thumbnail_url: URL malého náhledu.
+    :param thumbnail_large_url: URL velkého náhledu otevíraného v modalu.
+    :param velky_pristupny: ``True``, pokud uživatel smí zobrazit velký náhled.
+    :return: HTML řetězec s náhledem.
+    """
+    if velky_pristupny:
+        return format_html(
+            '<img src="{}" class="image-nahled" data-bs-toggle="modal" data-bs-target="#soubor-modal" '
+            'loading="lazy" data-fullsrc="{}" style="opacity:0" onload="this.style.opacity=100">',
+            thumbnail_url,
+            thumbnail_large_url,
+        )
+    return format_html(
+        '<span class="app-nahled-wrap" title="{}"><img src="{}" class="image-nahled image-nahled-blokovan" '
+        'loading="lazy" style="opacity:0" onload="this.style.opacity=100">'
+        '<span class="material-icons app-nahled-block" aria-hidden="true">block</span></span>',
+        _("core.nahled.nepristupny.tooltip"),
+        thumbnail_url,
+    )
+
+
 class SearchTable(ColumnShiftTableBootstrap4):
     """
     Základní setup pro tabulky používané v aplikaci.

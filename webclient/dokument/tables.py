@@ -1,15 +1,27 @@
 import logging
 
 import django_tables2 as tables
-from core.models import Soubor, prvni_soubor_dle_nazvu
-from core.utils import SearchTable
+from core.models import Soubor, check_nahled_permissions, prvni_soubor_dle_nazvu
+from core.utils import SearchTable, render_nahled_html
 from django.urls import reverse
-from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
 
 from .models import Dokument
 
 logger = logging.getLogger(__name__)
+
+
+def _velky_nahled_pristupny(table, typ_vazby, record):
+    """
+    Zjistí, zda smí uživatel tabulky zobrazit velký náhled záznamu.
+
+    :param table: Tabulka; uživatel se bere z ``table.request`` (nastavuje ho ``RequestConfig``).
+    :param typ_vazby: Typ vazby souboru (``dokument`` nebo ``model3d``).
+    :param record: Záznam dokumentu v řádku tabulky.
+    :return: ``True``, pokud je velký náhled přístupný; bez požadavku (např. při exportu) ``False``.
+    """
+    user = getattr(getattr(table, "request", None), "user", None)
+    return check_nahled_permissions(typ_vazby, True, user, record.ident_cely)
 
 
 class Model3DTable(SearchTable):
@@ -123,11 +135,10 @@ class Model3DTable(SearchTable):
                     soubor.id,
                 ),
             )
-            return format_html(
-                '<img src="{}" class="image-nahled" data-bs-toggle="modal" data-bs-target="#soubor-modal" loading="lazy" data-fullsrc="{}" '
-                'style="opacity:0" onload="this.style.opacity=100">',
+            return render_nahled_html(
                 thumbnail_url,
                 thumbnail_large_url,
+                _velky_nahled_pristupny(self, "model3d", record),
             )
         return ""
 
@@ -270,11 +281,10 @@ class DokumentTable(SearchTable):
                     soubor.id,
                 ),
             )
-            return format_html(
-                '<img src="{}" class="image-nahled" data-bs-toggle="modal" data-bs-target="#soubor-modal" '
-                'loading="lazy" data-fullsrc="{}" style="opacity:0" onload="this.style.opacity=100">',
+            return render_nahled_html(
                 thumbnail_url,
                 thumbnail_large_url,
+                _velky_nahled_pristupny(self, "dokument", record),
             )
         return ""
 

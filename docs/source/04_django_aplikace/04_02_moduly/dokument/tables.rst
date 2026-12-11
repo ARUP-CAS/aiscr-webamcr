@@ -54,3 +54,15 @@ Třídy
       :param args: Parametr ``args`` se předává do volání ``__init__()``.
       :param kwargs: Parametr ``kwargs`` se předává do volání ``__init__()``.
 
+
+Funkce
+------
+
+.. py:function:: _velky_nahled_pristupny(table, typ_vazby, record)
+
+   Zjistí, zda smí uživatel tabulky zobrazit velký náhled záznamu.
+
+   :param table: Tabulka; uživatel se bere z ``table.request`` (nastavuje ho ``RequestConfig``).
+   :param typ_vazby: Typ vazby souboru (``dokument`` nebo ``model3d``).
+   :param record: Záznam dokumentu v řádku tabulky.
+   :return: ``True``, pokud je velký náhled přístupný; bez požadavku (např. při exportu) ``False``.

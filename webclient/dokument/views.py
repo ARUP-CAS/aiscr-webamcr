@@ -53,7 +53,7 @@ from core.message_constants import (
     ZAZNAM_USPESNE_VYTVOREN,
 )
 from core.models import Permissions as p
-from core.models import Soubor, check_permissions, soubor_nazev_razeni_klic
+from core.models import Soubor, check_nahled_permissions, check_permissions, soubor_nazev_razeni_klic
 from core.repository_connector import FedoraError, FedoraRepositoryConnector, FedoraTransaction
 from core.translation import format_message
 from core.utils import TwoQueryPaginator, get_3d_from_envelope, hodnota_pro_log
@@ -2533,7 +2533,8 @@ def get_detail_template_shows(dokument, user):
     if "3D" in dokument.ident_cely:
         show_edit = check_permissions(p.actionChoices.model_edit, user, dokument.ident_cely)
         soubor_stahnout_dokument = check_permissions(p.actionChoices.soubor_stahnout_model3d, user, dokument.ident_cely)
-        soubor_nahled = check_permissions(p.actionChoices.soubor_nahled_model3d, user, dokument.ident_cely)
+        soubor_nahled = check_nahled_permissions("model3d", False, user, dokument.ident_cely)
+        soubor_nahled_velky = check_nahled_permissions("model3d", True, user, dokument.ident_cely)
         soubor_smazat = check_permissions(p.actionChoices.soubor_smazat_model3d, user, dokument.ident_cely)
         soubor_nahradit = check_permissions(p.actionChoices.soubor_nahradit_model3d, user, dokument.ident_cely)
         soubor_prejmenovat = check_permissions(p.actionChoices.soubor_prejmenovat_model3d, user, dokument.ident_cely)
@@ -2543,7 +2544,8 @@ def get_detail_template_shows(dokument, user):
         soubor_stahnout_dokument = check_permissions(
             p.actionChoices.soubor_stahnout_dokument, user, dokument.ident_cely
         )
-        soubor_nahled = check_permissions(p.actionChoices.soubor_nahled_dokument, user, dokument.ident_cely)
+        soubor_nahled = check_nahled_permissions("dokument", False, user, dokument.ident_cely)
+        soubor_nahled_velky = check_nahled_permissions("dokument", True, user, dokument.ident_cely)
         soubor_smazat = check_permissions(p.actionChoices.soubor_smazat_dokument, user, dokument.ident_cely)
         soubor_nahradit = check_permissions(p.actionChoices.soubor_nahradit_dokument, user, dokument.ident_cely)
         soubor_prejmenovat = check_permissions(p.actionChoices.soubor_prejmenovat_dokument, user, dokument.ident_cely)
@@ -2564,6 +2566,7 @@ def get_detail_template_shows(dokument, user):
         "nalez_smazat": check_permissions(p.actionChoices.nalez_smazat_dokument, user, dokument.ident_cely),
         "soubor_stahnout": soubor_stahnout_dokument,
         "soubor_nahled": soubor_nahled,
+        "soubor_nahled_velky": soubor_nahled_velky,
         "soubor_smazat": soubor_smazat,
         "soubor_nahradit": soubor_nahradit,
         "soubor_prejmenovat": soubor_prejmenovat,
@@ -2944,7 +2947,7 @@ def get_dokument_table_row(request):
 
         :return: Vrací výsledek volání ``HttpResponse()``.
     """
-    context = {"d": Dokument.objects.get(id=request.GET.get("id", "")), "prefix": "modaldoc"}
+    context = {"d": Dokument.objects.get(id=request.GET.get("id", "")), "prefix": "modaldoc", "user": request.user}
     return HttpResponse(render_to_string("dokument/dokument_table_row.html", context))
 
 
@@ -2978,6 +2981,7 @@ def get_dokument_table_row_vratit(request):
         "d": dokument,
         "form": form,
         "prefix": "modaldoc",
+        "user": request.user,
     }
     return HttpResponse(render_to_string("dokument/dokument_table_row.html", context))
 
@@ -3265,6 +3269,7 @@ class DokumentyAzTableView(LoginRequiredMixin, View):
             "zaznam": zaznam,
             "type": typ_vazby,
             "prefix": "doc",
+            "user": request.user,
         }
         logger.debug(context)
         return HttpResponse(render_to_string("dokument/dokument_table_only.html", context))

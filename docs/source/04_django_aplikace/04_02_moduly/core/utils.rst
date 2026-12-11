@@ -565,6 +565,18 @@ Funkce
 
    :return: Vrací výsledek volání ``str()``.
 
+.. py:function:: render_nahled_html(thumbnail_url, thumbnail_large_url, velky_pristupny)
+
+   Vykreslí HTML malého náhledu souboru v tabulce.
+
+   Pokud je velký náhled uživateli nepřístupný, náhled se nedá otevřít v modalu; zobrazí se přes něj ikona
+   zákazu a tooltip s informací, že je náhled nepřístupný.
+
+   :param thumbnail_url: URL malého náhledu.
+   :param thumbnail_large_url: URL velkého náhledu otevíraného v modalu.
+   :param velky_pristupny: ``True``, pokud uživatel smí zobrazit velký náhled.
+   :return: HTML řetězec s náhledem.
+
 .. py:function:: find_pos_with_backup(lang, project_apps, django_apps, third_party_apps)
 
    scans a couple possible repositories of gettext catalogs for the given

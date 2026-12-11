@@ -1914,6 +1914,43 @@ def check_permissions(action, user, ident=None, skip_status=False):
     return True
 
 
+NAHLED_MALY_ROUTE = "soubor/stahnout-nahled/<str:typ_vazby>/<str:ident_cely>/<int:pk>"
+NAHLED_VELKY_ROUTE = "soubor/stahnout-nahled-velky/<str:typ_vazby>/<str:ident_cely>/<int:pk>"
+
+
+def check_nahled_permissions(typ_vazby, velky, user, ident=None):
+    """
+    Ověří oprávnění k malému nebo velkému náhledu souboru podle trasy, ne jen podle názvu akce.
+
+    Malý a velký náhled sdílejí název akce (např. ``soubor_nahled_dokument``), ale mají různé řádky matice
+    oprávnění: velký náhled je omezený přístupností, malý ne. ``check_permissions`` by řádky smísil, proto se
+    zde filtruje i podle trasy. Řádek bez omezení se při importu matice nevytváří, takže chybějící pravidlo
+    pro trasu znamená povoleno (stejně jako v ``PermissionMiddleware``).
+
+    :param typ_vazby: Typ vazby souboru (``dokument``, ``model3d``, ``pas`` nebo ``projekt``).
+    :param velky: ``True`` pro velký náhled, ``False`` pro malý.
+    :param user: Uživatel, pro kterého se oprávnění vyhodnocuje.
+    :param ident: Identifikátor záznamu, ke kterému soubor patří.
+    :return: ``True``, pokud uživatel smí daný náhled zobrazit.
+    """
+    action = {
+        "dokument": Permissions.actionChoices.soubor_nahled_dokument,
+        "model3d": Permissions.actionChoices.soubor_nahled_model3d,
+        "pas": Permissions.actionChoices.soubor_nahled_pas,
+        "projekt": Permissions.actionChoices.soubor_nahled_projekt,
+    }.get(typ_vazby)
+    if action is None or not getattr(user, "is_authenticated", False):
+        return False
+    permission_set = Permissions.objects.filter(
+        main_role=user.hlavni_role,
+        action=action,
+        address_in_app=NAHLED_VELKY_ROUTE if velky else NAHLED_MALY_ROUTE,
+    )
+    if not permission_set.exists():
+        return True
+    return any(p.check_concrete_permission(user, ident) for p in permission_set)
+
+
 class PermissionsSkip(models.Model):
     """Implementuje komponentu ``PermissionsSkip`` v rámci aplikace."""
 

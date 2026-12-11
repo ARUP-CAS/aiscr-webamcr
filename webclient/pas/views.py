@@ -47,7 +47,7 @@ from core.message_constants import (
     ZAZNAM_USPESNE_VYTVOREN,
 )
 from core.models import Permissions as p
-from core.models import Soubor, check_permissions, soubor_nazev_razeni_klic
+from core.models import Soubor, check_nahled_permissions, check_permissions, soubor_nazev_razeni_klic
 from core.repository_connector import (
     FedoraError,
     FedoraRepositoryConnector,
@@ -1684,7 +1684,8 @@ def get_detail_template_shows(sn, user):
         "presunout": check_presun_permission(user, sn),
         "ulozeni_edit": check_permissions(p.actionChoices.pas_ulozeni_edit, user, sn.ident_cely),
         "soubor_stahnout": check_permissions(p.actionChoices.soubor_stahnout_pas, user, sn.ident_cely),
-        "soubor_nahled": check_permissions(p.actionChoices.soubor_nahled_pas, user, sn.ident_cely),
+        "soubor_nahled": check_nahled_permissions("pas", False, user, sn.ident_cely),
+        "soubor_nahled_velky": check_nahled_permissions("pas", True, user, sn.ident_cely),
         "soubor_smazat": check_permissions(p.actionChoices.soubor_smazat_pas, user, sn.ident_cely),
         "soubor_nahradit": check_permissions(p.actionChoices.soubor_nahradit_pas, user, sn.ident_cely),
         "soubor_prejmenovat": check_permissions(p.actionChoices.soubor_prejmenovat_pas, user, sn.ident_cely),

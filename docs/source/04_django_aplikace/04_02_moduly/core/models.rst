@@ -552,3 +552,18 @@ Funkce
    :param skip_status: Pokud ``True``, přeskočí stavovou podmínku při vyhodnocení konkrétního oprávnění.
 
    :return: Vrací ``True`` nebo ``False`` podle vyhodnocení podmínek.
+
+.. py:function:: check_nahled_permissions(typ_vazby, velky, user, ident)
+
+   Ověří oprávnění k malému nebo velkému náhledu souboru podle trasy, ne jen podle názvu akce.
+
+   Malý a velký náhled sdílejí název akce (např. ``soubor_nahled_dokument``), ale mají různé řádky matice
+   oprávnění: velký náhled je omezený přístupností, malý ne. ``check_permissions`` by řádky smísil, proto se
+   zde filtruje i podle trasy. Řádek bez omezení se při importu matice nevytváří, takže chybějící pravidlo
+   pro trasu znamená povoleno (stejně jako v ``PermissionMiddleware``).
+
+   :param typ_vazby: Typ vazby souboru (``dokument``, ``model3d``, ``pas`` nebo ``projekt``).
+   :param velky: ``True`` pro velký náhled, ``False`` pro malý.
+   :param user: Uživatel, pro kterého se oprávnění vyhodnocuje.
+   :param ident: Identifikátor záznamu, ke kterému soubor patří.
+   :return: ``True``, pokud uživatel smí daný náhled zobrazit.
