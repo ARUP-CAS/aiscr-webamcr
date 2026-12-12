@@ -10,7 +10,7 @@ ALLOWED_HOSTS = ["*"]
 import sys
 
 # Na vývojovém prostředí sdílí Fedora stroj s aplikací, proto méně vláken než výchozích 20.
-FEDORA_IMPORT_WORKERS = int(get_secret("FEDORA_IMPORT_WORKERS", 10))
+FEDORA_IMPORT_WORKERS = get_positive_int_secret("FEDORA_IMPORT_WORKERS", 10)
 if "test" in sys.argv:
     FEDORA_IMPORT_WORKERS = 1
 

@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+import warnings
 from pathlib import Path
 
 from core.message_constants import AUTOLOGOUT_AFTER_LOGOUT
@@ -41,6 +42,28 @@ def get_secret(setting, default_value=None):
             return secrets.get(setting, default_value)
     else:
         return secrets.get(setting, "X")
+
+
+def get_positive_int_secret(setting, default_value):
+    """
+    Vrací kladné celé číslo ze secrets, při chybějící nebo neplatné hodnotě výchozí hodnotu.
+
+    Prázdná, nečíselná, nulová nebo záporná hodnota nezastaví načtení settings (a tím start všech služeb):
+    vypíše se varování a použije se ``default_value``.
+
+    :param setting: Název klíče v secrets.
+    :param default_value: Kladné celé číslo použité při chybějící nebo neplatné hodnotě.
+    :return: Hodnota klíče převedená na ``int`` nebo ``default_value``.
+    """
+    value = get_secret(setting, default_value)
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        number = 0
+    if isinstance(value, bool) or number < 1:
+        warnings.warn(f"{setting}={value!r} is not a positive integer, using {default_value}", stacklevel=2)
+        return default_value
+    return number
 
 
 # Sdílený přepínač síťových integračních testů; výchozí stav je vypnuto.
@@ -731,15 +754,17 @@ FEDORA_GET_READ_TIMEOUT = float(get_secret("FEDORA_GET_READ_TIMEOUT", 60))
 FEDORA_CONTENT_READ_TIMEOUT = float(get_secret("FEDORA_CONTENT_READ_TIMEOUT", 600))
 # Počet vláken, která v importu dat souběžně zapisují metadata do Fedory. Každé vlákno drží
 # vlastní spojení do PostgreSQL, import tedy potřebuje až FEDORA_IMPORT_WORKERS + 1 spojení.
-# Hodnota 1 zapisuje záznamy postupně v hlavním vlákně jako dřív. Testy běží vždy s 1: vlákna
-# mají vlastní DB spojení a neviděla by data nepotvrzené testovací transakce.
-FEDORA_IMPORT_WORKERS = int(get_secret("FEDORA_IMPORT_WORKERS", 20))
+# Hodnota 1 zapisuje záznamy postupně v hlavním vlákně jako dřív. Testy běží vždy s 1: vlákna mají vlastní
+# DB spojení a neviděla by data nepotvrzené testovací transakce. Neplatná hodnota (prázdná, nečíselná,
+# menší než 1) start nezastaví, nahradí se výchozí s varováním (``get_positive_int_secret``), stejně
+# u FEDORA_IMPORT_FILE_WORKERS.
+FEDORA_IMPORT_WORKERS = get_positive_int_secret("FEDORA_IMPORT_WORKERS", 20)
 if "test" in sys.argv:
     FEDORA_IMPORT_WORKERS = 1
 # Počet vláken, která v importu dat souběžně nahrávají soubory do Fedory (vlákno zpracuje všechny soubory
 # jednoho vlastníka) a pak obnovují metadata dotčených záznamů. Každé vlákno drží celý nahrávaný soubor
 # v paměti a vlastní spojení do PostgreSQL. Hodnota 1 nahrává soubory postupně v hlavním vlákně jako dřív.
-FEDORA_IMPORT_FILE_WORKERS = int(get_secret("FEDORA_IMPORT_FILE_WORKERS", 4))
+FEDORA_IMPORT_FILE_WORKERS = get_positive_int_secret("FEDORA_IMPORT_FILE_WORKERS", 4)
 if "test" in sys.argv:
     FEDORA_IMPORT_FILE_WORKERS = 1
 
