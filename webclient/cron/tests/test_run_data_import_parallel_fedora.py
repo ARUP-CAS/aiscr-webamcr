@@ -54,6 +54,22 @@ class _SynchronousExecutor:
         """
 
 
+def synchronous_run_parallel_patches():
+    """
+    Vrátí patche, se kterými paralelní větev ``run_parallel`` běží synchronně v hlavním vlákně.
+
+    Úlohy tak vidí data nepotvrzené testovací transakce. Do exekutoru se najednou odešle nejvýš jedna
+    úloha na vlákno (``_QUEUED_PER_WORKER = 1``), takže po chybě nebo zastavení zbývají nespuštěné úlohy.
+
+    :return: Seznam patchů pro ``extra_patches`` importního běhu.
+    """
+    return [
+        patch("core.fedora_parallel.ThreadPoolExecutor", _SynchronousExecutor),
+        patch("core.fedora_parallel.connections"),
+        patch("core.fedora_parallel._QUEUED_PER_WORKER", 1),
+    ]
+
+
 @override_settings(FEDORA_IMPORT_WORKERS=2)
 class RunDataImportParallelFedoraTest(RunDataImportMapperTestBase):
     """Paralelní Fedora fáze zachová výsledky cílů, zastavení i samostatnou transakci linku."""
@@ -72,12 +88,7 @@ class RunDataImportParallelFedoraTest(RunDataImportMapperTestBase):
         :param kwargs: Parametry předané ``run_import_records``.
         :return: Testovací Redis po importu.
         """
-        extra_patches = [
-            patch("core.fedora_parallel.ThreadPoolExecutor", _SynchronousExecutor),
-            patch("core.fedora_parallel.connections"),
-            patch("core.fedora_parallel._QUEUED_PER_WORKER", 1),
-            *kwargs.pop("extra_patches", []),
-        ]
+        extra_patches = [*synchronous_run_parallel_patches(), *kwargs.pop("extra_patches", [])]
         fake_redis, _ = self.run_import_records(
             FILE_KEY, self._three_fedora_payloads(), extra_patches=extra_patches, **kwargs
         )

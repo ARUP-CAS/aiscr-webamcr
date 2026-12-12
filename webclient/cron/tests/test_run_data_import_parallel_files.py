@@ -12,7 +12,7 @@ from core.constants import IMPORT
 from core.tests.fake_redis import FakeRedis
 from cron.tests import test_run_data_import_soubor as soubor_tests
 from cron.tests._run_data_import_mapper_base import JOB_ID, RunDataImportMapperTestBase
-from cron.tests.test_run_data_import_parallel_fedora import _SynchronousExecutor
+from cron.tests.test_run_data_import_parallel_fedora import synchronous_run_parallel_patches
 from django.test import override_settings
 from historie.models import Historie
 
@@ -40,12 +40,7 @@ class RunDataImportParallelFilesTest(RunDataImportMapperTestBase):
         :param kwargs: Parametry předané ``run_import_records``.
         :return: Testovací Redis po importu.
         """
-        extra_patches = [
-            patch("core.fedora_parallel.ThreadPoolExecutor", _SynchronousExecutor),
-            patch("core.fedora_parallel.connections"),
-            patch("core.fedora_parallel._QUEUED_PER_WORKER", 1),
-            *kwargs.pop("extra_patches", []),
-        ]
+        extra_patches = [*synchronous_run_parallel_patches(), *kwargs.pop("extra_patches", [])]
         fake_redis, _ = self._run_soubor_import(payloads, extra_patches=extra_patches, **kwargs)
         return fake_redis
 
