@@ -19,7 +19,7 @@ See proposal.md (Why) for motivation and `specs/data-import-fedora-sync/spec.md`
   All of this runs in one transaction. Two such transactions committing at once can deadlock on Fedora's containment index (FCREPO-4109, observed in the `generate_metadata_fast` run of #3967). That command fixed it by creating the link in its own transaction (`create_member_link`).
 - **Two model paths build the connector:** `ModelWithMetadata.save_metadata` (`xml_generator/models.py:226`) uses `self.skip_container_check`, and `User.save_metadata` (`uzivatel/models.py:426`) uses `skip_container_check=False`. Both must support the link deferral.
 - **PERF4:** `run_data_import` runs under `@defer_digiarchiv_update()`, which is a `ContextVar`. `ThreadPoolExecutor` threads start with an empty context.
-- **`sdilena_fk_cache()`** (`xml_generator/generator.py:69`) caches code-table rows across documents. It's shared across threads by design (worst case, a row is loaded twice). The XSD tree is already per thread.
+- **`sdilena_fk_cache()`** (`xml_generator/generator.py:69`) caches code-table rows across documents. It's shared across threads by design and not synchronised: threads that miss the same row at the same time each load it, so the worst case is one load per running thread, not one per document. The XSD tree is already per thread.
 - **Celery** uses the prefork pool, so threads inside the import task are fine.
 
 ## Goals / Non-Goals

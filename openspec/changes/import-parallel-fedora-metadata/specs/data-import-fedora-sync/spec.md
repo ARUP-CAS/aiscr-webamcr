@@ -107,12 +107,12 @@ Progress messages and per-target results SHALL have the same content and throttl
 - **THEN** the progress message shows the number of completed targets out of the total
 
 ### Requirement: Shared code-table cache during the phase
-While the phase generates metadata, rows of shared code tables SHALL be loaded from the database at most once for the phase instead of once per document. The cache SHALL NOT be active during the data phase. Generated metadata SHALL be identical to metadata generated without the cache.
+While the phase generates metadata, rows of shared code tables SHALL be served from a cache shared by the phase's threads instead of being loaded once per document. The cache is not synchronised: a row MAY be loaded more than once when several threads request it before the first load is cached. The cache SHALL NOT be active during the data phase. Generated metadata SHALL be identical to metadata generated without the cache.
 
-#### Scenario: Code tables are read once
+#### Scenario: Code tables are read from the cache, not per document
 - **GIVEN** many targets referencing the same heslář entries
 - **WHEN** the phase generates their metadata
-- **THEN** each referenced heslář row is read from the database once for the phase
+- **THEN** each referenced heslář row is read from the database only until it is cached: typically once for the phase, and at most once per target running at the same time, never once per document
 
 #### Scenario: Metadata is unchanged
 - **WHEN** a target's metadata is generated with the cache
