@@ -184,3 +184,43 @@ class DateRangeImportFieldSerializedValueTest(TestCase):
         field = DateRangeImportField()
         field._value = DateRange(datetime.date(2024, 1, 1), datetime.date(2024, 6, 30))
         self.assertEqual(field.serialized_value, "[2024-01-01,2024-06-30)")
+
+
+class DateRangeImportFieldProcessValueTest(TestCase):
+    """Jednotkové testy pro validaci hodnot v DateRangeImportField."""
+
+    def test_valid_range_is_parsed(self):
+        """Platný rozsah se převede na DateRange se správnými mezemi."""
+        import datetime
+
+        field = DateRangeImportField()
+        field.value = "[2026-10-10,2026-10-20)"
+        self.assertEqual(field.value.lower, datetime.date(2026, 10, 10))
+        self.assertEqual(field.value.upper, datetime.date(2026, 10, 20))
+
+    def test_equal_bounds_are_accepted(self):
+        """Shodná dolní a horní mez je povolena (Postgres i DateRangeField modelu ji přijmou)."""
+        import datetime
+
+        field = DateRangeImportField()
+        field.value = "[2026-03-12,2026-03-12)"
+        self.assertEqual(field.value.lower, datetime.date(2026, 3, 12))
+        self.assertEqual(field.value.upper, datetime.date(2026, 3, 12))
+
+    def test_nonexistent_lower_date_raises_import_data_error(self):
+        """Neexistující datum v dolní mezi vyvolá ImportDataError místo ValueError."""
+        field = DateRangeImportField()
+        with self.assertRaises(ImportDataError):
+            field.value = "[2026-02-30,2026-03-07)"
+
+    def test_nonexistent_upper_date_raises_import_data_error(self):
+        """Neexistující datum v horní mezi vyvolá ImportDataError místo ValueError."""
+        field = DateRangeImportField()
+        with self.assertRaises(ImportDataError):
+            field.value = "[2026-03-01,2026-13-07)"
+
+    def test_reversed_range_raises_import_data_error(self):
+        """Rozsah s dolní mezí za horní mezí vyvolá ImportDataError."""
+        field = DateRangeImportField()
+        with self.assertRaises(ImportDataError):
+            field.value = "[2026-03-20,2026-03-12)"

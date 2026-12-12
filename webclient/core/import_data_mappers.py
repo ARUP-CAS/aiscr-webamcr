@@ -1133,24 +1133,28 @@ class DateRangeImportField(BaseImportField):
 
     def _process_value(self, value) -> DateRange | None:
         """
-               Provádí operaci process value.
+        Převede řetězec ve formátu ``[YYYY-MM-DD, YYYY-MM-DD)`` na ``DateRange``.
 
-               Převede řetězec na DateRange ve formátu "[YYYY-MM-DD, YYYY-MM-DD)".
-               Pokud hodnota neodpovídá očekávanému formátu, vyvolá ImportDataError.
+        Obě meze musí být existující data a dolní mez nesmí být větší než horní mez.
+        Shodné meze jsou povoleny stejně jako u ``DateRangeField`` modelu (Postgres
+        odmítá pouze ``lower > upper``).
 
-               :param value: Parametr ``value`` předává se do volání ``str()``, ``isinstance()``, pracuje se s atributy ``strip``, ovlivňuje větvení podmínek.
-        :return: Výstup funkce odpovídající implementované logice.
-
-            :raises ImportDataError: Vyvolá se v konkrétních chybových větvích této funkce.
+        :param value: Vstupní hodnota.
+        :return: Hodnota ``DateRange`` nebo ``None`` pro prázdnou hodnotu.
+        :raises ImportDataError: Vyvolá se, pokud hodnota neodpovídá formátu, některá z mezí
+            není platné datum nebo je dolní mez větší než horní mez.
         """
 
         if not value or str(value).lower() == "nan":
             return None
-        if isinstance(value, str):
-            if self.pattern.fullmatch(value):
-                start, end = value.strip("[)").split(",")
+        if isinstance(value, str) and self.pattern.fullmatch(value):
+            start, end = value.strip("[)").split(",")
+            try:
                 start = datetime.datetime.strptime(start.strip(), "%Y-%m-%d").date()
                 end = datetime.datetime.strptime(end.strip(), "%Y-%m-%d").date()
+            except ValueError:
+                start = end = None
+            if start is not None and end is not None and start <= end:
                 return DateRange(start, end)
         raise ImportDataError(_("core_admin.DateRangeImportField.message.invalid_date_range_value") + ": " + str(value))
 
