@@ -1,6 +1,7 @@
 from core.forms import ImportDataAdminForm
 from core.import_data_mappers import (
     HeslarDataceMapper,
+    ImportDataDuplicateInBatchError,
     ImportDataError,
     ImportDataIncorrectStructureError,
     ImportDataIntegrityError,
@@ -220,6 +221,31 @@ class HeslarDataceMapperImportValidationTest(TestCase):
         mapper = HeslarDataceMapper(VALID_ROW.copy())
         with self.assertRaises(ImportDataIntegrityError):
             mapper.import_validation(UPDATE)
+
+    def test_insert_same_obdobi_twice_in_batch_raises_duplicate_error(self):
+        """Druhý INSERT téhož ``obdobi`` v dávce se odmítne; jinak by při importu přepsal první (issue #4638)."""
+        seen: set = set()
+        HeslarDataceMapper(VALID_ROW.copy()).import_validation(INSERT, seen_in_batch=seen)
+        second_row = {**VALID_ROW, "rok_od_min": "1", "rok_od_max": "2", "rok_do_min": "3", "rok_do_max": "4"}
+
+        with self.assertRaises(ImportDataDuplicateInBatchError) as ctx:
+            HeslarDataceMapper(second_row).import_validation(INSERT, seen_in_batch=seen)
+        self.assertEqual(ctx.exception.record_id, {"obdobi__ident_cely": "HES-OBD-001"})
+        self.assertFalse(HeslarDatace.objects.filter(obdobi=self.heslar).exists())
+
+    def test_insert_different_obdobi_in_batch_passes(self):
+        """INSERT různých období v jedné dávce projde."""
+        other = Heslar.objects.create(
+            ident_cely="HES-OBD-002",
+            heslo="Doba bronzová",
+            heslo_en="Bronze Age",
+            nazev_heslare=self.heslar.nazev_heslare,
+        )
+        seen: set = set()
+        HeslarDataceMapper(VALID_ROW.copy()).import_validation(INSERT, seen_in_batch=seen)
+        HeslarDataceMapper({**VALID_ROW, "obdobi": other.ident_cely}).import_validation(INSERT, seen_in_batch=seen)
+
+        self.assertEqual(len(seen), 2)
 
 
 class HeslarDataceMapperCheckRequiredFieldsTest(TestCase):

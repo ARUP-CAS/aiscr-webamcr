@@ -1,5 +1,6 @@
 import datetime
 import functools
+import math
 import re
 from abc import ABC
 from collections.abc import Iterable
@@ -268,7 +269,7 @@ class ImportDataIntegrityError(ImportDataError):
 
 class ImportDataDuplicateInBatchError(ImportDataIntegrityError):
     """
-    Výjimka vyvolaná, pokud týž záznam maže už dřívější řádek téže importní dávky.
+    Výjimka vyvolaná, pokud týž záznam vkládá nebo maže už dřívější řádek téže importní dávky.
 
     Záznamy se porovnávají podle rozparsovaného primárního klíče, takže ``vedo-13253``
     a ``vedo-013253`` jsou tentýž záznam.
@@ -1583,6 +1584,11 @@ class ImportModelMapper(ABC):
     require_primary_key_value = None
     primary_key_prefix = None
     allow_update = True
+    # Actions whose target record must not repeat within one import batch.
+    BATCH_UNIQUE_ACTIONS = (
+        ImportDataAdminForm.PERFORMED_ACTION_INSERT,
+        ImportDataAdminForm.PERFORMED_ACTION_DELETE,
+    )
 
     _registry: dict[str, type["ImportModelMapper"]] = {}
 
@@ -1881,22 +1887,33 @@ class ImportModelMapper(ABC):
         """
         pass
 
-    def _check_duplicate_delete_in_batch(self, performed_action, filter_kwargs: dict, seen_in_batch: set | None):
+    def _check_duplicate_key_in_batch(self, performed_action, filter_kwargs: dict | None, seen_in_batch: set | None):
         """
-        Odmítne DELETE záznamu, který už maže dřívější řádek téže importní dávky.
+        Odmítne řádek, jehož záznam už vkládá nebo maže dřívější řádek téže importní dávky.
 
-        Validace ověřuje existenci záznamu v nezměněné DB, takže druhý DELETE téhož záznamu
-        by prošel a selhal až při importu. Klíčem je rozparsovaný primární klíč (filtrační
-        podmínky), nikoli text řádku, takže ``vedo-13253`` a ``vedo-013253`` jsou tentýž záznam.
+        Validace ověřuje existenci záznamu v nezměněné DB, takže opakovaný řádek téhož klíče
+        by prošel a selhal až při importu: druhý DELETE skončí ``DoesNotExist`` a odvolá celou
+        datovou transakci, druhý INSERT u modelu s přirozeným primárním klíčem (např.
+        ``HeslarDatace.obdobi``) první záznam tiše přepíše, protože ``save()`` s existujícím pk
+        provede UPDATE. Klíčem je rozparsovaný primární klíč (filtrační podmínky), nikoli text
+        řádku, takže ``vedo-13253`` a ``vedo-013253`` jsou tentýž záznam.
 
-        :param performed_action: Prováděná importní akce; kontroluje se jen DELETE.
-        :param filter_kwargs: Rozparsované filtrační podmínky primárního klíče záznamu.
+        :param performed_action: Prováděná importní akce; kontrolují se akce z ``BATCH_UNIQUE_ACTIONS``.
+        :param filter_kwargs: Rozparsované filtrační podmínky primárního klíče; ``None`` nebo prázdná
+            část klíče (klíč se generuje až při importu) kontrolu vypne.
         :param seen_in_batch: Množina klíčů záznamů již zpracovaných řádků dávky; ``None`` kontrolu vypne.
-        :raises ImportDataDuplicateInBatchError: Pokud týž záznam maže už dřívější řádek dávky.
+        :raises ImportDataDuplicateInBatchError: Pokud týž záznam zpracovává už dřívější řádek dávky.
         """
-        if performed_action != ImportDataAdminForm.PERFORMED_ACTION_DELETE or seen_in_batch is None:
+        if performed_action not in self.BATCH_UNIQUE_ACTIONS or seen_in_batch is None or not filter_kwargs:
             return
-        key = ("delete", self.model_class, tuple(sorted(filter_kwargs.items())))
+        if any(
+            value is None
+            or (isinstance(value, str) and not value.strip())
+            or (isinstance(value, float) and math.isnan(value))
+            for value in filter_kwargs.values()
+        ):
+            return
+        key = (performed_action, self.model_class, tuple(sorted(filter_kwargs.items())))
         if key in seen_in_batch:
             raise ImportDataDuplicateInBatchError(filter_kwargs, self.model_class.__name__, performed_action)
         seen_in_batch.add(key)
@@ -1905,18 +1922,18 @@ class ImportModelMapper(ABC):
         """
         Provede validaci na základě primárního klíče. Při insertu záznam nesmí existovat,
 
-        při updatu a mazání musí existovat. Při mazání se navíc nesmí týž záznam opakovat
+        při updatu a mazání musí existovat. Při insertu a mazání se navíc nesmí týž záznam opakovat
         v jedné dávce. Vrátí slovník s primárními klíči, nebo vyvolá ImportDataIntegrityError.
 
         :param performed_action: Parametr ``performed_action`` předává se do volání ``ImportDataIntegrityError()``, ovlivňuje větvení podmínek.
         :param args: Dodatečné poziční argumenty zachované kvůli jednotné signatuře, metoda je nepoužívá.
         :param seen_in_batch: Množina klíčů záznamů již zpracovaných řádků dávky; pokud je předána,
-            detekuje opakovaný DELETE téhož záznamu v rámci jednoho importu.
+            detekuje opakovaný INSERT nebo DELETE téhož záznamu v rámci jednoho importu.
         :param kwargs: Dodatečné pojmenované argumenty zachované kvůli jednotné signatuře, metoda je nepoužívá.
         :return: Vrací výsledek operace.
 
             :raises ImportDataIntegrityError: Vyvolá se při splnění podmínky ``performed_action == ImportDataAdminForm.PERFORMED_ACTION_INSERT and self.model_class.objects.filter(**self._get_filter_kwargs_primary_key())``; nebo při splnění podmínky ``performed_action in (ImportDataAdminForm.PERFORMED_ACTION_UPDATE, ImportDataAdminForm.PERFORMED_ACTION_DELETE) and (not self.model_class.obj``.
-            :raises ImportDataDuplicateInBatchError: Vyvolá se, pokud týž záznam maže už dřívější řádek dávky.
+            :raises ImportDataDuplicateInBatchError: Vyvolá se, pokud týž záznam vkládá nebo maže už dřívější řádek dávky.
         """
 
         if self.primary_key and self._get_filter_kwargs_primary_key():
@@ -1935,9 +1952,7 @@ class ImportModelMapper(ABC):
                 raise ImportDataIntegrityError(
                     self._get_filter_kwargs_primary_key(), self.model_class.__name__, performed_action
                 )
-            self._check_duplicate_delete_in_batch(
-                performed_action, self._get_filter_kwargs_primary_key(), seen_in_batch
-            )
+            self._check_duplicate_key_in_batch(performed_action, self._get_filter_kwargs_primary_key(), seen_in_batch)
             return self._get_filter_kwargs_primary_key()
 
     def _check_column_structure(self, performed_action, include_primary_key=False):
@@ -2294,11 +2309,11 @@ class MultipleClassImportModelMapper(ImportModelMapper):
         :param performed_action: Typ prováděné operace importu.
         :param args: Další poziční argumenty předané nadřazené implementaci.
         :param seen_in_batch: Množina klíčů záznamů již zpracovaných řádků dávky; pokud je předána,
-            detekuje opakovaný DELETE téhož záznamu v rámci jednoho importu.
+            detekuje opakovaný INSERT nebo DELETE téhož ``ident_cely`` v rámci jednoho importu.
         :param kwargs: Další klíčové argumenty předané nadřazené implementaci.
         :return: Slovník filtračních podmínek pro dohledání cílového záznamu.
         :raises ImportDataIntegrityError: Vyvolá se, pokud záznam při insertu již existuje nebo při updatu či mazání chybí.
-        :raises ImportDataDuplicateInBatchError: Vyvolá se, pokud týž záznam maže už dřívější řádek dávky.
+        :raises ImportDataDuplicateInBatchError: Vyvolá se, pokud týž ``ident_cely`` vkládá nebo maže už dřívější řádek dávky.
         """
         if (
             performed_action == ImportDataAdminForm.PERFORMED_ACTION_INSERT
@@ -2327,9 +2342,7 @@ class MultipleClassImportModelMapper(ImportModelMapper):
                 raise ImportDataIntegrityError(
                     self._get_filter_kwargs_primary_key(), class_1_model.__name__, performed_action
                 )
-            self._check_duplicate_delete_in_batch(
-                performed_action, self._get_filter_kwargs_primary_key(), seen_in_batch
-            )
+        self._check_duplicate_key_in_batch(performed_action, self._get_filter_kwargs_primary_key(), seen_in_batch)
         return self._get_filter_kwargs_primary_key()
 
     def _get_filter_kwargs_primary_key(self):
