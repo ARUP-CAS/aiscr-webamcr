@@ -141,7 +141,7 @@ def run_parallel(items, task, *, workers, should_stop) -> Iterator[tuple[int, it
 ## Migration Plan
 
 - **Deploy:** no migration. The default is 20 workers outside `dev`.
-- **Rollback without a deploy:** set `FEDORA_IMPORT_WORKERS=1`. Targets then run inline and in order, and the only difference from today is the separate link transaction for records without a link.
+- **Rollback without a deploy:** set `FEDORA_IMPORT_WORKERS` to 1 in the admin import settings (`import_directory_settings`). The admin value is read at the start of each import, so it applies from the next import with no restart. The secret of the same name is only the fallback and is read when the process starts: changing it needs a restart of the Celery worker service or a full redeploy (`scripts/prod_deploy.sh -u` updates only `web` and `proxy`). Targets then run inline and in order, and the only difference from today is the separate link transaction for records without a link.
 
 ## Open Questions
 

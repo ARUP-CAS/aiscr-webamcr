@@ -106,4 +106,4 @@ A caller that passes neither parameter keeps the previous behavior, except that 
 ## Migration Plan
 
 - **Deploy:** no migration. The default is 4 workers.
-- **Rollback without a deploy:** set `FEDORA_IMPORT_FILE_WORKERS=1`. Files are then uploaded inline, one at a time, in owner-group order.
+- **Rollback without a deploy:** set `FEDORA_IMPORT_FILE_WORKERS` to 1 in the admin import settings (`import_directory_settings`). The admin value is read at the start of each import, so it applies from the next import with no restart. The secret of the same name is only the fallback and is read when the process starts: changing it needs a restart of the Celery worker service or a full redeploy (`scripts/prod_deploy.sh -u` updates only `web` and `proxy`). Files are then uploaded inline, one at a time, in owner-group order.
