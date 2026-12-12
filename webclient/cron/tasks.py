@@ -4239,16 +4239,20 @@ def run_data_import(job_id, user_id, lock_token):
                                 )
 
                         # closing(): refreshes still running after an abort are recorded before the phase's
-                        # finally writes the results.
-                        with closing(
-                            run_parallel(
-                                list(pending_related_metadata.items()),
-                                refresh_related_metadata,
-                                workers=import_tuning.fedora_file_workers,
-                                should_stop=should_stop_parallel_phase,
-                                on_abandoned=record_related_outcome,
-                            )
-                        ) as related_outcomes:
+                        # finally writes the results. The code-table cache is shared as in the metadata phase:
+                        # every refresh regenerates a record's metadata.
+                        with (
+                            sdilena_fk_cache(),
+                            closing(
+                                run_parallel(
+                                    list(pending_related_metadata.items()),
+                                    refresh_related_metadata,
+                                    workers=import_tuning.fedora_file_workers,
+                                    should_stop=should_stop_parallel_phase,
+                                    on_abandoned=record_related_outcome,
+                                )
+                            ) as related_outcomes,
+                        ):
                             for related_index, related_item, outcome in related_outcomes:
                                 record_related_outcome(related_index, related_item, outcome)
                         related_metadata_log_context = {}
@@ -4256,7 +4260,9 @@ def run_data_import(job_id, user_id, lock_token):
                             raise lock_lost_error
                     if not stop_after_error() and not stopped and (import_distributions_list or import_paradata_list):
                         try:
-                            import_distributions_and_paradata()
+                            # Each group regenerates its record's metadata; share the code-table cache.
+                            with sdilena_fk_cache():
+                                import_distributions_and_paradata()
                         finally:
                             # Throttled writes may lag; the last state must reach the report on every exit.
                             save_distribution_results()
