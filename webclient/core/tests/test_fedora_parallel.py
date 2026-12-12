@@ -3,6 +3,7 @@
 import contextvars
 import threading
 import time
+from contextlib import closing
 from unittest.mock import patch
 
 from core.fedora_parallel import OutcomeStatus, run_parallel
@@ -273,6 +274,77 @@ class RunParallelTest(SimpleTestCase):
                     raise RuntimeError("redis down")
 
         self.assertEqual(saw_abort, [True])
+
+    def test_consumer_exception_reports_running_task_through_on_abandoned(self):
+        """Úloha, která po výjimce volajícího ještě doběhne, předá výsledek ``on_abandoned``."""
+        second_started = threading.Event()
+        release_second = threading.Event()
+        abandoned = []
+
+        def task(item):
+            if item == 1:
+                second_started.set()
+                self.assertTrue(release_second.wait(timeout=5))
+            return item
+
+        def on_abandoned(index, item, outcome):
+            abandoned.append((index, item, outcome.status, outcome.value))
+
+        with patch("core.fedora_parallel._QUEUED_PER_WORKER", 1):
+            with self.assertRaises(RuntimeError):
+                with closing(
+                    run_parallel(range(2), task, workers=2, should_stop=lambda: False, on_abandoned=on_abandoned)
+                ) as outcomes:
+                    for _ in outcomes:
+                        # Item 1 is still running when the consumer fails; it finishes during shutdown.
+                        self.assertTrue(second_started.wait(timeout=5))
+                        release_second.set()
+                        raise RuntimeError("redis down")
+
+        self.assertEqual(abandoned, [(1, 1, OutcomeStatus.SUCCESS, 1)])
+
+    def test_on_abandoned_error_is_logged_and_keeps_consumer_exception(self):
+        """Chyba ``on_abandoned`` se zaloguje a nepřekryje výjimku, která fázi ukončila."""
+        second_started = threading.Event()
+        release_second = threading.Event()
+
+        def task(item):
+            if item == 1:
+                second_started.set()
+                self.assertTrue(release_second.wait(timeout=5))
+            return item
+
+        def on_abandoned(index, item, outcome):
+            raise ValueError("redis still down")
+
+        with patch("core.fedora_parallel._QUEUED_PER_WORKER", 1):
+            with self.assertLogs("core.fedora_parallel", level="ERROR") as logs:
+                with self.assertRaisesMessage(RuntimeError, "redis down"):
+                    with closing(
+                        run_parallel(range(2), task, workers=2, should_stop=lambda: False, on_abandoned=on_abandoned)
+                    ) as outcomes:
+                        for _ in outcomes:
+                            self.assertTrue(second_started.wait(timeout=5))
+                            release_second.set()
+                            raise RuntimeError("redis down")
+
+        self.assertIn("core.fedora_parallel.run_parallel.abandoned_outcome_failed", logs.output[0])
+
+    def test_on_abandoned_is_not_called_when_phase_finishes(self):
+        """Po dokončení fáze převezme volající všechny výsledky přes iterátor a ``on_abandoned`` se nevolá."""
+        abandoned = []
+        outcomes = list(
+            run_parallel(
+                range(4),
+                lambda item: item,
+                workers=2,
+                should_stop=lambda: False,
+                on_abandoned=lambda *args: abandoned.append(args),
+            )
+        )
+
+        self.assertEqual(len(outcomes), 4)
+        self.assertEqual(abandoned, [])
 
     def test_should_stop_before_start_runs_nothing(self):
         """Požadavek na zastavení před první položkou nic nespustí."""

@@ -141,6 +141,7 @@ def run_parallel(
     workers: int,
     should_stop: Callable[[], bool],
     abort_event: threading.Event | None = None,
+    on_abandoned: Callable[[int, Any, Outcome], None] | None = None,
 ) -> Iterator[tuple[int, Any, Outcome]]:
     """
     Zpracuje položky souběžně v nejvýš ``workers`` vláknech a vrací výsledky, jak dobíhají.
@@ -155,7 +156,9 @@ def run_parallel(
 
     Když fáze skončí předčasně – volající přestane číst výsledky (výjimka v těle jeho smyčky, ``break``)
     nebo výjimku vyvolá ``should_stop`` –, úlohy čekající ve frontě se zruší bez spuštění a nastaví se
-    ``abort_event``, aby rozběhnuté úlohy mohly skončit dřív; jejich výsledky už nikdo nepřevezme.
+    ``abort_event``, aby rozběhnuté úlohy mohly skončit dřív. Rozběhnuté úlohy přesto doběhnou a mohou
+    zapsat data; jejich výsledky, které už volající nepřevezme přes iterátor, předá ``run_parallel`` po
+    doběhnutí exekutoru funkci ``on_abandoned``.
 
     Úlohy běží v kopii kontextu volajícího (``contextvars``), aby se ve vláknech uplatnily
     kontextové proměnné, např. odložení aktualizace DigiArchivu během importu.
@@ -170,6 +173,11 @@ def run_parallel(
     :param abort_event: Událost nastavená při předčasném ukončení fáze; úloha zpracovávající více kroků
         ji může ověřovat mezi kroky. Při ``workers <= 1`` se nenastavuje, protože úloha běží v hlavním
         vlákně a mezi položkami nic rozběhnutého nezůstává.
+    :param on_abandoned: Funkce ``(index položky, položka, Outcome)`` volaná po předčasném ukončení fáze
+        pro každou úlohu, která doběhla, ale její výsledek už iterátor nevrátil; volající jí výsledek
+        zaznamená stejně jako v těle smyčky. Její výjimka se zaloguje a nepřekryje původní výjimku.
+        Aby proběhla dřív než kód volajícího za smyčkou, má volající iterátor uzavřít
+        (``contextlib.closing``).
     :return: Iterátor trojic ``(index položky, položka, Outcome)``, každá položka právě jednou.
     """
     items = list(items)
@@ -213,8 +221,30 @@ def run_parallel(
                 abort_event.set()
         executor.shutdown(wait=True)
         worker_connections.close_all()
+        if not finished and on_abandoned is not None:
+            _report_abandoned(items, running, on_abandoned)
     for index in range(next_index, len(items)):
         yield index, items[index], _UNATTEMPTED
+
+
+def _report_abandoned(items: list, running: dict, on_abandoned: Callable[[int, Any, Outcome], None]) -> None:
+    """
+    Předá volajícímu výsledky úloh, které doběhly po předčasném ukončení fáze.
+
+    Zrušené úlohy se nespustily a výsledek nemají. Výjimka ``on_abandoned`` se zaloguje a další výsledky
+    se předají dál, protože fáze už končí jinou výjimkou, kterou nesmí překrýt.
+
+    :param items: Položky fáze.
+    :param running: Úlohy, jejichž výsledky iterátor nevrátil, ``future -> index položky``.
+    :param on_abandoned: Funkce ``(index položky, položka, Outcome)`` zaznamenávající výsledek.
+    """
+    for future, index in sorted(running.items(), key=lambda entry: entry[1]):
+        if future.cancelled():
+            continue
+        try:
+            on_abandoned(index, items[index], future.result())
+        except Exception:
+            logger.exception("core.fedora_parallel.run_parallel.abandoned_outcome_failed", extra={"index": index})
 
 
 def _run_inline(items: list, task: Callable[[Any], Any], should_stop: Callable[[], bool]) -> Iterator:

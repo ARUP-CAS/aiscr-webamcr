@@ -11,6 +11,7 @@ import time
 import traceback
 import zipfile
 from collections import defaultdict
+from contextlib import closing
 from io import BytesIO
 
 import pandas as pd
@@ -3563,103 +3564,128 @@ def run_data_import(job_id, user_id, lock_token):
 
             completed_targets = 0
             fedora_results_flush = RedisResultFlushThrottle(result_flush_seconds)
+
             # Číselníky jsou v tuto chvíli potvrzené, sdílená cache je tedy po zbytek fáze platná.
-            with sdilena_fk_cache():
-                for fedora_index, item, outcome in run_parallel(
-                    fedora_target_items,
-                    write_fedora_target,
-                    workers=import_tuning.fedora_workers,
-                    should_stop=should_stop_parallel_phase,
-                ):
-                    if outcome.status is OutcomeStatus.UNATTEMPTED:
-                        continue
-                    completed_targets += 1
-                    affected_record_ids = fedora_update_targets_record_ids_dict.get(item, set())
-                    if outcome.status is OutcomeStatus.SUCCESS:
-                        record, fedora_transaction = outcome.value
-                        fedora_target_results[fedora_index].update(
-                            {
-                                "ident_cely": getattr(record, "ident_cely", None)
-                                or fedora_target_results[fedora_index]["ident_cely"],
-                                "transaction_uid": fedora_transaction.uid,
-                                "result": translation_value(
-                                    "cron.tasks.run_data_import.fedora_target_created"
-                                    if item in created_fedora_targets
-                                    else "cron.tasks.run_data_import.fedora_target_success"
-                                ),
-                            }
-                        )
-                        for record_id in affected_record_ids:
-                            if hasattr(record, "ident_cely"):
-                                fedora_result_str = "{} ({})".format(fedora_transaction.uid, record.ident_cely)
-                            else:
-                                fedora_result_str = fedora_transaction.uid
-                            # Raw envelope: the fedora transaction UID (+ ident_cely) is pure runtime data,
-                            # not a translation; rendered verbatim.
-                            import_fedora_result[record_id].append(
-                                translation_value(
-                                    "cron.tasks.run_data_import.fedora_record", raw=True, message=fedora_result_str
-                                )
+            def record_target_outcome(fedora_index, item, outcome):
+                """
+                Zaznamená výsledek zápisu jednoho cíle do výsledků řádků, listu Fedora a průběhu.
+
+                Volá se pro každý výsledek z ``run_parallel`` a po předčasném ukončení fáze i přes
+                ``on_abandoned`` pro cíle, které ještě doběhly a zapsaly data.
+
+                :param fedora_index: Pořadí cíle ve ``fedora_target_items``.
+                :param item: Cíl Fedora fáze.
+                :param outcome: Výsledek zápisu cíle.
+                """
+                nonlocal completed_targets, failed
+                if outcome.status is OutcomeStatus.UNATTEMPTED:
+                    return
+                completed_targets += 1
+                affected_record_ids = fedora_update_targets_record_ids_dict.get(item, set())
+                if outcome.status is OutcomeStatus.SUCCESS:
+                    record, target_transaction = outcome.value
+                    fedora_target_results[fedora_index].update(
+                        {
+                            "ident_cely": getattr(record, "ident_cely", None)
+                            or fedora_target_results[fedora_index]["ident_cely"],
+                            "transaction_uid": target_transaction.uid,
+                            "result": translation_value(
+                                "cron.tasks.run_data_import.fedora_target_created"
+                                if item in created_fedora_targets
+                                else "cron.tasks.run_data_import.fedora_target_success"
+                            ),
+                        }
+                    )
+                    for record_id in affected_record_ids:
+                        if hasattr(record, "ident_cely"):
+                            fedora_result_str = "{} ({})".format(target_transaction.uid, record.ident_cely)
+                        else:
+                            fedora_result_str = target_transaction.uid
+                        # Raw envelope: the fedora transaction UID (+ ident_cely) is pure runtime data,
+                        # not a translation; rendered verbatim.
+                        import_fedora_result[record_id].append(
+                            translation_value(
+                                "cron.tasks.run_data_import.fedora_record", raw=True, message=fedora_result_str
                             )
-                        if fedora_results_flush.should_flush():
-                            redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
-                            redis_connector.set(
-                                job_key("import_fedora_target_results_tr"), json.dumps(fedora_target_results)
-                            )
-                    else:
-                        target_error = outcome.error
-                        err = target_error.error
-                        logger.error(
-                            "cron.tasks.run_data_import.fedora.error",
-                            extra={
-                                "job_id": job_id,
-                                "list": sorted(affected_record_ids, key=str),
-                                "error": err,
-                                "traceback": outcome.traceback,
-                            },
                         )
-                        fedora_error_result = translation_value(
-                            "cron.tasks.run_data_import.fedora_error",
-                            raw=True,
-                            message="{}: {}".format(_("cron.tasks.run_data_import.fedora_error"), err),
-                        )
-                        for record_id in affected_record_ids:
-                            import_fedora_result[record_id].append(fedora_error_result)
+                    if fedora_results_flush.should_flush():
                         redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
-                        # The record may be unset (the exception can occur before it's loaded), and its
-                        # ident_cely may be missing even when set — fall back to the raw target key.
-                        fedora_target_results[fedora_index].update(
-                            {
-                                "ident_cely": getattr(target_error.record, "ident_cely", None)
-                                or fedora_target_results[fedora_index]["ident_cely"],
-                                "transaction_uid": getattr(target_error.fedora_transaction, "uid", None),
-                                "result": translation_value("cron.tasks.run_data_import.fedora_target_error"),
-                            }
-                        )
                         redis_connector.set(
                             job_key("import_fedora_target_results_tr"), json.dumps(fedora_target_results)
                         )
-                        if stop_when_error and not failed:
-                            redis_connector.set(
-                                job_key("import_data_status_message_tr"),
-                                translation_value("cron.tasks.run_data_import.failed_during_fedora"),
-                            )
-                            redis_connector.set(job_key("import_data_stop"), 1)
-                        failed = True
-                    if not stop_after_error() and not stopped:
+                else:
+                    target_error = outcome.error
+                    err = target_error.error
+                    logger.error(
+                        "cron.tasks.run_data_import.fedora.error",
+                        extra={
+                            "job_id": job_id,
+                            "list": sorted(affected_record_ids, key=str),
+                            "error": err,
+                            "traceback": outcome.traceback,
+                        },
+                    )
+                    fedora_error_result = translation_value(
+                        "cron.tasks.run_data_import.fedora_error",
+                        raw=True,
+                        message="{}: {}".format(_("cron.tasks.run_data_import.fedora_error"), err),
+                    )
+                    for record_id in affected_record_ids:
+                        import_fedora_result[record_id].append(fedora_error_result)
+                    redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
+                    # The record may be unset (the exception can occur before it's loaded), and its
+                    # ident_cely may be missing even when set — fall back to the raw target key.
+                    fedora_target_results[fedora_index].update(
+                        {
+                            "ident_cely": getattr(target_error.record, "ident_cely", None)
+                            or fedora_target_results[fedora_index]["ident_cely"],
+                            "transaction_uid": getattr(target_error.fedora_transaction, "uid", None),
+                            "result": translation_value("cron.tasks.run_data_import.fedora_target_error"),
+                        }
+                    )
+                    redis_connector.set(job_key("import_fedora_target_results_tr"), json.dumps(fedora_target_results))
+                    if stop_when_error and not failed:
                         redis_connector.set(
                             job_key("import_data_status_message_tr"),
-                            translation_value(
-                                "cron.tasks.run_data_import.updating_fedora_records_progress",
-                                n=completed_targets,
-                                total=fedora_total,
-                            ),
+                            translation_value("cron.tasks.run_data_import.failed_during_fedora"),
                         )
+                        redis_connector.set(job_key("import_data_stop"), 1)
+                    failed = True
+                if not stop_after_error() and not stopped:
                     redis_connector.set(
-                        job_key("import_data_fedora_progress"),
-                        completed_targets,
-                        ex=IMPORT_DATA_RUNNING_TTL_SECONDS,
+                        job_key("import_data_status_message_tr"),
+                        translation_value(
+                            "cron.tasks.run_data_import.updating_fedora_records_progress",
+                            n=completed_targets,
+                            total=fedora_total,
+                        ),
                     )
+                redis_connector.set(
+                    job_key("import_data_fedora_progress"),
+                    completed_targets,
+                    ex=IMPORT_DATA_RUNNING_TTL_SECONDS,
+                )
+
+            try:
+                with sdilena_fk_cache():
+                    # closing(): targets still running after an abort are recorded before the handler below.
+                    with closing(
+                        run_parallel(
+                            fedora_target_items,
+                            write_fedora_target,
+                            workers=import_tuning.fedora_workers,
+                            should_stop=should_stop_parallel_phase,
+                            on_abandoned=record_target_outcome,
+                        )
+                    ) as target_outcomes:
+                        for fedora_index, item, outcome in target_outcomes:
+                            record_target_outcome(fedora_index, item, outcome)
+            except BaseException:
+                # Results are written only on the flush timer; the state at the abort, including targets
+                # recorded through on_abandoned, must still reach the report.
+                redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
+                redis_connector.set(job_key("import_fedora_target_results_tr"), json.dumps(fedora_target_results))
+                raise
             if lock_lost_error is not None:
                 redis_connector.set(
                     job_key(f"import_fedora_result{TRANSLATABLE_KEY_SUFFIX}"), json.dumps(import_fedora_result)
@@ -4120,14 +4146,21 @@ def run_data_import(job_id, user_id, lock_token):
                             ).save()
                             return refresh_transaction.uid
 
-                        for _related_index, ((obj_class, obj_pk), entry), outcome in run_parallel(
-                            list(pending_related_metadata.items()),
-                            refresh_related_metadata,
-                            workers=import_tuning.fedora_file_workers,
-                            should_stop=should_stop_parallel_phase,
-                        ):
+                        def record_related_outcome(_related_index, related_item, outcome):
+                            """
+                            Zaznamená výsledek obnovy metadat jednoho záznamu k řádkům jeho souborů.
+
+                            Volá se pro každý výsledek z ``run_parallel`` a po předčasném ukončení fáze i přes
+                            ``on_abandoned`` pro záznamy, jejichž obnova ještě doběhla a zapsala data.
+
+                            :param _related_index: Pořadí záznamu v ``pending_related_metadata``.
+                            :param related_item: Dvojice ``((třída, pk), údaje záznamu)``.
+                            :param outcome: Výsledek obnovy metadat záznamu.
+                            """
+                            nonlocal related_metadata_log_context
+                            (obj_class, obj_pk), entry = related_item
                             if outcome.status is OutcomeStatus.UNATTEMPTED:
-                                continue
+                                return
                             if outcome.status is OutcomeStatus.FAILED:
                                 related_metadata_log_context = {
                                     "related_metadata_model": obj_class._meta.label,
@@ -4138,7 +4171,7 @@ def run_data_import(job_id, user_id, lock_token):
                                 for rid in entry["record_ids"]:
                                     if import_fedora_result.get(rid) == [fedora_waiting_data_import_id]:
                                         import_fedora_result[rid] = [error_result]
-                                continue
+                                return
                             for rid in entry["record_ids"]:
                                 if import_fedora_result.get(rid) == [fedora_waiting_data_import_id]:
                                     import_fedora_result[rid] = []
@@ -4149,6 +4182,20 @@ def run_data_import(job_id, user_id, lock_token):
                                         message="{} ({})".format(outcome.value, entry["ident_cely"]),
                                     )
                                 )
+
+                        # closing(): refreshes still running after an abort are recorded before the phase's
+                        # finally writes the results.
+                        with closing(
+                            run_parallel(
+                                list(pending_related_metadata.items()),
+                                refresh_related_metadata,
+                                workers=import_tuning.fedora_file_workers,
+                                should_stop=should_stop_parallel_phase,
+                                on_abandoned=record_related_outcome,
+                            )
+                        ) as related_outcomes:
+                            for related_index, related_item, outcome in related_outcomes:
+                                record_related_outcome(related_index, related_item, outcome)
                         related_metadata_log_context = {}
                         if lock_lost_error is not None:
                             raise lock_lost_error
