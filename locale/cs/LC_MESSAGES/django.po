@@ -5988,6 +5988,7 @@ msgstr "Přeskočeno"
 msgid "cron.tasks.run_data_import.history_record_created"
 msgstr "Vytvořen záznam v historii"
 
+#: cron/tasks.py:322
 msgid "cron.tasks.run_data_import.history_record_created_for"
 msgstr "Vytvořen záznam v historii ({ident_cely})"
 
@@ -6116,6 +6117,7 @@ msgstr "Import byl dokončen."
 msgid "cron.tasks.run_data_import.finished_with_skipped_files"
 msgstr "Import byl dokončen. Počet přeskočených souborů: {skipped}."
 
+#: cron/tasks.py:355
 msgid "cron.tasks.run_data_import.finished_with_errors"
 msgstr "Import byl dokončen s chybami. Podrobnosti jsou v reportu."
 

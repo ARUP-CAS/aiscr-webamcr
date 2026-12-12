@@ -6013,6 +6013,7 @@ msgstr "Skipped"
 msgid "cron.tasks.run_data_import.history_record_created"
 msgstr "History record created"
 
+#: cron/tasks.py:322
 msgid "cron.tasks.run_data_import.history_record_created_for"
 msgstr "History record created ({ident_cely})"
 
@@ -6140,6 +6141,7 @@ msgstr "Import completed."
 msgid "cron.tasks.run_data_import.finished_with_skipped_files"
 msgstr "Import completed. Skipped files: {skipped}."
 
+#: cron/tasks.py:355
 msgid "cron.tasks.run_data_import.finished_with_errors"
 msgstr "Import completed with errors. See the report for details."
 
