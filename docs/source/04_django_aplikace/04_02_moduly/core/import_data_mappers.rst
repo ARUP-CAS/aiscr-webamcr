@@ -651,7 +651,8 @@ Třídy
       Shodné meze jsou povoleny stejně jako u ``DateRangeField`` modelu (Postgres
       odmítá pouze ``lower > upper``).
 
-      :param value: Vstupní hodnota.
+      :param value: Buňka importu ve tvaru ``[YYYY-MM-DD, YYYY-MM-DD)`` nebo ``None``/``nan``
+          pro prázdnou hodnotu.
       :return: Hodnota ``DateRange`` nebo ``None`` pro prázdnou hodnotu.
       :raises ImportDataError: Vyvolá se, pokud hodnota neodpovídá formátu, některá z mezí
           není platné datum nebo je dolní mez větší než horní mez.
