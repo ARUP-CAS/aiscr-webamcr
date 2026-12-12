@@ -2237,6 +2237,9 @@ class ImportModelMapper(ABC):
 
         Vazební pole se kontrolují jen na povinnost (existenci odkazovaného záznamu ověřují importní pole
         a záznam vytvářený v téže dávce ještě nemá primární klíč). Primární klíč ověřuje ``import_validation``.
+        Pravidla modelu nad vazbou na záznam z téže dávky se přeskočí: jeho chybějící primární klíč by se
+        vyhodnotil jako NULL (např. ``akce_typ_check`` u projektové akce s projektem z dávky). Hlídá je
+        databáze při uložení.
 
         :param record: Instance modelu sestavená z řádku.
         :param row_fields: Názvy polí modelu, které řádek nastavuje.
@@ -2249,14 +2252,19 @@ class ImportModelMapper(ABC):
         if not checked_fields:
             return
         errors = {}
+        unsaved_relations = set()
         for field in checked_fields:
-            if field.is_relation and not field.null:
-                try:
-                    related = getattr(record, field.name)
-                except field.related_model.DoesNotExist:
-                    related = None
-                if related is None:
+            if not field.is_relation:
+                continue
+            try:
+                related = getattr(record, field.name)
+            except field.related_model.DoesNotExist:
+                related = None
+            if related is None:
+                if not field.null:
                     errors.setdefault(field.name, []).append(str(field.error_messages["null"]))
+            elif related.pk is None:
+                unsaved_relations.add(field.name)
         # Bez kontroly ``choices``: uložená data obsahují kódy, které v choices modelu chybí (např. typ_zmeny
         # ``DEL`` a ``IMP`` zapisuje sama aplikace), takže by se odmítaly platné řádky.
         # Bez kontroly ``blank``: jde o omezení formulářů aplikace, DB prázdný řetězec přijme; hlídá se jen ``null``.
@@ -2276,7 +2284,7 @@ class ImportModelMapper(ABC):
         }
         for check in (record.validate_constraints, record.validate_unique):
             try:
-                check(exclude=constraint_exclude | {record._meta.pk.name})
+                check(exclude=constraint_exclude | unsaved_relations | {record._meta.pk.name})
             except ValidationError as err:
                 for field_name, messages in err.message_dict.items():
                     errors.setdefault(field_name, []).extend(messages)

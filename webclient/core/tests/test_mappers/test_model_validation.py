@@ -1,3 +1,4 @@
+from arch_z.models import Akce
 from core.forms import ImportDataAdminForm
 from core.import_data_mappers import (
     DokumentMapper,
@@ -10,6 +11,7 @@ from cron.tests._run_data_import_mapper_base import RunDataImportMapperTestBase
 from dokument.models import Dokument, DokumentExtraData
 from historie.models import Historie
 from komponenta.models import KomponentaVazby
+from projekt.models import Projekt
 from uzivatel.models import Organizace, User
 
 UPDATE = ImportDataAdminForm.PERFORMED_ACTION_UPDATE
@@ -69,6 +71,15 @@ class ValidateRecordFieldsTest(RunDataImportMapperTestBase):
     def test_empty_string_in_required_field_passes(self):
         """Prázdný řetězec projde: ``blank`` je omezení formulářů, DB ho přijme (např. typ_vazby '')."""
         ImportModelMapper._validate_record_fields(KomponentaVazby(typ_vazby=""), {"typ_vazby"}, {})
+
+    def test_constraint_over_reference_to_unsaved_batch_record_passes(self):
+        """Projektová akce s projektem z téže dávky (ještě bez primárního klíče) projde ``akce_typ_check``."""
+        akce = Akce(typ=Akce.TYP_AKCE_PROJEKTOVA, projekt=Projekt(ident_cely="C-202499999"))
+        ImportModelMapper._validate_record_fields(akce, {"typ", "projekt"}, {})
+
+    def test_constraint_over_empty_reference_is_rejected(self):
+        """Projektová akce bez projektu dál porušuje ``akce_typ_check``."""
+        self.assert_rejected(Akce(typ=Akce.TYP_AKCE_PROJEKTOVA, projekt=None), {"typ", "projekt"})
 
     def test_fields_not_set_by_row_are_not_checked(self):
         """Neplatná hodnota v poli, které řádek nenastavuje, řádek neodmítne."""

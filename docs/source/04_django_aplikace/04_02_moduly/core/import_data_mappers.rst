@@ -1192,6 +1192,9 @@ Třídy
 
       Vazební pole se kontrolují jen na povinnost (existenci odkazovaného záznamu ověřují importní pole
       a záznam vytvářený v téže dávce ještě nemá primární klíč). Primární klíč ověřuje ``import_validation``.
+      Pravidla modelu nad vazbou na záznam z téže dávky se přeskočí: jeho chybějící primární klíč by se
+      vyhodnotil jako NULL (např. ``akce_typ_check`` u projektové akce s projektem z dávky). Hlídá je
+      databáze při uložení.
 
       :param record: Instance modelu sestavená z řádku.
       :param row_fields: Názvy polí modelu, které řádek nastavuje.
