@@ -26,6 +26,7 @@ class RunDataImportParallelFilesTest(RunDataImportMapperTestBase):
     _soubor_phase_patches = soubor_tests.RunDataImportSouborTest._soubor_phase_patches
     _run_soubor_import = soubor_tests.RunDataImportSouborTest._run_soubor_import
     _file_import_results = soubor_tests.RunDataImportSouborTest._file_import_results
+    _fedora_update_result = soubor_tests.RunDataImportSouborTest._fedora_update_result
 
     def run_parallel_soubor_import(self, payloads, **kwargs):
         """
@@ -69,7 +70,11 @@ class RunDataImportParallelFilesTest(RunDataImportMapperTestBase):
         return [connector.init_args[0].ident_cely for connector in self.connector_instances]
 
     def test_files_of_each_owner_are_uploaded_together(self):
-        """Soubory vlastníka se nahrají v jedné úloze a v pořadí importu; vlastníci dostanou historii (PERF6)."""
+        """
+        Soubory vlastníka se nahrají v jedné úloze a v pořadí importu (PERF6).
+
+        Vlastníci dostanou historii a každý řádek výsledek obnovy metadat svého vlastníka.
+        """
         fake_redis = self.run_parallel_soubor_import(
             [
                 {"vazba": self.dokument.ident_cely, "nazev": "a1.txt"},
@@ -86,6 +91,9 @@ class RunDataImportParallelFilesTest(RunDataImportMapperTestBase):
         self.assertEqual(int(fake_redis.get(f"import_data_files_progress_{JOB_ID}")), 4)
         for owner in (self.dokument, self.projekt):
             self.assertTrue(Historie.objects.filter(vazba=owner.historie, typ_zmeny=IMPORT).exists(), owner)
+        fedora_results = self._fedora_update_result(fake_redis)
+        for row, owner in enumerate((dokument, projekt, dokument, projekt)):
+            self.assertTrue(any(owner in item for item in fedora_results[str(row)]), row)
 
     def test_failed_file_with_continue_after_error_uploads_the_rest(self):
         """S volbou „pokračovat po chybě“ se po chybě souboru nahrají ostatní soubory všech vlastníků."""
