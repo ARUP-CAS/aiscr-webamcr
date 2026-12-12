@@ -31,7 +31,7 @@ None.
 
 ## Impact
 
-- **Code:** `webclient/cron/tasks.py` (`run_data_import`: the file loop, the owner metadata refresh, and the stop check shared with the Fedora metadata phase). `core/fedora_parallel.py` (`run_parallel`) is reused unchanged.
+- **Code:** `webclient/cron/tasks.py` (`run_data_import`: the file loop, the owner metadata refresh, and the stop check shared with the Fedora metadata phase). `webclient/core/fedora_parallel.py` (`run_parallel`) gets two optional parameters for a phase that ends early: `abort_event`, which the file phase uses to stop an owner before its next file, and `on_abandoned`, which reports the results of tasks that finish after the early exit (design D8). Callers that pass neither behave as before.
 - **Settings:** `webclient/webclient/settings/base.py`.
 - **Runtime resources:** up to `FEDORA_IMPORT_FILE_WORKERS` files in memory and as many extra PostgreSQL connections while the phase runs, and correspondingly more concurrent uploads to Fedora.
 - **Dependencies:** none new.

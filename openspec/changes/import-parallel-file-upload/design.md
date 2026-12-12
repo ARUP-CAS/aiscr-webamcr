@@ -49,13 +49,13 @@ The worker task `upload_owner_files(group)` is a closure in `run_data_import`. I
 - `skipped`: the record id, file name and the reason id;
 - `failed`: the record id, file name and the exception.
 
-On a failed file it rolls back that file's open transaction (as `report_file_phase_error` does today) before recording the failure. With "stop after error" it stops the owner's remaining files after a failure. It checks the user stop key in Redis (a read) before each file and stops when it is set. The task never writes to Redis.
+On a failed file it rolls back that file's open transaction (as `report_file_phase_error` does today) before recording the failure. With "stop after error" it stops the owner's remaining files after a failure. It checks the user stop key in Redis (a read) and the phase's abort event (D8) before each file and stops when either is set. The task never writes to Redis.
 
 The per-file body moves from the loop into a helper used by the task. `report_file_phase_error` is split: rolling back the transaction happens in the worker, and logging plus recording the row result and the stop key stay in the main thread, called with the failed result.
 
 ### D3. Main thread
 
-The main thread iterates `run_parallel(groups, upload_owner_files, workers=settings.FEDORA_IMPORT_FILE_WORKERS, should_stop=…)`. For each owner's outcome it walks the per-file results in order and does what today's loop does per file:
+The main thread iterates `run_parallel(groups, upload_owner_files, workers=settings.FEDORA_IMPORT_FILE_WORKERS, should_stop=…, abort_event=…)`. For each owner's outcome it walks the per-file results in order and does what today's loop does per file:
 
 - `skipped`: today's `skip_file` writes;
 - `uploaded`: the `import_data_files` entry, history result, and the related-metadata entries;
@@ -84,6 +84,16 @@ The existing `test_run_data_import_soubor.py` tests run unchanged with workers f
 - a failing upload with "stop after error": the owner's remaining file is not uploaded and the import fails;
 - a user stop before the phase: no file is uploaded;
 - the metadata refresh: each owner gets its history entry and Fedora result.
+
+### D8. Early exit in the runner
+
+A phase ends early when the caller's loop over `run_parallel` raises (for example a Redis write in the main thread) or `should_stop` raises. The file phase's correctness depends on what the runner does then, so `run_parallel` changes as follows:
+
+- **Queued tasks:** cancelled first, without running, so a worker freed by the abort can't pick one up. Running tasks always finish, because a Fedora write can't be interrupted.
+- **`abort_event`** (optional): set after the cancellation. The file phase passes it, and the owner task checks it before each file (D2), so a running owner stops after its current file instead of uploading the rest.
+- **`on_abandoned(index, item, outcome)`** (optional): called after the pool has shut down for each task that finished but whose outcome the caller didn't read. The metadata phase and the metadata refresh (D5) pass the same handler they use in their loop, so writes committed during the abort still reach the report. An error in it is logged and doesn't replace the exception that ended the phase. Callers wrap the iterator in `contextlib.closing`, so this runs before their own error handling.
+
+A caller that passes neither parameter keeps the previous behavior, except that queued tasks are now cancelled on an early exit.
 
 ## Risks / Trade-offs
 
