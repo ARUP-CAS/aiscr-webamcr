@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from core.connectors import RedisConnector
 from core.constants import IMPORT
+from core.tests.fake_redis import FakeRedis
 from cron.tests import test_run_data_import_soubor as soubor_tests
 from cron.tests._run_data_import_mapper_base import JOB_ID, RunDataImportMapperTestBase
 from cron.tests.test_run_data_import_parallel_fedora import _SynchronousExecutor
@@ -154,3 +155,40 @@ class RunDataImportParallelFilesTest(RunDataImportMapperTestBase):
 
         self.assertEqual(self.uploaded_files(fake_redis), ["a1.txt"])
         self.assertIn("stopped_by_user", fake_redis.get(f"import_data_status_message_tr_{JOB_ID}").decode("utf-8"))
+
+    def test_failed_stop_check_keeps_uploaded_files_and_stops_import(self):
+        """Chyba čtení zastavovacího klíče po prvním souboru vlastníka zachová nahraný soubor v reportu.
+
+        Po nahrání ``a1.txt`` selže jednou čtení ``import_data_stop`` v úloze vlastníka. Nahraný soubor musí
+        zůstat ve výsledcích importu, ``a2.txt`` se už nenahraje a import skončí chybou.
+        """
+        stop_key = f"import_data_stop_{JOB_ID}"
+        break_next_stop_read = []
+
+        def get_mime_types_and_break_stop_read(bio):
+            break_next_stop_read.append(True)
+            return "text/plain"
+
+        original_get = FakeRedis.get
+
+        def get_or_fail_stop_read(fake_redis, key):
+            if key == stop_key and break_next_stop_read:
+                break_next_stop_read.clear()
+                raise ConnectionError("redis unavailable")
+            return original_get(fake_redis, key)
+
+        fake_redis = self.run_parallel_soubor_import(
+            [
+                {"vazba": self.dokument.ident_cely, "nazev": "a1.txt"},
+                {"vazba": self.dokument.ident_cely, "nazev": "a2.txt"},
+            ],
+            extra_patches=[
+                patch("core.models.Soubor.get_mime_types", side_effect=get_mime_types_and_break_stop_read),
+                patch.object(FakeRedis, "get", get_or_fail_stop_read),
+            ],
+        )
+
+        self.assert_import_failed(fake_redis)
+        self.assertEqual(self.uploaded_files(fake_redis), ["a1.txt"])
+        self.assertEqual(int(fake_redis.get(f"import_data_files_progress_{JOB_ID}")), 1)
+        self.assertNotIn("importing_file", fake_redis.get(f"import_data_status_message_tr_{JOB_ID}").decode("utf-8"))

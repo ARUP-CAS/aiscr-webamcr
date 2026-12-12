@@ -3998,7 +3998,10 @@ def run_data_import(job_id, user_id, lock_token):
                         Soubory jednoho vlastníka tak nikdy nezapisují do Fedory souběžně. Před každým souborem
                         ověří zastavení uživatelem a předčasné ukončení fáze (``files_abort``, např. po chybě
                         zápisu do Redisu v hlavním vlákně), jejíž výsledky by už nikdo nepřevzal; po chybě
-                        souboru při volbě „zastavit po chybě“ další soubory vlastníka už nenahraje.
+                        souboru při volbě „zastavit po chybě“ další soubory vlastníka už nenahraje. Selže-li sama
+                        kontrola zastavení (např. čtení z Redisu), vrátí výsledky dosud nahraných souborů a za nimi
+                        výsledek ``failed`` s příznakem ``stops_import``, aby hlavní vlákno nahrané soubory zapsalo
+                        do reportu a import zastavilo.
 
                         S jedním vláknem běží v hlavním vlákně a ``run_parallel`` kontroluje zastavení jen jednou
                         za vlastníka. Před každým souborem proto volá ``should_stop_parallel_phase``, která obnoví
@@ -4012,10 +4015,27 @@ def run_data_import(job_id, user_id, lock_token):
                         """
                         results = []
                         for file_index, soubor in owner_group["files"]:
-                            if import_tuning.fedora_file_workers <= 1:
-                                if should_stop_parallel_phase():
-                                    break
-                            elif files_abort.is_set() or redis_connector.get(job_key("import_data_stop")) is not None:
+                            try:
+                                if import_tuning.fedora_file_workers <= 1:
+                                    stop = should_stop_parallel_phase()
+                                else:
+                                    stop = (
+                                        files_abort.is_set()
+                                        or redis_connector.get(job_key("import_data_stop")) is not None
+                                    )
+                            except Exception as err:
+                                results.append(
+                                    {
+                                        "status": "failed",
+                                        "record_id": None,
+                                        "filename": None,
+                                        "error": err,
+                                        "traceback": traceback.format_exc(),
+                                        "stops_import": True,
+                                    }
+                                )
+                                break
+                            if stop:
                                 break
                             logger.debug(
                                 "cron.tasks.run_data_import.files.import_started",
@@ -4063,9 +4083,13 @@ def run_data_import(job_id, user_id, lock_token):
                             continue
                         ident_cely = owner_group["ident_cely"]
                         for result in outcome.value:
-                            files_done += 1
                             record_id = result["record_id"]
                             filename = result["filename"]
+                            if result.get("stops_import"):
+                                # An error outside a single file always stops the import.
+                                stop_when_error = True
+                            else:
+                                files_done += 1
                             if result["status"] == "skipped":
                                 skip_file(ident_cely, filename, result["reason_tr"])
                                 if record_id is not None:
@@ -4102,7 +4126,8 @@ def run_data_import(job_id, user_id, lock_token):
                                         }
                                     ),
                                 )
-                        if outcome.value:
+                        # A failed stop check has no file name; it keeps the error status message.
+                        if outcome.value and filename is not None:
                             redis_connector.set(
                                 job_key("import_data_status_message_tr"),
                                 translation_value(
