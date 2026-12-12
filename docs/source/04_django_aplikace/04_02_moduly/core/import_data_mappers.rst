@@ -1079,20 +1079,13 @@ Třídy
       :param include_primary_key: Parametr ``include_primary_key`` předává se do volání ``_check_column_structure()``, ``get_mapping()``.
       :return: Vrací výsledek operace.
 
-   .. py:method:: is_empty_value()
-
-      Určí, zda hodnota buňky importovaného souboru znamená prázdnou hodnotu.
-
-      :param value: Hodnota buňky.
-      :return: ``True`` pro ``None``, ``NaN``, prázdný řetězec a text ``nan`` (bez ohledu na velikost písmen a mezery).
-
    .. py:method:: check_required_fields()
 
       Ověří required fields.
 
       :param performed_action: Parametr ``performed_action`` slouží jako vstup pro logiku funkce ``check_required_fields``.
 
-      :raises ImportDataError: Vyvolá se, pokud je povinné pole prázdné (``is_empty_value``).
+      :raises ImportDataError: Vyvolá se, pokud je povinné pole prázdné (``is_empty_import_value``).
 
    .. py:method:: map_column_name_to_field_name()
 
@@ -1424,7 +1417,7 @@ Třídy
 
    .. py:method:: _normalize_organization_identifier()
 
-      Vrátí prázdné identifikátory organizací jako ``None`` bez úpravy platného textu.
+      Vrátí prázdný identifikátor organizace jako ``None``, jinak text beze změny.
 
    .. py:method:: __init__()
 
@@ -1607,13 +1600,6 @@ Třídy
       :param include_primary_key: Parametr ``include_primary_key`` slouží jako vstup pro logiku funkce ``get_mapping``.
 
       :return: Vrací proměnná ``field_mapping``.
-
-   .. py:method:: _is_import_null()
-
-      Určí, zda importovaná hodnota reprezentuje prázdnou hodnotu.
-
-      :param value: Hodnota z importovaného řádku.
-      :return: ``True``, pokud hodnota odpovídá prázdné hodnotě.
 
    .. py:method:: import_validation()
 
@@ -3138,6 +3124,18 @@ Třídy
 
 Funkce
 ------
+
+.. py:function:: is_empty_import_value(value)
+
+   Určí, zda hodnota buňky importu znamená prázdnou hodnotu.
+
+   Které texty jsou prázdné, rozhoduje jen admin v poli ``null_values`` formuláře importu: čtení CSV
+   (``cron.tasks.run_data_import_validation``) takové buňky, prázdné buňky i buňky jen s mezerami převede
+   na ``None``. Mappery proto žádný text nepovažují za prázdný; ``NaN`` se kontroluje jen pro hodnoty,
+   které nepřišly z načteného CSV.
+
+   :param value: Hodnota buňky.
+   :return: ``True`` pro ``None`` a ``NaN``, jinak ``False``.
 
 .. py:function:: validate_import_filename(value)
 

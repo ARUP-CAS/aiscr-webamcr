@@ -344,9 +344,9 @@ class ExterniZdrojMapperCheckRequiredFieldsTest(TestCase):
             mapper.check_required_fields(INSERT)
 
     def test_required_field_ident_cely_nan_raises_error(self):
-        """check_required_fields() vyvolá ImportDataError, pokud je ident_cely 'nan'."""
+        """check_required_fields() vyvolá ImportDataError, pokud je ident_cely prázdná hodnota ``NaN``."""
         row = VALID_ROW.copy()
-        row["ident_cely"] = "nan"
+        row["ident_cely"] = float("nan")
         mapper = ExterniZdrojMapper(row)
         with self.assertRaises(ImportDataError):
             mapper.check_required_fields(INSERT)

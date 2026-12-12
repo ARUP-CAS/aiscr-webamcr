@@ -444,9 +444,9 @@ class OrganizaceMapperCheckRequiredFieldsTest(TestCase):
             mapper.check_required_fields(INSERT)
 
     def test_required_field_nan_string_raises_error(self):
-        """check_required_fields() vyvolá ImportDataError, pokud je povinné pole nazev_zkraceny 'nan'."""
+        """check_required_fields() vyvolá ImportDataError, pokud je povinné pole nazev_zkraceny prázdná hodnota ``NaN``."""
         row = VALID_ROW.copy()
-        row["nazev_zkraceny"] = "nan"
+        row["nazev_zkraceny"] = float("nan")
         mapper = OrganizaceMapper(row)
         with self.assertRaises(ImportDataError):
             mapper.check_required_fields(INSERT)
@@ -533,13 +533,17 @@ class OrganizaceMapperValidateBatchOrderingTest(TestCase):
             OrganizaceMapper.validate_batch_ordering(payloads, UPDATE)
         mock_objects.values_list.assert_not_called()
 
-    def test_organization_blank_identifier_normalization_is_scoped_and_preserves_nonblank_text(self):
-        """Normalizace organizací rozpozná prázdné sentinely bez úpravy platných identifikátorů."""
-        for value in (None, float("nan"), "", "   ", "  NaN ", " nOnE "):
+    def test_organization_identifier_normalization_keeps_every_text(self):
+        """Normalizace organizací vrátí ``None`` jen pro prázdnou hodnotu; texty (i ``nan``) nemění.
+
+        Které texty jsou prázdné, rozhoduje admin ve formuláři importu a převádí je už čtení CSV."""
+        for value in (None, float("nan")):
             with self.subTest(value=value):
                 self.assertIsNone(OrganizaceMapper._normalize_organization_identifier(value))
-        self.assertEqual(OrganizaceMapper._normalize_organization_identifier(" ORG-PARENT "), " ORG-PARENT ")
-        self.assertIsNone(OrganizaceMapper({"soucast": "  nAn "}).value_dict["soucast"])
+        for value in (" ORG-PARENT ", "nan", " nOnE "):
+            with self.subTest(value=value):
+                self.assertEqual(OrganizaceMapper._normalize_organization_identifier(value), value)
+        self.assertIsNone(OrganizaceMapper({"soucast": None}).value_dict["soucast"])
         self.assertNotIn("soucast", OrganizaceMapper({"ident_cely": "ORG-000001"}).value_dict)
 
     def test_soucast_none_passes(self):
@@ -552,9 +556,9 @@ class OrganizaceMapperValidateBatchOrderingTest(TestCase):
         payloads = [self._row("ORG-000001", soucast=float("nan")), self._row("ORG-000002")]
         OrganizaceMapper.validate_batch_ordering(payloads)
 
-    def test_padded_blank_sentinels_pass_without_database_parent_lookup(self):
-        """Obalené prázdné sentinely se shodně rozpoznají jako chybějící rodič."""
-        for value in ("  ", "  NaN ", " nOnE "):
+    def test_empty_parent_passes_without_database_parent_lookup(self):
+        """Prázdná hodnota ``soucast`` (``None`` i ``NaN``) se rozpozná jako chybějící rodič bez dotazu do DB."""
+        for value in (None, float("nan")):
             with self.subTest(value=value), patch("core.import_data_mappers.Organizace.objects") as mock_objects:
                 OrganizaceMapper.validate_batch_ordering([self._row("ORG-000001", soucast=value)])
                 mock_objects.filter.assert_not_called()

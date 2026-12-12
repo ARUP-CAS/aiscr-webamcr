@@ -379,6 +379,18 @@ Funkce
    postavit alert v monitoringu. Výsledek se neukládá, aby nepřibývaly záznamy
    v ``django_celery_results``.
 
+.. py:function:: _import_cell_value(cell, null_values)
+
+   Vrátí hodnotu buňky importovaného CSV, nebo ``None`` pro prázdnou buňku.
+
+   Prázdná je buňka bez textu nebo jen s mezerami a buňka, jejíž text bez okolních mezer je jednou
+   z hodnot, které admin zadal do pole ``null_values`` formuláře importu. Jiné texty se nemění,
+   mezery kolem nich zůstávají.
+
+   :param cell: Hodnota buňky načtená jako text (chybějící buňka na konci řádku je ``NaN``).
+   :param null_values: Hodnoty pro prázdnou buňku zvolené ve formuláři importu.
+   :return: Původní text buňky, nebo ``None``.
+
 .. py:function:: _normalize_import_file_name(name)
 
    Normalizuje název souboru ze ZIP archivu na formát pro porovnání s mapery.

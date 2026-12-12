@@ -1,5 +1,6 @@
 import datetime
 import functools
+import math
 import re
 from abc import ABC
 from collections.abc import Iterable
@@ -7,7 +8,6 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from decimal import Decimal
 
-import pandas as pd
 from adb.models import Adb, Kladysm5, VyskovyBod
 from arch_z.models import Akce, AkceVedouci, ArcheologickyZaznam, ArcheologickyZaznamKatastr, ExterniOdkaz
 from core.constants import DOKUMENT_RELATION_TYPE
@@ -460,6 +460,21 @@ class DistribuceMissingVazbaError(ImportDataError):
         self._init_message(gettext_noop("core_admin.DistribuceMissingVazbaError.message"), soubor_id=soubor_id)
 
 
+def is_empty_import_value(value) -> bool:
+    """
+    Určí, zda hodnota buňky importu znamená prázdnou hodnotu.
+
+    Které texty jsou prázdné, rozhoduje jen admin v poli ``null_values`` formuláře importu: čtení CSV
+    (``cron.tasks.run_data_import_validation``) takové buňky, prázdné buňky i buňky jen s mezerami převede
+    na ``None``. Mappery proto žádný text nepovažují za prázdný; ``NaN`` se kontroluje jen pro hodnoty,
+    které nepřišly z načteného CSV.
+
+    :param value: Hodnota buňky.
+    :return: ``True`` pro ``None`` a ``NaN``, jinak ``False``.
+    """
+    return value is None or (isinstance(value, float) and math.isnan(value))
+
+
 # Path separators would escape the import directory; quotes and line breaks would break Content-Disposition.
 UNSAFE_IMPORT_FILENAME_CHARS = ("/", "\\", '"', "\r", "\n")
 
@@ -879,7 +894,7 @@ class IntegerImportField(BaseImportField):
             :raises ImportDataError: Vyvolá se při splnění podmínky ``value``.
         """
 
-        if value is None or str(value).strip() == "" or str(value).lower() == "nan":
+        if is_empty_import_value(value):
             return None
         if isinstance(value, float):
             if not value.is_integer():
@@ -951,7 +966,7 @@ class PrefixedPrimaryKeyImportField(IntegerImportField):
         """
         if isinstance(value, bytes):
             value = value.decode("utf-8")
-        if isinstance(value, str) and value.strip() and value.strip().lower() != "nan":
+        if isinstance(value, str):
             match = re.fullmatch(rf"{re.escape(self.prefix)}-(\d+)", value.strip())
             if not match:
                 raise ImportDataIncorrectPrimaryKeyFormatError(value)
@@ -1064,7 +1079,7 @@ class DateImportField(BaseImportField):
         :return: Hodnota ``date`` nebo ``None`` pro prázdnou hodnotu.
         :raises ImportDataError: Vyvolá se, pokud hodnota neodpovídá podporovanému formátu.
         """
-        if not value or str(value).lower() == "nan":
+        if is_empty_import_value(value):
             return None
         if isinstance(value, str):
             # fullmatch (not match): the optional time suffix must consume the rest of the string,
@@ -1165,7 +1180,7 @@ class DateTimeImportField(BaseImportField):
         :return: Hodnota ``datetime`` s časovou zónou, nebo ``None`` pro prázdnou hodnotu.
         :raises ImportDataError: Vyvolá se, pokud hodnota neodpovídá žádnému podporovanému formátu.
         """
-        if not value or str(value).lower() == "nan":
+        if is_empty_import_value(value):
             return None
         if isinstance(value, str):
             try:
@@ -1211,7 +1226,7 @@ class DateRangeImportField(BaseImportField):
             :raises ImportDataError: Vyvolá se v konkrétních chybových větvích této funkce.
         """
 
-        if not value or str(value).lower() == "nan":
+        if is_empty_import_value(value):
             return None
         if isinstance(value, str):
             if self.pattern.fullmatch(value):
@@ -1388,7 +1403,7 @@ class LookupImportField(BaseImportField):
         """
 
         self._instance_value = None
-        if str(value).lower() == "nan" or value is None or len(str(value)) == 0:
+        if is_empty_import_value(value):
             return None
         lookup_cache = self.get_lookup_cache()
         records = self.get_records()
@@ -2060,26 +2075,16 @@ class ImportModelMapper(ABC):
                     )
         return mapping_dict
 
-    @staticmethod
-    def is_empty_value(value) -> bool:
-        """
-        Určí, zda hodnota buňky importovaného souboru znamená prázdnou hodnotu.
-
-        :param value: Hodnota buňky.
-        :return: ``True`` pro ``None``, ``NaN``, prázdný řetězec a text ``nan`` (bez ohledu na velikost písmen a mezery).
-        """
-        return value is None or str(value).lower().strip() in ("nan", "") or pd.isna(value)
-
     def check_required_fields(self, performed_action):
         """
         Ověří required fields.
 
         :param performed_action: Parametr ``performed_action`` slouží jako vstup pro logiku funkce ``check_required_fields``.
 
-            :raises ImportDataError: Vyvolá se, pokud je povinné pole prázdné (``is_empty_value``).
+            :raises ImportDataError: Vyvolá se, pokud je povinné pole prázdné (``is_empty_import_value``).
         """
         for key, value in self.value_dict.items():
-            if self.is_field_required(key) and self.is_empty_value(value):
+            if self.is_field_required(key) and is_empty_import_value(value):
                 raise ImportDataError(_("core_admin.ImportDataError.message.missing_required_field") + ": " + str(key))
 
     def map_column_name_to_field_name(self, column_name):
@@ -2782,7 +2787,7 @@ class HeslarHierarchieMapper(ImportModelMapper):
             row_label = "{}/{}".format(row.get("heslo_nadrazene"), row.get("heslo_podrazene"))
             for field_name in ("heslo_nadrazene", "heslo_podrazene"):
                 value = row.get(field_name)
-                if value is None or str(value).lower() in ("nan", "none", ""):
+                if is_empty_import_value(value):
                     continue
                 value_str = str(value)
                 if value_str in in_batch_ident_cely:
@@ -2868,11 +2873,8 @@ class OrganizaceMapper(ImportModelMapper):
 
     @staticmethod
     def _normalize_organization_identifier(value):
-        """Vrátí prázdné identifikátory organizací jako ``None`` bez úpravy platného textu."""
-        if value is None or pd.isna(value):
-            return None
-        value = str(value)
-        return None if value.strip().lower() in ("nan", "none", "") else value
+        """Vrátí prázdný identifikátor organizace jako ``None``, jinak text beze změny."""
+        return None if is_empty_import_value(value) else str(value)
 
     def __init__(self, value_dict):
         """Normalizuje explicitní prázdnou vazbu ``soucast`` před zpracováním lookup pole."""
@@ -3357,16 +3359,6 @@ class ArcheologickyZaznamAkceMapper(MultipleClassImportModelMapper):
         field_mapping = field_mapping | cls.lookup_fields_mapping
         return field_mapping
 
-    @staticmethod
-    def _is_import_null(value) -> bool:
-        """
-        Určí, zda importovaná hodnota reprezentuje prázdnou hodnotu.
-
-        :param value: Hodnota z importovaného řádku.
-        :return: ``True``, pokud hodnota odpovídá prázdné hodnotě.
-        """
-        return value is None or pd.isna(value) or str(value).strip().lower() in ("", "nan", "none", "null")
-
     def import_validation(self, performed_action, *args, **kwargs):
         """
         Ověří existenci archeologického záznamu a konzistenci typu akce s projektem.
@@ -3395,12 +3387,12 @@ class ArcheologickyZaznamAkceMapper(MultipleClassImportModelMapper):
                     typ = existing_akce.typ
                 if "projekt" not in self.value_dict:
                     projekt_value = existing_akce.projekt_id
-        projekt_is_null = self._is_import_null(projekt_value)
+        projekt_is_null = is_empty_import_value(projekt_value)
         if typ == Akce.TYP_AKCE_SAMOSTATNA and not projekt_is_null:
             raise ImportDataError(_("core_admin.ImportDataError.message.akce_typ_check.typ_n_requires_empty_projekt"))
         if typ == Akce.TYP_AKCE_PROJEKTOVA and projekt_is_null:
             raise ImportDataError(_("core_admin.ImportDataError.message.akce_typ_check.typ_r_requires_filled_projekt"))
-        if not self._is_import_null(typ) and typ not in (Akce.TYP_AKCE_SAMOSTATNA, Akce.TYP_AKCE_PROJEKTOVA):
+        if not is_empty_import_value(typ) and typ not in (Akce.TYP_AKCE_SAMOSTATNA, Akce.TYP_AKCE_PROJEKTOVA):
             raise ImportDataError(
                 format_message(gettext_noop("core_admin.ImportDataError.message.akce_typ_check.invalid_typ"), typ=typ)
             )
@@ -3703,7 +3695,7 @@ class PianMapper(ImportModelMapper, GeometryTransformMixin):
         geom_system = str(self.value_dict.get("geom_system") or "").strip()
         derived_geometry_column = {"4326": "geom_sjtsk", "5514": "geom"}.get(geom_system)
         for key, value in self.value_dict.items():
-            if key != derived_geometry_column and self.is_field_required(key) and self.is_empty_value(value):
+            if key != derived_geometry_column and self.is_field_required(key) and is_empty_import_value(value):
                 raise ImportDataError(_("core_admin.ImportDataError.message.missing_required_field") + ": " + str(key))
 
     @staticmethod

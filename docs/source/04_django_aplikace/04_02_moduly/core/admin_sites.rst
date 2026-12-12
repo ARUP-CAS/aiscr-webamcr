@@ -79,7 +79,8 @@ Třídy
       Vytvoří prázdný formulář importu s výchozími hodnotami pro prázdné buňky z nastavení importu.
 
       Výchozí hodnoty jsou v klíči ``NULL_VALUES`` v ``import_directory_settings`` jako text oddělený
-      čárkou (např. ``"NA, null"``); bez něj je pole prázdné a jako prázdná hodnota se načte jen prázdná buňka.
+      čárkou (např. ``"NA, null"``); prázdný text znamená, že prázdná je jen buňka bez textu. Bez klíče
+      pole předvyplní výchozí hodnoty samotného pole formuláře (``ImportDataAdminForm.null_values``).
 
       :return: Instance ``ImportDataAdminForm``.
 

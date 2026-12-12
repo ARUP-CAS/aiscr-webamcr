@@ -732,11 +732,13 @@ class ImportDataAdminForm(forms.Form):
         ),
     )
 
-    # Texty oddělené čárkou, které se v CSV načtou jako prázdná hodnota (např. ``NA, null``);
-    # bez nich je prázdná jen prázdná buňka.
+    # Texty oddělené čárkou, které se v CSV načtou jako prázdná hodnota (např. ``NA, null``); jediný seznam
+    # prázdných hodnot importu. Výchozí hodnoty jsou jen předvyplněním pole: smaže-li je admin, je prázdná
+    # jen buňka bez textu nebo s mezerami. Kód importu žádný vlastní seznam nemá.
     null_values = forms.CharField(
         required=False,
         max_length=200,
+        initial="nan, NaN, none, None, null, NULL",
         label=_("core.forms.ImportDataAdminForm.null_values.label"),
         help_text=_("core.forms.ImportDataAdminForm.null_values.help_text"),
     )

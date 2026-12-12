@@ -340,8 +340,8 @@ class HeslarHierarchieMapperValidateBatchOrderingTest(TestCase):
         HeslarHierarchieMapper.validate_batch_ordering([self._make_row(None, "HES-B")])
 
     def test_nan_value_skipped(self):
-        """'nan' hodnota pro heslo_podrazene je přeskočena bez chyby."""
-        HeslarHierarchieMapper.validate_batch_ordering([self._make_row("HES-A", "nan")])
+        """Prázdná hodnota ``NaN`` pro heslo_podrazene je přeskočena bez chyby."""
+        HeslarHierarchieMapper.validate_batch_ordering([self._make_row("HES-A", float("nan"))])
 
     def test_error_message_contains_missing_ident_cely(self):
         """Zpráva výjimky obsahuje ident_cely chybějícího záznamu."""

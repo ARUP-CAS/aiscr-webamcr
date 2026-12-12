@@ -400,6 +400,28 @@ class RunDataImportValidationTest(TestCase):
         self.assertIsNone(record["osoba"])
         self.assertIsNone(record["telefon"])
 
+    def test_blank_cell_is_read_as_empty_value(self):
+        """Buňka jen s mezerami je prázdná i bez zvolených hodnot pro prázdnou buňku."""
+        record = self._validate_single_row({**_uzivatel_row(), "telefon": "   "})
+
+        self.assertIsNone(record["telefon"])
+
+    def test_chosen_null_value_matches_without_surrounding_spaces_and_text_is_kept(self):
+        """Zvolená hodnota se porovná bez okolních mezer; ostatní texty se načtou beze změny, i ``nan``."""
+        record = self._validate_single_row(
+            {**_uzivatel_row(), "osoba": " NA ", "first_name": "nan", "last_name": " Novák "}, null_values=["NA"]
+        )
+
+        self.assertIsNone(record["osoba"])
+        self.assertEqual(record["first_name"], "nan")
+        self.assertEqual(record["last_name"], " Novák ")
+
+    def test_null_values_field_has_default_markers(self):
+        """Pole pro prázdné hodnoty je předvyplněné výchozími hodnotami; kód importu je jinak nepoužívá."""
+        form = ImportDataAdminForm()
+
+        self.assertEqual(form.fields["null_values"].initial, "nan, NaN, none, None, null, NULL")
+
     def test_null_values_field_splits_comma_separated_text(self):
         """Pole formuláře rozdělí text podle čárek, ořeže mezery a vynechá prázdné položky."""
         form = ImportDataAdminForm(data={"null_values": " NA, null,, -"})

@@ -418,11 +418,13 @@ class AmcrCustomAdminSite(admin.AdminSite):
         Vytvoří prázdný formulář importu s výchozími hodnotami pro prázdné buňky z nastavení importu.
 
         Výchozí hodnoty jsou v klíči ``NULL_VALUES`` v ``import_directory_settings`` jako text oddělený
-        čárkou (např. ``"NA, null"``); bez něj je pole prázdné a jako prázdná hodnota se načte jen prázdná buňka.
+        čárkou (např. ``"NA, null"``); prázdný text znamená, že prázdná je jen buňka bez textu. Bez klíče
+        pole předvyplní výchozí hodnoty samotného pole formuláře (``ImportDataAdminForm.null_values``).
 
         :return: Instance ``ImportDataAdminForm``.
         """
-        return ImportDataAdminForm(initial={"null_values": self._import_directory_settings().get("NULL_VALUES", "")})
+        null_values = self._import_directory_settings().get("NULL_VALUES")
+        return ImportDataAdminForm(initial={} if null_values is None else {"null_values": null_values})
 
     def _render_lock_busy(self, request, context):
         """

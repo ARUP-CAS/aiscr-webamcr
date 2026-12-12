@@ -30,8 +30,11 @@ jednou na začátku importu; změna se tedy projeví až v dalším importu.
      - Cesta k adresáři s importovanými binárními soubory; v jeho podadresáři
        ``reports`` se ukládají reporty importu.
    * - ``NULL_VALUES``
-     - prázdný text
-     - Výchozí hodnoty, které formulář importu nabídne jako prázdné.
+     - ``nan, NaN, none, None, null, NULL``
+     - Výchozí hodnoty, které formulář importu nabídne jako prázdné (text oddělený
+       čárkou). Jen hodnoty zvolené ve formuláři určují, co je prázdná buňka; buňka bez
+       textu nebo jen s mezerami je prázdná vždy. Prázdný text znamená, že jiné hodnoty
+       se jako prázdné nenabídnou. Bez klíče formulář nabídne uvedenou výchozí hodnotu.
    * - ``REDIS_RESULT_FLUSH_SECONDS``
      - ``30``
      - Kladné celé číslo v sekundách. Jak často import během fáze průběžně

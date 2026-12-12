@@ -1255,6 +1255,24 @@ def celery_worker_liveness_ping():
     """
 
 
+def _import_cell_value(cell, null_values: frozenset):
+    """
+    Vrátí hodnotu buňky importovaného CSV, nebo ``None`` pro prázdnou buňku.
+
+    Prázdná je buňka bez textu nebo jen s mezerami a buňka, jejíž text bez okolních mezer je jednou
+    z hodnot, které admin zadal do pole ``null_values`` formuláře importu. Jiné texty se nemění,
+    mezery kolem nich zůstávají.
+
+    :param cell: Hodnota buňky načtená jako text (chybějící buňka na konci řádku je ``NaN``).
+    :param null_values: Hodnoty pro prázdnou buňku zvolené ve formuláři importu.
+    :return: Původní text buňky, nebo ``None``.
+    """
+    if not isinstance(cell, str):
+        return None
+    stripped = cell.strip()
+    return None if not stripped or stripped in null_values else cell
+
+
 def _normalize_import_file_name(name: str) -> str:
     """
     Normalizuje název souboru ze ZIP archivu na formát pro porovnání s mapery.
@@ -1782,23 +1800,24 @@ def run_data_import_validation(job_id, user_id, lock_token, performed_action):
                     job_key("import_data_validation_total"), total_rows, ex=IMPORT_DATA_RUNNING_TTL_SECONDS
                 )
 
-                # Pandas would otherwise silently read texts like NA, null or nan as empty values. Only
-                # an empty cell is empty, plus the values the admin chose for this run (e.g. NA, null).
+                # The admin's choice in the import form is the only list of empty values: pandas reads every
+                # cell as text (keep_default_na=False keeps NA, null or nan as text) and _import_cell_value
+                # turns blank cells and the chosen values into None. Mappers only check for None.
                 null_values_raw = redis_connector.get(job_key("import_null_values"))
                 null_values = json.loads(null_values_raw) if null_values_raw else []
-                na_values = [""] + null_values
+                null_values_set = frozenset(null_values)
                 logger.info(
                     "cron.tasks.run_data_import_validation.null_values", extra={"job_id": job_id, "value": null_values}
                 )
                 for file_name in file_names:
                     with zf.open(file_name) as file:
                         try:
-                            sheet = pd.read_csv(file, dtype=str, keep_default_na=False, na_values=na_values)
+                            sheet = pd.read_csv(file, dtype=str, keep_default_na=False)
                         except UnicodeDecodeError as err:
                             raise ImportDataInvalidCsvError.encoding(file_name) from err
                         except (pd.errors.EmptyDataError, pd.errors.ParserError) as err:
                             raise ImportDataInvalidCsvError.parse(file_name, str(err)) from err
-                    sheet = sheet.astype(object).where(sheet.notna(), None)
+                    sheet = sheet.astype(object).map(_import_cell_value, null_values=null_values_set)
                     file_name = _normalize_import_file_name(file_name)
                     mapper_class = ImportModelMapper.get_import_data_mapper(file_name)
                     seen_in_batch = seen_in_batch_by_mapper.setdefault(file_name, set())
