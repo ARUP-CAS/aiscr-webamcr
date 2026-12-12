@@ -337,7 +337,8 @@ TRANSLATABLE_MESSAGE_IDS = (
     _("cron.tasks.run_data_import.file_import.validating_directory_settings"),
     _("cron.tasks.run_data_import.import_directory_not_configured"),
     _("cron.tasks.run_data_import.file_import.connected"),
-    _("cron.tasks.run_data_import.already_exists"),
+    _("cron.tasks.run_data_import.file_name_exists_insert"),
+    _("cron.tasks.run_data_import.file_name_exists_update"),
     _("cron.tasks.run_data_import.file_not_found_in_directory"),
     _("cron.tasks.run_data_import.cannot_read_from_directory"),
     _("cron.tasks.run_data_import.importing_distribution"),
@@ -2535,17 +2536,17 @@ def run_data_import(job_id, user_id, lock_token):
                         )
                 raise FedoraTargetWriteError(err, record, current_transaction) from err
 
-        def mark_row_failed(failed_record_id, result):
-            """Přepíše stav řádku importu na chybu, která nastala až v binární fázi.
+        def set_row_status(row_record_id, result):
+            """Přepíše stav řádku importu podle výsledku binární fáze.
 
-            Stav řádku zapisuje datová fáze ještě před zápisem do Fedory, proto ho chyba souboru,
-            distribuce nebo paradat musí přepsat stejně jako relabel na ``rolled_back``.
+            Stav řádku zapisuje datová fáze ještě před zápisem do Fedory, proto ho chyba nebo přeskočení
+            souboru, distribuce nebo paradat musí přepsat stejně jako relabel na ``rolled_back``.
 
-            :param failed_record_id: Pořadí řádku importu.
+            :param row_record_id: Pořadí řádku importu.
             :param result: Hodnota stavu řádku (ID zprávy nebo JSON obálka z ``translation_value``).
             """
             progress_ids = redis_connector.lrange(job_key("import_data_progress_ids"), 0, -1)
-            index = progress_ids.index(str(failed_record_id).encode("utf-8"))
+            index = progress_ids.index(str(row_record_id).encode("utf-8"))
             redis_connector.lset(job_key("import_data_progress_details_tr"), index, result)
 
         def save_distribution_results():
@@ -2688,7 +2689,7 @@ def run_data_import(job_id, user_id, lock_token):
                                 }
                             ),
                         )
-                        mark_row_failed(record_id, "cron.tasks.run_data_import.file_not_found_in_directory")
+                        set_row_status(record_id, "cron.tasks.run_data_import.file_not_found_in_directory")
                         # Like a Fedora failure: the row's Fedora result must not stay "waiting for data import".
                         import_fedora_result[record_id] = [
                             translation_value("cron.tasks.run_data_import.file_not_found_in_directory")
@@ -2838,7 +2839,7 @@ def run_data_import(job_id, user_id, lock_token):
                     for row in rows:
                         if row["record_id"] is not None:
                             import_fedora_result[row["record_id"]] = [error_result]
-                            mark_row_failed(row["record_id"], error_result)
+                            set_row_status(row["record_id"], error_result)
                     if stop_when_error:
                         break
                     continue
@@ -3780,7 +3781,7 @@ def run_data_import(job_id, user_id, lock_token):
                     logger.error("cron.tasks.run_data_import.{}".format(log_event), extra=log_extra)
                     if record_id is not None:
                         import_fedora_result[record_id] = [error_result]
-                        mark_row_failed(record_id, error_result)
+                        set_row_status(record_id, error_result)
                         redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
                     if stop_when_error:
                         redis_connector.set(job_key("import_data_stop"), 1)
@@ -3803,6 +3804,8 @@ def run_data_import(job_id, user_id, lock_token):
                     )
                     redis_connector.set(job_key("import_data_files_progress"), 0, ex=IMPORT_DATA_RUNNING_TTL_SECONDS)
                     pending_related_metadata: dict = {}
+                    # Skip reasons per import row; a row whose files were all skipped shows them as its Fedora result.
+                    skipped_file_reasons: dict = {}
 
                     def skip_file(skipped_ident_cely, skipped_filename, reason_tr):
                         """Zapíše přeskočený soubor do reportu.
@@ -3856,14 +3859,14 @@ def run_data_import(job_id, user_id, lock_token):
                                 return {
                                     **result,
                                     "status": "skipped",
-                                    "reason_tr": "cron.tasks.run_data_import.already_exists",
+                                    "reason_tr": "cron.tasks.run_data_import.file_name_exists_insert",
                                 }
                         elif performed_action == ImportDataAdminForm.PERFORMED_ACTION_UPDATE:
                             if name_conflict_query.exclude(pk=soubor.pk).exists():
                                 return {
                                     **result,
                                     "status": "skipped",
-                                    "reason_tr": "cron.tasks.run_data_import.already_exists",
+                                    "reason_tr": "cron.tasks.run_data_import.file_name_exists_update",
                                 }
                         if not os.path.isfile(file_path):
                             return {
@@ -4029,6 +4032,10 @@ def run_data_import(job_id, user_id, lock_token):
                             filename = result["filename"]
                             if result["status"] == "skipped":
                                 skip_file(ident_cely, filename, result["reason_tr"])
+                                if record_id is not None:
+                                    record_reasons = skipped_file_reasons.setdefault(record_id, [])
+                                    if result["reason_tr"] not in record_reasons:
+                                        record_reasons.append(result["reason_tr"])
                             elif result["status"] == "failed":
                                 # The worker has already rolled back the file's Fedora transaction.
                                 fedora_transaction = None
@@ -4151,6 +4158,20 @@ def run_data_import(job_id, user_id, lock_token):
                         finally:
                             # Throttled writes may lag; the last state must reach the report on every exit.
                             save_distribution_results()
+                    if not stop_after_error() and not stopped:
+                        # Every file, distribution and paradata step has run; a record still waiting had all
+                        # its files skipped, so its processing status and Fedora result are the skip reasons,
+                        # the same ones the file table shows. A stopped run keeps "waiting": true there.
+                        for rid, fedora_result in import_fedora_result.items():
+                            if fedora_result != [fedora_waiting_data_import_id]:
+                                continue
+                            reasons = skipped_file_reasons.get(rid)
+                            if reasons is None:
+                                import_fedora_result[rid] = [fedora_skipped_id]
+                                continue
+                            import_fedora_result[rid] = reasons
+                            # The data phase marked the row as an imported file; a soubory.csv row is one file.
+                            set_row_status(rid, reasons[0])
                 except ImportLockLostError:
                     if fedora_transaction is not None:
                         fedora_transaction.rollback_transaction()

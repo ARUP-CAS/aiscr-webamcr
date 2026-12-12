@@ -6064,8 +6064,12 @@ msgid "cron.tasks.run_data_import.file_import.connected"
 msgstr "Připojení navázáno"
 
 #: cron/tasks.py:255
-msgid "cron.tasks.run_data_import.already_exists"
-msgstr "Soubor již existuje."
+msgid "cron.tasks.run_data_import.file_name_exists_insert"
+msgstr "Záznam už má soubor se stejným názvem, vložení souboru se přeskočilo."
+
+#: cron/tasks.py:256
+msgid "cron.tasks.run_data_import.file_name_exists_update"
+msgstr "Stejný název už má jiný soubor záznamu, aktualizace souboru se přeskočila."
 
 #: cron/tasks.py:256
 msgid "cron.tasks.run_data_import.file_not_found_in_directory"

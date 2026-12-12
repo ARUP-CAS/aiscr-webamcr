@@ -6089,8 +6089,12 @@ msgid "cron.tasks.run_data_import.file_import.connected"
 msgstr "Connection established"
 
 #: cron/tasks.py:255
-msgid "cron.tasks.run_data_import.already_exists"
-msgstr "File already exists."
+msgid "cron.tasks.run_data_import.file_name_exists_insert"
+msgstr "The record already has a file with this name; the file insert was skipped."
+
+#: cron/tasks.py:256
+msgid "cron.tasks.run_data_import.file_name_exists_update"
+msgstr "Another file of the record already has this name; the file update was skipped."
 
 #: cron/tasks.py:256
 msgid "cron.tasks.run_data_import.file_not_found_in_directory"

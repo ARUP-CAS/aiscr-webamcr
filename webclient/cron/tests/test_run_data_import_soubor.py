@@ -137,6 +137,11 @@ class RunDataImportSouborTest(RunDataImportMapperTestBase):
         raw = fake_redis.get(f"import_fedora_result_tr_{JOB_ID}")
         return json.loads(raw.decode("utf-8"))
 
+    def _row_statuses(self, fake_redis):
+        return [
+            entry.decode("utf-8") for entry in fake_redis.lrange(f"import_data_progress_details_tr_{JOB_ID}", 0, -1)
+        ]
+
     def _file_import_results(self, fake_redis):
         return [json.loads(entry.decode("utf-8")) for entry in fake_redis.lrange(f"import_data_files_{JOB_ID}", 0, -1)]
 
@@ -796,7 +801,12 @@ class RunDataImportSouborTest(RunDataImportMapperTestBase):
         self.assert_import_success(fake_redis)
         file_results = self._file_import_results(fake_redis)
         self.assertEqual(file_results[0]["file_name"], "taken-name.txt")
-        self.assertIn("already_exists", file_results[0]["additional_info_tr"])
+        self.assertEqual(file_results[0]["additional_info_tr"], "cron.tasks.run_data_import.file_name_exists_update")
+        # The row's processing status and Fedora result name the same reason as the file table.
+        self.assertEqual(
+            self._fedora_update_result(fake_redis)["0"], ["cron.tasks.run_data_import.file_name_exists_update"]
+        )
+        self.assertEqual(self._row_statuses(fake_redis), ["cron.tasks.run_data_import.file_name_exists_update"])
         self.assert_skipped_files_reported(fake_redis, 1)
 
     def test_insert_existing_target_file_record_skips_file(self):
@@ -809,7 +819,11 @@ class RunDataImportSouborTest(RunDataImportMapperTestBase):
         self.assert_import_success(fake_redis)
         file_results = self._file_import_results(fake_redis)
         self.assertEqual(file_results[0]["file_name"], "already-present.txt")
-        self.assertIn("already_exists", file_results[0]["additional_info_tr"])
+        self.assertEqual(file_results[0]["additional_info_tr"], "cron.tasks.run_data_import.file_name_exists_insert")
+        self.assertEqual(
+            self._fedora_update_result(fake_redis)["0"], ["cron.tasks.run_data_import.file_name_exists_insert"]
+        )
+        self.assertEqual(self._row_statuses(fake_redis), ["cron.tasks.run_data_import.file_name_exists_insert"])
         self.assert_skipped_files_reported(fake_redis, 1)
 
     def test_missing_binary_file_skips_file(self):
@@ -822,7 +836,13 @@ class RunDataImportSouborTest(RunDataImportMapperTestBase):
         self.assert_import_success(fake_redis)
         file_results = self._file_import_results(fake_redis)
         self.assertEqual(file_results[0]["file_name"], "missing-binary.txt")
-        self.assertIn("file_not_found_in_directory", file_results[0]["additional_info_tr"])
+        self.assertEqual(
+            file_results[0]["additional_info_tr"], "cron.tasks.run_data_import.file_not_found_in_directory"
+        )
+        self.assertEqual(
+            self._fedora_update_result(fake_redis)["0"], ["cron.tasks.run_data_import.file_not_found_in_directory"]
+        )
+        self.assertEqual(self._row_statuses(fake_redis), ["cron.tasks.run_data_import.file_not_found_in_directory"])
         self.assert_skipped_files_reported(fake_redis, 1)
 
     def test_skipped_file_does_not_block_remaining_files(self):
@@ -841,7 +861,10 @@ class RunDataImportSouborTest(RunDataImportMapperTestBase):
         self.assert_import_success(fake_redis)
         file_results = self._file_import_results(fake_redis)
         results_by_name = {item["file_name"]: item for item in file_results}
-        self.assertIn("already_exists", results_by_name["conflicting.txt"]["additional_info_tr"])
+        self.assertEqual(
+            results_by_name["conflicting.txt"]["additional_info_tr"],
+            "cron.tasks.run_data_import.file_name_exists_insert",
+        )
         self.assertIsNone(results_by_name["conflicting.txt"]["size_mb"])
         self.assertIsNotNone(
             results_by_name["importable.txt"]["size_mb"],
