@@ -4000,6 +4000,11 @@ def run_data_import(job_id, user_id, lock_token):
                         zápisu do Redisu v hlavním vlákně), jejíž výsledky by už nikdo nepřevzal; po chybě
                         souboru při volbě „zastavit po chybě“ další soubory vlastníka už nenahraje.
 
+                        S jedním vláknem běží v hlavním vlákně a ``run_parallel`` kontroluje zastavení jen jednou
+                        za vlastníka. Před každým souborem proto volá ``should_stop_parallel_phase``, která obnoví
+                        importní zámek: jinak by vlastník nahrávaný déle než pět minut umožnil reset běžícího
+                        importu a uvolnění jeho zámku. S více vlákny zámek obnovuje hlavní vlákno během čekání.
+
                         :param owner_group: Slovník vlastníka s ``ident_cely`` a ``files``, seznamem dvojic
                             ``(pořadí souboru v importu, Soubor)`` v pořadí importu.
                         :return: Seznam výsledků zpracovaných souborů ve stejném pořadí; chyba souboru je
@@ -4007,7 +4012,10 @@ def run_data_import(job_id, user_id, lock_token):
                         """
                         results = []
                         for file_index, soubor in owner_group["files"]:
-                            if files_abort.is_set() or redis_connector.get(job_key("import_data_stop")) is not None:
+                            if import_tuning.fedora_file_workers <= 1:
+                                if should_stop_parallel_phase():
+                                    break
+                            elif files_abort.is_set() or redis_connector.get(job_key("import_data_stop")) is not None:
                                 break
                             logger.debug(
                                 "cron.tasks.run_data_import.files.import_started",

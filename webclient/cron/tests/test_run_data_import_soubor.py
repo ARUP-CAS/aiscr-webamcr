@@ -999,6 +999,22 @@ class RunDataImportSouborTest(RunDataImportMapperTestBase):
         self.assertIn("failed_lock_lost", status_raw.decode("utf-8"))
         self.assert_import_failed(fake_redis)
 
+    def test_lock_is_refreshed_before_each_file_of_one_owner(self):
+        """S jedním vláknem se zámek obnoví před každým souborem vlastníka, ne jednou za vlastníka."""
+        fake_redis, _ = self._run_soubor_import(
+            [
+                {"vazba": self.dokument.ident_cely, "nazev": "first.txt"},
+                {"vazba": self.dokument.ident_cely, "nazev": "second.txt"},
+            ],
+            # The lock is lost once the first file has been uploaded.
+            refresh_lock_side_effect=lambda *args, **kwargs: not self.connector_instances,
+        )
+
+        status_raw = fake_redis.get(f"import_data_status_message_tr_{JOB_ID}")
+        self.assertIn("failed_lock_lost", status_raw.decode("utf-8"))
+        self.assertEqual(len(self.connector_instances), 1)
+        self.assertFalse(Soubor.objects.filter(vazba=self.dokument.soubory, nazev="second.txt").exists())
+
     def test_successful_import_writes_file_marker_into_progress_details(self):
         """Úspěšný import Souboru zapíše do ``import_data_progress_details_tr_{JOB_ID}`` značku ``file``.
 
