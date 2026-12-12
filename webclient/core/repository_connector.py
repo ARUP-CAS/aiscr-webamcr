@@ -3491,6 +3491,11 @@ def defer_digiarchiv_update():
     Selhání spuštění aktualizace po bloku (např. nedostupný broker Celery) se jen zaloguje: data bloku
     jsou už potvrzená a výjimka by nahradila výsledek nebo chybu bloku. Zmeškanou aktualizaci dožene
     další commit se změnou, protože DigiArchiv aktualizuje všechny změny najednou.
+
+    Pokud proces během bloku zanikne (worker ukončený signálem ``SIGKILL`` nebo kvůli nedostatku paměti),
+    závěrečná část se neprovede a aktualizace se nespustí za celý blok, ne jen za poslední commity. Nic
+    zmeškanou aktualizaci nezaznamená a žádná periodická úloha ji nespouští. DigiArchiv zůstane zastaralý
+    do dalšího commitu se změnou, nebo do ručního spuštění ``cron.tasks.call_digiarchiv_update_task``.
     """
     state = {"changed": False}
     token = _digiarchiv_update_deferred.set(state)
