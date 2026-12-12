@@ -93,6 +93,14 @@ Třídy
       :param performed_action: Parametr ``performed_action`` předává se do volání ``__init__()``, ``format()``.
 
 
+.. py:class:: ImportDataDuplicateInBatchError
+
+   Výjimka vyvolaná, pokud týž záznam maže už dřívější řádek téže importní dávky.
+
+   Záznamy se porovnávají podle rozparsovaného primárního klíče, takže ``vedo-13253``
+   a ``vedo-013253`` jsou tentýž záznam.
+
+
 .. py:class:: SouborImportIntegrityError
 
    Výjimka vyvolaná při importu souboru, pokud porušuje předpoklad o existenci:
@@ -977,18 +985,35 @@ Třídy
       :param payloads: Seznam surových řádkových slovníků ze CSV souboru v původním pořadí.
       :raises ImportDataBatchOrderingError: Vyvolá se při nalezení dopředné reference.
 
+   .. py:method:: _check_duplicate_delete_in_batch()
+
+      Odmítne DELETE záznamu, který už maže dřívější řádek téže importní dávky.
+
+      Validace ověřuje existenci záznamu v nezměněné DB, takže druhý DELETE téhož záznamu
+      by prošel a selhal až při importu. Klíčem je rozparsovaný primární klíč (filtrační
+      podmínky), nikoli text řádku, takže ``vedo-13253`` a ``vedo-013253`` jsou tentýž záznam.
+
+      :param performed_action: Prováděná importní akce; kontroluje se jen DELETE.
+      :param filter_kwargs: Rozparsované filtrační podmínky primárního klíče záznamu.
+      :param seen_in_batch: Množina klíčů záznamů již zpracovaných řádků dávky; ``None`` kontrolu vypne.
+      :raises ImportDataDuplicateInBatchError: Pokud týž záznam maže už dřívější řádek dávky.
+
    .. py:method:: import_validation()
 
       Provede validaci na základě primárního klíče. Při insertu záznam nesmí existovat,
 
-      při updatu musí existovat. Vrátí slovník s primárními klíči, nebo vyvolá ImportDataIntegrityError.
+      při updatu a mazání musí existovat. Při mazání se navíc nesmí týž záznam opakovat
+      v jedné dávce. Vrátí slovník s primárními klíči, nebo vyvolá ImportDataIntegrityError.
 
       :param performed_action: Parametr ``performed_action`` předává se do volání ``ImportDataIntegrityError()``, ovlivňuje větvení podmínek.
       :param args: Dodatečné poziční argumenty zachované kvůli jednotné signatuře, metoda je nepoužívá.
+      :param seen_in_batch: Množina klíčů záznamů již zpracovaných řádků dávky; pokud je předána,
+          detekuje opakovaný DELETE téhož záznamu v rámci jednoho importu.
       :param kwargs: Dodatečné pojmenované argumenty zachované kvůli jednotné signatuře, metoda je nepoužívá.
       :return: Vrací výsledek operace.
 
       :raises ImportDataIntegrityError: Vyvolá se při splnění podmínky ``performed_action == ImportDataAdminForm.PERFORMED_ACTION_INSERT and self.model_class.objects.filter(**self._get_filter_kwargs_primary_key())``; nebo při splnění podmínky ``performed_action in (ImportDataAdminForm.PERFORMED_ACTION_UPDATE, ImportDataAdminForm.PERFORMED_ACTION_DELETE) and (not self.model_class.obj``.
+      :raises ImportDataDuplicateInBatchError: Vyvolá se, pokud týž záznam maže už dřívější řádek dávky.
 
    .. py:method:: _check_column_structure()
 
@@ -1140,9 +1165,12 @@ Třídy
 
       :param performed_action: Typ prováděné operace importu.
       :param args: Další poziční argumenty předané nadřazené implementaci.
+      :param seen_in_batch: Množina klíčů záznamů již zpracovaných řádků dávky; pokud je předána,
+          detekuje opakovaný DELETE téhož záznamu v rámci jednoho importu.
       :param kwargs: Další klíčové argumenty předané nadřazené implementaci.
       :return: Slovník filtračních podmínek pro dohledání cílového záznamu.
       :raises ImportDataIntegrityError: Vyvolá se, pokud záznam při insertu již existuje nebo při updatu či mazání chybí.
+      :raises ImportDataDuplicateInBatchError: Vyvolá se, pokud týž záznam maže už dřívější řádek dávky.
 
    .. py:method:: _get_filter_kwargs_primary_key()
 
