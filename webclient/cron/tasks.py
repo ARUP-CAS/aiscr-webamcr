@@ -2539,6 +2539,18 @@ def run_data_import(job_id, user_id, lock_token):
                         )
                 raise FedoraTargetWriteError(err, record, current_transaction) from err
 
+        def fedora_error_envelope(err):
+            """Vrátí výsledek chyby Fedory pro report: surovou obálku ``fedora_error`` se zprávou výjimky.
+
+            :param err: Výjimka zápisu do Fedory.
+            :return: JSON obálka z ``translation_value``.
+            """
+            return translation_value(
+                "cron.tasks.run_data_import.fedora_error",
+                raw=True,
+                message="{}: {}".format(_("cron.tasks.run_data_import.fedora_error"), err),
+            )
+
         def set_row_status(row_record_id, result):
             """Přepíše stav řádku importu podle výsledku binární fáze.
 
@@ -3277,13 +3289,10 @@ def run_data_import(job_id, user_id, lock_token):
                                 break
                             # The file stays in the database and in Fedora; only this delete is dropped.
                             rollback_fedora_delete_commit(pending_fedora_delete_commits.pop())
-                            import_fedora_result[entry["record_id"]].append(
-                                translation_value(
-                                    "cron.tasks.run_data_import.fedora_error",
-                                    raw=True,
-                                    message="{}: {}".format(_("cron.tasks.run_data_import.fedora_error"), err),
-                                )
-                            )
+                            delete_error_result = fedora_error_envelope(err)
+                            import_fedora_result[entry["record_id"]].append(delete_error_result)
+                            # The row was already reported as saved; its delete did not happen.
+                            set_row_status(entry["record_id"], delete_error_result)
                 if not stop_after_error() and not stopped:
                     drop_deleted_record_targets()
                     fedora_target_items = list(fedora_update_targets_dict)
@@ -3627,11 +3636,7 @@ def run_data_import(job_id, user_id, lock_token):
                             "traceback": outcome.traceback,
                         },
                     )
-                    fedora_error_result = translation_value(
-                        "cron.tasks.run_data_import.fedora_error",
-                        raw=True,
-                        message="{}: {}".format(_("cron.tasks.run_data_import.fedora_error"), err),
-                    )
+                    fedora_error_result = fedora_error_envelope(err)
                     for record_id in affected_record_ids:
                         import_fedora_result[record_id].append(fedora_error_result)
                     redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
@@ -3793,11 +3798,7 @@ def run_data_import(job_id, user_id, lock_token):
                     elif isinstance(err, FedoraError):
                         log_event, status_id = "files.fedora_error", "failed_during_fedora"
                         log_extra["traceback"] = error_traceback or traceback.format_exc()
-                        error_result = translation_value(
-                            "cron.tasks.run_data_import.fedora_error",
-                            raw=True,
-                            message="{}: {}".format(_("cron.tasks.run_data_import.fedora_error"), err),
-                        )
+                        error_result = fedora_error_envelope(err)
                     else:
                         log_event, status_id = "directory_error", "cannot_read_from_directory"
                         log_extra["traceback"] = error_traceback or traceback.format_exc()

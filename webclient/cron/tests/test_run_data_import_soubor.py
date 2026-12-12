@@ -780,6 +780,32 @@ class RunDataImportSouborTest(RunDataImportMapperTestBase):
             transaction_mock.rollback_transaction.assert_called()
         self.assertTrue(Soubor.objects.filter(id=existing.id).exists())
 
+    def test_failed_delete_with_continue_after_error_marks_row_as_failed(self):
+        """Selhané mazání Souboru při pokračování po chybě přepíše stav řádku na chybu Fedory.
+
+        Stav řádku zapisuje datová fáze jako úspěch ještě před odloženým mazáním; selhané mazání ho
+        musí přepsat, jinak by report ukazoval úspěšný řádek s chybou ve sloupci Fedory."""
+        souborys = [self._create_existing_soubor(nazev="delete-continue-{}.txt".format(index)) for index in range(2)]
+        failing_id = souborys[1].id
+        original_delete = Soubor.delete
+
+        def delete_failing_for_second(soubor, *args, **kwargs):
+            if soubor.id == failing_id:
+                raise RuntimeError("Simulované selhání mazání.")
+            return original_delete(soubor, *args, **kwargs)
+
+        with patch.object(Soubor, "delete", delete_failing_for_second):
+            fake_redis, _ = self._run_soubor_import(
+                [{"id": "soub-{}".format(soubor.id)} for soubor in souborys],
+                performed_action=ImportDataAdminForm.PERFORMED_ACTION_DELETE,
+                pre_redis_keys={f"import_stop_when_error_{JOB_ID}": "0"},
+            )
+
+        details = self._import_details(fake_redis)["details"]
+        self.assertNotIn("cron.tasks.run_data_import.fedora_error", details[0])
+        self.assertIn("cron.tasks.run_data_import.fedora_error", details[1])
+        self.assertTrue(Soubor.objects.filter(id=failing_id).exists())
+
     def test_update_rename_to_conflicting_name_skips_file(self):
         """UPDATE Souboru na již obsazený ``nazev`` téže vazby přeskočí soubor, import ale doběhne.
 
