@@ -2221,7 +2221,9 @@ class ImportModelMapper(ABC):
         :param records: Instance modelů vrácené ``create_records`` pro tento řádek.
         :param performed_action: Typ prováděné operace importu.
         :param batch_state: Stav sdílený řádky dávky: ``unique_keys`` (klíče unikátních hodnot s primárním klíčem
-            záznamu, který je nastavil) a ``deleted`` (množina dvojic ``(model, pk)`` mazaných dřívějšími řádky).
+            záznamu, který je nastavil), ``deleted`` (množina dvojic ``(model, pk)`` mazaných dřívějšími řádky)
+            a ``written_keys`` (poslední unikátní hodnoty existujících záznamů změněných dřívějšími řádky; chybí-li,
+            založí se).
         :raises ImportDataError: Vyvolá se, pokud záznam porušuje pravidlo modelu, opakuje unikátní hodnotu
             v dávce nebo ho nelze smazat kvůli odkazujícím záznamům.
         """
@@ -2232,11 +2234,14 @@ class ImportModelMapper(ABC):
                     self._validate_record_deletion(record, batch_state["deleted"])
             return
         row_fields = {self.map_column_name_to_field_name(column) for column in self.value_dict}
+        batch_written_keys = batch_state.setdefault("written_keys", {})
         for record in model_records:
-            self._validate_record_fields(record, row_fields, batch_state["unique_keys"])
+            self._validate_record_fields(record, row_fields, batch_state["unique_keys"], batch_written_keys)
 
     @staticmethod
-    def _validate_record_fields(record, row_fields: set, batch_unique_keys: dict) -> None:
+    def _validate_record_fields(
+        record, row_fields: set, batch_unique_keys: dict, batch_written_keys: dict | None = None
+    ) -> None:
         """
         Spustí validaci modelu na polích, která nastavuje importovaný řádek.
 
@@ -2250,6 +2255,10 @@ class ImportModelMapper(ABC):
         :param row_fields: Názvy polí modelu, které řádek nastavuje.
         :param batch_unique_keys: Klíče unikátních hodnot z dřívějších řádků dávky s primárním klíčem záznamu, který
             je nastavil; doplní se o klíče záznamu. Tentýž existující záznam může hodnotu v dávce zopakovat.
+        :param batch_written_keys: Poslední unikátní hodnoty existujících záznamů změněných dřívějšími řádky dávky,
+            klíčované ``(model, pole, pk)``; doplní se o hodnoty záznamu. Hodnota v DB, kterou její držitel
+            dřívějším řádkem změnil na jinou, se nepočítá jako obsazená, protože datová fáze ukládá řádky
+            ve stejném pořadí.
         :raises ImportDataError: Vyvolá se, pokud záznam porušuje pravidlo modelu nebo opakuje unikátní hodnotu.
         """
         concrete_fields = [field for field in record._meta.concrete_fields if not field.primary_key]
@@ -2284,13 +2293,20 @@ class ImportModelMapper(ABC):
                     field.run_validators(value)
                 except ValidationError as err:
                     errors.setdefault(field.name, []).extend(err.messages)
+        if batch_written_keys is None:
+            batch_written_keys = {}
         constraint_exclude = {field.name for field in record._meta.concrete_fields} - {
             field.name for field in checked_fields
         }
+        check_exclude = constraint_exclude | unsaved_relations | {record._meta.pk.name}
         for check in (record.validate_constraints, record.validate_unique):
             try:
-                check(exclude=constraint_exclude | unsaved_relations | {record._meta.pk.name})
+                check(exclude=check_exclude)
             except ValidationError as err:
+                if check == record.validate_unique and ImportModelMapper._conflicts_only_with_released_values(
+                    record, check_exclude, batch_written_keys
+                ):
+                    continue
                 for field_name, messages in err.message_dict.items():
                     errors.setdefault(field_name, []).extend(messages)
         if errors:
@@ -2316,6 +2332,40 @@ class ImportModelMapper(ABC):
                 )
             record_keys.append(key)
         batch_unique_keys.update(dict.fromkeys(record_keys, record.pk))
+        if record.pk is not None:
+            for label, field_names, values in record_keys:
+                batch_written_keys[(label, field_names, record.pk)] = values
+
+    @staticmethod
+    def _conflicts_only_with_released_values(record, exclude: set, batch_written_keys: dict) -> bool:
+        """
+        Zjistí, zda unikátní hodnoty záznamu v DB drží jen záznamy, které dřívější řádek dávky změnil na jinou hodnotu.
+
+        Volá se jen po chybě ``validate_unique``. Prochází stejné kontroly jako ``validate_unique``; držitel hodnoty
+        se nepočítá, pokud ``batch_written_keys`` ukazuje, že ho dřívější řádek změnil na jinou hodnotu. Kontroly
+        ``unique_for_date`` neumí posoudit, proto u nich vrací ``False``.
+
+        :param record: Validovaná instance modelu.
+        :param exclude: Pole vyloučená z kontrol, stejná jako u ``validate_unique``.
+        :param batch_written_keys: Poslední unikátní hodnoty existujících záznamů změněných dřívějšími řádky dávky.
+        :return: ``True``, pokud každou kolizi s DB uvolnil dřívější řádek dávky, jinak ``False``.
+        """
+        unique_checks, date_checks = record._get_unique_checks(exclude=exclude)
+        if date_checks:
+            return False
+        for model_class, field_names in unique_checks:
+            attnames = [record._meta.get_field(name).attname for name in field_names]
+            values = tuple(getattr(record, attname) for attname in attnames)
+            if any(value is None for value in values):
+                continue
+            holders = model_class._default_manager.filter(**dict(zip(attnames, values)))
+            if record.pk is not None:
+                holders = holders.exclude(pk=record.pk)
+            label = model_class._meta.label
+            for holder_pk in holders.values_list("pk", flat=True):
+                if batch_written_keys.get((label, field_names, holder_pk), values) == values:
+                    return False
+        return True
 
     @staticmethod
     def _validate_record_deletion(record, batch_deleted: set) -> None:

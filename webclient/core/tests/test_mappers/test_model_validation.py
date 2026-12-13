@@ -64,6 +64,48 @@ class ValidateRecordFieldsTest(RunDataImportMapperTestBase):
         ImportModelMapper._validate_record_fields(self.user, {"email"}, batch_unique_keys)
         ImportModelMapper._validate_record_fields(self.user, {"email"}, batch_unique_keys)
 
+    def _move_user_email(self, new_email, batch_unique_keys, batch_written_keys):
+        """
+        Zvaliduje dřívější řádek dávky, který změní e-mail ``self.user``.
+
+        :param new_email: Nový e-mail uživatele.
+        :param batch_unique_keys: Klíče unikátních hodnot dávky.
+        :param batch_written_keys: Poslední unikátní hodnoty existujících záznamů změněných dávkou.
+        """
+        moved_user = User.objects.get(pk=self.user.pk)
+        moved_user.email = new_email
+        ImportModelMapper._validate_record_fields(moved_user, {"email"}, batch_unique_keys, batch_written_keys)
+
+    def test_unique_value_released_by_earlier_row_passes(self):
+        """E-mail, který dřívější řádek dávky uvolnil změnou svého držitele, může převzít jiný uživatel."""
+        batch_unique_keys, batch_written_keys = {}, {}
+        released_email = self.user.email
+        self._move_user_email("presunuty@example.cz", batch_unique_keys, batch_written_keys)
+        self.other_user.email = released_email
+        ImportModelMapper._validate_record_fields(self.other_user, {"email"}, batch_unique_keys, batch_written_keys)
+
+    def test_unique_value_moved_back_by_earlier_row_is_rejected(self):
+        """E-mail, který držitel v dávce změnil a pak zase vrátil, zůstává obsazený."""
+        batch_unique_keys, batch_written_keys = {}, {}
+        original_email = self.user.email
+        self._move_user_email("docasny@example.cz", batch_unique_keys, batch_written_keys)
+        self._move_user_email(original_email, batch_unique_keys, batch_written_keys)
+        self.other_user.email = original_email
+        with self.assertRaises(ImportDataError):
+            ImportModelMapper._validate_record_fields(self.other_user, {"email"}, batch_unique_keys, batch_written_keys)
+
+    def test_released_unique_value_taken_twice_is_rejected(self):
+        """Uvolněný e-mail smí v dávce převzít jen jeden záznam, druhý se odmítne jako duplicita."""
+        batch_unique_keys, batch_written_keys = {}, {}
+        released_email = self.user.email
+        self._move_user_email("presunuty@example.cz", batch_unique_keys, batch_written_keys)
+        self.other_user.email = released_email
+        ImportModelMapper._validate_record_fields(self.other_user, {"email"}, batch_unique_keys, batch_written_keys)
+        with self.assertRaises(ImportDataError):
+            ImportModelMapper._validate_record_fields(
+                User(email=released_email, ident_cely="U-VAL-004"), {"email"}, batch_unique_keys, batch_written_keys
+            )
+
     def test_choices_are_not_checked(self):
         """Kód mimo choices modelu projde, protože ho uložená data i aplikace používají (typ_zmeny IMP)."""
         ImportModelMapper._validate_record_fields(Historie(typ_zmeny="IMP"), {"typ_zmeny"}, {})

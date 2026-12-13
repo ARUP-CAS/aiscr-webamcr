@@ -1175,7 +1175,9 @@ Třídy
       :param records: Instance modelů vrácené ``create_records`` pro tento řádek.
       :param performed_action: Typ prováděné operace importu.
       :param batch_state: Stav sdílený řádky dávky: ``unique_keys`` (klíče unikátních hodnot s primárním klíčem
-          záznamu, který je nastavil) a ``deleted`` (množina dvojic ``(model, pk)`` mazaných dřívějšími řádky).
+          záznamu, který je nastavil), ``deleted`` (množina dvojic ``(model, pk)`` mazaných dřívějšími řádky)
+          a ``written_keys`` (poslední unikátní hodnoty existujících záznamů změněných dřívějšími řádky; chybí-li,
+          založí se).
       :raises ImportDataError: Vyvolá se, pokud záznam porušuje pravidlo modelu, opakuje unikátní hodnotu
           v dávce nebo ho nelze smazat kvůli odkazujícím záznamům.
 
@@ -1193,7 +1195,24 @@ Třídy
       :param row_fields: Názvy polí modelu, které řádek nastavuje.
       :param batch_unique_keys: Klíče unikátních hodnot z dřívějších řádků dávky s primárním klíčem záznamu, který
           je nastavil; doplní se o klíče záznamu. Tentýž existující záznam může hodnotu v dávce zopakovat.
+      :param batch_written_keys: Poslední unikátní hodnoty existujících záznamů změněných dřívějšími řádky dávky,
+          klíčované ``(model, pole, pk)``; doplní se o hodnoty záznamu. Hodnota v DB, kterou její držitel
+          dřívějším řádkem změnil na jinou, se nepočítá jako obsazená, protože datová fáze ukládá řádky
+          ve stejném pořadí.
       :raises ImportDataError: Vyvolá se, pokud záznam porušuje pravidlo modelu nebo opakuje unikátní hodnotu.
+
+   .. py:method:: _conflicts_only_with_released_values()
+
+      Zjistí, zda unikátní hodnoty záznamu v DB drží jen záznamy, které dřívější řádek dávky změnil na jinou hodnotu.
+
+      Volá se jen po chybě ``validate_unique``. Prochází stejné kontroly jako ``validate_unique``; držitel hodnoty
+      se nepočítá, pokud ``batch_written_keys`` ukazuje, že ho dřívější řádek změnil na jinou hodnotu. Kontroly
+      ``unique_for_date`` neumí posoudit, proto u nich vrací ``False``.
+
+      :param record: Validovaná instance modelu.
+      :param exclude: Pole vyloučená z kontrol, stejná jako u ``validate_unique``.
+      :param batch_written_keys: Poslední unikátní hodnoty existujících záznamů změněných dřívějšími řádky dávky.
+      :return: ``True``, pokud každou kolizi s DB uvolnil dřívější řádek dávky, jinak ``False``.
 
    .. py:method:: _validate_record_deletion()
 
