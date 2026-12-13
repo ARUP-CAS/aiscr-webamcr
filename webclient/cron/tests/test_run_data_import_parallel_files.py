@@ -201,3 +201,34 @@ class RunDataImportParallelFilesTest(RunDataImportMapperTestBase):
         self.assertEqual(self.uploaded_files(fake_redis), ["a1.txt"])
         self.assertEqual(int(fake_redis.get(f"import_data_files_progress_{JOB_ID}")), 1)
         self.assertNotIn("importing_file", fake_redis.get(f"import_data_status_message_tr_{JOB_ID}").decode("utf-8"))
+
+    def test_upload_finished_after_consumer_error_stays_in_report(self):
+        """
+        Nahrání, které doběhlo po chybě hlavního vlákna, zůstane v reportu (``on_abandoned``).
+
+        Synchronní exekutor dokončí oba vlastníky hned při odeslání. Při zpracování výsledku prvního z nich
+        selže jednou zápis průběhu do Redisu, takže výsledek druhého vlastníka už iterátor nevrátí; přesto
+        musí být jeho nahraný soubor ve výsledcích importu.
+        """
+        progress_key = f"import_data_files_progress_{JOB_ID}"
+        failed_progress_writes = []
+        original_set = FakeRedis.set
+
+        def set_or_fail_first_progress_write(fake_redis, key, value, ex=None, nx=False):
+            # The phase first resets the progress to 0; fail the first write of a processed owner.
+            if key == progress_key and value != 0 and not failed_progress_writes:
+                failed_progress_writes.append(True)
+                raise ConnectionError("redis unavailable")
+            return original_set(fake_redis, key, value, ex=ex, nx=nx)
+
+        fake_redis = self.run_parallel_soubor_import(
+            [
+                {"vazba": self.dokument.ident_cely, "nazev": "a1.txt"},
+                {"vazba": self.projekt.ident_cely, "nazev": "b1.txt"},
+            ],
+            extra_patches=[patch.object(FakeRedis, "set", set_or_fail_first_progress_write)],
+        )
+
+        self.assertEqual(failed_progress_writes, [True])
+        self.assert_import_failed(fake_redis)
+        self.assertCountEqual(self.uploaded_files(fake_redis), ["a1.txt", "b1.txt"])

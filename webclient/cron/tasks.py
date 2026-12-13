@@ -4096,21 +4096,27 @@ def run_data_import(job_id, user_id, lock_token):
                     files_done = 0
                     file_results_flush = RedisResultFlushThrottle(result_flush_seconds)
                     files_abort = threading.Event()
-                    for _owner_index, owner_group, outcome in run_parallel(
-                        list(owner_groups.values()),
-                        upload_owner_files,
-                        workers=import_tuning.fedora_file_workers,
-                        should_stop=should_stop_parallel_phase,
-                        abort_event=files_abort,
-                    ):
+
+                    def record_owner_outcome(_owner_index, owner_group, outcome):
+                        """
+                        Zaznamená výsledky nahrání souborů jednoho vlastníka do reportu, historie a průběhu.
+
+                        Volá se pro každý výsledek z ``run_parallel`` a po předčasném ukončení fáze i přes
+                        ``on_abandoned`` pro vlastníky, jejichž soubory ještě doběhly a zapsaly data.
+
+                        :param _owner_index: Pořadí vlastníka v ``owner_groups``.
+                        :param owner_group: Slovník vlastníka s ``ident_cely`` a ``files``.
+                        :param outcome: Výsledek ``upload_owner_files`` pro vlastníka.
+                        """
+                        nonlocal stop_when_error, fedora_transaction, record_id, filename, files_done
                         if outcome.status is OutcomeStatus.UNATTEMPTED:
-                            continue
+                            return
                         if outcome.status is OutcomeStatus.FAILED:
                             # An error outside a single file always stops the import.
                             stop_when_error = True
                             fedora_transaction = record_id = filename = None
                             report_file_phase_error(outcome.error, outcome.traceback)
-                            continue
+                            return
                         ident_cely = owner_group["ident_cely"]
                         for result in outcome.value:
                             record_id = result["record_id"]
@@ -4175,6 +4181,21 @@ def run_data_import(job_id, user_id, lock_token):
                         # after the file phase.
                         if file_results_flush.should_flush():
                             save_distribution_results()
+
+                    # closing(): uploads still running after an abort are recorded before the phase's finally
+                    # writes the results.
+                    with closing(
+                        run_parallel(
+                            list(owner_groups.values()),
+                            upload_owner_files,
+                            workers=import_tuning.fedora_file_workers,
+                            should_stop=should_stop_parallel_phase,
+                            abort_event=files_abort,
+                            on_abandoned=record_owner_outcome,
+                        )
+                    ) as owner_outcomes:
+                        for owner_index, owner_group, outcome in owner_outcomes:
+                            record_owner_outcome(owner_index, owner_group, outcome)
                     if lock_lost_error is not None:
                         raise lock_lost_error
                     if stopped:
