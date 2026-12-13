@@ -1,0 +1,65 @@
+<?xml version='1.0' encoding='utf-8'?>
+<amcr:amcr xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:amcr="https://api.aiscr.cz/schema/amcr/2.2/" xsi:schemaLocation="https://api.aiscr.cz/schema/amcr/2.2/ https://api.aiscr.cz/schema/amcr/2.2/amcr.xsd">
+  <amcr:samostatny_nalez>
+    <amcr:ident_cely>M-202105907-N00891</amcr:ident_cely>
+    <amcr:evidencni_cislo>762016-6/22</amcr:evidencni_cislo>
+    <amcr:projekt id="M-202105907">M-202105907</amcr:projekt>
+    <amcr:okres xml:lang="cs" id="ruian-3713">Znojmo</amcr:okres>
+    <amcr:hloubka>10</amcr:hloubka>
+    <amcr:okolnosti xml:lang="cs" id="HES-000243">ornice</amcr:okolnosti>
+    <amcr:obdobi xml:lang="cs" id="HES-000316">datace neurčena</amcr:obdobi>
+    <amcr:presna_datace>doba bronzová - středověk</amcr:presna_datace>
+    <amcr:druh_nalezu xml:lang="cs" id="HES-000831">slitek</amcr:druh_nalezu>
+    <amcr:specifikace xml:lang="cs" id="HES-000966">bronz</amcr:specifikace>
+    <amcr:pocet>1</amcr:pocet>
+    <amcr:poznamka>amorfní slitek</amcr:poznamka>
+    <amcr:nalezce id="OS-001507">Badatel, Zdeněk</amcr:nalezce>
+    <amcr:datum_nalezu>2022-10-21</amcr:datum_nalezu>
+    <amcr:stav>2</amcr:stav>
+    <amcr:predano>true</amcr:predano>
+    <amcr:predano_organizace xml:lang="cs" id="ORG-000105">Archeologický ústav AV ČR, Brno, v.v.i. - detašované pracoviště Dolní Dunajovice</amcr:predano_organizace>
+    <amcr:geom_system>4326</amcr:geom_system>
+    <amcr:pristupnost xml:lang="cs" id="HES-000868">archivář</amcr:pristupnost>
+    <amcr:chranene_udaje>
+      <amcr:katastr xml:lang="cs" id="ruian-762016">Šanov nad Jevišovkou</amcr:katastr>
+      <amcr:lokalizace>Doliny</amcr:lokalizace>
+      <amcr:geom_gml>
+        <gml:Point srsName="EPSG:4326">
+          <gml:coordinates>16.357515,48.8333</gml:coordinates>
+        </gml:Point>
+      </amcr:geom_gml>
+      <amcr:geom_wkt EPSG="4326">POINT(16.357515 48.8333)</amcr:geom_wkt>
+    </amcr:chranene_udaje>
+    <amcr:historie>
+      <amcr:id>hist-0000001</amcr:id>
+      <amcr:datum_zmeny>2020-01-01T00:00:00+00:00</amcr:datum_zmeny>
+      <amcr:uzivatel id="U-003477">U-003477</amcr:uzivatel>
+      <amcr:poznamka>M-202105907-N00891 -&gt; M-202301170-N00094
+M-202301170-N00094 -&gt; M-202105907-N00891</amcr:poznamka>
+      <amcr:typ_zmeny>SN01</amcr:typ_zmeny>
+    </amcr:historie>
+    <amcr:historie>
+      <amcr:id>hist-0000001</amcr:id>
+      <amcr:datum_zmeny>2020-01-01T00:00:00+00:00</amcr:datum_zmeny>
+      <amcr:uzivatel id="U-003477">U-003477</amcr:uzivatel>
+      <amcr:typ_zmeny>SN12</amcr:typ_zmeny>
+    </amcr:historie>
+    <amcr:soubor>
+      <amcr:id>soub-0000001</amcr:id>
+      <amcr:path>rest/AMCR-selenium-test/record/M-202105907-N00891/file/UUID-REMOVED</amcr:path>
+      <amcr:nazev>M202105907N00891F01.jpg</amcr:nazev>
+      <amcr:mimetype>image/jpeg</amcr:mimetype>
+      <amcr:rozsah>1</amcr:rozsah>
+      <amcr:size_mb>0.0048723221</amcr:size_mb>
+      <amcr:sha_512>e4a286b41334ffa0f4dbe9218519e5e6913d5759d5ddbb481fd67a4d1a8c22d30a53d9d1af2bc6873fe6e99e79dcaccd2ab8c0e332201b0c267d89e7f81738b7</amcr:sha_512>
+      <amcr:url>https://digiarchiv-dev.aiscr.cz/id/M-202105907-N00891/file/UUID-REMOVED</amcr:url>
+      <amcr:historie>
+        <amcr:id>hist-0000001</amcr:id>
+        <amcr:datum_zmeny>2020-01-01T00:00:00+00:00</amcr:datum_zmeny>
+        <amcr:uzivatel id="U-003477">U-003477</amcr:uzivatel>
+        <amcr:poznamka>DSC_16415.jpg</amcr:poznamka>
+        <amcr:typ_zmeny>SBR0</amcr:typ_zmeny>
+      </amcr:historie>
+    </amcr:soubor>
+  </amcr:samostatny_nalez>
+</amcr:amcr>

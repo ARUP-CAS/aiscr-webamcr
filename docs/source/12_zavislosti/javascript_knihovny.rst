@@ -87,7 +87,7 @@ Knihovny instalované pomocí Node.js
      - BSD-2-Clause
      - https://github.com/fgnass/spin.js
    * - vanilla-cookieconsent
-     - 3.3.0
+     - 3.3.1
      - MIT
      - https://cookieconsent.orestbida.com
 

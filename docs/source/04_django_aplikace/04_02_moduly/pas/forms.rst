@@ -23,6 +23,22 @@ Třídy
       :return: Vrací hodnotu podle větve zpracování.
 
 
+.. py:class:: PresunNalezForm
+
+   Formulář pro výběr cílového projektu při přesunu samostatného nálezu.
+
+   **Metody:**
+
+   .. py:method:: __init__()
+
+      Inicializuje formulář a omezí nabídku projektů podle standardních pravidel.
+
+      Nabízejí se projekty, které smí uživatel vybírat při zápisu nálezu, bez projektu, do kterého nález už patří.
+
+      :param user: Uživatel, pro kterého se sestavuje nabídka cílových projektů.
+      :param nalez: Přesouvaný samostatný nález; jeho aktuální projekt se z nabídky vynechá.
+
+
 .. py:class:: PotvrditNalezForm
 
    Hlavní formulář pro potvrzení nálezu lokality.

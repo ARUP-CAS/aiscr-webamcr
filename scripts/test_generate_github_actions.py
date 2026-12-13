@@ -230,6 +230,7 @@ class GitHubActionsInventoryTests(unittest.TestCase):
             "generate_permissions_rst",
             "generate_management_commands_rst",
             "generate_export_structure_rst",
+            "generate_compose_services_rst",
             "generate_docker_images_rst",
             "generate_js_libraries_rst",
         ):
@@ -259,6 +260,7 @@ class GitHubActionsInventoryTests(unittest.TestCase):
             "generate_permissions_rst",
             "generate_management_commands_rst",
             "generate_export_structure_rst",
+            "generate_compose_services_rst",
             "build_docs",
         ):
             self.enterContext(patch.object(generator, name, side_effect=AssertionError(name)))

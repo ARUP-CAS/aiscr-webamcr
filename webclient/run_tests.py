@@ -10,23 +10,11 @@ from io import BytesIO
 from pathlib import Path
 from threading import Lock, Thread
 
+from selenium_test_catalog import DEFAULT_TESTS, iter_test_methods, method_test_number, module_source
+
 SETTINGS = "webclient.settings.dev_test"
+RESULT_COLUMNS = ["index", "date", "test name", "result"]
 logger = logging.getLogger("webamcr.test_runner")
-# DEV spouští jen Selenium testy: každý zapíše řádek tabulky, ze které vybírají běhy
-# neúspěšných a číslovaných testů. Ostatní testy patří do samostatného Django CI.
-DEFAULT_TESTS = [
-    "core.tests.test_selenium",
-    "core.tests.test_selenium_distribuce",
-    "projekt.tests.test_selenium",
-    "dokument.tests.test_selenium",
-    "lokalita.tests.test_selenium",
-    "arch_z.tests.test_selenium",
-    "pas.tests.test_selenium",
-    "oznameni.tests.test_selenium",
-    "ez.tests.test_selenium",
-    "uzivatel.tests.test_selenium",
-    "heslar.tests.test_selenium",
-]
 
 
 def configure_logging():
@@ -37,51 +25,77 @@ def configure_logging():
         logger.addHandler(logstash.TCPLogstashHandler(host="logstash", version=1, tags="dev_test"))
 
 
+def select_numbered_test(number):
+    """Najde jeden číslovaný Selenium test ve zdrojových souborech nasazené verze.
+
+    :param number: Požadované číslo testu.
+    :return: Tečkovaný název pro Django test runner.
+    :raises ValueError: Při chybějícím nebo nejednoznačném čísle testu.
+    """
+    requested = int(number)
+    source_root = Path(__file__).resolve().parent
+    labels = []
+    for module in DEFAULT_TESTS:
+        source = module_source(source_root, module)
+        for class_name, method in iter_test_methods(source):
+            if method_test_number(method.name) == requested:
+                labels.append(f"{module}.{class_name}.{method.name}")
+    if len(labels) != 1:
+        raise ValueError(f"Test {requested} nebyl jednoznačně nalezen v nasazené sadě Selenium")
+    return labels[0]
+
+
+def read_result_rows(spreadsheet):
+    """Načte a ověří vyplněné řádky tabulky výsledků.
+
+    :param spreadsheet: Tabulka výsledků testů.
+    :return: Vyplněné řádky podle čísla testu.
+    :raises ValueError: Při neplatném obsahu tabulky.
+    """
+    import pandas
+
+    data = pandas.read_excel(spreadsheet)
+    if list(data.columns) != RESULT_COLUMNS:
+        raise ValueError("Neplatné sloupce výsledků")
+    rows = {}
+    indexes, names = set(), set()
+    for index, date, name, result in data.itertuples(index=False, name=None):
+        index_value = int(index)
+        if isinstance(index, bool) or index_value <= 0 or index_value != index or index_value in indexes:
+            raise ValueError("Neplatné nebo duplicitní číslo testu")
+        indexes.add(index_value)
+        empty_name = pandas.isna(name) or name == ""
+        empty_result = pandas.isna(result) or result == ""
+        if empty_name and empty_result:
+            continue
+        if result not in ("OK", "FAIL", "ERROR") or not isinstance(name, str):
+            raise ValueError("Neplatný řádek výsledků")
+        # Názvy Selenium testů mohou obsahovat i česká písmena.
+        parts = name.split(".")
+        if len(parts) < 2 or not all(part.isidentifier() for part in parts):
+            raise ValueError("Neplatný název testu")
+        if name in names:
+            raise ValueError("Duplicitní název testu")
+        names.add(name)
+        rows[index_value] = (index_value, date, name, result)
+    return rows
+
+
 def select_tests(mode, number, spreadsheet):
-    """Vybere testy z předchozí tabulky; prázdný výběr připouští jen režim neúspěšných.
+    """Vybere testy v požadovaném režimu. Předchozí tabulku čte pro neúspěšné testy.
 
     :param mode: Režim vsechny, neuspesne nebo konkretni.
     :param number: Požadované číslo testu nebo prázdný řetězec.
     :param spreadsheet: Předchozí výsledky používané pouze jako vstup výběru.
     :return: Seznam úplných názvů vybraných testů.
-    :raises ValueError: Při chybějící, neplatné nebo nevyhovující tabulce.
+    :raises ValueError: Při neplatné tabulce nebo nejednoznačném výběru čísla.
     """
     if mode == "vsechny":
         return list(DEFAULT_TESTS)
-    import pandas
-
+    if mode == "konkretni":
+        return [select_numbered_test(number)]
     try:
-        data = pandas.read_excel(spreadsheet)
-        if list(data.columns) != ["index", "date", "test name", "result"]:
-            raise ValueError("Neplatné sloupce výsledků")
-        selected = []
-        indexes, names = set(), set()
-        for index, _, name, result in data.itertuples(index=False, name=None):
-            index_value = int(index)
-            if isinstance(index, bool) or index_value <= 0 or index_value != index or index_value in indexes:
-                raise ValueError("Neplatné nebo duplicitní číslo testu")
-            indexes.add(index_value)
-            empty_name = pandas.isna(name) or name == ""
-            empty_result = pandas.isna(result) or result == ""
-            if empty_name and empty_result:
-                continue
-            if result not in ("OK", "FAIL", "ERROR") or not isinstance(name, str):
-                raise ValueError("Neplatný řádek výsledků")
-            # Názvy Selenium testů obsahují i česká písmena; stačí platný identifikátor v každé části.
-            parts = name.split(".")
-            if len(parts) < 2 or not all(part.isidentifier() for part in parts):
-                raise ValueError("Neplatný název testu")
-            if name in names:
-                raise ValueError("Duplicitní název testu")
-            names.add(name)
-            if mode == "konkretni" and index != int(number):
-                continue
-            if mode == "neuspesne" and result == "OK":
-                continue
-            selected.append(name)
-        if mode == "konkretni" and len(selected) != 1:
-            raise ValueError(f"Test {number} nebyl jednoznačně nalezen")
-        return selected
+        return [name for _, _, name, result in read_result_rows(spreadsheet).values() if result != "OK"]
     except (OSError, ValueError, TypeError, ImportError, OverflowError) as exc:
         raise ValueError(f"Nelze vybrat testy z předchozích výsledků: {exc}") from exc
 
@@ -176,7 +190,7 @@ def execute_tests(labels, directory, file_logging=False):
     return returncode, "".join(parts)
 
 
-def selection_content(root, directory, mode, failed):
+def selection_content(root, directory, mode, failed, number=""):
     """Připraví kompatibilní tabulku bez ztráty dříve známých testů.
 
     Tabulka pokusu musí mít tolik řádků FAIL a ERROR, kolik neúspěšných testů
@@ -187,28 +201,37 @@ def selection_content(root, directory, mode, failed):
     :param directory: Výstup aktuálního pokusu.
     :param mode: Režim právě dokončeného výběru.
     :param failed: Počet neúspěšných testů ze souhrnu unittest.
+    :param number: Požadované číslo v režimu konkretni.
     :return: Bajty tabulky nebo None, pokud testy tabulku nevytvářejí.
-    :raises ValueError: Při neplatné tabulce nebo počtu jejích neúspěšných řádků jiném než ``failed``.
+    :raises ValueError: Při neplatné tabulce nebo nesouladu s výběrem či souhrnem.
     """
     current = directory / "results.xlsx"
     if not current.exists():
         return None
-    unsuccessful = len(select_tests("neuspesne", "", current))
+    updated = read_result_rows(current)
+    unsuccessful = sum(result != "OK" for _, _, _, result in updated.values())
     if unsuccessful != failed:
         raise ValueError(f"Neúspěšné testy v tabulce výsledků ({unsuccessful}) neodpovídají souhrnu testů ({failed})")
     if mode == "vsechny":
         return current.read_bytes()
+    if mode == "konkretni" and list(updated) != [int(number)]:
+        raise ValueError(f"Tabulka výsledků musí obsahovat právě výsledek testu {number}")
+
+    previous = root / "results.xlsx"
+    try:
+        rows = read_result_rows(previous)
+    except FileNotFoundError:
+        if mode == "konkretni" and not previous.is_symlink():
+            return current.read_bytes()
+        raise
+    rows.update(updated)
+    if len({row[2] for row in rows.values()}) != len(rows):
+        raise ValueError("Duplicitní název testu ve sloučených výsledcích")
+
     import pandas
 
-    previous = pandas.read_excel(root / "results.xlsx")
-    updated = pandas.read_excel(current)
-    rows = {}
-    for table in (previous, updated):
-        for row in table.itertuples(index=False, name=None):
-            if isinstance(row[2], str) and row[2]:
-                rows[int(row[0])] = row
     output = BytesIO()
-    pandas.DataFrame([rows[key] for key in sorted(rows)], columns=previous.columns).to_excel(output, index=False)
+    pandas.DataFrame([rows[key] for key in sorted(rows)], columns=RESULT_COLUMNS).to_excel(output, index=False)
     return output.getvalue()
 
 
@@ -306,7 +329,7 @@ def main(argv=None):
                 "completed",
                 returncode,
                 spreadsheet_required,
-                selection_data=selection_content(root, directory, mode, failed),
+                selection_data=selection_content(root, directory, mode, failed, number),
                 counts=counts,
             )
             status = returncode

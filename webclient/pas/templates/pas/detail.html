@@ -157,6 +157,14 @@
       modalFormID: "#smazat-pas-form",
     })
     smazat_akci_modal = new Modal(options, "pas-smazat");
+    if ("{{show.presunout}}" != "False"){
+      options = Object.assign(Object.create(defaults), {modalID: "modal-form",
+        formURL: "{% url 'pas:presunout' sn.ident_cely %}?sent_stav={{sn.stav}}",
+        formID: "presunout-pas-form",
+        modalFormID: "#presunout-pas-form",
+      })
+      new Modal(options, "pas-presunout");
+    }
   });
 
   $(document).ready(function () {
