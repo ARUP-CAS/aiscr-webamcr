@@ -1,6 +1,6 @@
 {
   "name": "aiscr-webamcr",
-  "version": "2.0.0-alpha.3",
+  "version": "2.0.0-alpha.4",
   "private": true,
   "description": "JavaScript dependency management for AMCR web client",
   "scripts": {
