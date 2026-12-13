@@ -2345,11 +2345,12 @@ def run_data_import(job_id, user_id, lock_token):
 
             ``own_record_ids`` jsou řádky, jejichž vlastní záznam je cílem historie; ostatní řádky
             (``record_ids`` bez nich) zapisují do historie jiného záznamu, např. část dokumentu do
-            historie dokumentu.
+            historie dokumentu. ``file_by_record_id`` drží název CSV souboru každého řádku, aby poznámka
+            v historii uváděla jen soubory řádků, které zůstaly v ``record_ids`` po vrácení selhaných řádků.
 
-            :return: Slovník s množinami ``files``, ``record_ids`` a ``own_record_ids``.
+            :return: Slovník se slovníkem ``file_by_record_id`` a množinami ``record_ids`` a ``own_record_ids``.
             """
-            return {"files": set(), "record_ids": set(), "own_record_ids": set()}
+            return {"file_by_record_id": {}, "record_ids": set(), "own_record_ids": set()}
 
         updated_history_dict = defaultdict(new_history_entry)
         # Records deleted by this import, (class, pk) -> ident_cely; they must not be targets of the
@@ -2476,7 +2477,7 @@ def run_data_import(job_id, user_id, lock_token):
         def add_updated_history(mapper_class, history_target, record_id, own_record=False):
             if history_target:
                 entry = updated_history_dict[(history_target.__class__, history_target.pk)]
-                entry["files"].add(mapper_class.get_file_name_for_mapper(mapper_class))
+                entry["file_by_record_id"][record_id] = mapper_class.get_file_name_for_mapper(mapper_class)
                 entry["record_ids"].add(record_id)
                 if own_record:
                     entry["own_record_ids"].add(record_id)
@@ -3476,8 +3477,8 @@ def run_data_import(job_id, user_id, lock_token):
                     ),
                 )
             history_target_class, history_target_pk = history_target_key
-            files = entry["files"]
             record_ids = entry["record_ids"]
+            files = {entry["file_by_record_id"][rid] for rid in record_ids}
             try:
                 record = history_target_class.objects.get(pk=history_target_pk)
                 historie_vazba = record.history_vazba if isinstance(record, User) else record.historie
