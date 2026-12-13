@@ -151,6 +151,20 @@ class RunDataImportParallelFilesTest(RunDataImportMapperTestBase):
         self.assertEqual(self.uploaded_files(fake_redis), ["a1.txt"])
         self.assertIn("stopped_by_user", fake_redis.get(f"import_data_status_message_tr_{JOB_ID}").decode("utf-8"))
 
+    def test_user_stop_before_file_phase_uploads_no_file(self):
+        """Zastavení uživatelem nastavené před fází souborů zabrání nahrání jakéhokoli souboru."""
+        fake_redis = self.run_parallel_soubor_import(
+            [
+                {"vazba": self.dokument.ident_cely, "nazev": "a1.txt"},
+                {"vazba": self.projekt.ident_cely, "nazev": "b1.txt"},
+            ],
+            pre_redis_keys={f"import_data_stop_{JOB_ID}": "1"},
+        )
+
+        self.assertEqual(self.uploaded_files(fake_redis), [])
+        self.assertEqual(self.connector_instances, [])
+        self.assertIn("stopped_by_user", fake_redis.get(f"import_data_status_message_tr_{JOB_ID}").decode("utf-8"))
+
     def test_failed_stop_check_keeps_uploaded_files_and_stops_import(self):
         """Chyba čtení zastavovacího klíče po prvním souboru vlastníka zachová nahraný soubor v reportu.
 
