@@ -1817,15 +1817,21 @@ def run_data_import_validation(job_id, user_id, lock_token, performed_action):
                             raise ImportDataInvalidCsvError.encoding(file_name) from err
                         except (pd.errors.EmptyDataError, pd.errors.ParserError) as err:
                             raise ImportDataInvalidCsvError.parse(file_name, str(err)) from err
-                    sheet = sheet.astype(object).map(_import_cell_value, null_values=null_values_set)
+                    # Plain dicts, not a DataFrame: pandas re-infers the string dtype for text columns and turns
+                    # the None of an empty cell back into NaN (in DataFrame.map and again in iterrows).
+                    sheet_rows = [
+                        {column: _import_cell_value(cell, null_values_set) for column, cell in sheet_row.items()}
+                        for sheet_row in sheet.to_dict("records")
+                    ]
+                    sheet = None
                     file_name = _normalize_import_file_name(file_name)
                     mapper_class = ImportModelMapper.get_import_data_mapper(file_name)
                     seen_in_batch = seen_in_batch_by_mapper.setdefault(file_name, set())
                     try:
                         if mapper_class is OrganizaceMapper:
-                            mapper_class.validate_batch_ordering(sheet.to_dict("records"), performed_action)
+                            mapper_class.validate_batch_ordering(sheet_rows, performed_action)
                         else:
-                            mapper_class.validate_batch_ordering(sheet.to_dict("records"))
+                            mapper_class.validate_batch_ordering(sheet_rows)
                     except (
                         ImportDataBatchOrderingError,
                         ImportDataDistributionPrefixCollisionError,
@@ -1841,7 +1847,7 @@ def run_data_import_validation(job_id, user_id, lock_token, performed_action):
                         invalid_records.append(row_order)
                         row_order += 1
                         continue
-                    for idx, row in sheet.iterrows():
+                    for row in sheet_rows:
                         # Refresh the lock once per row and poll the stop sentinel — the same cadence
                         # the import task uses at the top of its record loop.
                         refresh_lock_or_raise()
@@ -1867,7 +1873,7 @@ def run_data_import_validation(job_id, user_id, lock_token, performed_action):
                             )
                         if mapper_class:
                             try:
-                                mapper = mapper_class(row.to_dict())
+                                mapper = mapper_class(dict(row))
                                 record = mapper.map(performed_action, serialize=True, include_primary_key=True)
                                 mapper.check_required_fields(performed_action)
                                 validation_kwargs = {"seen_in_batch": seen_in_batch}

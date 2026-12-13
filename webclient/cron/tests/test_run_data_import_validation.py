@@ -166,6 +166,7 @@ class RunDataImportValidationTest(TestCase):
         antivirus_result: AntivirusCheckResult = AntivirusCheckResult.PASSES,
         refresh_lock_side_effect=None,
         finalize_validation_side_effect=None,
+        performed_action: str = ImportDataAdminForm.PERFORMED_ACTION_INSERT,
     ):
         """Spustí ``run_data_import_validation`` s mocknutým Redis, antivirem a Fedora."""
         refresh_lock_kwargs = (
@@ -202,9 +203,7 @@ class RunDataImportValidationTest(TestCase):
         ) as report_save_mock:
             self.validation_report_save_mock = report_save_mock
             signals_fedora_transaction_mock.return_value = None
-            cron_tasks.run_data_import_validation(
-                JOB_ID, self.runner.id, LOCK_TOKEN, ImportDataAdminForm.PERFORMED_ACTION_INSERT
-            )
+            cron_tasks.run_data_import_validation(JOB_ID, self.runner.id, LOCK_TOKEN, performed_action)
         return release_lock_mock
 
     def _assert_phase(self, fake_redis: FakeRedis, expected_phase: str):
@@ -345,6 +344,68 @@ class RunDataImportValidationTest(TestCase):
         failure_reason_raw = fake_redis.get(f"import_data_failure_reason_{JOB_ID}")
         self.assertIsNotNone(failure_reason_raw)
         self.assertEqual(failure_reason_raw.decode("utf-8"), cron_tasks.IMPORT_FAILURE_REASON_ERROR)
+
+    def _create_users_for_email_move(self):
+        """
+        Vytvoří dva existující uživatele pro UPDATE, který přesouvá e-mail z jednoho na druhého.
+
+        :return: Dvojice ``(user_a, user_b)``.
+        """
+        with patch(
+            "core.repository_connector.FedoraRepositoryConnector.check_container_deleted_or_not_exists",
+            return_value=True,
+        ), patch("xml_generator.models.ModelWithMetadata.save_metadata", lambda *a, **kw: None):
+            users = [
+                User.objects.create_user(  # type: ignore[attr-defined]
+                    email=f"move-{suffix}@example.cz",
+                    password="pass",
+                    is_active=True,
+                    organizace=self.organizace,
+                    ident_cely=f"U-VAL-MOVE-{suffix}",
+                    first_name="Move",
+                    last_name=suffix,
+                )
+                for suffix in ("A", "B")
+            ]
+        return users[0], users[1]
+
+    def test_update_moving_email_released_by_earlier_row_passes_validation(self):
+        """UPDATE, který e-mail uživatele A změní a pak ho přidělí uživateli B, projde validací."""
+        user_a, user_b = self._create_users_for_email_move()
+        rows = [
+            _uzivatel_row(ident_cely=user_a.ident_cely, email="move-a-new@example.cz"),
+            _uzivatel_row(ident_cely=user_b.ident_cely, email=user_a.email),
+        ]
+        fake_redis = self._build_redis(
+            blob=_build_zip(rows), performed_action=ImportDataAdminForm.PERFORMED_ACTION_UPDATE
+        )
+
+        self._run_validation(fake_redis, performed_action=ImportDataAdminForm.PERFORMED_ACTION_UPDATE)
+
+        details = [
+            json.loads(item)["validation_result"]
+            for item in fake_redis.lrange(f"import_data_validation_details_{JOB_ID}", 0, -1)
+        ]
+        self.assertEqual(details, ["core.admin.import_data.record_valid"] * 2)
+        self._assert_phase(fake_redis, cron_tasks.IMPORT_PHASE_AWAITING_APPROVAL)
+
+    def test_update_taking_email_still_held_in_database_is_rejected(self):
+        """UPDATE, který přidělí uživateli B e-mail, jenž uživatel A v dávce nezměnil, validace odmítne."""
+        user_a, user_b = self._create_users_for_email_move()
+        rows = [_uzivatel_row(ident_cely=user_b.ident_cely, email=user_a.email)]
+        fake_redis = self._build_redis(
+            blob=_build_zip(rows), performed_action=ImportDataAdminForm.PERFORMED_ACTION_UPDATE
+        )
+
+        self._run_validation(fake_redis, performed_action=ImportDataAdminForm.PERFORMED_ACTION_UPDATE)
+
+        self._assert_phase(fake_redis, cron_tasks.IMPORT_PHASE_FAILED)
+        self.assertEqual(
+            fake_redis.get(f"import_data_failure_reason_{JOB_ID}").decode("utf-8"),
+            cron_tasks.IMPORT_FAILURE_REASON_VALIDATION_REJECTED,
+        )
+        result = json.loads(fake_redis.lrange(f"import_data_validation_details_{JOB_ID}", 0, -1)[0])
+        self.assertIn("email:", result["validation_result"])
 
     def test_all_valid_sets_awaiting_approval_and_holds_lock(self):
         """Úspěšná validace všech řádků nastaví ``awaiting_approval``, ``valid=1`` a lock se NEuvolní."""
