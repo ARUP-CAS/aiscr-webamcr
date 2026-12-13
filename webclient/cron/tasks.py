@@ -3962,42 +3962,45 @@ def run_data_import(job_id, user_id, lock_token):
                             # second fallible operation on top of the one that already failed.
                             upload_transaction.mark_transaction_as_closed()
 
-                            soubor.mimetype = mimetype
-                            soubor.size_mb = rep_bin_file.size_mb
-                            soubor.sha_512 = rep_bin_file.sha_512
-                            soubor.path = rep_bin_file.url_without_domain
-                            soubor.rozsah = soubor.calculate_rozsah(bio, filename)
-                            soubor.suppress_signal = True
-                            soubor.save()
-                            if performed_action == ImportDataAdminForm.PERFORMED_ACTION_INSERT:
-                                soubor.create_soubor_vazby()
-                            # Až tady má soubor vazbu na historii — u INSERTu vzniká řádek i vazba
-                            # teprve po zápisu do Fedory, takže náhledy se do historie doplňují zde.
-                            soubor.zaznamenej_distribuce(rep_bin_file.thumb_writes)
-                            history_record = Historie(
-                                typ_zmeny=IMPORT,
-                                uzivatel=transaction_user,
-                                vazba=soubor.historie,
-                                poznamka="{} {}".format(_("cron.tasks.run_data_import.imported_file"), filename),
-                            )
-                            history_record.save()
-                            related_metadata = [
-                                (target.__class__, target.pk, target.ident_cely)
-                                for target in SouborMapper.get_related_history_targets(soubor)
-                                if getattr(target, "ident_cely", None)
-                            ]
-                            logger.info(
-                                "cron.tasks.run_data_import.files.insert.saved",
-                                extra={
-                                    "file": filename,
-                                    "ident_cely": ident_cely,
-                                    "job_id": job_id,
-                                },
-                            )
-                            soubor.active_transaction = upload_transaction
-                            soubor.save()
-                            navazany = soubor.vazba.navazany_objekt
-                            related_metadata.append((navazany.__class__, navazany.pk, navazany.ident_cely))
+                            # The DB writes run as one unit: if any of them fails, the INSERTed row rolls back
+                            # with its history, so only the orphaned Fedora binary described above remains.
+                            with transaction.atomic():
+                                soubor.mimetype = mimetype
+                                soubor.size_mb = rep_bin_file.size_mb
+                                soubor.sha_512 = rep_bin_file.sha_512
+                                soubor.path = rep_bin_file.url_without_domain
+                                soubor.rozsah = soubor.calculate_rozsah(bio, filename)
+                                soubor.suppress_signal = True
+                                soubor.save()
+                                if performed_action == ImportDataAdminForm.PERFORMED_ACTION_INSERT:
+                                    soubor.create_soubor_vazby()
+                                # Až tady má soubor vazbu na historii — u INSERTu vzniká řádek i vazba
+                                # teprve po zápisu do Fedory, takže náhledy se do historie doplňují zde.
+                                soubor.zaznamenej_distribuce(rep_bin_file.thumb_writes)
+                                history_record = Historie(
+                                    typ_zmeny=IMPORT,
+                                    uzivatel=transaction_user,
+                                    vazba=soubor.historie,
+                                    poznamka="{} {}".format(_("cron.tasks.run_data_import.imported_file"), filename),
+                                )
+                                history_record.save()
+                                related_metadata = [
+                                    (target.__class__, target.pk, target.ident_cely)
+                                    for target in SouborMapper.get_related_history_targets(soubor)
+                                    if getattr(target, "ident_cely", None)
+                                ]
+                                logger.info(
+                                    "cron.tasks.run_data_import.files.insert.saved",
+                                    extra={
+                                        "file": filename,
+                                        "ident_cely": ident_cely,
+                                        "job_id": job_id,
+                                    },
+                                )
+                                soubor.active_transaction = upload_transaction
+                                soubor.save()
+                                navazany = soubor.vazba.navazany_objekt
+                                related_metadata.append((navazany.__class__, navazany.pk, navazany.ident_cely))
                         except Exception:
                             if upload_transaction is not None:
                                 upload_transaction.rollback_transaction()
