@@ -18,6 +18,10 @@ or with results from an earlier run. The workflow change cannot be accepted
 while its only live check is unreliable, so this change also makes that check
 trustworthy.
 
+The calendar test numbered `166` was added on `bugfix/4545`. The DEV runner
+received that number after deploying the branch and stopped at selection
+because the test had no prior result in the workbook. [DEV run for test 166](https://github.com/ARUP-CAS/aiscr-webamcr/actions/runs/47674527670/job/146161124428).
+
 ## What Changes
 
 ### Action trust (the issue's scope)
@@ -51,8 +55,10 @@ trustworthy.
 - Bind published results to the GitHub run attempt. Each run empties a
   `current/` result directory and keeps the preceding run in `previous/`. The
   workflow rejects a missing or mismatched outcome.
-- Keep the previous workbook as selection input for failed-only and numbered
-  runs.
+- Select failed-only reruns from the previous workbook. Select a numbered
+  test from the deployed Selenium suite so it can run on its first
+  deployment. Publish its result to the root workbook and create the workbook
+  when it is absent.
 - Run only Selenium tests on DEV, so every test a DEV run executes records a
   workbook row. Unit and import tests belong to the Django test CI proposed
   in [ARUP-CAS/aiscr-webamcr#4465](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4465).
@@ -91,7 +97,7 @@ trustworthy.
 - Keep the `generate-module-docs` hook unchanged for local commits and as the
   validator of action references and Docker metadata.
 
-### Scope freeze
+### Original PR scope freeze
 
 Further review findings are fixed in this PR only when this PR introduced them
 and they are Critical or High. Other findings, including pre-existing

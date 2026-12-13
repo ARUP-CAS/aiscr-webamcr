@@ -164,6 +164,8 @@ Správa PID
 
 Obsahuje možnost hromadné změny DOI a IGSN. Jako vstup slouží CSV soubor s identifikátory záznamů.
 
+.. _rosetta-catalog-publications:
+
 Rosetta (Translations)
 ----------------------
 
@@ -182,33 +184,45 @@ Rosetta (Translations)
   není zaručena
 * Záložní katalog lze v Rosettě zobrazit a stáhnout. Pro obnovu vyjměte ``.po`` ze staženého archivu ZIP
   a importujte jej do hlavního runtime katalogu stejného jazyka. Import přitom zkompiluje ``django.mo``
-* Změny zkompilovaného ``django.mo`` v katalozích aplikace (``LOCALE_PATHS``, runtime volume
-  ``/vol/web/locale``) se přebírají bez restartu. Každý webový proces kontroluje změny na začátku
-  požadavku a worker Celery na začátku úlohy, nejvýše jednou za výchozích 60 sekund. Platná změna se
-  převezme při další způsobilé kontrole; nečinný proces čeká na další požadavek či úlohu. E-mailová část
-  platí, jakmile služby Celery běží s verzí obsahující tuto kontrolu (nasazení, které aktualizuje jen
-  web a proxy, Celery neaktualizuje – viz
-  `ARUP-CAS/aiscr-webamcr#4541 <https://github.com/ARUP-CAS/aiscr-webamcr/issues/4541>`_)
-* Při chybě načítání, chybějícím katalogu nebo zjištěné změně souborů během načítání proces ponechá
-  dříve načtené překlady. Porovnání metadat před načtením a po něm omezuje souběh se zápisem, ale
-  nezaručuje konzistentní snímek: změna tam a zpět se shodnými metadaty může uniknout
-* Pro stejný neúspěšný stav se zapíše jedno varování. Změněný otisk souborů dovolí nový pokus při další
-  běžné kontrole; nezměněný neúspěšný stav se znovu zkusí nejdříve za pět minut od posledního pokusu.
-  Opakovaná selhání stejného stavu už nevarují. Tato pevná prodleva umožňuje zotavení z přechodné chyby
-  čtení i bez dalšího zápisu; každý proces při trvajícím nezměněném chybném stavu spotřebuje nejvýše
-  jeden pokus za pět minut.
-  K prodlevě se může přidat čekání na běžný interval kontroly a na požadavek či úlohu. Nově spuštěnému
-  procesu, který platný katalog dříve nenačetl, mechanismus nezaručí dostupnost starých překladů
+* Pokud Rosetta katalog uloží a zveřejnění revize selže, běžící procesy mohou dál používat dříve
+  načtené překlady. Po odstranění příčiny stáhněte uložený hlavní katalog v Rosettě, vyjměte
+  ``.po`` ze staženého archivu ZIP a importujte jej zpět do hlavního katalogu stejného jazyka.
+  Import zveřejní novou revizi i se stejným obsahem
+* Pokud se při nasazení nainstalují katalogy obou jazyků a selže až zápis revize, webový kontejner
+  zapíše varování a spustí se s nainstalovanými katalogy. Již běžící procesy mohou dál používat
+  předchozí překlady. Po odstranění příčiny zopakujte nasazení, aby se revize zveřejnila
+* Po ručním nahrazení zkompilovaného katalogu na sdíleném svazku znovu nasaďte AMČR. Trvalou změnu
+  nejdřív přeneste do příslušného souboru ``django.po`` v repozitáři (viz :doc:`preklady`)
+* Úspěšný import, uložení změněných překladů v Rosettě a běžné nasazení zveřejní revizi překladů na
+  runtime volume ``/vol/web/locale``. Master uWSGI při změně upozorní všechny webové workery. Worker ověří revizi
+  po doručení oznámení a také při startu před obsluhou prvního požadavku. Záložní časovač zachytí
+  zmeškané oznámení i v nečinném workeru. HTTP požadavky používají již načtené překlady
+* Proces Celery ověřuje revizi před úlohou, jakmile od předchozí kontroly uplyne nastavený interval.
+  Soubory katalogů ověřují webové workery i Celery až při pokusu o převzetí revize. Při prvním
+  nasazení tohoto mechanismu aktualizujte také služby Celery. Aktualizace webu a proxy pomocí
+  ``prod_deploy.sh -u`` služby Celery nepokrývá (viz
+  `ARUP-CAS/aiscr-webamcr#4541 <https://github.com/ARUP-CAS/aiscr-webamcr/issues/4541>`_).
+  Při návratu ke starší verzi nasaďte společně web a služby Celery z cílové verze. Po návratu
+  samotného webu mohou služby Celery dál používat dříve načtené překlady
+* Při chybě čtení revize, chybějícím katalogu nebo zjištěné změně během načítání proces ponechá dříve
+  načtené překlady. Kontrola revize a metadat katalogů před načtením a po něm pomáhá odhalit souběžný
+  zápis. Katalogy se stále nahrazují jednotlivě
+* Pro stejnou neúspěšnou revizi proces zapíše jedno varování a nové načtení zkusí nejdříve za pět
+  minut při další způsobilé kontrole. Nově zveřejněnou revizi může převzít dříve po oznámení uWSGI,
+  při záložní kontrole nebo před způsobilou úlohou Celery. Při chybě zjišťování metadat záznamu
+  proces znovu prověří záznam při další způsobilé kontrole.
+  Přechodná chyba načítání se tedy může zotavit i bez dalšího zápisu. Na starším svazku bez záznamu
+  revize zůstává až do první publikace běžné načítání překladů Djangem
 * Katalogy Djanga a knihoven třetích stran, které Rosetta také zobrazuje, jsou součástí image; jejich
   změna se projeví až s novou image
-* Totéž platí po nasazení nové verze: procesy, které katalogy načetly ještě před jejich aktualizací,
-  převezmou nové katalogy automaticky a překlady přidané ve verzi se zobrazí bez druhého restartu
 * Úprava provedená v běžící aplikaci platí jen do dalšího nasazení nebo restartu webového kontejneru,
   kdy katalogy nahradí obsah z repozitáře (postup přenosu úpravy do repozitáře popisuje
   :doc:`preklady`)
-* Interval kontroly změn určuje nastavení ``TRANSLATION_CATALOG_CHECK_INTERVAL`` (výchozí 60 sekund);
-  hodnota ``None`` vypne kontrolu a Django zachová běžné načítání překladů až při použití a jejich
-  ukládání v procesu. Změna nastavení vyžaduje doručení konfigurace do procesů; přepínač nemá vlastní
-  proměnnou prostředí pro změnu za běhu
+* Nastavení ``TRANSLATION_CATALOG_CHECK_INTERVAL`` určuje interval záložní kontroly uWSGI a minimální
+  odstup mezi kontrolami Celery. Výchozí hodnota je 60 sekund. Při hodnotě ``0`` Celery kontroluje
+  revizi před každou úlohou a uWSGI zachová záložní interval 60 sekund. Oznámení uWSGI se zpracují
+  nezávisle na intervalu. Hodnota ``None`` vypne automatické převzetí a Django načte překlady při
+  jejich prvním použití. Změna nastavení vyžaduje doručení konfigurace do procesů. Nastavení nemá
+  vlastní proměnnou prostředí
 * Akce pro restart aplikace zůstává k dispozici jako záložní možnost pro okamžité projevení změn ve webové
   aplikaci

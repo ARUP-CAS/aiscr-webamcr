@@ -774,6 +774,9 @@ PAS
    * - ``smazat``
      - ``smazat/<str:ident_cely>``
      - ``views.smazat``
+   * - ``presunout``
+     - ``presunout/<str:ident_cely>``
+     - ``views.presunout``
    * - ``spoluprace_zadost``
      - ``spoluprace/zadost``
      - ``views.zadost``

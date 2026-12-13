@@ -131,6 +131,10 @@
 
 {% endblock %}
 
+{% block footer %}
+  {% include "footer.html" %}
+{% endblock %}
+
 {% block script %}
   <script src="{% static 'js/oznameni_csrf_refresh.js' %}"></script>
   <script src="{% static 'dropzone/dist/dropzone-min.js' %}"></script>

@@ -37,6 +37,7 @@ from core.message_constants import (
     SOUBOR_USPESNE_PREJMENOVAN,
     SPATNY_ZAZNAM_SOUBOR_VAZBA,
     SPATNY_ZAZNAM_ZAZNAM_VAZBA,
+    TRANSLATION_CATALOG_REVISION_ERROR,
     TRANSLATION_DELETE_CANNOT_MAIN,
     TRANSLATION_DELETE_ERROR,
     TRANSLATION_DELETE_SUCCESS,
@@ -64,7 +65,14 @@ from core.soubor_naming import (
     get_next_soubor_name,
     get_soubor_suffix,
 )
-from core.translation import format_message, import_translation_catalog
+from core.translation import (
+    CatalogRevisionPublicationError,
+    compiled_catalog_content,
+    current_catalog_revision,
+    format_message,
+    import_translation_catalog,
+    publish_catalog_revision,
+)
 from core.utils import (
     SessionIdentifier,
     check_import_report_directory,
@@ -138,6 +146,7 @@ from projekt.models import Projekt
 from rosetta import get_version as get_rosetta_version
 from rosetta.access import can_translate_language
 from rosetta.conf import settings as rosetta_settings
+from rosetta.signals import post_save as rosetta_post_save
 from rosetta.views import (
     RosettaFileLevelMixin,
     TranslationFileDownload,
@@ -2412,7 +2421,42 @@ def check_soubor_vazba(typ_vazby, ident, id_zaznamu):
         raise ZaznamSouborNotmatching
 
 
-class ReadTempValueView(View):
+class ExportTempValueMixin(LoginRequiredMixin):
+    """
+    Společný základ pohledů pracujících s dočasnými hodnotami exportu v Redis.
+
+    Vyžaduje přihlášení (anonym je přesměrován na přihlášení) a povoluje jen klíče
+    ``export_<e-mail>_<suffix>`` patřící přihlášenému uživateli, tj. stejný tvar jména,
+    jaký vytváří ``SearchListView.create_export``.
+    """
+
+    def get_temp_name(self):
+        """
+        Vrací ``temp_name`` z GET parametrů, pokud patří přihlášenému uživateli.
+
+        Shoda je přesná: za prefixem ``export_<e-mail>_`` musí následovat právě 20 alfanumerických znaků
+        (suffix generovaný v ``search_list.html``), takže e-mail, který je jen delším prefixem cizího e-mailu,
+        nemůže získat přístup ke klíčům jiného uživatele.
+
+        :return: Jméno dočasné hodnoty, nebo ``None`` pokud neodpovídá ``export_<e-mail>_<suffix>``.
+        """
+        temp_name = self.request.GET.get("temp_name", "")
+        prefix = f"export_{self.request.user.email.replace('@', '(at)')}_"
+        if re.fullmatch(re.escape(prefix) + r"[A-Za-z0-9]{20}", temp_name):
+            return temp_name
+        return None
+
+    @staticmethod
+    def forbidden_response():
+        """
+        Vrací JSON odpověď se stavem 403 pro cizí nebo neplatné jméno dočasné hodnoty.
+
+        :return: ``JsonResponse`` se stavem 403.
+        """
+        return JsonResponse({"error": "Access to this temporary value is forbidden"}, status=403)
+
+
+class ReadTempValueView(ExportTempValueMixin, View):
     """Implementuje komponentu ``ReadTempValueView`` v rámci aplikace."""
 
     def get(self, request):
@@ -2424,8 +2468,8 @@ class ReadTempValueView(View):
             :return: Vrací výsledek volání ``JsonResponse()``.
         """
         r = RedisConnector.get_connection_decode()
-        temp_name = request.GET.get("temp_name", "")
-        if temp_name.startswith("export_"):
+        temp_name = self.get_temp_name()
+        if temp_name:
             value = r.get(temp_name)
             try:
                 return JsonResponse(json.loads(value))
@@ -2433,11 +2477,10 @@ class ReadTempValueView(View):
                 # Ošetření případu, kdy klíč v Redis neexistuje.
                 return JsonResponse({"percent": 0, "text": _("core.templates.core.export_modal.file_being_generated")})
         else:
-            # Vrátí JSON odpověď se stavem 403 (zakázáno).
-            return JsonResponse({"error": "Access to 'export_' prefixed keys is forbidden"}, status=403)
+            return self.forbidden_response()
 
 
-class DeleteTempValueView(View):
+class DeleteTempValueView(ExportTempValueMixin, View):
     """Implementuje komponentu ``DeleteTempValueView`` v rámci aplikace."""
 
     def get(self, request):
@@ -2449,17 +2492,16 @@ class DeleteTempValueView(View):
             :return: Vrací výsledek volání ``JsonResponse()``.
         """
         r = RedisConnector.get_connection()
-        temp_name = request.GET.get("temp_name", "")
-        if temp_name.startswith("export_"):
+        temp_name = self.get_temp_name()
+        if temp_name:
             r.delete(temp_name)
             logger.debug("core.views.ResetTempValueView.get.result", extra={"value": temp_name})
             return JsonResponse({"result": "success"})
         else:
-            # Vrátí JSON odpověď se stavem 403 (zakázáno).
-            return JsonResponse({"error": "Access to 'export_' prefixed keys is forbidden"}, status=403)
+            return self.forbidden_response()
 
 
-class AbortDownloadUpdateTempValueView(View):
+class AbortDownloadUpdateTempValueView(ExportTempValueMixin, View):
     """Implementuje komponentu ``AbortDownloadUpdateTempValueView`` v rámci aplikace."""
 
     def get(self, request):
@@ -2471,14 +2513,13 @@ class AbortDownloadUpdateTempValueView(View):
             :return: Vrací výsledek volání ``JsonResponse()``.
         """
         r = RedisConnector.get_connection()
-        temp_name = request.GET.get("temp_name", "")
-        if temp_name.startswith("export_"):
+        temp_name = self.get_temp_name()
+        if temp_name:
             r.set(temp_name + "_stat", -1, ex=3500)
             logger.debug("core.views.AbortDownloadUpdateTempValueView.get.result", extra={"value": temp_name})
             return JsonResponse({"result": "success"})
         else:
-            # Vrátí JSON odpověď se stavem 403 (zakázáno).
-            return JsonResponse({"error": "Access to 'export_' prefixed keys is forbidden"}, status=403)
+            return self.forbidden_response()
 
 
 class RosettaFileLevelMixinWithBackup(RosettaFileLevelMixin):
@@ -2614,11 +2655,14 @@ class TranslationImportView(RosettaFileLevelMixinWithBackup, FormView):
             # Záloha a atomická náhrada .po i .mo; nahraný soubor se zapíše jen jednou. Běžící
             # procesy nenačtou rozepsaný katalog a změnu převezmou při další kontrole katalogů.
             import_translation_catalog(po_file_path, new_pofile)
+        except CatalogRevisionPublicationError:
+            logger.exception("core.views.TranslationImportView.publish_catalog_revision")
+            messages.add_message(self.request, messages.ERROR, TRANSLATION_CATALOG_REVISION_ERROR)
         except Exception as e:
             logger.error("core.views.TranslationImportView.form_valid", extra={"error": str(e)})
             messages.add_message(self.request, messages.ERROR, TRANSLATION_UPLOAD_ERROR)
-            return redirect(reverse("rosetta-file-list", args=[self.po_filter]))
-        messages.add_message(self.request, messages.SUCCESS, TRANSLATION_UPLOAD_SUCCESS)
+        else:
+            messages.add_message(self.request, messages.SUCCESS, TRANSLATION_UPLOAD_SUCCESS)
         return redirect(reverse("rosetta-file-list", args=[self.po_filter]))
 
     def get_context_data(self, **kwargs):
@@ -2690,9 +2734,34 @@ class TranslationFileListWithBackupView(TranslationFileListView):
 class TranslationFormWithBackupView(RosettaFileLevelMixinWithBackup, LoginRequiredMixin, TranslationFormView):
     """Pohled pro překlady a prohlížení záložních katalogů."""
 
+    def _publish_saved_catalog(self, request, **kwargs):
+        """
+        Oznámí dokončený zápis, pokud nelze potvrdit shodu překladů a revize před uložením a po něm.
+
+        :param request: Požadavek, který Rosetta předala se signálem ``post_save``.
+        :param kwargs: Další argumenty signálu Rosetty.
+        """
+        if request is not self.request:
+            return
+        locale_root = Path(self.runtime_po_file_path).parents[2]
+        previous_content = self._catalog_before_save
+        previous_revision = self._revision_before_save
+        if (
+            previous_revision is not None
+            and previous_content is not None
+            and previous_content == compiled_catalog_content(self.runtime_po_file_path)
+            and previous_revision == current_catalog_revision(locale_root)
+        ):
+            return
+        try:
+            publish_catalog_revision(locale_root)
+        except OSError:
+            logger.exception("core.views.TranslationFormWithBackupView.publish_catalog_revision")
+            messages.error(request, TRANSLATION_CATALOG_REVISION_ERROR)
+
     def post(self, request, *args, **kwargs):
         """
-        Předá Rosettě úpravy katalogu, pokud odpovídá cíli zobrazeného formuláře.
+        Zaznamená revizi a překlady před úpravou katalogu a po potvrzení Rosetty posoudí jejich změnu.
 
         :param request: Požadavek s úpravami překladu.
         :param args: Poziční argumenty předané pohledu Rosetty.
@@ -2706,7 +2775,15 @@ class TranslationFormWithBackupView(RosettaFileLevelMixinWithBackup, LoginRequir
         if not constant_time_compare(request.POST.get("target_token", ""), self._catalog_target_token(path)):
             messages.error(request, TRANSLATION_EDIT_TARGET_CHANGED)
             return redirect("rosetta-file-list", po_filter=self.po_filter)
-        return super().post(request, *args, **kwargs)
+        if not rosetta_settings.AUTO_COMPILE or self.runtime_po_file_path is None:
+            return super().post(request, *args, **kwargs)
+        self._revision_before_save = current_catalog_revision(Path(self.runtime_po_file_path).parents[2])
+        self._catalog_before_save = compiled_catalog_content(self.runtime_po_file_path)
+        rosetta_post_save.connect(self._publish_saved_catalog)
+        try:
+            return super().post(request, *args, **kwargs)
+        finally:
+            rosetta_post_save.disconnect(self._publish_saved_catalog)
 
     def get_context_data(self, **kwargs):
         """

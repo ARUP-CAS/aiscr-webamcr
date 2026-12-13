@@ -561,6 +561,33 @@ Třídy
       :return: Vrací výsledek volání ``JsonResponse()``.
 
 
+.. py:class:: ExportTempValueMixin
+
+   Společný základ pohledů pracujících s dočasnými hodnotami exportu v Redis.
+
+   Vyžaduje přihlášení (anonym je přesměrován na přihlášení) a povoluje jen klíče
+   ``export_<e-mail>_<suffix>`` patřící přihlášenému uživateli, tj. stejný tvar jména,
+   jaký vytváří ``SearchListView.create_export``.
+
+   **Metody:**
+
+   .. py:method:: get_temp_name()
+
+      Vrací ``temp_name`` z GET parametrů, pokud patří přihlášenému uživateli.
+
+      Shoda je přesná: za prefixem ``export_<e-mail>_`` musí následovat právě 20 alfanumerických znaků
+      (suffix generovaný v ``search_list.html``), takže e-mail, který je jen delším prefixem cizího e-mailu,
+      nemůže získat přístup ke klíčům jiného uživatele.
+
+      :return: Jméno dočasné hodnoty, nebo ``None`` pokud neodpovídá ``export_<e-mail>_<suffix>``.
+
+   .. py:method:: forbidden_response()
+
+      Vrací JSON odpověď se stavem 403 pro cizí nebo neplatné jméno dočasné hodnoty.
+
+      :return: ``JsonResponse`` se stavem 403.
+
+
 .. py:class:: ReadTempValueView
 
    Implementuje komponentu ``ReadTempValueView`` v rámci aplikace.
@@ -706,9 +733,16 @@ Třídy
 
    **Metody:**
 
+   .. py:method:: _publish_saved_catalog()
+
+      Oznámí dokončený zápis, pokud nelze potvrdit shodu překladů a revize před uložením a po něm.
+
+      :param request: Požadavek, který Rosetta předala se signálem ``post_save``.
+      :param kwargs: Další argumenty signálu Rosetty.
+
    .. py:method:: post()
 
-      Předá Rosettě úpravy katalogu, pokud odpovídá cíli zobrazeného formuláře.
+      Zaznamená revizi a překlady před úpravou katalogu a po potvrzení Rosetty posoudí jejich změnu.
 
       :param request: Požadavek s úpravami překladu.
       :param args: Poziční argumenty předané pohledu Rosetty.

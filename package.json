@@ -1,6 +1,6 @@
 {
   "name": "aiscr-webamcr",
-  "version": "1.0.0",
+  "version": "2.0.0-alpha.3",
   "private": true,
   "description": "JavaScript dependency management for AMCR web client",
   "scripts": {
@@ -26,7 +26,7 @@
     "leaflet.markercluster": "1.5.3",
     "moment": "2.31.0",
     "spin.js": "2.3.2",
-    "vanilla-cookieconsent": "3.3.0"
+    "vanilla-cookieconsent": "3.3.1"
   },
   "devDependencies": {
     "@fission-ai/openspec": "2.1.1"

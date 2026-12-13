@@ -266,8 +266,6 @@ MIDDLEWARE = [
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "core.middleware.InactiveUserMiddleware",
     "django_auto_logout.middleware.auto_logout",
-    # Musí předcházet LocaleMiddleware: případné nové načtení katalogů proběhne před aktivací jazyka.
-    "core.middleware.TranslationCatalogReloadMiddleware",
     "django.middleware.locale.LocaleMiddleware",
     "django_prometheus.middleware.PrometheusAfterMiddleware",
     "core.middleware.PermissionMiddleware",
@@ -391,6 +389,7 @@ TEMPLATES = [
                 "django.contrib.messages.context_processors.messages",
                 "core.context_processors.constants_import",
                 "core.context_processors.digi_links_from_settings",
+                "core.context_processors.app_version",
                 "core.context_processors.logout_next_url",
                 "core.context_processors.auto_logout_client",  # pro automatické odhlášení po nečinnosti
                 "core.context_processors.main_shows",
@@ -438,12 +437,10 @@ USE_TZ = True
 
 LOCALE_PATHS = ["/vol/web/locale"]
 
-# Interval (v sekundách), po kterém každý proces znovu ověří, zda se změnily runtime
-# překladové katalogy (`django.mo` v LOCALE_PATHS), a případně je znovu načte bez restartu.
-# Výchozích 60 sekund drží režii nízkou ve všech workerech uWSGI i Celery. Po chybě se
-# stejný otisk zkusí nejdříve za 300 sekund; převzetí čeká i na další požadavek či úlohu.
-# 0 = ověřit při každém požadavku a úloze, None = vypnout kontrolu a ponechat běžné lazy
-# načítání a cachování překladů v Djangu. Nastavení nemá vlastní proměnnou prostředí.
+# Interval záložní kontroly revize v uWSGI a minimální odstup kontrol před úlohami Celery
+# v sekundách. uWSGI ověřuje revizi také při startu workeru a po oznámení o publikaci.
+# 0 znamená kontrolu před každou úlohou Celery a záložní interval uWSGI 60 sekund.
+# None vypne automatické převzetí v obou službách. Nastavení nemá vlastní proměnnou prostředí.
 TRANSLATION_CATALOG_CHECK_INTERVAL = 60
 
 ROSETTA_SHOW_AT_ADMIN_PANEL = False
@@ -686,6 +683,11 @@ DIGI_LINKS = {
     "ARUP_MAIL": '<a href="mailto:oznameni@arup.cas.cz">oznameni@arup.cas.cz</a>',
     "ARUB_MAIL": "<a href='mailto:oznameni@arub.cz'>oznameni@arub.cz</a>",
 }
+
+# Verze nasazeného obrazu zobrazená v patičce. Proměnnou ``VERSION`` nastavuje obraz z build argumentu
+# ``VERSION_APP`` (``ENV VERSION`` v ``Dockerfile`` a ``Dockerfile-DEV``), není to tajná hodnota, proto
+# se nečte přes ``get_secret``. Mimo kontejner je prázdná a patička pak verzi nezobrazí.
+APP_VERSION = os.environ.get("VERSION", "").strip()
 
 # auto logout settings
 AUTO_LOGOUT = {

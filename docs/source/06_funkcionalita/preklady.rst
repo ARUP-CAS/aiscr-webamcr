@@ -67,12 +67,10 @@ a do repozitáře se nepřenášejí.
 #. Stáhněte zálohu z Rosetty a ze souboru ZIP vyjměte katalog ``.po``.
 #. Otevřete hlavní katalog ``django.po`` stejného jazyka na runtime volume
    a importujte do něj vyjmutý soubor.
-#. Import zkompiluje ``django.mo``. Běžící procesy převezmou změnu při nejbližší
-   kontrole podle nastaveného intervalu (viz :doc:`administrace`).
+#. Import zkompiluje ``django.mo`` a zveřejní revizi pro běžící procesy.
 
-Převzetí změn běžícími procesy a prodlevu opakovaných pokusů po chybě popisuje
-část Rosetta v :doc:`administrace`. Kontrola nezaručuje konzistentní snímek
-souběžně měněných souborů ani okamžité zotavení po přechodné chybě čtení.
+Převzetí změn běžícími procesy a postup při chybě zveřejnění, ručním nahrazení
+``django.mo`` nebo návratu ke starší verzi popisuje :ref:`rosetta-catalog-publications`.
 
 Text odstávky
 -------------

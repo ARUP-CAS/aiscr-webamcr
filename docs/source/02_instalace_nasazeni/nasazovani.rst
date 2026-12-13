@@ -207,11 +207,7 @@ V případě lokálního nasazení na vývojové stanici, lze využít speciáln
 
 Info o volitelných parametrech automatizačního skriptu je dostupné přes ``./scripts/dev_deploy.sh -h``. Při tomto nasazení je možné také zprovoznit lokální instanci databáze (nebo ponechat připojení ke vzdálené databázi - nastavení dáno souborem na který se odkazuje secret db_conf), včetně jejího naplnění vzorovými daty z připraveného souboru .tar.
 Oproti ostatním typům nasazení je zde místo tzv. docker volumes využíváno propojení docker kontejneru se souborovým systémem (bind-mount), tzn. docker kontejner má přímo napojené soubory z lokálního repozitáře a jakákoliv jejich editace se ihned projeví v aplikaci bez nutnosti znovu vytvářet příslušné docker kontejnery.
-Ve vývojovém nasazení také běží navíc tři další služby:
-
-* db - lokální databáze postgresql
-* pgadmin - webový správce databáze postgresql
-* livereload - služba zajišťující aktualizace aplikace WebAMČR při změně souborů v lokálním repozitáři
+Které služby vývojové nasazení spouští a jak získává jejich obrazy, uvádí sloupec ``docker-compose-dev-local-db.yml`` v tabulce :ref:`sluzby-compose-souboru`.
 
 **Souhrh:** ``./scripts\dev_deploy.sh``, docker compose mode, <ip_adresa_stanice:8000>, existující soubory s definicí secrets, volitelně: soubor (.tar) s daty pro naplnění lokální databáze.
 
@@ -228,27 +224,122 @@ Manuální nasazení pomocí docker-compose souborů
 Při specifických způsobech nasazení, kdy výše uvedené automatizační skripty neodpovídají požadovanému scénáři, je možné využít existujících docker-compose souborů a celou akci provést manuálně.
 
 * `./docker-compose.yml` - obsahuje služby potřebné pro běh aplikace WebAMČR. **Obrazy vybírají proměnné prostředí** ``amcr_image`` pro služby web, celery_worker a celery_beat a ``redis_image`` pro službu redis, vždy s úplným názvem obrazu včetně registru a tagu, např. ``ghcr.io/arup-cas/aiscr-webamcr:<tag>``. Proměnná ``IMAGE_TAG`` obraz nevybírá, pouze předává verzi aplikace do kontejnerů web, celery_worker a celery_beat. Hodnoty pro GitHub Container Registry i Docker Hub nastavuje podporovaný skript ``scripts/prod_deploy.sh``.
- 
- * web - aplikace WebAMČR
- * sidecar - pomocná služba pro zálohování locale na lokální úložiště
- * redis - chachovací server
- * celery_worker - worker pro asynchronní úlohy
- * celery_beat - beat pro asynchronní úlohy
- * grafana - grafické prostředí pro monitorování
- * prometheus - monitorovací služba
- * logstash - logovací služba
- * elasticsearch - databáze pro logovací službu
- * kibana - grafické prostředí pro logovací službu
- * selenium - testovací služba
- 
-* `./docker-compose-proxy.yml` - obsahuje služby potřebné pro běh proxy serveru NGINX, port je nastaven na 8080, obraz vybírá proměnná prostředí ``proxy_image`` s úplným názvem obrazu včetně registru a tagu, služby:
- 
- * proxy - proxy server NGINX
-
-* `./git_docker-compose.yml` - obsahuje stejné služby jako `./docker-compose.yml`, ale pro službu web využívá lokální build přes ``Dockerfile`` místo stažení obrazu z docker-hubu
-* `./git_docker-compose-proxy.yml` - obsahuje stejné služby jako `./docker-compose-proxy.yml`, ale pro službu proxy využívá lokální build přes ``proxy\Dockerfile`` a nastavuje port na 8081
+* `./docker-compose-proxy.yml` - obsahuje služby potřebné pro běh proxy serveru NGINX, port je nastaven na 8080, obraz vybírá proměnná prostředí ``proxy_image`` s úplným názvem obrazu včetně registru a tagu.
+* `./git_docker-compose.yml` - obsahuje služby potřebné pro běh aplikace WebAMČR z lokálního repozitáře, používá ho skript ``scripts/git_prod_deploy.sh``.
+* `./git_docker-compose-proxy.yml` - obsahuje služby potřebné pro běh proxy serveru NGINX z lokálního repozitáře a nastavuje port na 8081.
 * `./git_docker-compose.override.yml` - obsahuje alternativní secrets, samostatně nespustitelné, využívá se pouze nepřímo skrze rozhodovací strukturu v rámci skriptu `./scripts/git_prod_deploy.sh`
-  
+
+.. _sluzby-compose-souboru:
+
+Služby compose souborů
+----------------------
+
+Tabulka uvádí pro každý režim nasazení, které služby jeho compose soubory spouštějí a zda obraz služby stahují, nebo sestavují lokálně. Generuje ji ``docs/generate_module_docs.py`` z compose souborů; popisy služeb jsou v ``docs/compose_services_meta.yaml``.
+
+.. BEGIN GENERATED COMPOSE SERVICES
+
+Obrazy jsou uvedeny bez tagu a digestu; jejich verze uvádí :doc:`/12_zavislosti/docker_images`.
+
+.. list-table:: Služby podle režimu nasazení
+   :header-rows: 1
+
+   * - Služba
+     - Popis
+     - ``docker-compose.yml`` + ``docker-compose-proxy.yml``
+     - ``git_docker-compose.yml`` + ``git_docker-compose-proxy.yml``
+     - ``docker-compose-dev-local-db.yml``
+   * - ``web``
+     - Aplikace WebAMČR.
+     - obraz ``${amcr_image}``
+     - build ``Dockerfile``
+     - build ``Dockerfile-DEV``
+   * - ``sidecar``
+     - Každou minutu kopíruje runtime překlady (``locale``) do zálohy na hostiteli.
+     - obraz ``eeacms/rsync``
+     - —
+     - —
+   * - ``redis``
+     - Redis: cache aplikace a broker úloh Celery.
+     - obraz ``${redis_image}``
+     - build ``redis/Dockerfile``
+     - build ``redis/Dockerfile``
+   * - ``redis-exporter``
+     - Exportuje metriky Redisu pro Prometheus.
+     - obraz ``oliver006/redis_exporter``
+     - obraz ``oliver006/redis_exporter``
+     - —
+   * - ``celery_worker``
+     - Worker Celery pro asynchronní úlohy.
+     - obraz ``${amcr_image}``
+     - build ``Dockerfile-DEV``
+     - build ``Dockerfile-DEV``
+   * - ``celery_beat``
+     - Plánovač periodických úloh Celery.
+     - obraz ``${amcr_image}``
+     - build ``Dockerfile-DEV``
+     - build ``Dockerfile-DEV``
+   * - ``celery_exporter``
+     - Exportuje metriky Celery pro Prometheus.
+     - obraz ``danihodovic/celery-exporter``
+     - obraz ``danihodovic/celery-exporter``
+     - —
+   * - ``grafana``
+     - Grafické prostředí pro monitorování.
+     - obraz ``grafana/grafana-enterprise``
+     - obraz ``grafana/grafana-enterprise``
+     - —
+   * - ``prometheus``
+     - Sběr a ukládání metrik pro monitorování.
+     - obraz ``prom/prometheus``
+     - obraz ``prom/prometheus``
+     - —
+   * - ``logstash``
+     - Zpracovává logy aplikace a zapisuje je do Elasticsearch.
+     - obraz ``docker.elastic.co/logstash/logstash``
+     - obraz ``docker.elastic.co/logstash/logstash``
+     - —
+   * - ``elasticsearch``
+     - Úložiště logů.
+     - obraz ``docker.elastic.co/elasticsearch/elasticsearch``
+     - obraz ``docker.elastic.co/elasticsearch/elasticsearch``
+     - —
+   * - ``kibana``
+     - Grafické prostředí pro prohlížení logů.
+     - obraz ``docker.elastic.co/kibana/kibana``
+     - obraz ``docker.elastic.co/kibana/kibana``
+     - —
+   * - ``selenium``
+     - Prohlížeč Chromium pro Selenium testy.
+     - obraz ``selenium/standalone-chromium``
+     - obraz ``selenium/standalone-chromium``
+     - —
+   * - ``cadvisor``
+     - Metriky využití prostředků kontejnerů pro monitorování.
+     - obraz ``gcr.io/cadvisor/cadvisor``
+     - —
+     - —
+   * - ``postgresql_exporter``
+     - Exportuje metriky databáze PostgreSQL pro Prometheus.
+     - obraz ``prometheuscommunity/postgres-exporter``
+     - —
+     - —
+   * - ``proxy``
+     - Reverzní proxy NGINX před aplikací.
+     - obraz ``${proxy_image}``
+     - build ``proxy/Dockerfile``
+     - —
+   * - ``db``
+     - Lokální databáze PostgreSQL s rozšířením PostGIS.
+     - —
+     - obraz ``postgis/postgis``
+     - build ``Dockerfile-DB``
+   * - ``livereload``
+     - Obnoví aplikaci v prohlížeči při změně souborů v lokálním repozitáři.
+     - —
+     - —
+     - build ``Dockerfile-DEV``
+
+.. END GENERATED COMPOSE SERVICES
 
 ======================================
 Kontrola stavu aplikačních kontejnerů

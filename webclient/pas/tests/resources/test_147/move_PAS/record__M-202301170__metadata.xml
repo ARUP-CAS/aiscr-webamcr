@@ -1,0 +1,57 @@
+<?xml version='1.0' encoding='utf-8'?>
+<amcr:amcr xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:amcr="https://api.aiscr.cz/schema/amcr/2.2/" xsi:schemaLocation="https://api.aiscr.cz/schema/amcr/2.2/ https://api.aiscr.cz/schema/amcr/2.2/amcr.xsd">
+  <amcr:projekt>
+    <amcr:ident_cely>M-202301170</amcr:ident_cely>
+    <amcr:stav>3</amcr:stav>
+    <amcr:typ_projektu xml:lang="cs" id="HES-001138">průzkum</amcr:typ_projektu>
+    <amcr:okres xml:lang="cs" id="ruian-3713">Znojmo</amcr:okres>
+    <amcr:podnet>sběrný projekt pro celý okres Znojmo</amcr:podnet>
+    <amcr:planovane_zahajeni>[2023-03-01, 2023-03-01]</amcr:planovane_zahajeni>
+    <amcr:vedouci_projektu id="OS-001671">Nejedlá, Alena</amcr:vedouci_projektu>
+    <amcr:organizace xml:lang="cs" id="ORG-000068">Jihomoravské muzeum ve Znojmě, p.o.</amcr:organizace>
+    <amcr:kulturni_pamatka xml:lang="cs" id="HES-000175">bez ochrany</amcr:kulturni_pamatka>
+    <amcr:datum_zahajeni>2023-03-09</amcr:datum_zahajeni>
+    <amcr:pristupnost_pom xml:lang="cs" id="HES-000867">archeolog</amcr:pristupnost_pom>
+    <amcr:geom_system>5514</amcr:geom_system>
+    <amcr:chranene_udaje>
+      <amcr:hlavni_katastr xml:lang="cs" id="ruian-793418">Znojmo-město</amcr:hlavni_katastr>
+      <amcr:lokalizace>okres Znojmo</amcr:lokalizace>
+      <amcr:parcelni_cislo>-</amcr:parcelni_cislo>
+      <amcr:geom_gml>
+        <gml:Point srsName="EPSG:4326">
+          <gml:coordinates>16.0517872,48.8586014</gml:coordinates>
+        </gml:Point>
+      </amcr:geom_gml>
+      <amcr:geom_wkt EPSG="4326">POINT(16.0517872 48.8586014)</amcr:geom_wkt>
+      <amcr:kulturni_pamatka_cislo>-</amcr:kulturni_pamatka_cislo>
+    </amcr:chranene_udaje>
+    <amcr:historie>
+      <amcr:id>hist-0000001</amcr:id>
+      <amcr:datum_zmeny>2020-01-01T00:00:00+00:00</amcr:datum_zmeny>
+      <amcr:uzivatel id="U-000322">U-000322</amcr:uzivatel>
+      <amcr:typ_zmeny>PX0</amcr:typ_zmeny>
+    </amcr:historie>
+    <amcr:historie>
+      <amcr:id>hist-0000001</amcr:id>
+      <amcr:datum_zmeny>2020-01-01T00:00:00+00:00</amcr:datum_zmeny>
+      <amcr:uzivatel id="U-001102">U-001102</amcr:uzivatel>
+      <amcr:typ_zmeny>P12</amcr:typ_zmeny>
+    </amcr:historie>
+    <amcr:historie>
+      <amcr:id>hist-0000001</amcr:id>
+      <amcr:datum_zmeny>2020-01-01T00:00:00+00:00</amcr:datum_zmeny>
+      <amcr:uzivatel id="U-001102">U-001102</amcr:uzivatel>
+      <amcr:typ_zmeny>P23</amcr:typ_zmeny>
+    </amcr:historie>
+    <amcr:historie>
+      <amcr:id>hist-0000001</amcr:id>
+      <amcr:datum_zmeny>2020-01-01T00:00:00+00:00</amcr:datum_zmeny>
+      <amcr:uzivatel id="U-001102">U-001102</amcr:uzivatel>
+      <amcr:typ_zmeny>PX1</amcr:typ_zmeny>
+    </amcr:historie>
+    <amcr:archeologicky_zaznam id="M-202301170A">M-202301170A</amcr:archeologicky_zaznam>
+    <amcr:samostatny_nalez id="M-202301170-N00076">M-202301170-N00076</amcr:samostatny_nalez>
+    <amcr:samostatny_nalez id="M-202301170-N00093">M-202301170-N00093</amcr:samostatny_nalez>
+    <amcr:samostatny_nalez id="M-202301170-N00094">M-202301170-N00094</amcr:samostatny_nalez>
+  </amcr:projekt>
+</amcr:amcr>

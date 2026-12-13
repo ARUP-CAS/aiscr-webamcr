@@ -134,7 +134,7 @@ the helper stay deployable. Deployment and test commands on the server get
 
 ```text
 /opt/selenium_test/                (TEST_SCREENSHOT_PATH, results root)
-  results.xlsx    selection input; replaced only after a completed run
+  results.xlsx    failed-only selection input, replaced after completed runs
   current/        emptied when a run starts; output of this run
     outcome.json      written last: run id, mode, number, state, counts, file hashes
     test_summary.env  PASSED / FAILED
@@ -176,6 +176,47 @@ Alternatives considered:
   history and is left to a separate issue.
 
 Files from the old base layout in the results root are left untouched.
+
+### Numbered Selenium runs
+
+For `konkretni`, the workflow passes `test_cislo` through `start_selenium_tests.sh`
+as `run_tests.py -t`. Full runs and numbered selection use the same ordered
+DEV module list in `webclient/selenium_test_catalog.py`. The helper uses the
+standard library and ships with the deployed application. For numbered runs,
+the runner parses the listed modules relative to the deployed application
+root and matches the requested integer against methods on module-level
+classes. It passes the single matching module, class and method as a dotted
+Django label. Zero or multiple matches produce a selection error before
+migration or import of the Django test modules.
+
+The root workbook supplies test labels for failed-only selection. When a
+numbered test completes, the runner validates its result workbook and merges
+the new row by index into a valid root workbook. This replaces any older
+label for the requested number and preserves the other rows. If the root
+workbook is absent, the runner publishes the current validated workbook as
+the initial root workbook. An unreadable or invalid root workbook causes a
+publication error and is preserved for diagnosis.
+
+#### Selenium documentation and DEV module list
+
+The runner and `docs/generate_selenium_test_docs.py` use the shared helper
+to read positive ASCII decimal numbers from `test_<number>_...` method names.
+The generator applies the same decimal rule to `Test <number> <title>` in
+the docstring and checks that the two numbers agree. It formats catalog
+numbers with at least three digits, so `001` and `1000` both display in full.
+Duplicate checks compare integers and detect identifiers that differ only
+in zero padding.
+
+The generator builds the catalog from the shared DEV module list. Its Git
+file discovery checks for tracked `test_selenium*.py` files in `tests`
+directories under `webclient/` that are missing from the list. A missing
+entry or a listed module without a source file fails the hook before it
+writes the catalog. For a source export, the existing filesystem fallback
+checks the Selenium files present in that export.
+
+The Actions guide describes missing prior results as a selection error for
+`neuspesne`. It explains how `konkretni` can select a new test and create the
+root workbook after a completed run. [PR #4609 review](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4609#pullrequestreview-6213261236).
 
 ### Runner outcomes and counts
 
@@ -227,10 +268,10 @@ Alternatives considered:
 
 The DEV default selection holds only the 11 Selenium modules. Their test
 classes derive from `BaseSeleniumTestClass`, which records a workbook row for
-each test, so failed-only and numbered selection see every DEV result
-([next section](#every-failed-test-keeps-a-workbook-row) covers tests whose
-setup fails). This
-matches the split in
+each test so failed-only selection sees every DEV failure. The row-writing
+behavior includes tests whose setup fails. [Failed test workbook rows](#every-failed-test-keeps-a-workbook-row).
+
+This matches the split in
 [ARUP-CAS/aiscr-webamcr#4465](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4465):
 its inventory excludes the Selenium modules as the DEV workflow's and assigns
 unit and import modules to its `fast` and `database` jobs, each with its own
@@ -375,7 +416,7 @@ PRs red on drift they did not cause; and removing the three pages from the
 hook, which loses the local refresh and moves the Docker metadata validation.
 Delivered in [ARUP-CAS/aiscr-webamcr#4602](https://github.com/ARUP-CAS/aiscr-webamcr/pull/4602).
 
-### Scope freeze
+### Original PR scope freeze
 
 From this revision on, a review finding is fixed in this PR only if this PR
 introduced it and it is Critical or High. Everything else goes to a

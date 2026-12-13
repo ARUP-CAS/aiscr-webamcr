@@ -100,6 +100,9 @@ exec "$PYTHON_TEST_EXE" "$@"
             "case = os.environ['RUN_CASE']\n"
             "with open(os.environ['MANAGE_TRACE'], 'a') as trace: trace.write(sys.argv[1] + '\\n')\n"
             "if sys.argv[1] == 'migrate': raise SystemExit(7 if case == 'migration' else 0)\n"
+            "if os.environ['TEST_MOD'] == 'konkretni':\n"
+            "    labels = [label for label in sys.argv[2:] if not label.startswith('--')]\n"
+            f"    assert labels == [{NON_ASCII_TEST!r}], sys.argv\n"
             "if case == 'startup':\n    print('Traceback: startup failed', file=sys.stderr); raise SystemExit(1)\n"
             "import pandas\n"
             "directory = Path(os.environ['AMCR_TEST_OUTPUT_DIR'])\n"
@@ -191,8 +194,10 @@ exec "$PYTHON_TEST_EXE" "$@"
         )
         result_step = next(s for s in workflow["jobs"]["deployment"]["steps"] if s.get("id") == "test-result")
         self.assertIn("always()", result_step["if"])
+        numbered_workbook_cases = ("numbered-first-run", "numbered-stale")
         cases = (
-            [
+            [("false", "konkretni", case) for case in numbered_workbook_cases]
+            + [
                 (deploy, mode, "success")
                 for deploy in ("true", "false")
                 for mode in ("vsechny", "neuspesne", "konkretni")
@@ -230,25 +235,23 @@ exec "$PYTHON_TEST_EXE" "$@"
                 manage_trace.write_text("", encoding="utf-8")
                 (self.root / "outputs").write_text("", encoding="utf-8")
                 (self.root / "summary").write_text("", encoding="utf-8")
-                pandas.DataFrame(
-                    [
-                        [
-                            9 if case == "unknown" else 117,
-                            "old",
-                            NON_ASCII_TEST,
-                            "OK" if case == "no-tests" else "FAIL",
-                        ]
-                    ],
-                    columns=["index", "date", "test name", "result"],
-                ).to_excel(results_root / "results.xlsx", index=False)
+                if case != "numbered-first-run":
+                    number, name = (162, NON_ASCII_TESTS[1]) if case == "numbered-stale" else (117, NON_ASCII_TEST)
+                    pandas.DataFrame(
+                        [[number, "old", name, "OK" if case == "no-tests" else "FAIL"]],
+                        columns=["index", "date", "test name", "result"],
+                    ).to_excel(results_root / "results.xlsx", index=False)
                 (results_root / "test_summary.env").write_text("PASSED=99\nFAILED=0\n", encoding="ascii")
                 directory = results_root / "current"
+                test_number = ""
+                if mode == "konkretni":
+                    test_number = {"unknown": "99999", "numbered-stale": "0117"}.get(case, "117")
                 values = dict(
                     **self.agent_state,
                     ATTEMPT_ID=identity,
                     NASADIT=deploy,
                     TEST_MOD=mode,
-                    TEST_CISLO="117" if mode == "konkretni" else "",
+                    TEST_CISLO=test_number,
                     SERVER_ROOT=self.deployment.root.as_posix(),
                     DEP_SCRIPT="scripts/ci_deployment/deploy_test_server.sh",
                     TEST_SCRIPT="scripts/start_selenium_tests.sh",
@@ -351,7 +354,14 @@ exec "$PYTHON_TEST_EXE" "$@"
                             record.pop("counts")
                     path.write_text(json.dumps(record), encoding="utf-8")
                 result = self.guarded_shell(self.workflow_script(self.results), **values)
-                successful = case in ("success", "no-tests", "file-logging", "mixed-counts", "expected-failures")
+                successful = case in (
+                    "success",
+                    "no-tests",
+                    "file-logging",
+                    "mixed-counts",
+                    "expected-failures",
+                    *numbered_workbook_cases,
+                )
                 self.assertEqual(
                     result.returncode == 0, successful, remote.stdout + remote.stderr + result.stdout + result.stderr
                 )
@@ -379,6 +389,15 @@ exec "$PYTHON_TEST_EXE" "$@"
                     bundle = self.root / "test-results" / identity
                     downloaded = json.loads((bundle / "outcome.json").read_text(encoding="utf-8"))
                     self.assertEqual({path.name for path in bundle.iterdir()}, {"outcome.json", *downloaded["files"]})
+                    if case in numbered_workbook_cases:
+                        self.assertEqual(downloaded["number"], "117")
+                        current_names = pandas.read_excel(bundle / "results.xlsx")["test name"]
+                        self.assertEqual(list(current_names), [NON_ASCII_TEST])
+                        root_names = pandas.read_excel(results_root / "results.xlsx")["test name"]
+                        expected_names = [NON_ASCII_TEST]
+                        if case == "numbered-stale":
+                            expected_names.append(NON_ASCII_TESTS[1])
+                        self.assertEqual(list(root_names), expected_names)
                 if successful:
                     self.assertIn("stav: `no-tests`" if case == "no-tests" else "stav: `completed`", report)
                 if case in ("mixed-counts", "expected-failures"):
