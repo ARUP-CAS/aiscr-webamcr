@@ -183,7 +183,7 @@ httpcore==1.0.9
     #   httpx
 httpx==0.29.0
     # via -r requirements.txt
-idna==3.21
+idna==3.22
     # via
     #   -r requirements.txt
     #   anyio
@@ -329,7 +329,7 @@ simplejson==4.3.0
     # via -r requirements.txt
 snowballstemmer==3.2.1
     # via sphinx
-soupsieve==4.1.4
+soupsieve==4.1.5
     # via
     #   -r requirements.txt
     #   beautifulsoup4
@@ -368,7 +368,7 @@ tablib==3.10.0
     # via -r requirements.txt
 tabulate==0.10.0
     # via -r requirements.txt
-texttable==1.7.4
+texttable==1.7.5
     # via
     #   -r requirements.txt
     #   py7zr
