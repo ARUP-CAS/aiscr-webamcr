@@ -112,7 +112,7 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - BSD-3-Clause
      - https://babel.pocoo.org/
    * - backports.zstd
-     - 1.8.1
+     - 1.9.0
      - PSF-2.0
      - https://github.com/rogdham/backports.zstd
    * - beautifulsoup4
@@ -192,8 +192,8 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - PSFL; Python Software Foundation License
      - https://github.com/tiran/defusedxml
    * - distlib
-     - 0.4.4
-     - PSF-2.0; Python Software Foundation License
+     - 0.4.5
+     - Python Software Foundation License; Python-2.0.1
      - https://github.com/pypa/distlib
    * - django-add-default-value
      - 0.10.0
@@ -339,7 +339,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - MIT; MIT License
      - https://foss.heptapod.net/openpyxl/et_xmlfile
    * - filelock
-     - 4.3.3
+     - 4.5.3
      - MIT
      - https://github.com/tox-dev/filelock
    * - freezegun
@@ -367,7 +367,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - MIT
      - https://github.com/pre-commit/identify
    * - idna
-     - 3.21
+     - 3.22
      - BSD-3-Clause
      - https://github.com/kjd/idna
    * - imagesize
@@ -419,7 +419,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - Apache-2.0 OR BSD-2-Clause
      - https://github.com/pypa/packaging
    * - pandas
-     - 3.1.1
+     - 3.1.2
      - BSD-3-Clause
      - https://pandas.pydata.org
    * - pdf2image
@@ -427,7 +427,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - MIT; MIT License
      - https://github.com/Belval/pdf2image
    * - phonenumbers
-     - 9.0.44
+     - 9.0.45
      - Apache-2.0
      - https://github.com/daviddrysdale/python-phonenumbers
    * - pillow
@@ -435,11 +435,11 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - MIT-CMU
      - https://python-pillow.org
    * - pip
-     - 26.3
+     - 26.3.1
      - MIT
      - https://pip.pypa.io/
    * - pip-licenses
-     - 6.0.1
+     - 6.0.2
      - MIT
      - https://github.com/raimon49/pip-licenses
    * - pip-tools
@@ -447,7 +447,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - BSD-3-Clause
      - https://github.com/jazzband/pip-tools/
    * - platformdirs
-     - 4.14.9
+     - 4.14.10
      - MIT
      - https://github.com/tox-dev/platformdirs
    * - polib
@@ -523,7 +523,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - BSD-3-Clause
      - https://github.com/dateutil/dateutil
    * - python-discovery
-     - 1.9.10
+     - 1.9.12
      - MIT
      - https://github.com/tox-dev/python-discovery
    * - python-logstash
@@ -599,7 +599,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - Apache 2.0; Apache Software License
      - http://www.grantjenks.com/docs/sortedcontainers/
    * - soupsieve
-     - 4.1.4
+     - 4.1.5
      - MIT
      - https://github.com/facelessuser/soupsieve
    * - sphinx_rtd_theme
@@ -655,7 +655,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - MIT
      - https://github.com/astanin/python-tabulate
    * - texttable
-     - 1.7.4
+     - 1.7.5
      - MIT
      - https://github.com/foutaise/texttable/
    * - tornado
@@ -695,7 +695,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - BSD; BSD License
      - https://github.com/celery/vine
    * - virtualenv
-     - 21.16.0
+     - 21.17.5
      - MIT
      - https://github.com/pypa/virtualenv
    * - wcwidth
