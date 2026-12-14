@@ -198,14 +198,11 @@ class DateRangeImportFieldProcessValueTest(TestCase):
         self.assertEqual(field.value.lower, datetime.date(2026, 10, 10))
         self.assertEqual(field.value.upper, datetime.date(2026, 10, 20))
 
-    def test_equal_bounds_are_accepted(self):
-        """Shodná dolní a horní mez je povolena (Postgres i DateRangeField modelu ji přijmou)."""
-        import datetime
-
+    def test_equal_bounds_raise_import_data_error(self):
+        """Shodná dolní a horní mez vyvolá ImportDataError (Postgres by ji uložil jako prázdný rozsah)."""
         field = DateRangeImportField()
-        field.value = "[2026-03-12,2026-03-12)"
-        self.assertEqual(field.value.lower, datetime.date(2026, 3, 12))
-        self.assertEqual(field.value.upper, datetime.date(2026, 3, 12))
+        with self.assertRaises(ImportDataError):
+            field.value = "[2026-03-12,2026-03-12)"
 
     def test_nonexistent_lower_date_raises_import_data_error(self):
         """Neexistující datum v dolní mezi vyvolá ImportDataError místo ValueError."""
