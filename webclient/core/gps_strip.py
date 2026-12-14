@@ -8,6 +8,10 @@ i ostatní metadata zůstanou shodná s originálem. Odstraňuje se jen:
 * ukazatel na GPS IFD (tag ``0x8825``) a obsah GPS IFD včetně jeho hodnot uložených mimo záznam,
 * XMP, které obsahuje řetězec ``GPS`` (JPEG APP1, PNG ``iTXt``, TIFF tag ``0x02BC``).
 
+Rozšířené XMP v JPEG (``xmp/extension``, XMP nad 64 kB rozdělené do více segmentů APP1, třeba mapa hloubky z Google
+Camera) se skládá podle GUID a offsetu a kontroluje se jako celek, aby text GPS na hranici dvou segmentů neunikl. Neúplné
+nebo nesouvislé rozšířené XMP se odmítne.
+
 Jediná výjimka z „ostatní metadata zůstanou“ je profil ``Raw profile type exif`` / ``APP1`` v textovém chunku PNG
 (výstup ImageMagick): je komprimovaný a uložený jako text, takže ho nelze upravit na místě beze změny délky chunku
 a při nálezu GPS se neutralizuje celý (včetně ostatních tagů). Chunk ``eXIf`` se upravuje na místě.
@@ -48,7 +52,13 @@ _JPEG_EOI = bytes([0xFF, 0xD9])
 _JPEG_EXIF_PREFIX = b"Exif\x00\x00"
 #: Signatury XMP (základní i rozšířené), které ve spojení s textem GPS za koncem JPEG znemožňují prohlásit soubor za čistý.
 _TRAILING_XMP_SIGNATURES = (b"http://ns.adobe.com/xap/1.0/", b"http://ns.adobe.com/xmp/extension/")
-_JPEG_XMP_PREFIXES = (b"http://ns.adobe.com/xap/1.0/\x00", b"http://ns.adobe.com/xmp/extension/\x00")
+_JPEG_XMP_PREFIXES = (b"http://ns.adobe.com/xap/1.0/\x00",)
+#: Rozšířené XMP (extended XMP) se skládá z více segmentů APP1; text GPS může ležet na hranici dvou z nich, a proto
+#: se segmenty se stejným GUID skládají a kontrolují jako celek (viz :func:`_finish_extended_xmp`).
+_JPEG_XMP_EXTENSION_PREFIX = b"http://ns.adobe.com/xmp/extension/\x00"
+_XMP_EXTENSION_GUID_SIZE = 32
+_XMP_EXTENSION_HEADER_SIZE = len(_JPEG_XMP_EXTENSION_PREFIX) + _XMP_EXTENSION_GUID_SIZE + 8
+_MAX_XMP_EXTENSION_GUIDS = 16
 #: Další marker JPEG; přeskakuje vyplňovací ``FF``, vložené ``FF 00`` i restart markery uvnitř entropických dat.
 _JPEG_MARKER_RE = re.compile(rb"\xff[^\x00\xd0-\xd7\xff]")
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -68,7 +78,7 @@ _HEIF_BRANDS = {
     b"avis",
 }
 
-_MAX_IFDS = 100000
+MAX_IFDS = 100000
 #: Souhrnný počet záznamů IFD za celý průchod souborem (brání práci s překrývajícími se poli záznamů).
 _MAX_TOTAL_ENTRIES = 1_000_000
 #: Nejvyšší velikost jednoho rozbaleného textového chunku PNG a souhrn všech rozbalených chunků v jednom průchodu.
@@ -79,6 +89,8 @@ _GPS_NEEDLES = tuple(
     "GPS".encode(encoding) for encoding in ("ascii", "utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be")
 )
 _MAX_THUMB_DEPTH = 3
+#: Souhrn bajtů XMP, které se za jeden průchod smějí prohledat na text GPS (každý odlišný rozsah se prohledá jednou).
+_MAX_XMP_SCAN_BYTES = 64 * 1024 * 1024
 #: Souhrn bajtů miniatur, které se za celý průchod smějí prohledat (každá odlišná miniatura se prohledá jednou).
 _MAX_THUMB_SCAN_BYTES = 8 * 1024 * 1024
 #: Nejvyšší počet pokusů o rozbor JPEG za koncem hlavního obrazu (brání opakovanému prohledávání zbytku souboru).
@@ -134,16 +146,26 @@ def new_budget() -> "_Context":
     return _Context(edit=False)
 
 
+#: Dlouhý souvislý úsek znaků base64 (binární data vložená do XMP, např. mapa hloubky nebo zvuk z Google Camera).
+_BASE64_RUN_RE = re.compile(rb"[A-Za-z0-9+/=\r\n]{128,}")
+
+
 def _xmp_has_gps(data) -> bool:
     """Zjistí, zda XMP obsahuje řetězec GPS v kterémkoli z kódování povolených pro XMP.
 
     XMP smí být kromě UTF-8 i UTF-16 a UTF-32; v nich se text ``GPS`` neobjeví jako sousední bajty ASCII.
+    Dlouhé úseky base64 (binární data vložená do XMP) se u ASCII hledání přeskakují: tři náhodná písmena ``GPS``
+    se v nich vyskytují běžně, nejde o vlastnost XMP a falešný nález by smazal mapu hloubky nebo zvuk. Názvy
+    vlastností (``exif:GPSLatitude``) obsahují dvojtečku a uvozovky, takže dlouhý úsek base64 nevytvoří.
 
     :param data: Bajty XMP paketu (``bytes`` nebo ``bytearray``).
     :return: ``True``, pokud paket řetězec GPS nese.
     """
     raw = bytes(data)
-    return any(needle in raw for needle in _GPS_NEEDLES)
+    text = _BASE64_RUN_RE.sub(b"", raw)
+    if _GPS_NEEDLES[0] in text:
+        return True
+    return any(needle in raw for needle in _GPS_NEEDLES[1:])
 
 
 class _Context:
@@ -163,11 +185,33 @@ class _Context:
         self.inflated = 0
         #: Souhrn „práce“ mimo záznamy IFD (boxy HEIF, položky a extenty ``iloc``).
         self.work = 0
+        #: Výsledky kontroly XMP podle rozsahu ``(začátek, konec)`` a souhrn prohledaných bajtů.
+        self.xmp_cache = {}
+        self.xmp_scanned = 0
+        #: Segmenty rozšířeného XMP podle GUID: ``{guid: (celková délka, [(offset, začátek dat, konec, pozice FF)])}``.
+        self.xmp_extension = {}
         #: Již prohledané miniatury ``(začátek, délka)`` a souhrn jejich bajtů (sdílená miniatura se neprochází znovu).
         self.thumbs = set()
         self.thumb_bytes = 0
         #: Nalezené GPS IFD jako dvojice ``(pořadí bajtů, {tag: (typ, počet, bajty hodnoty)})``.
         self.gps_ifds = []
+
+    def xmp_has_gps_at(self, buf, begin: int, end: int) -> bool:
+        """Zjistí, zda XMP v rozsahu nese text GPS; každý odlišný rozsah se prohledá jednou a má rozpočet bajtů.
+
+        :param buf: Bajty souboru.
+        :param begin: Začátek XMP.
+        :param end: Konec XMP.
+        :return: ``True``, pokud rozsah text GPS obsahuje.
+        :raises GpsStripError: Pokud souhrn prohledaných bajtů překročí rozpočet.
+        """
+        key = (begin, end)
+        if key not in self.xmp_cache:
+            self.xmp_scanned += end - begin
+            if self.xmp_scanned > _MAX_XMP_SCAN_BYTES:
+                raise GpsStripError("XMP je dohromady příliš velké")
+            self.xmp_cache[key] = _xmp_has_gps(buf[begin:end])
+        return self.xmp_cache[key]
 
     def charge(self, units: int = 1) -> None:
         """Započítá práci do souhrnného rozpočtu průchodu.
@@ -235,7 +279,7 @@ class _Tiff:
             offset = queue.pop()
             if offset == 0 or offset in seen:
                 continue
-            if len(seen) >= _MAX_IFDS:
+            if len(seen) >= MAX_IFDS:
                 raise GpsStripError("Příliš mnoho IFD")
             seen.add(offset)
             following = self._process_ifd(offset, queue)
@@ -450,7 +494,7 @@ class _Tiff:
                 continue
             if tag == TAG_XMP:
                 begin, finish = self._value_range(entry, type_id, n, value)
-                if _xmp_has_gps(buf[begin:finish]):
+                if ctx.xmp_has_gps_at(buf, begin, finish):
                     ctx.found += 1
                     if ctx.edit:
                         if begin >= entry + 8 and finish <= entry + 12:
@@ -516,10 +560,13 @@ class _Tiff:
         if self.ctx.depth >= _MAX_THUMB_DEPTH:
             raise GpsStripError("Příliš hluboké vnoření miniatur")
         self.ctx.depth += 1
+        outer_extension, self.ctx.xmp_extension = self.ctx.xmp_extension, {}  # rozšířené XMP miniatury je samostatné
         try:
             _scan_jpeg_run(self.buf, begin, begin + length, self.ctx)
+            _finish_extended_xmp(self.buf, self.ctx)
         finally:
             self.ctx.depth -= 1
+            self.ctx.xmp_extension = outer_extension
 
     def _read_gps_ifd(self, offset: int) -> dict:
         """Přečte záznamy GPS IFD bez jakékoli úpravy.
@@ -551,11 +598,11 @@ class _Tiff:
             jiných IFD, hodnoty jiných tagů, obrazová data, miniatury).
         """
         starts, ends = self._merged_claims()
-        for begin, finish in self.pending_zero:
+        ranges = []
+        for begin, finish in dict.fromkeys(self.pending_zero):
             if self._overlaps(starts, ends, begin, finish):
                 raise GpsStripError("Hodnota XMP zasahuje do jiných dat")
-            self.buf[begin:finish] = bytes(finish - begin)
-        ranges = []
+            ranges.append((begin, finish))
         for offset in dict.fromkeys(self.pending_wipes):
             if offset in self.seen_ifds:
                 # Ukazatel na GPS IFD míří na IFD, který už se prošel jako běžný (chyba některých zapisovačů).
@@ -641,6 +688,7 @@ def _scan_jpeg(buf, start: int, end: int, ctx: _Context) -> int:
         marker = _JPEG_MARKER_RE.search(buf, pos, end)
         if marker is None:
             return end
+        ctx.charge(1)  # každý segment JPEG se započítává do společného rozpočtu práce
         code = buf[marker.start() + 1]
         if code == 0xD9:
             return marker.end()
@@ -664,21 +712,85 @@ def _process_app1(buf, marker_pos: int, payload: int, payload_end: int, ctx: _Co
     XMP s GPS se neodstraňuje vyjmutím (změnila by se délka souboru a offsety MPF), ale přetypuje na
     nepoužívaný segment APP15 a vynuluje; délka souboru zůstane stejná.
 
+    Segmenty rozšířeného XMP (``xmp/extension``) se jen zaznamenají; po průchodu celým souborem se segmenty se stejným
+    GUID složí a zkontrolují jako celek (:func:`_finish_extended_xmp`), protože text GPS může ležet na hranici dvou z nich.
+
     :param buf: Bajty souboru.
     :param marker_pos: Pozice bajtu ``FF`` markeru.
     :param payload: Pozice začátku dat segmentu.
     :param payload_end: Pozice konce segmentu.
     :param ctx: Stav průchodu.
+    :raises GpsStripError: Pokud je hlavička segmentu rozšířeného XMP zkrácená nebo je GUID příliš mnoho.
     """
     head = bytes(buf[payload : payload + 40])
     if head.startswith(_JPEG_EXIF_PREFIX):
         _Tiff(buf, payload + 6, payload_end, ctx).process()
+    elif head.startswith(_JPEG_XMP_EXTENSION_PREFIX):
+        _collect_extended_xmp(buf, marker_pos, payload, payload_end, ctx)
     elif head.startswith(_JPEG_XMP_PREFIXES):
         if _xmp_has_gps(buf[payload:payload_end]):
             ctx.found += 1
             if ctx.edit:
                 buf[marker_pos + 1] = 0xEF
                 buf[payload:payload_end] = bytes(payload_end - payload)
+
+
+def _collect_extended_xmp(buf, marker_pos: int, payload: int, payload_end: int, ctx: _Context) -> None:
+    """Zaznamená segment rozšířeného XMP (GUID, celková délka, offset a umístění dat) pro pozdější složení.
+
+    :param buf: Bajty souboru.
+    :param marker_pos: Pozice bajtu ``FF`` markeru segmentu.
+    :param payload: Pozice začátku dat segmentu (předpona ``xmp/extension``).
+    :param payload_end: Pozice konce segmentu.
+    :param ctx: Stav průchodu.
+    :raises GpsStripError: Pokud je hlavička segmentu zkrácená nebo je různých GUID příliš mnoho.
+    """
+    if payload_end - payload < _XMP_EXTENSION_HEADER_SIZE:
+        raise GpsStripError("Segment rozšířeného XMP má zkrácenou hlavičku")
+    guid_at = payload + len(_JPEG_XMP_EXTENSION_PREFIX)
+    guid = bytes(buf[guid_at : guid_at + _XMP_EXTENSION_GUID_SIZE])
+    total, offset = struct.unpack(
+        ">II", bytes(buf[guid_at + _XMP_EXTENSION_GUID_SIZE : guid_at + _XMP_EXTENSION_GUID_SIZE + 8])
+    )
+    if guid not in ctx.xmp_extension and len(ctx.xmp_extension) >= _MAX_XMP_EXTENSION_GUIDS:
+        raise GpsStripError("Příliš mnoho různých rozšířených XMP")
+    ctx.charge(1)
+    entry = ctx.xmp_extension.setdefault(guid, (total, []))
+    if entry[0] != total:
+        raise GpsStripError("Segmenty rozšířeného XMP se stejným GUID mají různou celkovou délku")
+    entry[1].append((offset, payload + _XMP_EXTENSION_HEADER_SIZE, payload_end, marker_pos))
+
+
+def _finish_extended_xmp(buf, ctx: _Context) -> None:
+    """Složí segmenty rozšířeného XMP podle GUID a offsetu, zkontroluje je jako celek a při GPS je neutralizuje.
+
+    Text GPS rozdělený na hranici dvou segmentů se tak najde. Soubor s neúplným nebo nesouvislým rozšířeným XMP
+    (mezera, překryv, jiná celková délka, než udává hlavička) nelze prohlédnout, a proto se odmítne.
+
+    :param buf: Bajty souboru.
+    :param ctx: Stav průchodu; po úpravě (``ctx.edit``) se segmenty s GPS přetypují na APP15 a vynulují.
+    :raises GpsStripError: Pokud je rozšířené XMP neúplné nebo nesouvislé, nebo se nevejde do rozpočtu.
+    """
+    for _guid, (total, chunks) in ctx.xmp_extension.items():
+        chunks = sorted(chunks)
+        expected = 0
+        for offset, begin, end, _marker in chunks:
+            if offset != expected:
+                raise GpsStripError("Rozšířené XMP má mezeru nebo překryv mezi segmenty")
+            expected += end - begin
+        if expected != total:
+            raise GpsStripError("Rozšířené XMP je neúplné nebo má jinou délku, než udává hlavička")
+        ctx.xmp_scanned += total
+        if ctx.xmp_scanned > _MAX_XMP_SCAN_BYTES:
+            raise GpsStripError("XMP je dohromady příliš velké")
+        assembled = b"".join(bytes(buf[begin:end]) for _offset, begin, end, _marker in chunks)
+        if _xmp_has_gps(assembled):
+            ctx.found += 1
+            if ctx.edit:
+                for _offset, begin, end, marker_pos in chunks:
+                    buf[marker_pos + 1] = 0xEF
+                    seg_start = begin - _XMP_EXTENSION_HEADER_SIZE
+                    buf[seg_start:end] = bytes(end - seg_start)
 
 
 def _has_metadata_signature(buf, start: int, end: int) -> bool:
@@ -744,6 +856,7 @@ def _process_jpeg(buf, ctx: _Context) -> None:
     :param ctx: Stav průchodu.
     """
     _scan_jpeg_run(buf, 0, len(buf), ctx)
+    _finish_extended_xmp(buf, ctx)
 
 
 def _inflate_limited(data: bytes, ctx: "_Context") -> bytes:
@@ -1046,14 +1159,16 @@ def _process_heif(buf, ctx: _Context) -> None:
     :param ctx: Stav průchodu.
     :raises GpsStripError: Pokud je struktura boxů porušená.
     """
+    zeroed = set()
     for box_type, begin, finish in iter_boxes(buf, 0, len(buf), ctx):
         if box_type != b"meta":
             continue
         for kind, start, end in _heif_items(buf, begin, finish, ctx).values():
             if kind == "xmp":
-                if _xmp_has_gps(buf[start:end]):
+                if ctx.xmp_has_gps_at(buf, start, end):
                     ctx.found += 1
-                    if ctx.edit:
+                    if ctx.edit and (start, end) not in zeroed:
+                        zeroed.add((start, end))
                         buf[start:end] = bytes(end - start)
                 continue
             if end - start < 8:

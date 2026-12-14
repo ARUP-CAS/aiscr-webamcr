@@ -8,7 +8,7 @@ velmi velký obrázek nezabere paměť ani čas a nenarazí na ochranu Pillow p�
 import re
 import struct
 
-from core.gps_strip import GpsStripError, iter_boxes, new_budget
+from core.gps_strip import MAX_IFDS, GpsStripError, iter_boxes, new_budget
 from PIL import Image, JpegImagePlugin
 
 #: Nejdelší povolená strana obrázku v pixelech u fotografií PAS (pravidlo pro uživatele).
@@ -22,9 +22,10 @@ THUMB_JPEG_MAX_PIXELS = 1_000_000_000
 #: u 4:4:4; naměřeno +310 MB při 100 Mpx proti +11 MB u baseline JPEG).
 THUMB_PROGRESSIVE_JPEG_MAX_PIXELS = 100_000_000
 
-_MAX_TIFF_IFDS = 1000
 #: Souhrnný počet záznamů IFD přes všechny snímky TIFF (brání práci s překrývajícími se poli záznamů).
 _MAX_TIFF_TOTAL_ENTRIES = 1_000_000
+#: Nejvyšší počet segmentů JPEG, které čtečka rozměru projde (stejný řád jako rozpočet práce ``gps_strip``).
+_MAX_JPEG_SEGMENTS = 500_000
 _TIFF_TAG_SUB_IFDS = 0x014A
 _MAX_TIFF_SUB_IFDS = 1000
 _JPEG_SIGNATURE = b"\xff\xd8\xff"
@@ -40,7 +41,11 @@ def _jpeg_size(data):
     :return: Dvojice ``(šířka, výška)``, nebo ``None``.
     """
     pos = 2
+    segments = 0
     while pos + 4 <= len(data):
+        segments += 1
+        if segments > _MAX_JPEG_SEGMENTS:
+            return None
         if data[pos] != 0xFF:
             return None
         marker = data[pos + 1]
@@ -82,7 +87,7 @@ def _tiff_size(data):
     width = height = 0
     total_entries = 0
     seen = set()
-    while queue and len(seen) < _MAX_TIFF_IFDS:
+    while queue and len(seen) < MAX_IFDS:
         offset = queue.pop()
         if not offset or offset in seen or offset + 2 > len(data):
             continue

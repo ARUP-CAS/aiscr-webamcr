@@ -192,6 +192,8 @@ Třídy
       Response Status Codes:
           200: Soubor byl úspěšně validován a zpracován
           400: Validační chyba (chybějící soubor, šifrovaný, virus, neplatný MIME typ)
+          413: Fotografie PAS má některou stranu delší než ``PAS_MAX_IMAGE_SIDE_PX``
+          422: Fotografii PAS nelze bezpečně zbavit GPS (nezpracovatelný soubor)
           500: Neznámá chyba při zpracování
 
       :param request: Parametr ``request`` předává se do volání ``warning()``, ``handle_upload()``, pracuje se s atributem ``FILES``, vstupuje do návratové hodnoty.

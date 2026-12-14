@@ -17,6 +17,10 @@ i ostatní metadata zůstanou shodná s originálem. Odstraňuje se jen:
 * ukazatel na GPS IFD (tag ``0x8825``) a obsah GPS IFD včetně jeho hodnot uložených mimo záznam,
 * XMP, které obsahuje řetězec ``GPS`` (JPEG APP1, PNG ``iTXt``, TIFF tag ``0x02BC``).
 
+Rozšířené XMP v JPEG (``xmp/extension``, XMP nad 64 kB rozdělené do více segmentů APP1, třeba mapa hloubky z Google
+Camera) se skládá podle GUID a offsetu a kontroluje se jako celek, aby text GPS na hranici dvou segmentů neunikl. Neúplné
+nebo nesouvislé rozšířené XMP se odmítne.
+
 Jediná výjimka z „ostatní metadata zůstanou“ je profil ``Raw profile type exif`` / ``APP1`` v textovém chunku PNG
 (výstup ImageMagick): je komprimovaný a uložený jako text, takže ho nelze upravit na místě beze změny délky chunku
 a při nálezu GPS se neutralizuje celý (včetně ostatních tagů). Chunk ``eXIf`` se upravuje na místě.
@@ -46,6 +50,16 @@ Třídy
    **Metody:**
 
    .. py:method:: __init__()
+
+   .. py:method:: xmp_has_gps_at()
+
+      Zjistí, zda XMP v rozsahu nese text GPS; každý odlišný rozsah se prohledá jednou a má rozpočet bajtů.
+
+      :param buf: Bajty souboru.
+      :param begin: Začátek XMP.
+      :param end: Konec XMP.
+      :return: ``True``, pokud rozsah text GPS obsahuje.
+      :raises GpsStripError: Pokud souhrn prohledaných bajtů překročí rozpočet.
 
    .. py:method:: charge()
 
@@ -279,6 +293,9 @@ Funkce
    Zjistí, zda XMP obsahuje řetězec GPS v kterémkoli z kódování povolených pro XMP.
 
    XMP smí být kromě UTF-8 i UTF-16 a UTF-32; v nich se text ``GPS`` neobjeví jako sousední bajty ASCII.
+   Dlouhé úseky base64 (binární data vložená do XMP) se u ASCII hledání přeskakují: tři náhodná písmena ``GPS``
+   se v nich vyskytují běžně, nejde o vlastnost XMP a falešný nález by smazal mapu hloubky nebo zvuk. Názvy
+   vlastností (``exif:GPSLatitude``) obsahují dvojtečku a uvozovky, takže dlouhý úsek base64 nevytvoří.
 
    :param data: Bajty XMP paketu (``bytes`` nebo ``bytearray``).
    :return: ``True``, pokud paket řetězec GPS nese.
@@ -301,11 +318,37 @@ Funkce
    XMP s GPS se neodstraňuje vyjmutím (změnila by se délka souboru a offsety MPF), ale přetypuje na
    nepoužívaný segment APP15 a vynuluje; délka souboru zůstane stejná.
 
+   Segmenty rozšířeného XMP (``xmp/extension``) se jen zaznamenají; po průchodu celým souborem se segmenty se stejným
+   GUID složí a zkontrolují jako celek (:func:`_finish_extended_xmp`), protože text GPS může ležet na hranici dvou z nich.
+
    :param buf: Bajty souboru.
    :param marker_pos: Pozice bajtu ``FF`` markeru.
    :param payload: Pozice začátku dat segmentu.
    :param payload_end: Pozice konce segmentu.
    :param ctx: Stav průchodu.
+   :raises GpsStripError: Pokud je hlavička segmentu rozšířeného XMP zkrácená nebo je GUID příliš mnoho.
+
+.. py:function:: _collect_extended_xmp(buf, marker_pos, payload, payload_end, ctx)
+
+   Zaznamená segment rozšířeného XMP (GUID, celková délka, offset a umístění dat) pro pozdější složení.
+
+   :param buf: Bajty souboru.
+   :param marker_pos: Pozice bajtu ``FF`` markeru segmentu.
+   :param payload: Pozice začátku dat segmentu (předpona ``xmp/extension``).
+   :param payload_end: Pozice konce segmentu.
+   :param ctx: Stav průchodu.
+   :raises GpsStripError: Pokud je hlavička segmentu zkrácená nebo je různých GUID příliš mnoho.
+
+.. py:function:: _finish_extended_xmp(buf, ctx)
+
+   Složí segmenty rozšířeného XMP podle GUID a offsetu, zkontroluje je jako celek a při GPS je neutralizuje.
+
+   Text GPS rozdělený na hranici dvou segmentů se tak najde. Soubor s neúplným nebo nesouvislým rozšířeným XMP
+   (mezera, překryv, jiná celková délka, než udává hlavička) nelze prohlédnout, a proto se odmítne.
+
+   :param buf: Bajty souboru.
+   :param ctx: Stav průchodu; po úpravě (``ctx.edit``) se segmenty s GPS přetypují na APP15 a vynulují.
+   :raises GpsStripError: Pokud je rozšířené XMP neúplné nebo nesouvislé, nebo se nevejde do rozpočtu.
 
 .. py:function:: _has_metadata_signature(buf, start, end)
 

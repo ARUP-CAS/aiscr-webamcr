@@ -1348,3 +1348,168 @@ class SharedRangeAndIntervalTests(SimpleTestCase):
         self.assertFalse(changed)
         with self.assertRaisesRegex(GpsStripError, "jiných položek"):
             remove_gps_lossless(build_heif_exif_and_idat_image(overlap=True))
+
+
+class XmpBudgetAndDimensionCapTests(SimpleTestCase):
+    """Sdílený rozsah XMP, rozpočet segmentů JPEG a shodný strop IFD čtečky rozměru a odstraňování GPS."""
+
+    def test_shared_xmp_value_range_is_scanned_and_zeroed_once(self):
+        """Tisíce záznamů XMP sdílejících jeden velký rozsah se prohledají na GPS a nulují jednou."""
+        import core.gps_strip as module
+
+        count = 20000
+        shared_size = 1_600_000
+        ifd0_size = 2 + 12 * count + 4
+        shared_off = 8 + ifd0_size
+        entries = [(0x02BC, 1, shared_size, shared_off)] * count
+        data = tiff_blob([ifd_bytes(entries)], extra=b"<GPS>" + b"x" * (shared_size - 5))
+        with mock.patch.object(module, "_xmp_has_gps", wraps=module._xmp_has_gps) as scan:
+            started = time.perf_counter()
+            result, changed = remove_gps_lossless(data)
+            elapsed = time.perf_counter() - started
+        self.assertTrue(changed)
+        self.assertLessEqual(scan.call_count, 3)  # po jednom na průchod (prohledání, úprava, ověření)
+        self.assertEqual(result[shared_off : shared_off + shared_size], bytes(shared_size))
+        self.assertLess(elapsed, 3.0)
+
+    def test_distinct_xmp_ranges_are_budgeted(self):
+        """Souhrn bajtů odlišných rozsahů XMP je omezen."""
+        xmp = b"<GPS>" + b"x" * 95
+        data = tiff_blob(
+            [ifd_bytes([(0x02BC, 1, 100, 8 + 2 + 24 + 4), (0x02BC, 1, 100, 8 + 2 + 24 + 4 + 100)])], extra=xmp * 2
+        )
+        self.assertTrue(remove_gps_lossless(data)[1])
+        with mock.patch("core.gps_strip._MAX_XMP_SCAN_BYTES", 150):
+            with self.assertRaises(GpsStripError):
+                remove_gps_lossless(data)
+
+    def test_tiff_dimension_reader_walks_as_many_ifds_as_the_stripper(self):
+        """Čtečka rozměru projde stejný počet IFD jako odstranění GPS, takže velký snímek za 1000. IFD neunikne."""
+        frames = 1100
+        ifd_size = 2 + 2 * 12 + 4
+        ifds = []
+        for i in range(frames):
+            width = 25000 if i == frames - 1 else 100
+            link = 8 + (i + 1) * ifd_size if i + 1 < frames else 0
+            ifds.append(ifd_bytes([(256, 4, 1, width), (257, 4, 1, width)], link=link))
+        data = tiff_blob(ifds)
+        self.assertEqual(image_dimensions(data), (25000, 25000))
+        self.assertTrue(exceeds_max_side(data))
+
+    def test_jpeg_segments_are_budgeted(self):
+        """Počet segmentů JPEG se započítává do rozpočtu práce; čtečka rozměru má vlastní strop."""
+        jpeg = plain_jpeg()
+        many = jpeg[:2] + bytes([0xFF, 0xFE, 0x00, 0x02]) * 300 + jpeg[2:]
+        self.assertEqual(remove_gps_lossless(many), (many, False))
+        with mock.patch("core.gps_strip._MAX_WORK", 100):
+            with self.assertRaises(GpsStripError):
+                remove_gps_lossless(many)
+        with mock.patch("core.image_dimensions._MAX_JPEG_SEGMENTS", 100):
+            self.assertIsNone(image_dimensions(many))
+        self.assertIsNotNone(image_dimensions(many))
+
+
+class ExtendedXmpTests(SimpleTestCase):
+    """Rozšířené XMP v JPEG se skládá podle GUID a offsetu; text GPS na hranici segmentů se najde."""
+
+    GUID = b"0123456789ABCDEF0123456789ABCDEF"
+
+    def extension_segment(self, data, offset, total, guid=None):
+        """Složí segment APP1 rozšířeného XMP.
+
+        :param data: Část dat rozšířeného XMP v segmentu.
+        :param offset: Offset části v celém rozšířeném XMP.
+        :param total: Celková délka rozšířeného XMP.
+        :param guid: GUID (32 znaků); výchozí je ``GUID`` třídy.
+        :return: Bajty segmentu APP1.
+        """
+        header = b"http://ns.adobe.com/xmp/extension/\x00" + (guid or self.GUID) + struct.pack(">II", total, offset)
+        return app1(header + data)
+
+    def split_jpeg(self, first, second):
+        """Vytvoří JPEG s rozšířeným XMP rozděleným do dvou segmentů.
+
+        :param first: Data prvního segmentu.
+        :param second: Data druhého segmentu.
+        :return: Bajty JPEG.
+        """
+        total = len(first) + len(second)
+        return with_segments(
+            plain_jpeg(), self.extension_segment(first, 0, total), self.extension_segment(second, len(first), total)
+        )
+
+    def test_gps_text_split_across_segments_is_found_and_neutralized(self):
+        """Text GPS rozdělený na hranici dvou segmentů se najde a oba segmenty se neutralizují, délka souboru zůstane."""
+        data = self.split_jpeg(b"<x exif:GP", b"SLatitude='50,5N'/>")
+        result, changed = remove_gps_lossless(data)
+        self.assertTrue(changed)
+        self.assertEqual(len(result), len(data))
+        self.assertNotIn(b"SLatitude", result)
+        self.assertNotIn(b"xmp/extension", result)
+        self.assertEqual(remove_gps_lossless(result), (result, False))
+
+    def test_extended_xmp_without_gps_is_kept(self):
+        """Rozšířené XMP bez GPS (např. mapa hloubky) se nemění."""
+        data = self.split_jpeg(b"<x><depth>AAAA", b"BBBB</depth></x>")
+        self.assertEqual(remove_gps_lossless(data), (data, False))
+
+    def test_other_guid_is_assembled_separately(self):
+        """Segmenty s různým GUID se skládají zvlášť; GPS jen v jednom z nich neutralizuje druhé."""
+        other = b"FEDCBA9876543210FEDCBA9876543210"
+        data = with_segments(
+            plain_jpeg(),
+            self.extension_segment(b"<x>autor</x>", 0, 12, guid=other),
+            self.extension_segment(b"<x exif:GPSLatitude='1'/>", 0, 25),
+        )
+        result, changed = remove_gps_lossless(data)
+        self.assertTrue(changed)
+        self.assertIn(b"autor", result)
+        self.assertNotIn(b"GPSLatitude", result)
+
+    def test_incomplete_or_discontinuous_extended_xmp_is_rejected(self):
+        """Mezera, překryv nebo jiná celková délka znamenají, že rozšířené XMP nelze prohlédnout: soubor se odmítne."""
+        gap = with_segments(
+            plain_jpeg(), self.extension_segment(b"<x>", 0, 20), self.extension_segment(b"</x>", 10, 20)
+        )
+        short = with_segments(plain_jpeg(), self.extension_segment(b"<x>", 0, 100))
+        truncated_header = with_segments(plain_jpeg(), app1(b"http://ns.adobe.com/xmp/extension/\x00" + b"0" * 10))
+        for label, data in (("mezera", gap), ("kratsi", short), ("hlavicka", truncated_header)):
+            with self.subTest(label):
+                with self.assertRaises(GpsStripError):
+                    remove_gps_lossless(data)
+
+    def test_standard_xmp_is_still_handled(self):
+        """Běžné XMP (do 64 kB) se zpracovává jako dřív: bez GPS beze změny, s GPS se neutralizuje."""
+        clean = with_segments(plain_jpeg(), app1(b"http://ns.adobe.com/xap/1.0/\x00<x>autor</x>"))
+        self.assertEqual(remove_gps_lossless(clean), (clean, False))
+        with_gps = with_segments(plain_jpeg(), app1(b"http://ns.adobe.com/xap/1.0/\x00<x exif:GPSLatitude='50'/>"))
+        result, changed = remove_gps_lossless(with_gps)
+        self.assertTrue(changed)
+        self.assertNotIn(b"GPSLatitude", result)
+
+
+class Base64InXmpTests(SimpleTestCase):
+    """Náhodné ``GPS`` v dlouhém úseku base64 (mapa hloubky, zvuk) není vlastnost XMP a data se nesmí smazat."""
+
+    BLOB = b"A" * 60 + b"GPS" + b"Zm9v" * 40  # dlouhý úsek base64 s náhodným GPS uprostřed
+
+    def test_gps_letters_inside_base64_blob_do_not_trigger_removal(self):
+        """XMP s dlouhým úsekem base64 obsahujícím GPS se nemění (běžné XMP i rozšířené XMP)."""
+        standard = with_segments(
+            plain_jpeg(), app1(b"http://ns.adobe.com/xap/1.0/\x00<x><d>" + self.BLOB + b"</d></x>")
+        )
+        self.assertEqual(remove_gps_lossless(standard), (standard, False))
+        payload = self.BLOB
+        header = b"http://ns.adobe.com/xmp/extension/\x00" + b"0" * 32 + struct.pack(">II", len(payload), 0)
+        extended = with_segments(plain_jpeg(), app1(header + payload))
+        self.assertEqual(remove_gps_lossless(extended), (extended, False))
+
+    def test_real_gps_property_next_to_base64_blob_is_still_found(self):
+        """Skutečná vlastnost ``exif:GPSLatitude`` vedle base64 se dál najde a odstraní."""
+        data = with_segments(
+            plain_jpeg(),
+            app1(b"http://ns.adobe.com/xap/1.0/\x00<x exif:GPSLatitude='50'><d>" + self.BLOB + b"</d></x>"),
+        )
+        result, changed = remove_gps_lossless(data)
+        self.assertTrue(changed)
+        self.assertNotIn(b"GPSLatitude", result)

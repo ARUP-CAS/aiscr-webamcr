@@ -3313,7 +3313,8 @@ class SamostatnyNalezFotografieUploadView(PasApiBaseView):
         :return: Vrací XML metadata aktualizovaného záznamu (HTTP 201),
                  nebo chybu syntaxe volání (HTTP 400; vč. více než jednoho souboru),
                  nenalezený záznam (HTTP 404), validační chybu souboru (HTTP 422),
-                 nebo interní chybu (HTTP 500).
+                 příliš velký rozměr fotografie (HTTP 413; strana nad ``PAS_MAX_IMAGE_SIDE_PX``),
+                 fotografii, kterou nelze bezpečně zbavit GPS (HTTP 422), nebo interní chybu (HTTP 500).
         """
         uploaded_files = request.FILES.getlist("file")
         uploaded_file = uploaded_files[0] if uploaded_files else None

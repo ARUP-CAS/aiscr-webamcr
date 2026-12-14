@@ -187,7 +187,7 @@ const tiffImageSize = async (file) => {
         const count = countView.getUint16(0, little);
         totalEntries += count;
         if (totalEntries > 1000000) {
-            return null;  // stejný souhrnný strop záznamů jako na serveru (core.gps_strip)
+            return null;  // stejný souhrnný strop záznamů jako na serveru (core.image_dimensions)
         }
         const ifd = await readFileBytes(file, offset + 2, 12 * count + 4);
         if (ifd.byteLength < 12 * count + 4) {

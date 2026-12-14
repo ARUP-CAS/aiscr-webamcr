@@ -89,6 +89,12 @@ Pokud soubor nelze spolehlivě rozebrat (poškozená struktura, nepodporovaná v
 GPS obsahuje, vyvolá se ``GpsDataRemovalError`` a soubor se **neuloží**: webové rozhraní i API vrací HTTP 422
 a import dat zastaví s hlášením o selhání odstranění GPS.
 
+Rozšířené XMP v JPEG (``xmp/extension``, XMP nad 64 kB rozdělené do více segmentů APP1, např. mapa hloubky z Google
+Camera) se skládá podle GUID a offsetu a kontroluje se jako celek, aby text GPS rozdělený na hranici dvou segmentů
+neunikl. Najde-li se GPS, neutralizují se všechny segmenty daného GUID; neúplné nebo nesouvislé rozšířené XMP (mezera,
+překryv, jiná celková délka) se odmítne. Binární data vložená do XMP (dlouhé úseky base64) se při hledání textu ``GPS``
+přeskakují, protože tři náhodná písmena se v nich vyskytují běžně a falešný nález by smazal mapu hloubky nebo zvuk.
+
 Fotografie PAS, u níž má některá strana více než 20 000 px, se odmítne (``PasImageTooLargeError``, HTTP 413).
 Rozměr se zjišťuje z hlavičky souboru (``core.image_dimensions``).
 
@@ -114,6 +120,9 @@ v prohlížeči a hlásí chybu náhledu. U těchto formátů se chyba ignoruje 
 U ostatních formátů (JPEG, PNG...) chyba náhledu dál znamená poškozený obrázek, zobrazí se a nahrání se zruší.
 
 Nasazení: fail-closed odstranění GPS musí platit pro všechny procesy, které fotografie PAS zpracovávají (web i Celery
-workery pro import dat). Skript ``scripts/prod_deploy.sh -u`` aktualizuje jen služby ``web`` a ``proxy``; po jeho použití
-je nutné restartovat i workery (nebo použít plné nasazení ``-t``), jinak workery dál používají starou verzi
-``remove_gps_data``, která při chybě vracela původní soubor se GPS, a mají starý limit dekompresní bomby Pillow.
+workery pro import dat). Skript ``scripts/prod_deploy.sh -u`` aktualizuje jen image služeb ``web`` a ``proxy``.
+Pouhý restart workerů nestačí, protože znovu použije původní image; workery by dál měly starou verzi ``remove_gps_data``,
+která při chybě vracela původní soubor se GPS, a starý limit dekompresní bomby Pillow. Po ``-u`` je proto nutné
+aktualizovat image i služeb s workery (``docker service update --image <nový image> <služba workeru>``) nebo použít plné
+nasazení ``prod_deploy.sh -t``. Rozpor v nápovědě skriptu (``-u`` je popsáno jako aktualizace všech služeb) sleduje
+issue #4541.
