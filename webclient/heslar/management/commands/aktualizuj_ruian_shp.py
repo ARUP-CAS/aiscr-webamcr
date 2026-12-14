@@ -89,6 +89,22 @@ def _dnes() -> date:
     return datetime.now().date()
 
 
+def _udalosti_a_smaz(cesta: Path):
+    """
+    Projde události změnového souboru a soubor pak smaže.
+
+    Události jdou z parseru proudem (``iterparse``), nic se nehromadí v paměti;
+    smazáním po průchodu drží ověření kotvy na disku vždy jen jeden soubor.
+
+    :param cesta: Stažený změnový soubor v dočasném adresáři.
+    :return: Generátor událostí :func:`~heslar.ruian_sync.vfr_parser.parse_changes`.
+    """
+    try:
+        yield from parse_changes(cesta)
+    finally:
+        cesta.unlink(missing_ok=True)
+
+
 #: Po kolika dnech odstupu ÚZSZ od ``--valid-to`` se upozorní. ÚZSZ vychází
 #: řidčeji než se aktualizuje SHP, takže odstup je normální; teprve delší
 #: prodleva znamená, že katastrům vzniklým mezitím budou chybět definiční body
@@ -174,43 +190,34 @@ class Command(BaseCommand):
                 "--bez-overeni-obsahu vyžaduje --valid-to: bez ověření obsahu SHP kotvu nic jiného neurčí."
             )
         source = ShpUzszSource(shp_path=shp_path, uzsz_path=uzsz_path)
-        datum_shp = self._datum_vygenerovani_shp(shp_path)
-
-        if bez_overeni and zadana is not None:
-            self.stdout.write(
-                self.style.WARNING(
-                    f"  Obsah SHP se neověřuje, kotva {zadana.isoformat()} je na odpovědnost operátora. Pozdější "
-                    f"kotva, než jaký stav SHP opravdu obsahuje, denní sync přeskočí o změny mezi nimi."
-                )
-            )
-            valid_to = zadana
-        else:
-            valid_to = self._vyber_kotvu(zadana, self._urci_kotvu_podle_obsahu(source, datum_shp))
-
-        logger.debug(
-            "heslar.management.commands.aktualizuj_ruian_shp.handle.start",
-            extra={
-                "file": str(shp_path),
-                "uzsz": str(uzsz_path),
-                "valid_to": valid_to.isoformat(),
-            },
-        )
-
-        self._zkontroluj_valid_to(shp_path, uzsz_path, valid_to)
 
         # Tentýž advisory lock jako plánovaný denní sync, a bere se dřív, než
         # vznikne audit záznam – odmítnutý pokus nemá co zakládat běh. Bez
         # zámku by cron spuštěný během hodiny trvajícího plného synchu zapsal
         # svou deltu, měl novější ``started_at``, stal se ``last_successful()``
         # – a plný sync by pak přes něj uložil svůj starší snapshot. Změny
-        # toho dne by zmizely, aniž by to cokoli ohlásilo.
+        # toho dne by zmizely, aniž by to cokoli ohlásilo. Pod zámkem běží
+        # i určení kotvy: čte vrstvy SHP, které se rozbalují do sdíleného
+        # adresáře vedle archivu, a dva souběžné příkazy by si je přepisovaly.
         with ruian_sync_lock() as ziskan_zamek:
             if not ziskan_zamek:
                 raise CommandError(
-                    "Zámek synchronizace RÚIAN drží jiný proces (denní sync RÚIAN nebo "
-                    "anonymizace_dat). Počkejte na jeho dokončení, nebo zastavte běžící úlohu. "
+                    "Zámek synchronizace RÚIAN drží jiný proces (denní sync RÚIAN, "
+                    "anonymizace_dat nebo jiný plný sync). Počkejte na jeho dokončení, nebo zastavte běžící úlohu. "
                     "Souběh plného synchu a denní delty by nenávratně zahodil změny zpracované mezitím."
                 )
+            valid_to = self._urci_valid_to(source, shp_path, zadana, bez_overeni)
+
+            logger.debug(
+                "heslar.management.commands.aktualizuj_ruian_shp.handle.start",
+                extra={
+                    "file": str(shp_path),
+                    "uzsz": str(uzsz_path),
+                    "valid_to": valid_to.isoformat(),
+                },
+            )
+
+            self._zkontroluj_valid_to(shp_path, uzsz_path, valid_to)
             self._proved_sync(source, shp_path, uzsz_path, valid_to)
 
     @staticmethod
@@ -283,17 +290,41 @@ class Command(BaseCommand):
         except ValueError as exc:
             raise CommandError(f"Neplatný formát --valid-to (očekáván YYYY-MM-DD): {exc}")
 
+    def _urci_valid_to(self, source, shp_path, zadana: Optional[date], bez_overeni: bool) -> date:
+        """
+        Určí kotvu: podle obsahu SHP, nebo bez ověření ze zadané hodnoty.
+
+        :param source: Zdroj :class:`~heslar.ruian_sync.ShpUzszSource`.
+        :param shp_path: Cesta k ``1.zip`` nebo k adresáři s vrstvami.
+        :param zadana: Kotva z ``--valid-to``, nebo ``None``.
+        :param bez_overeni: Zda byl zadán ``--bez-overeni-obsahu`` (pak je
+            ``zadana`` povinná, ověřuje ``handle``).
+        :return: Datum kotvy.
+        :raises CommandError: Viz :meth:`_urci_kotvu_podle_obsahu`
+            a :meth:`_vyber_kotvu`.
+        """
+        if bez_overeni and zadana is not None:
+            self.stdout.write(
+                self.style.WARNING(
+                    f"  Obsah SHP se neověřuje, kotva {zadana.isoformat()} je na odpovědnost operátora. Pozdější "
+                    f"kotva, než jaký stav SHP opravdu obsahuje, denní sync přeskočí o změny mezi nimi."
+                )
+            )
+            return zadana
+        datum_shp = self._datum_vygenerovani_shp(shp_path)
+        return self._vyber_kotvu(zadana, self._urci_kotvu_podle_obsahu(source, datum_shp))
+
     def _urci_kotvu_podle_obsahu(self, source, datum_shp: Optional[date]) -> date:
         """
-        Najde poslední den, jehož změny hranic katastrů SHP obsahuje.
+        Najde poslední den, jehož změny krajů, okresů a katastrů SHP obsahuje.
 
         Stáhne denní změnové soubory od ``datum_shp`` (u adresáře, kde datum
         nejde zjistit, od dneška) zpět, nejvýš
         :data:`~heslar.ruian_sync.kotva_shp.OKNO_OVERENI_DNU` dní, do dočasného
-        adresáře a porovná je se SHP (:func:`~heslar.ruian_sync.kotva_shp.urci_kotvu`).
+        adresáře – každý se po zpracování hned smaže – a porovná je se SHP (:func:`~heslar.ruian_sync.kotva_shp.urci_kotvu`).
         Přehled prohlédnutých dní vypíše.
 
-        :param source: Zdroj :class:`~heslar.ruian_sync.ShpUzszSource` s hranicemi SHP.
+        :param source: Zdroj :class:`~heslar.ruian_sync.ShpUzszSource` se stavem prvků v SHP.
         :param datum_shp: Den vygenerování archivu, nebo ``None``.
         :return: Poslední den, jehož změny SHP obsahuje.
         :raises CommandError: Když stažení změnového souboru selže, nebo když
@@ -316,14 +347,17 @@ class Command(BaseCommand):
                         f"Zkuste to později; když ČÚZK není dostupné, lze kotvu zadat ručně přes --valid-to "
                         f"s --bez-overeni-obsahu."
                     )
-                return None if cesta is None else list(parse_changes(cesta))
+                return None if cesta is None else _udalosti_a_smaz(cesta)
 
-            urceni = urci_kotvu(posledni_den, nacti_den, source.hranice_katastru)
+            try:
+                urceni = urci_kotvu(posledni_den, nacti_den, source.prvky_shp)
+            finally:
+                source.uvolni_prvky_shp()
 
         self.stdout.write(urceni.popis())
         if urceni.kotva is None:
             raise CommandError(
-                f"SHP neobsahuje změny hranic katastrů ze žádného dne mezi "
+                f"SHP neobsahuje změny krajů, okresů a katastrů ze žádného dne mezi "
                 f"{(posledni_den - timedelta(days=OKNO_OVERENI_DNU - 1)).isoformat()} a "
                 f"{posledni_den.isoformat()} – data jsou starší, než jaký stav lze ověřit. Stáhněte aktuální "
                 f"1.zip přímo od ČÚZK."

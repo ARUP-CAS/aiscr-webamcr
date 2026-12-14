@@ -104,11 +104,15 @@ obsahuje**.
 
 Kotvu příkaz **určí sám podle obsahu SHP** a vypíše ji (``Podle obsahu SHP
 bude kotva …``) i s přehledem prohlédnutých dní. Stáhne denní změnové soubory
-od dne vygenerování ``1.zip`` zpět (nejvýš 21 dní) a u každého porovná nové
-hranice katastrů s hranicemi v SHP. Kotvou je poslední den, jehož změny SHP
-obsahuje všechny. Den, kdy chybí byť jedna změna, kotvou není – denní sync
-ho po plném syncu zopakuje, což je neškodné. Když SHP neobsahuje změny ze
-žádného dne v okně, příkaz skončí chybou: stáhněte aktuální ``1.zip``.
+od dne vygenerování ``1.zip`` zpět (nejvýš 21 dní) a u každého porovná změny
+krajů, okresů a katastrů se SHP: novou hranici, název a nadřazený prvek, u
+zaniklého prvku (i katastru bez hranice) jeho nepřítomnost. Odmítnutou
+hranici ověřit nejde a bere se jako chybějící změna. Kotvou je poslední den,
+jehož změny SHP obsahuje všechny. Den, kdy chybí byť jedna změna, kotvou není
+– denní sync ho po plném syncu zopakuje, což je neškodné. Když SHP neobsahuje
+změny ze žádného dne v okně, příkaz skončí chybou: stáhněte aktuální
+``1.zip``. Kotva se určuje až pod zámkem synchronizace, takže souběžný denní
+sync nebo jiný plný sync příkaz odmítne dřív, než začne cokoli stahovat.
 
 Z času vygenerování se stav dat určit nedá. ``1.zip`` má stálou URL
 a nedatovaný název, časy souborů uvnitř (např. ``1/OKRESY_P.shp`` 2026-11-10

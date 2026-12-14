@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Dict, Iterable, Optional
 
 from django.contrib.gis.gdal import DataSource
+from heslar.ruian_sync.kotva_shp import PrvekShp
 from heslar.ruian_sync.provider import (
     RuianChangeEvent,
     RuianFullState,
@@ -63,6 +64,13 @@ _SHP_LAYERS = {
     "kraj": "VUSC_P",
     "okres": "OKRESY_P",
     "katastr": "KATUZE_P",
+}
+
+#: Atribut s kódem nadřazeného prvku v jednotlivých vrstvách – stejná pole
+#: čtou ``_load_okresy`` a ``_load_katastry``. Kraj nadřazený prvek nemá.
+_POLE_NADRAZENEHO = {
+    "okres": "VUSC_KOD",
+    "katastr": "OKRES_KOD",
 }
 
 #: Přípony souborů jedné SHP vrstvy, které se z archivu rozbalují.
@@ -462,31 +470,53 @@ class ShpUzszSource(RuianSource):
             )
         return out
 
-    def hranice_katastru(self, kody: Iterable[int]) -> Dict[int, str]:
+    def prvky_shp(self, level: str, kody: Iterable[int]) -> Dict[int, PrvekShp]:
         """
-        Vrátí hranice vybraných katastrů ze ``KATUZE_P.shp``.
+        Vrátí stav vybraných prvků jedné úrovně ze SHP.
 
         Slouží k ověření kotvy podle obsahu SHP
         (:func:`heslar.ruian_sync.kotva_shp.urci_kotvu`), které potřebuje jen
-        katastry změněné v několika denních souborech. Vrstva se projde celá,
-        geometrie se ale převádí jen u hledaných kódů, takže se do paměti
-        nenačítá všech 13 000 polygonů. Nepotřebuje ÚZSZ.
+        prvky změněné v několika denních souborech. Vrstva se při prvním
+        volání pro úroveň projde jednou a zapamatuje se index ``kód → FID``
+        s názvem a nadřazeným kódem; geometrie se pak čte a převádí jen
+        u hledaných kódů. Index uvolní :meth:`uvolni_prvky_shp`. Nepotřebuje
+        ÚZSZ.
 
-        :param kody: Kódy hledaných katastrů.
-        :return: Kód → WKT MULTIPOLYGON v záporné EPSG:5514; kód, který ve
-            vrstvě není, ve výsledku chybí.
+        :param level: ``"kraj"`` / ``"okres"`` / ``"katastr"``.
+        :param kody: Kódy hledaných prvků.
+        :return: Kód → :class:`~heslar.ruian_sync.kotva_shp.PrvekShp`. Prvek,
+            který ve vrstvě je, ale jeho geometrii převést nejde, má
+            ``hranice_wkt=None``; kód, který ve vrstvě není, ve výsledku chybí.
         """
-        hledane = set(kody)
-        out: Dict[int, str] = {}
-        if not hledane:
-            return out
-        for feat in self._iter_shp_features("katastr"):
-            kod = self._safe_int(feat.get("KOD"))
-            if kod in hledane:
-                wkt = self._geom_to_multipolygon_wkt(feat.geom)
-                if wkt:
-                    out[kod] = wkt
+        indexy = self.__dict__.setdefault("_indexy_prvku", {})
+        if level not in indexy:
+            ds = DataSource(str(self._resolve_shp_layer(_SHP_LAYERS[level])))
+            pole_nadrazeneho = _POLE_NADRAZENEHO.get(level)
+            index = {}
+            for feat in ds[0]:
+                kod = self._safe_int(feat.get("KOD"))
+                if kod is None:
+                    continue
+                nadrazeny = self._safe_int(feat.get(pole_nadrazeneho)) if pole_nadrazeneho else None
+                index[kod] = (feat.fid, (feat.get("NAZEV") or "").strip(), nadrazeny)
+            indexy[level] = (ds, index)
+        ds, index = indexy[level]
+        vrstva = ds[0]
+        out: Dict[int, PrvekShp] = {}
+        for kod in kody:
+            if kod not in index:
+                continue
+            fid, nazev, nadrazeny = index[kod]
+            out[kod] = PrvekShp(
+                nazev=nazev,
+                nadrazeny_kod=nadrazeny,
+                hranice_wkt=self._geom_to_multipolygon_wkt(vrstva[fid].geom),
+            )
         return out
+
+    def uvolni_prvky_shp(self) -> None:
+        """Zahodí indexy a otevřené vrstvy, které si vytvořil :meth:`prvky_shp`."""
+        self.__dict__.pop("_indexy_prvku", None)
 
     # ------------------------------------------------------------------
     # SHP – iterace
