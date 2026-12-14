@@ -55,7 +55,7 @@ main  ←  (pouze humans, po stabilizaci test)
 
 PR musí obsahovat:
 
-- **Odkaz na issue:** `Closes #<číslo>` nebo `Refs #<číslo>`
+- **Odkaz na issue:** `#<číslo>`
 - **Motivace:** proč je změna potřebná
 - **Popis změny:** co bylo změněno a jak
 - **Testování:** co bylo spuštěno, co prošlo, co nešlo spustit

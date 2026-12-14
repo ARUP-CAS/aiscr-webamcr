@@ -645,15 +645,17 @@ Třídy
 
    .. py:method:: _process_value()
 
-             Provádí operaci process value.
+      Převede řetězec ve formátu ``[YYYY-MM-DD, YYYY-MM-DD)`` na ``DateRange``.
 
-             Převede řetězec na DateRange ve formátu "[YYYY-MM-DD, YYYY-MM-DD)".
-             Pokud hodnota neodpovídá očekávanému formátu, vyvolá ImportDataError.
+      Obě meze musí být existující data a dolní mez musí být menší než horní mez.
+      Shodné meze jsou odmítnuty, protože rozsah ``[d, d)`` uloží Postgres jako prázdný
+      rozsah a formulář projektu takovou hodnotu nedokáže reprezentovat.
 
-      :param value: Parametr ``value`` předává se do volání ``str()``, ``isinstance()``, pracuje se s atributy ``strip``, ovlivňuje větvení podmínek.
-      :return: Výstup funkce odpovídající implementované logice.
-
-      :raises ImportDataError: Vyvolá se v konkrétních chybových větvích této funkce.
+      :param value: Buňka importu ve tvaru ``[YYYY-MM-DD, YYYY-MM-DD)`` nebo ``None``/``nan``
+          pro prázdnou hodnotu.
+      :return: Hodnota ``DateRange`` nebo ``None`` pro prázdnou hodnotu.
+      :raises ImportDataError: Vyvolá se, pokud hodnota neodpovídá formátu, některá z mezí
+          není platné datum nebo dolní mez není menší než horní mez.
 
 
 .. py:class:: LookupImportField
