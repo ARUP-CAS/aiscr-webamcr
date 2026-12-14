@@ -3645,11 +3645,6 @@ def run_data_import(job_id, user_id, lock_token):
                                 "cron.tasks.run_data_import.fedora_record", raw=True, message=fedora_result_str
                             )
                         )
-                    if fedora_results_flush.should_flush():
-                        redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
-                        redis_connector.set(
-                            job_key("import_fedora_target_results_tr"), json.dumps(fedora_target_results)
-                        )
                 else:
                     target_error = outcome.error
                     err = target_error.error
@@ -3665,7 +3660,6 @@ def run_data_import(job_id, user_id, lock_token):
                     fedora_error_result = fedora_error_envelope(err)
                     for record_id in affected_record_ids:
                         import_fedora_result[record_id].append(fedora_error_result)
-                    redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
                     # The record may be unset (the exception can occur before it's loaded), and its
                     # ident_cely may be missing even when set — fall back to the raw target key.
                     fedora_target_results[fedora_index].update(
@@ -3676,7 +3670,6 @@ def run_data_import(job_id, user_id, lock_token):
                             "result": translation_value("cron.tasks.run_data_import.fedora_target_error"),
                         }
                     )
-                    redis_connector.set(job_key("import_fedora_target_results_tr"), json.dumps(fedora_target_results))
                     if stop_when_error and not failed:
                         redis_connector.set(
                             job_key("import_data_status_message_tr"),
@@ -3684,6 +3677,11 @@ def run_data_import(job_id, user_id, lock_token):
                         )
                         redis_connector.set(job_key("import_data_stop"), 1)
                     failed = True
+                # Both maps cover the whole run, so successes and failures alike are written only on the timer;
+                # the final state is written after the phase on every exit.
+                if fedora_results_flush.should_flush():
+                    redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
+                    redis_connector.set(job_key("import_fedora_target_results_tr"), json.dumps(fedora_target_results))
                 if not stop_after_error() and not stopped:
                     redis_connector.set(
                         job_key("import_data_status_message_tr"),
@@ -3837,7 +3835,6 @@ def run_data_import(job_id, user_id, lock_token):
                     if record_id is not None:
                         import_fedora_result[record_id] = [error_result]
                         set_row_status(record_id, error_result)
-                        redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
                     if stop_when_error:
                         redis_connector.set(job_key("import_data_stop"), 1)
                         redis_connector.set(
