@@ -3,6 +3,8 @@ CORE import_maintenance
 
 Modul import_maintenance.
 
+.. py:currentmodule:: core.import_maintenance
+
 Přehled modulu
 --------------
 

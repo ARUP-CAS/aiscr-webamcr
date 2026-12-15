@@ -3,6 +3,8 @@ LOKALITA formuláře
 
 Definice formulářů.
 
+.. py:currentmodule:: lokalita.forms
+
 Třídy
 ------
 

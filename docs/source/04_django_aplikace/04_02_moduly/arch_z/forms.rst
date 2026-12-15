@@ -3,6 +3,8 @@ ARCH_Z formuláře
 
 Definice formulářů.
 
+.. py:currentmodule:: arch_z.forms
+
 Třídy
 ------
 

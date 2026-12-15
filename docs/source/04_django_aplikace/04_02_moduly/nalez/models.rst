@@ -3,6 +3,8 @@ NALEZ modely
 
 Definice modelů.
 
+.. py:currentmodule:: nalez.models
+
 Třídy
 ------
 

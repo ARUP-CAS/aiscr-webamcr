@@ -3,6 +3,8 @@ UZIVATEL admin
 
 Konfigurace Django admin.
 
+.. py:currentmodule:: uzivatel.admin
+
 Třídy
 ------
 

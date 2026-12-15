@@ -3,6 +3,8 @@ API admin
 
 Konfigurace Django admin.
 
+.. py:currentmodule:: api.admin
+
 Třídy
 ------
 

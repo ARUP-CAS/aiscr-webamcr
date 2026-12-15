@@ -3,6 +3,8 @@ VYPIS config
 
 Modul config.
 
+.. py:currentmodule:: vypis.config
+
 Funkce
 ------
 

@@ -3,6 +3,8 @@ HEALTHCHECK views
 
 Definice views.
 
+.. py:currentmodule:: healthcheck.views
+
 Třídy
 ------
 

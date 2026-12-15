@@ -386,7 +386,7 @@ window.onload = function () {
         };
         newDropzone.emit("addedfile", mockFile);        
         //stažení ikony souboru ze serveru
-        newDropzone.emit("thumbnail", mockFile, "/soubor/stahnout-nahled-DZ/" + typ_vazby + "/" + object_id + "/" + file.id);
+        newDropzone.emit("thumbnail", mockFile, "/soubor/stahnout-nahled-DZ/" + typ_vazby + "/" + object_id + "/" + file.id + "?v=" + encodeURIComponent(file.thumbnail_version || ""));
         mockFile.status = Dropzone.SUCCESS;
         mockFile.upload = { progress: 100, total: mockFile.size, bytesSent: mockFile.size };
         newDropzone.files.push(mockFile);

@@ -3,6 +3,8 @@ CORE filtry
 
 Definice filtrů.
 
+.. py:currentmodule:: core.filters
+
 Třídy
 ------
 

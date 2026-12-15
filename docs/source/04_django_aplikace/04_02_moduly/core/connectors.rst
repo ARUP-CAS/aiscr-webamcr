@@ -3,6 +3,8 @@ CORE connectors
 
 Modul connectors.
 
+.. py:currentmodule:: core.connectors
+
 Třídy
 ------
 

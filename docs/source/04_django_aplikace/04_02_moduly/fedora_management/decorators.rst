@@ -3,6 +3,8 @@ FEDORA_MANAGEMENT decorators
 
 Modul decorators.
 
+.. py:currentmodule:: fedora_management.decorators
+
 Funkce
 ------
 

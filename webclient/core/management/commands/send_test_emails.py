@@ -14,15 +14,12 @@ class Command(BaseCommand):
     """
     Odešle testovací emaily na zadané adresy
 
-    Poznámka:
-        - testovací adresy jsou v CustomAdminSettings
-        - Item group:settings
-        - Item id:mail_test
-        ve formátu json
+    Testovací adresy jsou v ``CustomAdminSettings`` s ``item_group`` ``settings``
+    a ``item_id`` ``mail_test``; hodnota je JSON se seznamem adres (může jich být více)::
+
         {
         "emails": [ "mail@neco.cz", "mail1@neco.cz" ]
         }
-        může jich být více
 
     Příklady použití::
 

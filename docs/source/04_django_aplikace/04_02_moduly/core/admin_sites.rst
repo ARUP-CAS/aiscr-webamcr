@@ -3,6 +3,8 @@ CORE admin_sites
 
 Modul admin_sites.
 
+.. py:currentmodule:: core.admin_sites
+
 Třídy
 ------
 

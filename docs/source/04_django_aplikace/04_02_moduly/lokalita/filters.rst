@@ -3,6 +3,8 @@ LOKALITA filtry
 
 Definice filtrů.
 
+.. py:currentmodule:: lokalita.filters
+
 Třídy
 ------
 

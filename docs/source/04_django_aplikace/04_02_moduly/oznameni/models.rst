@@ -3,6 +3,8 @@ OZNAMENI modely
 
 Definice modelů.
 
+.. py:currentmodule:: oznameni.models
+
 Třídy
 ------
 

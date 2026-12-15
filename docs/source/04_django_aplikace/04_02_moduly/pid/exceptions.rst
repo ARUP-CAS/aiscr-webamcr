@@ -3,6 +3,8 @@ PID exceptions
 
 Modul exceptions.
 
+.. py:currentmodule:: pid.exceptions
+
 Třídy
 ------
 

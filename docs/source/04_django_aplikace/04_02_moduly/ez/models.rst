@@ -3,6 +3,8 @@ EZ modely
 
 Definice modelů.
 
+.. py:currentmodule:: ez.models
+
 Třídy
 ------
 

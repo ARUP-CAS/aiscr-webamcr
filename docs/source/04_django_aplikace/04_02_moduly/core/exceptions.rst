@@ -3,6 +3,8 @@ CORE exceptions
 
 Modul exceptions.
 
+.. py:currentmodule:: core.exceptions
+
 Třídy
 ------
 

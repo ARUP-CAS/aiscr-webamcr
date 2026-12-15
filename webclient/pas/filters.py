@@ -4,9 +4,7 @@ import crispy_forms
 import django_filters
 import django_filters as filters
 from core.constants import (
-    OBLAST_CECHY,
     OBLAST_CHOICES,
-    OBLAST_MORAVA,
     ROLE_ADMIN_ID,
     ROLE_ARCHEOLOG_ID,
     ROLE_ARCHIVAR_ID,
@@ -17,6 +15,7 @@ from core.constants import (
 )
 from core.filters import GeomIntersectsFilterMixin
 from core.forms import SelectMultipleSeparator
+from core.ident_cely import get_uzemni_prislusnost_q
 from core.widgets import AutocompleteModelSelect2Multiple, AutocompleteSelect2Multiple
 from crispy_forms.layout import HTML, Div, Layout
 from django.contrib.auth.models import Group
@@ -361,19 +360,17 @@ class SamostatnyNalezFilter(GeomIntersectsFilterMixin, HistorieFilter, filters.F
 
     def filter_by_oblast(self, queryset, name, value):
         """
-        Metoda pro filtrování podle oblasti.
+        Filtruje samostatné nálezy podle územní příslušnosti určené úvodním segmentem identifikátoru.
 
-        :param queryset: Parametr ``queryset`` pracuje se s atributy ``filter``, vstupuje do návratové hodnoty.
-        :param name: Parametr ``name`` slouží jako vstup pro logiku funkce ``filter_by_oblast``.
-        :param value: Parametr ``value`` ovlivňuje větvení podmínek.
+        :param queryset: QuerySet samostatných nálezů k filtrování.
+        :param name: Jméno pole filtru, nepoužívá se.
+        :param value: Vybraná oblast (``OBLAST_CECHY`` nebo ``OBLAST_MORAVA``).
 
-            :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``filter()``, proměnná ``queryset``.
+            :return: Nálezy vybrané oblasti; bez výběru nezměněný ``queryset``.
         """
-        if value == OBLAST_CECHY:
-            return queryset.filter(ident_cely__contains="C-")
-        if value == OBLAST_MORAVA:
-            return queryset.filter(ident_cely__contains="M-")
-        return queryset
+        if not value:
+            return queryset
+        return queryset.filter(get_uzemni_prislusnost_q([value]))
 
     def filter_organizace_nalezu(self, queryset, name, value):
         """

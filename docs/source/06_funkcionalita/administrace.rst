@@ -164,6 +164,8 @@ Správa PID
 
 Obsahuje možnost hromadné změny DOI a IGSN. Jako vstup slouží CSV soubor s identifikátory záznamů.
 
+.. _rosetta-catalog-publications:
+
 Rosetta (Translations)
 ----------------------
 
@@ -171,4 +173,56 @@ Rosetta (Translations)
 * Obsahuje samostatný soubor s definicí pro každý jazyk aplikace
 * Po kliknutí na soubor jazyka se zobrazí editovací tabulka v které je možné editovat překlad
 * Po uložení překladu se automaticky pregenerují soubory pro překlad, které používá aplikace
-* Překlady je možné importovat a exportovat pomocí standardních PO souborů
+* Překlady je možné exportovat ve formátu PO. Do hlavního zapisovatelného runtime katalogu
+  ``django.po`` zvoleného jazyka lze importovat soubor ``.po`` o velikosti od 1000 B do 10 MiB včetně.
+  Import nejdřív připraví zálohu původního souboru, nový ``.po`` i ``.mo`` a teprve pak je jednotlivě
+  nahradí. Chyba při přípravě ponechá oba katalogy i seznam záloh beze změny. Každý soubor se nahradí
+  v jednom kroku, takže aplikace nenačte rozepsaný soubor z tohoto importu
+* Náhrada katalogů netvoří společnou transakci. Při chybě během přejmenování může zůstat zveřejněná
+  záloha nebo nové ``.po`` s původním ``.mo``; aplikace pak překládá podle původního ``.mo``.
+  Import zobrazí chybu a odstraní zbývající dočasné soubory. Automatická obnova při ukončení procesu
+  není zaručena
+* Záložní katalog lze v Rosettě zobrazit a stáhnout. Pro obnovu vyjměte ``.po`` ze staženého archivu ZIP
+  a importujte jej do hlavního runtime katalogu stejného jazyka. Import přitom zkompiluje ``django.mo``
+* Pokud Rosetta katalog uloží a zveřejnění revize selže, běžící procesy mohou dál používat dříve
+  načtené překlady. Po odstranění příčiny stáhněte uložený hlavní katalog v Rosettě, vyjměte
+  ``.po`` ze staženého archivu ZIP a importujte jej zpět do hlavního katalogu stejného jazyka.
+  Import zveřejní novou revizi i se stejným obsahem
+* Pokud se při nasazení nainstalují katalogy obou jazyků a selže až zápis revize, webový kontejner
+  zapíše varování a spustí se s nainstalovanými katalogy. Již běžící procesy mohou dál používat
+  předchozí překlady. Po odstranění příčiny zopakujte nasazení, aby se revize zveřejnila
+* Po ručním nahrazení zkompilovaného katalogu na sdíleném svazku znovu nasaďte AMČR. Trvalou změnu
+  nejdřív přeneste do příslušného souboru ``django.po`` v repozitáři (viz :doc:`preklady`)
+* Úspěšný import, uložení změněných překladů v Rosettě a běžné nasazení zveřejní revizi překladů na
+  runtime volume ``/vol/web/locale``. Master uWSGI při změně upozorní všechny webové workery. Worker ověří revizi
+  po doručení oznámení a také při startu před obsluhou prvního požadavku. Záložní časovač zachytí
+  zmeškané oznámení i v nečinném workeru. HTTP požadavky používají již načtené překlady
+* Proces Celery ověřuje revizi před úlohou, jakmile od předchozí kontroly uplyne nastavený interval.
+  Soubory katalogů ověřují webové workery i Celery až při pokusu o převzetí revize. Při prvním
+  nasazení tohoto mechanismu aktualizujte také služby Celery. Aktualizace webu a proxy pomocí
+  ``prod_deploy.sh -u`` služby Celery nepokrývá (viz
+  `ARUP-CAS/aiscr-webamcr#4541 <https://github.com/ARUP-CAS/aiscr-webamcr/issues/4541>`_).
+  Při návratu ke starší verzi nasaďte společně web a služby Celery z cílové verze. Po návratu
+  samotného webu mohou služby Celery dál používat dříve načtené překlady
+* Při chybě čtení revize, chybějícím katalogu nebo zjištěné změně během načítání proces ponechá dříve
+  načtené překlady. Kontrola revize a metadat katalogů před načtením a po něm pomáhá odhalit souběžný
+  zápis. Katalogy se stále nahrazují jednotlivě
+* Pro stejnou neúspěšnou revizi proces zapíše jedno varování a nové načtení zkusí nejdříve za pět
+  minut při další způsobilé kontrole. Nově zveřejněnou revizi může převzít dříve po oznámení uWSGI,
+  při záložní kontrole nebo před způsobilou úlohou Celery. Při chybě zjišťování metadat záznamu
+  proces znovu prověří záznam při další způsobilé kontrole.
+  Přechodná chyba načítání se tedy může zotavit i bez dalšího zápisu. Na starším svazku bez záznamu
+  revize zůstává až do první publikace běžné načítání překladů Djangem
+* Katalogy Djanga a knihoven třetích stran, které Rosetta také zobrazuje, jsou součástí image; jejich
+  změna se projeví až s novou image
+* Úprava provedená v běžící aplikaci platí jen do dalšího nasazení nebo restartu webového kontejneru,
+  kdy katalogy nahradí obsah z repozitáře (postup přenosu úpravy do repozitáře popisuje
+  :doc:`preklady`)
+* Nastavení ``TRANSLATION_CATALOG_CHECK_INTERVAL`` určuje interval záložní kontroly uWSGI a minimální
+  odstup mezi kontrolami Celery. Výchozí hodnota je 60 sekund. Při hodnotě ``0`` Celery kontroluje
+  revizi před každou úlohou a uWSGI zachová záložní interval 60 sekund. Oznámení uWSGI se zpracují
+  nezávisle na intervalu. Hodnota ``None`` vypne automatické převzetí a Django načte překlady při
+  jejich prvním použití. Změna nastavení vyžaduje doručení konfigurace do procesů. Nastavení nemá
+  vlastní proměnnou prostředí
+* Akce pro restart aplikace zůstává k dispozici jako záložní možnost pro okamžité projevení změn ve webové
+  aplikaci

@@ -1,21 +1,24 @@
 Nasazování aplikace
 ================================
 Tato sekce popisuje možné způsoby nasazení aplikace WebAMČR, včetně předpokladů a specifik takových nasazení. Všechny následující postupy jsou založeny na použití docker kontejnerů, které jsou vytvářeny pomocí docker-compose souborů a to automaticky nebo manuálně.
-Primárně jsou docker obrazy vytvářeny v rámci běhu Gihub CI, tj. definované ve workflow `./.github/workflows/publish_aiscr_hub.yml` spouštěné v rámci Github Actions. Uvedná worfklow se spouští jedině a tehdy pokud se vytvoří tag na větvi "dev" a tento tag je ve formátu "v*."
+Workflow pro vydání nové verze ``.github/workflows/new-version.yml`` volá
+``.github/workflows/publish_images.yml``, které sestaví a zveřejní Docker obrazy.
+Nasazení na server se spouští samostatně volbou cílového prostředí a verze.
 Další možnosti vytvoření docker obrazů jsou pomocí níže uvedených automatizačních skriptů, které dokáží tyto obrazy vytvořit lokálně na cílové stanici.
 
 =========================
 Vytváření docker obrazů
 =========================
-Jak bylo zmíněno výše, primární metodou vytváření docker obrazů je workflow `./.github/workflows/publish_aiscr_hub.yml`, po jejím spuštění dojde k vytvoření těchto docker obrazů:
+Workflow publikuje obrazy aplikace WebAMČR, proxy NGINX a serveru Redis
+do GitHub Container Registry i Docker Hubu. V GitHub Container Registry
+jsou pod názvy ``ghcr.io/arup-cas/aiscr-webamcr``,
+``ghcr.io/arup-cas/aiscr-webamcr-proxy`` a
+``ghcr.io/arup-cas/aiscr-webamcr-redis``. Na Docker Hubu jsou pod názvy
+``aiscr/webamcr``, ``aiscr/webamcr-proxy`` a ``aiscr/webamcr-redis``.
+Tag obrazu v obou registrech odpovídá tagu vydání bez úvodního ``v``,
+například ``1.2.3`` pro vydání s Git tagem ``v1.2.3``.
 
-* **aiscr/webamcr** (obraz s aplikací WebAMČR)
-* **aiscr/webacmr-proxy** (obraz s proxy serverem NGINX)
-* **aiscr/webamcr-redis** (chachovací server Redis s upravenou konfigurací)
-  
-Všechny tři vytvořené obrazy jsou poté nahrány do veřejně přístupného docker-hub repozitáře umístěného na adrese `https://hub.docker.com/u/aiscr`. Tento repozitář je spravovaný Archeologickým instituem Praha.
 Každý vytvořený obraz obsahuje soubour **/version.txt**, který zachycuje datum vytvoření a verzi daného obrazu (verze je odvozena od názvu tagu vytvořeného v rámci git repozitáře). Jméno verze je také zapsáno do proměnných prostředí (VERSION, TAG) každého docker obrazu, takže tyto systémové proměnné lze použít pro účely aplikace.
-Docker-hub repozitář pak slouží jako místo, kde se uchovávají všechny vytvořené verze aplikace WebAMČR a lze jej tak snadno použít pro nasazení aplikace v různých verzích, definovaných tagy.
 
 Alternativně lze docker obrazy vytvořit manuálně, s pomocí předpřipravených Dockerfile souborů:
 
@@ -34,8 +37,9 @@ Varianty nasazení aplikace WebAMČR
 ===================================
 *Existuje pět různých módů nasazení aplikace WebAMČR*:
 
-#. Nasazení přes GitHub Actions do prostředí DEV nebo TEST
-#. Skriptované nasazení z docker-hubu (ostatní případě, včetně produkčního nasazení), `./scripts/prod_deploy.sh`
+#. Nasazení na DEV nebo TEST ručně spuštěným workflow v GitHub Actions.
+#. Skriptované nasazení verzovaných obrazů příkazem ``./scripts/prod_deploy.sh -t <tag>``
+   nebo ``./scripts/prod_deploy.sh dockerhub -t <tag>``.
 #. Skriptované nasazení z lokálního repozitáře (použito pro specifické účely, např. hotfix ve zdrojovém kódu, nezávisle na prostředí), `./scripts/git_prod_deploy.sh`
 #. Skriptované nasazení pro vývojové účely (specifický deployment pro vývojové účely na lokálním vývojovém prostředí)
 #. Manuální nasazení pomocí docker-compose souborů (specifické případy), ovládání přes docker-compose není v tomto manuálu vysvětleno a lze využít oficiální dokumentaci `Docker compose <https://docs.docker.com/compose/>`
@@ -53,14 +57,14 @@ V takových případech může docházet k neočekávaným chybám a konfliktům
       - Secrets
       - Použití
     * - Nasazení přes GitHub Actions
-      - ruční spuštění workflow ``.github/workflows/deployment.yml``
-      - GitHub Container Registry nebo Docker Hub
+      - Ruční spuštění ``.github/workflows/deployment.yml``
+      - GitHub Container Registry (výchozí) nebo Docker Hub
       - 8080
       - docker secrets
-      - Prostředí DEV a TEST
-    * - Skriptované z Docker-hub
-      - ``./scripts/prod_deploy.sh``
-      - Docker-hub
+      - DEV nebo TEST
+    * - Skriptované nasazení verzovaných obrazů
+      - ``./scripts/prod_deploy.sh -t <tag>`` nebo ``./scripts/prod_deploy.sh dockerhub -t <tag>``
+      - GitHub Container Registry (výchozí) nebo Docker Hub
       - 8080
       - docker secrets
       - Testovací stanice ARUP
@@ -85,119 +89,75 @@ V takových případech může docházet k neočekávaným chybám a konfliktům
 
 
 ================================
-Automatické nasazení
+Nasazení přes GitHub Actions
 ================================
+Po zveřejnění obrazů spusťte workflow **Deployment to selected environment**
+(``.github/workflows/deployment.yml``). Zadejte tag vydání
+(``v1.2.3`` nebo ``1.2.3``), vyberte prostředí DEV nebo TEST a zvolte
+zdroj obrazů. Výchozí volby jsou TEST a GitHub Container Registry. Pro
+Docker Hub vyberte zdroj ``DockerHub``.
 
-Po publikování obrazů spusťte ručně workflow **Deployment to selected
-environment** (``.github/workflows/deployment.yml``). Vyberte prostředí ``DEV``
-nebo ``TEST`` a zdroj obrazů ``GitHub`` (GitHub Container Registry) nebo
-``DockerHub``. Verzi lze zadat jako ``1.2.3`` nebo ``v1.2.3``. Git používá tag
-``v1.2.3`` a obrazy používají tag ``1.2.3``.
+Před připojením VPN workflow ověří původ vydání. Tag musí být v historii
+větve ``main`` a obrazy webu, proxy i redis ve zvoleném registru musí mít
+atestaci původu z ``publish_images.yml`` na ``main``. Obojí splňují vydání od
+``1.2.1-beta3`` (16. 4. 2026); starší vydání byla sestavena z větve ``dev``
+a workflow je odmítne stejně jako tag ``v0.4.68``, který v historii ``main``
+není. Kontrolu nelze žádným vstupem obejít.
 
-Workflow se připojí k VPN, ověří dostupnost cílového serveru a přes SSH na něm
-spustí ``scripts/ci_deployment/deploy_server.sh`` z revize samotného workflow.
-Skript odloží změny ve sledovaných souborech, přepne repozitář na zvolený tag
-a zavolá ``scripts/prod_deploy.sh`` ze stejné revize jako wrapper. Tento postup zachová kontrolu připravenosti i při
-nasazení staršího tagu. Nasazovací skripty se berou z větve, ze které workflow
-spustíte, proto jej nespouštějte ze starší větve bez kontroly připravenosti.
+Workflow pak naváže VPN spojení, ověří dostupnost cílové stanice a připojí
+se přes SSH. Na stanici načte Git tagy, přepne pracovní kopii na
+vybraný tag vydání a z něj spustí ``scripts/ci_deployment/deploy_server.sh``.
+Aktuální verze tohoto skriptu předá zvolený zdroj a tag obrazu skriptu
+``scripts/prod_deploy.sh``, který nasadí danou verzi do Docker Swarm.
+Ověřené digesty obrazů předá workflow v proměnných ``AMCR_WEB_DIGEST``,
+``AMCR_PROXY_DIGEST`` a ``AMCR_REDIS_DIGEST``; ``scripts/prod_deploy.sh`` od
+této změny nasadí obrazy jako ``<obraz>:<tag>@<digest>``. Skripty starších
+vydání proměnné ignorují a stahují obrazy podle tagu.
+Poté wrapper ověří připravenost nasazeného stacku.
 
-Správce repozitáře nastaví GitHub Actions secrets ``VPN_CA_CRT``,
-``VPN_USER_CRT``, ``VPN_USER_KEY`` a ``VPN_SECRET_USERNAME_PASSWORD`` pro
-připojení k VPN. Každé prostředí má vlastní ``DEPLOYMENT_SERVER_<prostředí>``,
-``SSH_KNOWN_HOST_<prostředí>`` a ``SSH_PRIVATE_KEY_SERVER_<prostředí>``. Přípona
-je ``DEV`` nebo ``TEST``.
+Správce repozitáře nastavuje secrets nasazení v prostředích GitHub ``DEV``
+a ``TEST`` pod stejnými názvy; na úrovni repozitáře žádný secret nasazení není.
+``DEV`` nemá politiku větví ani schvalovatele, aby šly testy na DEV spustit
+z libovolné větve. ``TEST`` připouští jen běhy z větve ``main`` a vyžaduje
+schválení určeným nasazujícím, který smí schválit i vlastní běh; nasazení na
+TEST se proto spouští z ``main``.
 
-.. _deploy-web-readiness:
+* ``DEPLOYMENT_SERVER`` – adresa cílové stanice
+* ``SSH_KNOWN_HOST`` – ověřený záznam hostitele pro SSH
+* ``SSH_PRIVATE_KEY_SERVER`` – privátní klíč pro SSH připojení na cílovou stanici
+* ``VPN_CA_CRT`` – certifikát CA pro VPN
+* ``VPN_USER_CRT`` – certifikát uživatele pro VPN
+* ``VPN_USER_KEY`` – privátní klíč uživatele pro VPN
+* ``VPN_SECRET_USERNAME_PASSWORD`` – heslo pro VPN, které OpenVPN čte přes ``--askpass``
 
-Kontrola připravenosti webu
----------------------------
+Větve založené před přesunem secrets do prostředí čtou dřívější názvy s příponou
+``_DEV`` a ``_TEST``; pro ``Run tests`` je rebasujte na ``test``.
 
-Po nasazení wrapper čeká, až ``docker service ps`` ukáže úlohu služby
-``swarm_webamcr_web`` ve stavu ``Running``. Obraz úlohy musí odpovídat zvolenému
-tagu a zdroji, případně včetně digestu. Úlohu s healthcheckem převede Swarm do
-stavu ``Running`` až po výsledku ``healthy``, a to na kterémkoli uzlu. Kontrola
-proto předpokládá, že služba ``web`` má healthcheck definovaný; bez něj by byla
-úloha ``Running`` hned po spuštění. Spoléhá také na to, že ``prod_deploy.sh -x``
-předem odebere stack, takže nezůstávají úlohy předchozího nasazení.
-Teprve poté wrapper atomicky nahradí ``logs/last_deployment_tag.txt`` novým tagem.
-Výsledek kontroly zapisuje do ``logs/deployment_<čas>.log``.
-
-Kontrola vyžaduje GNU ``timeout`` na cílovém serveru a ověřuje jej před odebráním
-stacku. Jeden příkaz Docker během kontroly smí trvat nejvýše 10 s a nikdy déle,
-než zbývá do konce čekání. Neukončenému příkazu odešle po dvou sekundách také
-``KILL``.
-
-Po neúspěšném čekání wrapper vypíše na výstup i do logu nasazení poslední chyby
-Dockeru z průběhu kontroly a všechny úlohy služby ``web`` včetně ukončených
-s jejich uzlem, stavem a chybou. Tento závěrečný dotaz má vlastní limit 10 s,
-takže skript může skončit o několik sekund po vypršení limitu čekání.
-
-Workflow GitHub Actions limity nepředává, při nasazení přes něj tedy platí
-výchozí hodnoty. Jiné hodnoty lze nastavit jen proměnnými prostředí při ručním
-spuštění ``scripts/ci_deployment/deploy_server.sh`` na serveru.
-
-.. list-table:: Výchozí limity kontroly připravenosti
-   :header-rows: 1
-
-   * - Proměnná
-     - Výchozí hodnota
-     - Význam
-   * - ``WEB_HEALTH_TIMEOUT_SECONDS``
-     - 900 s
-     - Celkový čas vyhrazený kontrole.
-   * - ``WEB_HEALTH_INTERVAL_SECONDS``
-     - 5 s
-     - Pauza mezi pokusy.
-
-Chyba přípravy či nasazení nebo vyčerpání limitu čekání ukončí skript nenulovým
-kódem. Zachovaný poslední úspěšný tag slouží jako podklad pro ruční obnovu
-schválenou operátorem. Předchozí stack již mohl být odstraněn.
-
-Nasazení a testovací workflow sdílejí pro prostředí DEV frontu souběhu. Testovací
-nasazení zapisuje svůj stav do ``logs/last_test_deployment_tag.txt``, zatímco
-``last_deployment_tag.txt`` uchovává poslední úspěšný release.
-
-Selže-li při testovacím nasazení odebrání stacku, sestavení některého obrazu
-(například kvůli neplatné matici oprávnění) nebo nasazení stacku, skript
-``scripts/test_deploy.sh`` skončí nenulovým kódem a dříve sestavený obraz se
-nenasadí. Po takové chybě i po neúspěšném klonování testovací databáze skončí
-workflow ``Run tests`` chybou a testy se nespustí.
-
-===================================
-Skriptované nasazení z docker-hubu
-===================================
+=========================================
+Skriptované nasazení verzovaných obrazů
+=========================================
 Pro nasazování na testovací prostředí byl vytvořen automatizační skript `scripts/prod_deploy.sh`, který zjednodušuje nasazení, provádí logování celého průběhu do adresáře `logs/prod_deploy/`, aktualizaci docker obrazů, ověřování prostředí, a nasazení aplikace WebAMČR.
-Tento skript má několik možných parametrů, nápověda přístupná spuštěním příkazu ``./scripts/prod_deploy.sh -h.``. V základním módu se tento skript spouští
-bez jakéhokoliv volitelného parametru, tzn. ``./scripts/prod_deploy.sh``. Po úspěšném vykonání je aplikace WebAMČR dostupná na ip adrese dané stanice a portu **8080**.
+Skript ověří všechny argumenty před zahájením operací. Příkaz
+``./scripts/prod_deploy.sh -h`` zobrazí nápovědu i bez spuštěného Dockeru.
+Bez volby skript vypíše pokyny k použití. Pro nasazení zadejte tag
+obrazu bez úvodního ``v``. Příkaz ``./scripts/prod_deploy.sh -t 1.2.3``
+použije výchozí GitHub Container Registry a příkaz
+``./scripts/prod_deploy.sh dockerhub -t 1.2.3`` použije Docker Hub.
+Po úspěšném nasazení je WebAMČR dostupná na IP adrese stanice a portu **8080**.
 
-Skript pro nasazení z Docker Hubu do Docker Swarm podporuje několik parametrů, každý s určitým účelem a příkladem použití. Zde je seznam možných parametrů s popisem a příklady v češtině:
-
-Niže je přehled dostupných parametrů.
+Skript podporuje tyto volby.
 
 * `-h`: Zobrazení nápovědy.
    - **Použití**: `scripts/prod_deploy.sh -h`
 * `-x`: Odstranění celého Docker stacku, tedy všech službeb.
    - **Použití**: `scripts/prod_deploy.sh -x`
    - **Popis**: Použití tohoto parametru způsobí odstranění celého Docker stacku, což zahrnuje všechny běžící služby definované v Docker Compose souboru.
-* `-u <tag_name>`: Aktualizuje všechny služby novými verzeme images.
-   - **Příklad**: `scripts/prod_deploy.sh -u`
-   - **Popis**: Použitím tohoto parametru dojde k aktualizaci všech služeb.
+* `-u <tag_name>`: Aktualizuje webovou službu a proxy na zadanou verzi.
+   - **Příklad**: `scripts/prod_deploy.sh -u my-custom-tag`
 * `-t <tag_name>`: Umožňuje specifikovat konkrétní tag image pro nasazení.
    - **Příklad**: `scripts/prod_deploy.sh -t my-custom-tag`
    - **Popis**: Tento parametr se používa pro nasazení specifické verze nebo konfigurace obrazu.
-* `-i`: Zobrazí aktuální dostupné verze k nasazení.
-
-Při selhání příkazu ``docker stack rm`` pro existující stack vrátí volba ``-x``
-kód ``1``. Volba ``-t`` vrátí stejný kód při chybě vytvoření overlay sítě,
-stažení obrazu proxy či aplikace nebo nasazení proxy či aplikace příkazem
-``docker stack deploy``. Skript hlásí vytvoření sítě až po úspěšném dokončení
-příkazu. Při volání z ``deploy_server.sh`` tento kód ukončí nasazení před
-kontrolou připravenosti webu a zápisem tagu.
-
-Volba ``-u`` vrátí kód ``1``, pokud stack neexistuje, nelze jej zjistit nebo
-selže aktualizace služby ``web`` či ``proxy``. Selže-li až aktualizace služby
-``proxy``, služba ``web`` už je aktualizovaná. Neznámá volba nebo chybějící tag
-u ``-t`` a ``-u`` končí rovněž kódem ``1``.
+* `-i`: Zobrazí až deset tagů aplikace z Docker Hubu.
 
 .. important::
 
@@ -215,14 +175,17 @@ u ``-t`` a ``-u`` končí rovněž kódem ``1``.
 * postgresql_exporter - heslo k PostgreSQL databázi, která má být monitorována
 * postgresql_exporter_uri - adresa rozhraní databáze PostgreSQL, která má být monitorována
 
-**Souhrn:** ``./scripts/prod_deploy.sh``, docker swarm-mode, <ip_adresa_stanice:8080>, existující definice docker secrets.
+**Souhrn.** Pro Docker Swarm se zadanými secrets použijte
+``./scripts/prod_deploy.sh -t <tag>`` s výchozím zdrojem GitHub Container
+Registry nebo ``./scripts/prod_deploy.sh dockerhub -t <tag>`` pro Docker Hub.
+Aplikace poběží na portu **8080**.
 
 =============================================
 Skriptované nasazení z lokálního repozitáře
 =============================================
-V případech, kdy na docker-hubu nejsou k dispozici docker obrazy v požadované verzi (např. při hotfixech), je možno aktualizovat zdrojový kód přímo v lokální repozitáři a následně spustit automatizační skript `./logs/git_prod_deploy`, který se postará o vytvoření docker obrazů lokálně na základě zdrojových souborů lokálního repozitáře.
+V případech, kdy na docker-hubu nejsou k dispozici docker obrazy v požadované verzi (např. při hotfixech), je možno aktualizovat zdrojový kód přímo v lokální repozitáři a následně spustit automatizační skript `./scripts/git_prod_deploy.sh`, který se postará o vytvoření docker obrazů lokálně na základě zdrojových souborů lokálního repozitáře.
 Tento skript loguje průběh do souboru `logs/git_prod_deploy`, vytváří lokálně docker obrazy, jež jsou následně nasazeny pomocí docker-compose, tj. **NEPOUŽÍVÁ SE swarm-mode**. Aplikace WebAMČR je v tomto případě přístupná na portu **8081**.
-Základní spuštění probíhá bez jakéhokoliv volitelného parametru, tzn. ``./scripts/git_prod_deploy.sh``. Nápověda k dalším volbám je přístupná přes ``logs/git_prod_deploy.sh -h``.
+Základní spuštění probíhá bez jakéhokoliv volitelného parametru, tzn. ``./scripts/git_prod_deploy.sh``. Nápověda k dalším volbám je přístupná přes ``./scripts/git_prod_deploy.sh -h``.
 
 **Předpoklady**: existující a aktualizované soubory s tzv. secrets, které obsahují nezbytné autentizační a konfigurační údaje viz `git_docker-compose.yml`, kde se předpokládá existence těch souborů:
 
@@ -244,11 +207,7 @@ V případě lokálního nasazení na vývojové stanici, lze využít speciáln
 
 Info o volitelných parametrech automatizačního skriptu je dostupné přes ``./scripts/dev_deploy.sh -h``. Při tomto nasazení je možné také zprovoznit lokální instanci databáze (nebo ponechat připojení ke vzdálené databázi - nastavení dáno souborem na který se odkazuje secret db_conf), včetně jejího naplnění vzorovými daty z připraveného souboru .tar.
 Oproti ostatním typům nasazení je zde místo tzv. docker volumes využíváno propojení docker kontejneru se souborovým systémem (bind-mount), tzn. docker kontejner má přímo napojené soubory z lokálního repozitáře a jakákoliv jejich editace se ihned projeví v aplikaci bez nutnosti znovu vytvářet příslušné docker kontejnery.
-Ve vývojovém nasazení také běží navíc tři další služby:
-
-* db - lokální databáze postgresql
-* pgadmin - webový správce databáze postgresql
-* livereload - služba zajišťující aktualizace aplikace WebAMČR při změně souborů v lokálním repozitáři
+Které služby vývojové nasazení spouští a jak získává jejich obrazy, uvádí sloupec ``docker-compose-dev-local-db.yml`` v tabulce :ref:`sluzby-compose-souboru`.
 
 **Souhrh:** ``./scripts\dev_deploy.sh``, docker compose mode, <ip_adresa_stanice:8000>, existující soubory s definicí secrets, volitelně: soubor (.tar) s daty pro naplnění lokální databáze.
 
@@ -264,28 +223,123 @@ Manuální nasazení pomocí docker-compose souborů
 ================================================
 Při specifických způsobech nasazení, kdy výše uvedené automatizační skripty neodpovídají požadovanému scénáři, je možné využít existujících docker-compose souborů a celou akci provést manuálně.
 
-* `./docker-compose.yml` - obsahuje služby potřebné pro běh aplikace WebAMČR, (**nutnost existence systémové proměnné IMAGE_TAG, která definuje požadovanou verzi aplikace WebAMČR, která má být stažena z docker-hub repozitáře, tj. latest, nebo v0.3.0 apod.**)
- 
- * web - aplikace WebAMČR
- * sidecar - pomocná služba pro zálohování locale na lokální úložiště
- * redis - chachovací server
- * celery_worker - worker pro asynchronní úlohy
- * celery_beat - beat pro asynchronní úlohy
- * grafana - grafické prostředí pro monitorování
- * prometheus - monitorovací služba
- * logstash - logovací služba
- * elasticsearch - databáze pro logovací službu
- * kibana - grafické prostředí pro logovací službu
- * selenium - testovací služba
- 
-* `./docker-compose-proxy.yml` - obsahuje služby potřebné pro běh proxy serveru NGINX, port je nastaven na 8080, služby:
- 
- * proxy - proxy server NGINX
-
-* `./git_docker-compose.yml` - obsahuje stejné služby jako `./docker-compose.yml`, ale pro službu web využívá lokální build přes ``Dockerfile`` místo stažení obrazu z docker-hubu
-* `./git_docker-compose-proxy.yml` - obsahuje stejné služby jako `./docker-compose-proxy.yml`, ale pro službu proxy využívá lokální build přes ``proxy\Dockerfile`` a nastavuje port na 8081
+* `./docker-compose.yml` - obsahuje služby potřebné pro běh aplikace WebAMČR. **Obrazy vybírají proměnné prostředí** ``amcr_image`` pro služby web, celery_worker a celery_beat a ``redis_image`` pro službu redis, vždy s úplným názvem obrazu včetně registru a tagu, např. ``ghcr.io/arup-cas/aiscr-webamcr:<tag>``. Proměnná ``IMAGE_TAG`` obraz nevybírá, pouze předává verzi aplikace do kontejnerů web, celery_worker a celery_beat. Hodnoty pro GitHub Container Registry i Docker Hub nastavuje podporovaný skript ``scripts/prod_deploy.sh``.
+* `./docker-compose-proxy.yml` - obsahuje služby potřebné pro běh proxy serveru NGINX, port je nastaven na 8080, obraz vybírá proměnná prostředí ``proxy_image`` s úplným názvem obrazu včetně registru a tagu.
+* `./git_docker-compose.yml` - obsahuje služby potřebné pro běh aplikace WebAMČR z lokálního repozitáře, používá ho skript ``scripts/git_prod_deploy.sh``.
+* `./git_docker-compose-proxy.yml` - obsahuje služby potřebné pro běh proxy serveru NGINX z lokálního repozitáře a nastavuje port na 8081.
 * `./git_docker-compose.override.yml` - obsahuje alternativní secrets, samostatně nespustitelné, využívá se pouze nepřímo skrze rozhodovací strukturu v rámci skriptu `./scripts/git_prod_deploy.sh`
-  
+
+.. _sluzby-compose-souboru:
+
+Služby compose souborů
+----------------------
+
+Tabulka uvádí pro každý režim nasazení, které služby jeho compose soubory spouštějí a zda obraz služby stahují, nebo sestavují lokálně. Generuje ji ``docs/generate_module_docs.py`` z compose souborů; popisy služeb jsou v ``docs/compose_services_meta.yaml``.
+
+.. BEGIN GENERATED COMPOSE SERVICES
+
+Obrazy jsou uvedeny bez tagu a digestu; jejich verze uvádí :doc:`/12_zavislosti/docker_images`.
+
+.. list-table:: Služby podle režimu nasazení
+   :header-rows: 1
+
+   * - Služba
+     - Popis
+     - ``docker-compose.yml`` + ``docker-compose-proxy.yml``
+     - ``git_docker-compose.yml`` + ``git_docker-compose-proxy.yml``
+     - ``docker-compose-dev-local-db.yml``
+   * - ``web``
+     - Aplikace WebAMČR.
+     - obraz ``${amcr_image}``
+     - build ``Dockerfile``
+     - build ``Dockerfile-DEV``
+   * - ``sidecar``
+     - Každou minutu kopíruje runtime překlady (``locale``) do zálohy na hostiteli.
+     - obraz ``eeacms/rsync``
+     - —
+     - —
+   * - ``redis``
+     - Redis: cache aplikace a broker úloh Celery.
+     - obraz ``${redis_image}``
+     - build ``redis/Dockerfile``
+     - build ``redis/Dockerfile``
+   * - ``redis-exporter``
+     - Exportuje metriky Redisu pro Prometheus.
+     - obraz ``oliver006/redis_exporter``
+     - obraz ``oliver006/redis_exporter``
+     - —
+   * - ``celery_worker``
+     - Worker Celery pro asynchronní úlohy.
+     - obraz ``${amcr_image}``
+     - build ``Dockerfile-DEV``
+     - build ``Dockerfile-DEV``
+   * - ``celery_beat``
+     - Plánovač periodických úloh Celery.
+     - obraz ``${amcr_image}``
+     - build ``Dockerfile-DEV``
+     - build ``Dockerfile-DEV``
+   * - ``celery_exporter``
+     - Exportuje metriky Celery pro Prometheus.
+     - obraz ``danihodovic/celery-exporter``
+     - obraz ``danihodovic/celery-exporter``
+     - —
+   * - ``grafana``
+     - Grafické prostředí pro monitorování.
+     - obraz ``grafana/grafana-enterprise``
+     - obraz ``grafana/grafana-enterprise``
+     - —
+   * - ``prometheus``
+     - Sběr a ukládání metrik pro monitorování.
+     - obraz ``prom/prometheus``
+     - obraz ``prom/prometheus``
+     - —
+   * - ``logstash``
+     - Zpracovává logy aplikace a zapisuje je do Elasticsearch.
+     - obraz ``docker.elastic.co/logstash/logstash``
+     - obraz ``docker.elastic.co/logstash/logstash``
+     - —
+   * - ``elasticsearch``
+     - Úložiště logů.
+     - obraz ``docker.elastic.co/elasticsearch/elasticsearch``
+     - obraz ``docker.elastic.co/elasticsearch/elasticsearch``
+     - —
+   * - ``kibana``
+     - Grafické prostředí pro prohlížení logů.
+     - obraz ``docker.elastic.co/kibana/kibana``
+     - obraz ``docker.elastic.co/kibana/kibana``
+     - —
+   * - ``selenium``
+     - Prohlížeč Chromium pro Selenium testy.
+     - obraz ``selenium/standalone-chromium``
+     - obraz ``selenium/standalone-chromium``
+     - —
+   * - ``cadvisor``
+     - Metriky využití prostředků kontejnerů pro monitorování.
+     - obraz ``gcr.io/cadvisor/cadvisor``
+     - —
+     - —
+   * - ``postgresql_exporter``
+     - Exportuje metriky databáze PostgreSQL pro Prometheus.
+     - obraz ``prometheuscommunity/postgres-exporter``
+     - —
+     - —
+   * - ``proxy``
+     - Reverzní proxy NGINX před aplikací.
+     - obraz ``${proxy_image}``
+     - build ``proxy/Dockerfile``
+     - —
+   * - ``db``
+     - Lokální databáze PostgreSQL s rozšířením PostGIS.
+     - —
+     - obraz ``postgis/postgis``
+     - build ``Dockerfile-DB``
+   * - ``livereload``
+     - Obnoví aplikaci v prohlížeči při změně souborů v lokálním repozitáři.
+     - —
+     - —
+     - build ``Dockerfile-DEV``
+
+.. END GENERATED COMPOSE SERVICES
 
 ======================================
 Kontrola stavu aplikačních kontejnerů

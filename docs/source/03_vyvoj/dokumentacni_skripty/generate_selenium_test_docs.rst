@@ -3,40 +3,57 @@ Skript generate_selenium_test_docs
 
 Dokumentace skriptu ``docs/generate_selenium_test_docs.py``.
 
+.. py:currentmodule:: docs.generate_selenium_test_docs
+
 Přehled modulu
 --------------
 
 Generátor dokumentace Selenium testů z Google‑style docstringů.
 
 Pravidla:
+
 - Každá testovací metoda Selenium (funkce začínající na `test_`) musí mít docstring.
+- Číslo v názvu metody a první větě docstringu musí označovat stejné kladné celé číslo.
 - Docstring musí obsahovat alespoň sekce `Steps:` a `Expected:` (neprázdné).
 - Testy se grupují podle Django appky (adresář před `/tests/`) a řadí podle čísla testu.
 - Výstup do RST:
-(A) Přehledová tabulka s odkazy na jednotlivé testy (bez sloupce „popis“ – popis je v tooltipu),
-(B) detailní textová dokumentace ke každému testu.
+
+  (A) Přehledová tabulka s odkazy na jednotlivé testy (bez sloupce „popis“ – popis je v tooltipu),
+  (B) detailní textová dokumentace ke každému testu.
 
 Přehledová tabulka:
+
 - Test č.
 - Modul
 - Uživ. role (pokud je rolí více, každá se vypíše na vlastní řádek)
 - Název (odkaz; krátký popis se zobrazí po najetí myší)
 
-Doporučený formát docstringu (Google‑style):
+Doporučený formát docstringu (Google‑style)::
 
+    def test_001_neco(self):
+        """Test 001 Krátký název scénáře.
 
-**def test_001_neco(self):**
+        Krátký popis (volitelné) – text mezi názvem a první sekcí se používá jako tooltip v přehledu.
 
-- Uživatel je přihlášen.
-- Libovolná data, která pomůžou test reprodukovat.
-1. Udělej toto
-2. Udělej tamto
-- Něco se stane
+        Role:
+            Archeolog, Archivář
 
-**Poznámky:**
+        Preconditions:
+            - Uživatel je přihlášen.
 
-- Volitelné poznámky
-"""
+        TestData:
+            - Libovolná data, která pomůžou test reprodukovat.
+
+        Steps:
+            1. Udělej toto
+            2. Udělej tamto
+
+        Expected:
+            - Něco se stane
+
+        Notes:
+            - Volitelné poznámky
+        """
 
 Třídy
 ------
@@ -81,17 +98,14 @@ Funkce
 
 .. py:function:: _iter_test_files(root)
 
-   Vyhledá Python soubory se Selenium testy v repozitáři.
+   Ověří soubory Selenium testů vůči sdílenému seznamu DEV.
 
-   Hledá `test_selenium.py` a `test_selenium_*.py` (např. `test_selenium_distribuce.py`)
-   v adresářích obsahujících segment `tests`.
+   Git vyhledá sledované soubory v adresářích ``tests`` pod ``webclient/``.
+   V exportu bez Gitu se soubory vyhledají přímo ve zdrojovém stromu.
 
-   Primárně se ptá gitu (`git ls-files`), který zná jen sledované soubory a
-   odpoví okamžitě. Když git selže (skript běží mimo git repozitář), spadne se
-   na rekurzivní procházení (`rglob`).
-
-   :param root: Parametr ``root`` slouží jako vstup pro hledání souborů.
-   :return: Vrací hodnotu typu ``List[Path]`` (výsledek volání ``sorted()``).
+   :param root: Kořen repozitáře.
+   :return: Seřazené cesty k modulům ze seznamu DEV.
+   :raises ValueError: Pokud soubor ze seznamu chybí nebo nalezený soubor není v seznamu.
 
 .. py:function:: _git_tracked_test_files(root)
 
@@ -131,15 +145,6 @@ Funkce
    :param file_path: Parametr ``file_path`` pracuje se s atributy ``relative_to``.
    :return: Vrací hodnotu typu ``str`` (výsledek volání ``join()``).
 
-.. py:function:: _extract_test_no(name)
-
-   Vytáhne číslo testu z názvu funkce `test_###_...`.
-
-   Vrací int (např. 24) nebo None, pokud název neodpovídá vzoru.
-
-   :param name: Parametr ``name`` předává se do volání ``match()``.
-   :return: Vrací hodnotu typu ``Optional[int]`` (hodnotu podle větve zpracování).
-
 .. py:function:: _split_summary_and_rest(doc)
 
    Rozdělí docstring na první řádek (summary) a zbytek.
@@ -165,10 +170,9 @@ Funkce
 
 .. py:function:: _summary_title_or_error(summary, test_no, origin)
 
-   Vrátí 'čistý' title bez 'Test XXX'.
+   Vrátí název scénáře bez úvodního ``Test <číslo>``.
 
-   Současně validuje, že summary začíná 'Test XXX' a že XXX odpovídá
-   test_no (pokud je známé).
+   Ověří, že číslo v první větě docstringu odpovídá číslu metody.
 
    :param summary: Parametr ``summary`` předává se do volání ``match()``.
    :param test_no: Parametr ``test_no`` předává se do volání ``ValueError()``, ovlivňuje větvení podmínek.
@@ -192,7 +196,7 @@ Funkce
    Kontroluje:
    - existenci docstringu,
    - existenci summary,
-   - že summary začíná `Test XXX ...` a číslo sedí s názvem funkce,
+   - kladné číslo v názvu metody a jeho shodu s číslem v summary,
    - povinné sekce `Steps:` a `Expected:`.
 
    Vrací seznam chybových hlášek.
@@ -311,6 +315,6 @@ Funkce
    Návratové kódy:
    - 0: vše OK a bez změn,
    - 1: chyba validace nebo došlo k přegenerování souboru (je třeba `git add`),
-   - 2: zásadní problém (nenalezeny soubory).
+   - 2: prázdný seznam modulů Selenium testů (defenzivní stav).
 
    :return: Návratový kód procesu generování dokumentace selenium testů.

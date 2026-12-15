@@ -3,6 +3,8 @@ CORE storage
 
 Modul storage.
 
+.. py:currentmodule:: core.storage
+
 Třídy
 ------
 

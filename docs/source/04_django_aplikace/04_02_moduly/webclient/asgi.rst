@@ -3,6 +3,8 @@ WEBCLIENT asgi
 
 Modul asgi.
 
+.. py:currentmodule:: webclient.asgi
+
 Přehled modulu
 --------------
 

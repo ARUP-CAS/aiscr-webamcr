@@ -3,6 +3,8 @@ CORE coordTransform
 
 Modul coordTransform.
 
+.. py:currentmodule:: core.coordTransform
+
 Funkce
 ------
 

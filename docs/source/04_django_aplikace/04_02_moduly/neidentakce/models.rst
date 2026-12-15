@@ -3,6 +3,8 @@ NEIDENTAKCE modely
 
 Definice modelů.
 
+.. py:currentmodule:: neidentakce.models
+
 Třídy
 ------
 

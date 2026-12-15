@@ -19,7 +19,6 @@
             enctype="multipart/form-data">
     {% endif %}
       {% csrf_token %}
-      <input type="hidden" name="source-url" value={{request.path}}>
       <div class="fallback">
         <input name="file" type="file" multiple/>
       </div>

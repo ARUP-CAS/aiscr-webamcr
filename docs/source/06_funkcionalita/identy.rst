@@ -94,6 +94,22 @@ Následující tabulka ukazuje obsahuje přehled používaných indentifikátor�
      - ``User``
      - ``(U)-\d{6}``
 
+Územní příslušnost
+==================
+
+Územní příslušnost určuje, který ústav za záznam odpovídá. Odvozuje se pouze z úvodního segmentu
+``ident_cely``:
+
+* Čechy: identifikátor začíná ``C-`` nebo ``X-C-``
+* Morava a Slezsko: identifikátor začíná ``M-`` nebo ``X-M-``
+
+Pozdější výskyty těchto znaků se neberou v úvahu (``C-201912345M-TX-1`` patří pod Čechy). Nepřijímá se
+ani úvodní ``3D-`` (``3D-C-…``); záznam bez úvodního regionálního segmentu nepatří do žádné z oblastí.
+Pravidlo používají filtry územní příslušnosti ve výběrech dokumentů, projektů, samostatných nálezů,
+akcí a lokalit.
+
+* Kód: ``core.ident_cely.get_uzemni_prislusnost_q``
+
 Přidělování ident_cely
 =======================
 

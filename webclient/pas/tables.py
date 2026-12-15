@@ -142,14 +142,7 @@ class SamostatnyNalezTable(SearchTable):
         soubor = record.nahled_soubor
         if soubor is not None:
             soubor: Soubor
-            thumbnail_url = reverse(
-                "core:download_thumbnail",
-                args=(
-                    "pas",
-                    record.ident_cely,
-                    soubor.id,
-                ),
-            )
+            thumbnail_url = soubor.thumbnail_url("pas", record.ident_cely)
             thumbnail_large_url = reverse(
                 "core:download_thumbnail_large",
                 args=(

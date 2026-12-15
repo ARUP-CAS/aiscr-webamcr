@@ -3,6 +3,8 @@ ARCH_Z modely
 
 Definice modelů.
 
+.. py:currentmodule:: arch_z.models
+
 Třídy
 ------
 
@@ -155,12 +157,6 @@ Třídy
       Vrátí původní hodnotu přístupnosti záznamu.
 
       :return: Vrací atribut objektu.
-
-   .. py:method:: initial_pristupnost()
-
-      Nastaví interně uloženou původní hodnotu přístupnosti.
-
-      :param value: Nová hodnota původní přístupnosti.
 
    .. py:method:: save()
 

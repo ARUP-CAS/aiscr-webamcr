@@ -3,6 +3,8 @@ DOKUMENT modely
 
 Definice modelů.
 
+.. py:currentmodule:: dokument.models
+
 Třídy
 ------
 

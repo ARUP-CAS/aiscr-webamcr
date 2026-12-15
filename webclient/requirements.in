@@ -1,7 +1,7 @@
 # Produkční (runtime) závislosti aplikace.
 # Autorský soubor: po úpravě spusťte scripts/compile_requirements.sh,
 # který vygeneruje requirements.txt s úplnými tranzitivními piny.
-Django==6.0.10
+Django==6.0.11
 asgiref==3.13.0
 psycopg2-binary==2.9.13
 simplejson==4.3.0
@@ -20,7 +20,7 @@ django-rosetta==0.10.4
 django-auto-logout==0.5.1
 reportlab==5.1.0
 PyRTF3==0.47.5
-pypdf==6.21.4
+pypdf==7.1.1
 Pillow==13.0.0
 piexif==1.1.3
 beautifulsoup4==4.15.0
@@ -33,20 +33,20 @@ django-celery-results==2.6.0
 django-prometheus==2.5.0
 python-logstash==0.4.8
 djangorestframework==3.18.3
-lxml==6.1.3
+lxml==6.2.1
 python-magic==0.4.27
-pdf2image==1.17.0
-phonenumbers==9.0.43
+pdf2image==1.17.1
+phonenumbers==9.0.45
 py7zr==1.1.4
 rarfile==4.5
 django-cacheops==7.2
 django-model-utils==5.0.0
-pandas==3.1.1
+pandas==3.1.2
 tablib[all]==3.10.0
 django-object-actions==5.1.2
 uWSGI==2.0.31
 requests==2.34.2
-httpx==0.28.1
+httpx==0.29.0
 polib==1.2.0
 pytz==2026.6
 python-dateutil==4.0.0

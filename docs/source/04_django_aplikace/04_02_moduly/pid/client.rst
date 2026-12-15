@@ -3,6 +3,8 @@ PID client
 
 Modul client.
 
+.. py:currentmodule:: pid.client
+
 Přehled modulu
 --------------
 

@@ -3,6 +3,8 @@ ADB views
 
 Definice views.
 
+.. py:currentmodule:: adb.views
+
 Funkce
 ------
 

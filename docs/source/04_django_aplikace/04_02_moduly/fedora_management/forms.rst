@@ -3,6 +3,8 @@ FEDORA_MANAGEMENT formuláře
 
 Definice formulářů.
 
+.. py:currentmodule:: fedora_management.forms
+
 Třídy
 ------
 

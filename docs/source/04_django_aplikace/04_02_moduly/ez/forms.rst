@@ -3,6 +3,8 @@ EZ formuláře
 
 Definice formulářů.
 
+.. py:currentmodule:: ez.forms
+
 Třídy
 ------
 

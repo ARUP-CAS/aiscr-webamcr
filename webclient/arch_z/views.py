@@ -959,6 +959,7 @@ def archivovat(request, ident_cely):
         )
     if request.method == "POST":
         fedora_transaction = az.create_transaction(request.user, get_message(az, "USPESNE_ARCHIVOVANA"))
+        old_ident = az.ident_cely
         try:
             az.set_archivovany(request.user)
 
@@ -983,10 +984,26 @@ def archivovat(request, ident_cely):
             return JsonResponse({"redirect": az.get_absolute_url()})
         except (DoiWriteError, FedoraError) as err:
             logger.info("arch_z.views.archivovat.post_error", extra={"error": err, "ident_cely": az.ident_cely})
-            transaction.set_rollback(True)
-            if isinstance(err, FedoraError):
-                az.igsn_lokalita_hide(False)
-            fedora_transaction.rollback_transaction()
+            try:
+                # Skrytí platí i pro ``DoiWriteError``: IGSN lokality mohla být publikována dřív, než selhala
+                # aktualizace DOI připojeného dokumentu. Pokud se publikace nezdařila, je skrytí bez efektu.
+                try:
+                    az.igsn_lokalita_hide(False)
+                except DoiWriteError as hide_err:
+                    # Kompenzace je best-effort: při výpadku DataCite (``DoiConnectionError``) nesmí skrytí
+                    # přebít původní chybu a vrátit uživateli HTTP 500 místo přesměrování s hláškou.
+                    logger.warning(
+                        "arch_z.views.archivovat.igsn_hide_failed",
+                        extra={"error": hide_err, "ident_cely": old_ident},
+                        exc_info=True,
+                    )
+            finally:
+                # Výsledek transakce se do Redis ukládá pod identifikátorem záznamu; po odrolování DB platí
+                # původní identifikátor, na který míří přesměrování a pod kterým hlášku načte middleware.
+                # Fedora transakce se odroluje i při selhání kompenzace (např. ``DoiConnectionError``).
+                az.ident_cely = old_ident
+                fedora_transaction.rollback_transaction()
+                transaction.set_rollback(True)
         return JsonResponse({"redirect": az.get_absolute_url()})
     else:
         warnings, docs_warings = az.check_pred_archivaci()
@@ -1062,60 +1079,66 @@ def vratit(request, ident_cely):
             fedora_transaction = az.create_transaction(request.user)
             stav_initial = az.stav
             try:
-                if az.stav == AZ_STAV_ODESLANY:
-                    formset = DokumentFormSet(request.POST)
-                    if formset.is_valid():
+                with transaction.atomic():
+                    if az.stav == AZ_STAV_ODESLANY:
+                        formset = DokumentFormSet(request.POST)
+                        if formset.is_valid():
+                            for form_row in formset:
+                                dokument_ident_cely = form_row.cleaned_data["ident_cely"]
+                                dokument = Dokument.objects.get(ident_cely=dokument_ident_cely)
+                                dokument.active_transaction = fedora_transaction
+                                if dokument.stav != D_STAV_ODESLANY:
+                                    messages.add_message(request, messages.ERROR, PRISTUP_ZAKAZAN)
+                                    raise PermissionDenied
+                                if check_stav_changed(request, dokument):
+                                    raise StateChangedError
+                                form_row.duvod = form_row.cleaned_data["reason"]  # type: ignore[attr-defined]
+                                form_row.dokument = dokument  # type: ignore[attr-defined]
+                                form_row.before_save_state = dokument.stav  # type: ignore[attr-defined]
+                                dokument.set_vraceny(request.user, dokument.stav - 1, form_row.duvod)
+                                dokument.save()
+                    if stav_initial == AZ_STAV_ARCHIVOVANY:
+                        az.igsn_lokalita_hide()
+                    duvod = form.cleaned_data["reason"]
+                    projekt = None
+                    if az.typ_zaznamu == ArcheologickyZaznam.TYP_ZAZNAMU_AKCE:
+                        projekt = az.akce.projekt
+                    # BR-A-3
+                    if az.stav == AZ_STAV_ODESLANY and projekt is not None:
+                        # Vrátit také projekt ze stavů P6 nebo P5 do P4.
+                        projekt.active_transaction = fedora_transaction
+                        projekt_stav = projekt.stav
+                        logger.debug(
+                            "arch_z.views.vratit.valid", extra={"ident_cely": ident_cely, "stav": projekt.stav}
+                        )
+                        if projekt_stav == PROJEKT_STAV_UZAVRENY:
+                            projekt.set_vracen(request.user, projekt_stav - 1, "Automatické vrácení projektu")
+                            projekt.save()
+                        if projekt_stav == PROJEKT_STAV_ARCHIVOVANY:
+                            projekt.set_vracen(request.user, projekt_stav - 1, "Automatické vrácení projektu")
+                            projekt.save()
+                            projekt.set_vracen(request.user, projekt_stav - 2, "Automatické vrácení projektu")
+                            projekt.save()
+                    before_save_state = az.stav
+                    az.set_vraceny(request.user, az.stav - 1, duvod)
+                    az.close_active_transaction_when_finished = True
+                    az.save()
+                    if before_save_state == AZ_STAV_ODESLANY:
+                        Mailer.send_ev01(zaznam=az, reason=duvod)
                         for form_row in formset:
-                            dokument_ident_cely = form_row.cleaned_data["ident_cely"]
-                            dokument = Dokument.objects.get(ident_cely=dokument_ident_cely)
-                            dokument.active_transaction = fedora_transaction
-                            if dokument.stav != D_STAV_ODESLANY:
-                                messages.add_message(request, messages.ERROR, PRISTUP_ZAKAZAN)
-                                raise PermissionDenied
-                            if check_stav_changed(request, dokument):
-                                raise StateChangedError
-                            form_row.duvod = form_row.cleaned_data["reason"]  # type: ignore[attr-defined]
-                            form_row.dokument = dokument  # type: ignore[attr-defined]
-                            form_row.before_save_state = dokument.stav  # type: ignore[attr-defined]
-                            dokument.set_vraceny(request.user, dokument.stav - 1, form_row.duvod)
-                            dokument.save()
-                if stav_initial == AZ_STAV_ARCHIVOVANY:
-                    az.igsn_lokalita_hide()
-                duvod = form.cleaned_data["reason"]
-                projekt = None
-                if az.typ_zaznamu == ArcheologickyZaznam.TYP_ZAZNAMU_AKCE:
-                    projekt = az.akce.projekt
-                # BR-A-3
-                if az.stav == AZ_STAV_ODESLANY and projekt is not None:
-                    # Vrátit také projekt ze stavů P6 nebo P5 do P4.
-                    projekt.active_transaction = fedora_transaction
-                    projekt_stav = projekt.stav
-                    logger.debug("arch_z.views.vratit.valid", extra={"ident_cely": ident_cely, "stav": projekt.stav})
-                    if projekt_stav == PROJEKT_STAV_UZAVRENY:
-                        projekt.set_vracen(request.user, projekt_stav - 1, "Automatické vrácení projektu")
-                        projekt.save()
-                    if projekt_stav == PROJEKT_STAV_ARCHIVOVANY:
-                        projekt.set_vracen(request.user, projekt_stav - 1, "Automatické vrácení projektu")
-                        projekt.save()
-                        projekt.set_vracen(request.user, projekt_stav - 2, "Automatické vrácení projektu")
-                        projekt.save()
-                before_save_state = az.stav
-                az.set_vraceny(request.user, az.stav - 1, duvod)
-                az.close_active_transaction_when_finished = True
-                az.save()
-                if before_save_state == AZ_STAV_ODESLANY:
-                    Mailer.send_ev01(zaznam=az, reason=duvod)
-                    for form_row in formset:
-                        if form_row.before_save_state == D_STAV_ODESLANY:
-                            Mailer.send_ek02(document=form_row.dokument, reason=form_row.duvod)
-                fedora_transaction.success_message = get_message(az, "USPESNE_VRACENA")
-                return JsonResponse({"redirect": az.get_absolute_url()})
+                            if form_row.before_save_state == D_STAV_ODESLANY:
+                                Mailer.send_ek02(document=form_row.dokument, reason=form_row.duvod)
+                    fedora_transaction.success_message = get_message(az, "USPESNE_VRACENA")
+                    return JsonResponse({"redirect": az.get_absolute_url()})
             except Exception as err:
                 logger.info("arch_z.views.vratit.post_error", extra={"error": err, "ident_cely": az.ident_cely})
-                transaction.set_rollback(True)
                 fedora_transaction.rollback_transaction()
                 if isinstance(err, FedoraError):
+                    # Savepoint z ``atomic()`` je odrolovaný, záznam v paměti ale nese stav změněný před chybou
+                    # (``set_vraceny``). Publikace serializuje z DB a musí proběhnout před ``set_rollback(True)``.
+                    az.refresh_from_db()
                     az.igsn_lokalita_publish(check_status=False)
+                transaction.set_rollback(True)
             return JsonResponse({"redirect": az.get_absolute_url()})
         else:
             logger.debug("arch_z.views.vratit.not_valid", extra={"error": hodnota_pro_log(form.errors)})
@@ -1404,10 +1427,11 @@ def smazat(request, ident_cely):
             )
         except (DoiWriteError, FedoraError) as err:
             logger.debug("arch_z.views.smazat.error", extra={"ident_cely": ident_cely, "error": err})
-            transaction.set_rollback(True)
             fedora_transaction.rollback_transaction()
             if isinstance(err, FedoraError):
+                # Obnova IGSN čte z DB, proto musí proběhnout před ``set_rollback(True)``.
                 az.igsn_lokalita_update(False, True)
+            transaction.set_rollback(True)
             return JsonResponse({"redirect": az.get_absolute_url()})
     else:
         form_check = CheckStavNotChangedForm(initial={"old_stav": az.stav})
@@ -1840,6 +1864,7 @@ class AkceListView(SearchListView):
         sort_params = self._get_sort_params()
         sort_params = [self.rename_field_for_ordering(x) for x in sort_params]
         qs = super().get_queryset()
+        sort_params = self.filter_valid_sort_params(qs, sort_params)
         qs = qs.order_by(*sort_params)
         qs = qs.distinct("pk", *sort_params)
         qs = qs.select_related(

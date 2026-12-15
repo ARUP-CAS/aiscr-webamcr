@@ -23,9 +23,9 @@ class Command(BaseCommand):
 
     Příklady použití::
 
-    python manage.py update_pristupnost_snapshot
-    python manage.py update_pristupnost_snapshot --batch-size 200
-    python manage.py update_pristupnost_snapshot --batch-size 50
+        python manage.py update_pristupnost_snapshot
+        python manage.py update_pristupnost_snapshot --batch-size 200
+        python manage.py update_pristupnost_snapshot --batch-size 50
     """
 
     help = _("core.management.commands.update_pristupnost_snapshot.Command.help")

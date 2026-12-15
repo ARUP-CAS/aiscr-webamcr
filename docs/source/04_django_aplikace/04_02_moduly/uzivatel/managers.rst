@@ -3,6 +3,8 @@ UZIVATEL managers
 
 Definice manažerů.
 
+.. py:currentmodule:: uzivatel.managers
+
 Třídy
 ------
 

@@ -3,6 +3,8 @@ NALEZ views
 
 Definice views.
 
+.. py:currentmodule:: nalez.views
+
 Funkce
 ------
 

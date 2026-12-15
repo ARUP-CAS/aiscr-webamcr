@@ -3,6 +3,8 @@ CORE repository_connector
 
 Modul repository_connector.
 
+.. py:currentmodule:: core.repository_connector
+
 Třídy
 ------
 
@@ -277,8 +279,8 @@ Třídy
               chybou a ``_is_resource_gone`` potvrdí, že soubor už ve Fedoře není.
       :raises FedoraError: Vyvolá se při jiné chybové odpovědi Fedory.
       :raises FedoraNoResponseError: Vyvolá se, pokud se požadavek nepodaří odeslat
-              nebo Fedora neodpoví v rámci timeoutu (``FEDORA_READ_TIMEOUT``, u obsahu souborů
-              ``FEDORA_CONTENT_READ_TIMEOUT``).
+              nebo Fedora neodpoví v rámci timeoutu (``FEDORA_READ_TIMEOUT``, mimo transakci
+              u GET ``FEDORA_GET_READ_TIMEOUT``, u obsahu souborů ``FEDORA_CONTENT_READ_TIMEOUT``).
 
    .. py:method:: _create_container()
 
@@ -310,6 +312,20 @@ Třídy
 
       :return: True pokud odkaz existuje, False pokud byl smazán.
       :raises FedoraNoResponseError: Vyvolá se, pokud repozitář nevrátí odpověď.
+
+   .. py:method:: _delete_stale_files()
+
+      Odstraní z obnoveného kontejneru soubory, které v něm zůstaly po předchozím záznamu.
+
+      Kontejner označený jako smazaný (smazání záznamu, přesun nálezu na jiný ident) si ponechává podkontejner
+      ``file`` se soubory původního záznamu, zatímco v databázi už žádné nejsou. Nový záznam se stejným identem
+      by je zdědil jako své. Každý potomek ``file`` se proto smaže (``DELETE``, tombstone se nepurguje; nové soubory
+      dostávají nové UUID, takže na tombstone nenarazí). Podkontejner ``file`` zůstává prázdný. Původní obsah
+      zůstává dostupný v dřívějších verzích záznamu (``fcr:versions``), protože ``record/<ident>`` je
+      ``ArchivalGroup``. Chybějící podkontejner (404, 410) se přeskočí.
+
+      :raises FedoraError: Pokud výpis podkontejneru ``file`` selže jinak než 404 nebo 410 (chyba spojení, 403, 5xx).
+          Staré soubory by jinak zůstaly a nový záznam by je zdědil; Fedora transakce se tak vrátí zpět.
 
    .. py:method:: _check_container()
 
@@ -1165,7 +1181,7 @@ Funkce
 
    :return: Nakonfigurovaná ``requests.Session`` instance.
 
-.. py:function:: _get_fedora_session()
+.. py:function:: _get_fedora_session(*, admin)
 
    Vrátí Fedora session pro aktuální vlákno a zadanou identitu.
 
@@ -1178,10 +1194,12 @@ Funkce
    :param admin: ``True`` pro identitu ``FEDORA_ADMIN_USER``, jinak ``FEDORA_USER``.
    :return: Session příslušná aktuálnímu vláknu a identitě.
 
-.. py:function:: _get_fedora_timeout(content)
+.. py:function:: _get_fedora_timeout(content, read_only)
 
    Vrátí timeout ``(connect, read)`` pro požadavek do Fedory.
 
    :param content: ``True`` pro přenos obsahu binárního souboru nebo commit transakce,
-       kde se použije ``FEDORA_CONTENT_READ_TIMEOUT``; jinak ``FEDORA_READ_TIMEOUT``.
+       kde se použije ``FEDORA_CONTENT_READ_TIMEOUT``.
+   :param read_only: ``True`` pro GET mimo transakci (čtení pro zobrazení nebo stažení),
+       kde se použije kratší ``FEDORA_GET_READ_TIMEOUT``. Jinak platí ``FEDORA_READ_TIMEOUT``.
    :return: Dvojice ``(connect, read)`` v sekundách pro parametr ``timeout`` knihovny ``requests``.

@@ -3,6 +3,8 @@ Skript copy_custom_html.py
 
 Automaticky generovaná dokumentace skriptu ``scripts/copy_custom_html.py``.
 
+.. py:currentmodule:: scripts.copy_custom_html
+
 Přehled modulu
 --------------
 

@@ -3,6 +3,8 @@ PROJEKT tables
 
 Modul tables.
 
+.. py:currentmodule:: projekt.tables
+
 Třídy
 ------
 

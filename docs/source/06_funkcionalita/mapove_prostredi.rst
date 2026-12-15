@@ -23,7 +23,7 @@ Sada testů a příkladů pro validaci geometrie
 ============================================
 
 Validace přesnosti zadaných bodů
--------------------------------
+--------------------------------
 
 - Pro geometrii S-JTSK je minimální vzdálenost mezi dvěma po sobě jdoucími body
   **0.11 m**.
@@ -42,7 +42,7 @@ Validace bodu
 .. TODO
 
 Validace linie
-~~~~~~~~~~~~~
+~~~~~~~~~~~~~~
 
 .. TODO
 
@@ -52,12 +52,12 @@ Validace polygonu
 .. TODO
 
 Validace multi-geometrií a kolekcí
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. TODO
 
 Rychlá kontrola validity v databázi
-==================================
+===================================
 
 Validace PIAN
 -------------

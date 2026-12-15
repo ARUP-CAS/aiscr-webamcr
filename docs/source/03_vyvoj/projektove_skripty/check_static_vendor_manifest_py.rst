@@ -3,6 +3,8 @@ Skript check_static_vendor_manifest.py
 
 Automaticky generovaná dokumentace skriptu ``scripts/check_static_vendor_manifest.py``.
 
+.. py:currentmodule:: scripts.check_static_vendor_manifest
+
 Přehled modulu
 --------------
 
@@ -15,7 +17,7 @@ Ověřuje, že:
 * každá cesta z manifestu existuje a patří jen jedné položce,
 * každý soubor pod ``webclient/static/vendor/`` je v manifestu,
 * žádný adresář pod ``webclient/static/vendor/`` se nejmenuje jako balíček z ``dependencies``
-v ``package.json`` (knihovna nesmí být zároveň z npm i vendorovaná),
+  v ``package.json`` (knihovna nesmí být zároveň z npm i vendorovaná),
 * relativní ``url(...)`` v CSS souborech z manifestu míří na existující soubor,
 * každý odkaz ``{% static 'vendor/...' %}`` v šablonách míří na soubor z manifestu.
 

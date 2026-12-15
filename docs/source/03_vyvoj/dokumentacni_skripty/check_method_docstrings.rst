@@ -3,6 +3,8 @@ Skript check_method_docstrings
 
 Dokumentace skriptu ``docs/check_method_docstrings.py``.
 
+.. py:currentmodule:: docs.check_method_docstrings
+
 Přehled modulu
 --------------
 

@@ -3,6 +3,8 @@ CORE distribution_names
 
 Modul distribution_names.
 
+.. py:currentmodule:: core.distribution_names
+
 Přehled modulu
 --------------
 
@@ -24,7 +26,7 @@ Funkce
    Jediné místo, kde se název distribuce normalizuje; volají ho jak validace importu,
    tak connector, aby obě vrstvy pracovaly se stejnou hodnotou.
 
-   :param name: Název distribuce z importu (např. `` /ocr/alto-xml/ ``).
+   :param name: Název distribuce z importu (např. ``" /ocr/alto-xml/ "``).
    :return: Normalizovaný název, případně prázdný řetězec.
 
 .. py:function:: is_reserved_distribution_name(name)

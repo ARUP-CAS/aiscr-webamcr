@@ -3,6 +3,8 @@ PID formuláře
 
 Definice formulářů.
 
+.. py:currentmodule:: pid.forms
+
 Třídy
 ------
 

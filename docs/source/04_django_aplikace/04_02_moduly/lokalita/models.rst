@@ -3,6 +3,8 @@ LOKALITA modely
 
 Definice modelů.
 
+.. py:currentmodule:: lokalita.models
+
 Třídy
 ------
 

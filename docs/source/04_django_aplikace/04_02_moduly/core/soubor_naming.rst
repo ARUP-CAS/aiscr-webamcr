@@ -3,6 +3,8 @@ CORE soubor_naming
 
 Modul soubor_naming.
 
+.. py:currentmodule:: core.soubor_naming
+
 Přehled modulu
 --------------
 

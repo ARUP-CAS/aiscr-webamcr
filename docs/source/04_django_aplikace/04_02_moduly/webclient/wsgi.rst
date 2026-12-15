@@ -3,6 +3,8 @@ WEBCLIENT wsgi
 
 Modul wsgi.
 
+.. py:currentmodule:: webclient.wsgi
+
 Přehled modulu
 --------------
 

@@ -168,6 +168,7 @@ class LokalitaFilterFormHelper(crispy_forms.helper.FormHelper):
                     Div("katastr", css_class="col-sm-6 col-lg-2"),
                     Div("okres", css_class="col-sm-6 col-lg-2"),
                     Div("kraj", css_class="col-sm-6 col-lg-2"),
+                    Div("oblast", css_class="col-sm-6 col-lg-2"),
                     Div("popisne_udaje", css_class="col-sm-6 col-lg-4"),
                     Div("pristupnost", css_class="col-sm-6 col-lg-2"),
                     css_class="row",

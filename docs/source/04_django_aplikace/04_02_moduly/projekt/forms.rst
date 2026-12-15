@@ -3,6 +3,8 @@ PROJEKT formuláře
 
 Definice formulářů.
 
+.. py:currentmodule:: projekt.forms
+
 Třídy
 ------
 

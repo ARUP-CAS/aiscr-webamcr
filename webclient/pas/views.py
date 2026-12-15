@@ -40,13 +40,19 @@ from core.message_constants import (
     SPOLUPRACI_NELZE_AKTIVOVAT,
     SPOLUPRACI_NELZE_DEAKTIVOVAT,
     ZADOST_O_SPOLUPRACI_VYTVORENA,
+    ZAZNAM_SE_NEPOVEDLO_EDITOVAT,
     ZAZNAM_SE_NEPOVEDLO_SMAZAT,
+    ZAZNAM_USPESNE_EDITOVAN,
     ZAZNAM_USPESNE_SMAZAN,
     ZAZNAM_USPESNE_VYTVOREN,
 )
 from core.models import Permissions as p
 from core.models import Soubor, check_permissions, soubor_nazev_razeni_klic
-from core.repository_connector import FedoraError, FedoraRepositoryConnector, FedoraTransaction
+from core.repository_connector import (
+    FedoraError,
+    FedoraRepositoryConnector,
+    FedoraTransaction,
+)
 from core.translation import format_message
 from core.utils import TwoQueryPaginator, get_cadastre_from_point, hodnota_pro_log
 from core.views import PermissionFilterMixin, SearchListView, check_stav_changed
@@ -55,7 +61,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.gis.geos import Point
 from django.core.exceptions import PermissionDenied
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -80,8 +86,9 @@ from pas.forms import (
     DeaktivovatSpolupraciForm,
     EditSpolupraceProjektyForm,
     PotvrditNalezForm,
+    PresunNalezForm,
 )
-from pas.models import SamostatnyNalez, UzivatelSpoluprace
+from pas.models import PresunNalezuNeniMozny, SamostatnyNalez, UzivatelSpoluprace, check_presun_permission
 from pas.tables import SamostatnyNalezTable, UzivatelSpolupraceTable
 from pid.exceptions import DoiConnectionError, DoiWriteError
 from projekt.models import Projekt
@@ -498,6 +505,9 @@ def edit_ulozeni(request, ident_cely):
     Funkce pohledu pro editaci uložení samostatného nálezu pomocí modalu.
 
     Pole ``predano_organizace`` je zobrazeno jako editovatelné; archeolog může zvolit cílovou organizaci (muzeum) nezávisle na organizaci projektu.
+    Při otevření modalu (GET) se prázdné pole předvyplní organizací projektu, pokud je tato organizace typu muzeum
+    (``SamostatnyNalez.navrh_predano_organizace()``), a pod polem se zobrazí upozornění. Předvyplnění nic
+    neukládá; uloží se až hodnota odeslaná formulářem (POST).
 
     :param request: Parametr ``request`` se předává do volání ``check_stav_changed()``, ``PotvrditNalezForm()``, pracuje se s atributy ``method``, ``POST``, ovlivňuje větvení podmínek, vstupuje do návratové hodnoty.
     :param ident_cely: Parametr ``ident_cely`` se předává do volání ``get_object_or_404()``, ``JsonResponse()``, vstupuje do návratové hodnoty.
@@ -536,6 +546,7 @@ def edit_ulozeni(request, ident_cely):
             predano_required=predano_required,
             initial={"old_stav": sn.stav},
             predano_hidden=False,
+            predano_prefill=True,
             prefix="edit-ulozeni",
         )
     context = {
@@ -578,19 +589,26 @@ def vratit(request, ident_cely):
             duvod = form.cleaned_data["reason"]
             fedora_transaction = sn.create_transaction(request.user, SAMOSTATNY_NALEZ_VRACEN)
             try:
-                if sn.stav == SN_ARCHIVOVANY:
-                    sn.igsn_hide()
-                sn.set_vracen(request.user, sn.stav - 1, duvod)
-                sn.close_active_transaction_when_finished = True
-                sn.save()
-                Mailer.send_en03_en04(samostatny_nalez=sn, reason=duvod)
-                return JsonResponse({"redirect": reverse("pas:detail", kwargs={"ident_cely": ident_cely})})
+                with transaction.atomic():
+                    if sn.stav == SN_ARCHIVOVANY:
+                        sn.igsn_hide()
+                    sn.set_vracen(request.user, sn.stav - 1, duvod)
+                    sn.close_active_transaction_when_finished = True
+                    sn.save()
+                    Mailer.send_en03_en04(samostatny_nalez=sn, reason=duvod)
+                    return JsonResponse({"redirect": reverse("pas:detail", kwargs={"ident_cely": ident_cely})})
             except (DoiWriteError, FedoraError) as err:
                 logger.info("pas.views.vratit.error", extra={"error": err})
-                transaction.set_rollback(True)
                 fedora_transaction.rollback_transaction()
                 if isinstance(err, FedoraError):
-                    sn.igsn_publish(False)
+                    # Savepoint z ``atomic()`` je odrolovaný, záznam v paměti ale nese stav změněný před chybou
+                    # (``set_vracen``). Publikace serializuje z DB a musí proběhnout před ``set_rollback(True)``.
+                    # ``igsn_publish`` stav nekontroluje a u nenalezeného záznamu by IGSN rovnou vytvořila a
+                    # zveřejnila; obnovuje se proto jen IGSN, které před vrácením skrýval ``igsn_hide``.
+                    sn.refresh_from_db()
+                    if sn.stav == SN_ARCHIVOVANY:
+                        sn.igsn_publish(False)
+                transaction.set_rollback(True)
             return JsonResponse({"redirect": reverse("pas:detail", kwargs={"ident_cely": ident_cely})})
         else:
             logger.info("pas.views.vratit.form_invalid", extra={"error": hodnota_pro_log(form.errors)})
@@ -676,7 +694,10 @@ def potvrdit(request, ident_cely):
     """
     Funkce pohledu pro potvrzení samostatného nálezu pomocí modalu.
 
-    Při potvrzení zobrazí formulář včetně pole ``predano_organizace``, které archeolog může vyplnit výběrem cílové organizace. Hodnota není odvozena od organizace projektu, ale uložena přímo z formuláře.
+    Při potvrzení zobrazí formulář včetně pole ``predano_organizace``, které archeolog může vyplnit výběrem cílové organizace.
+    Při otevření modalu (GET) se prázdné pole předvyplní organizací projektu, pokud je tato organizace typu muzeum
+    (``SamostatnyNalez.navrh_predano_organizace()``), a pod polem se zobrazí upozornění. Předvyplnění nic
+    neukládá; uloží se hodnota odeslaná formulářem (POST), kterou uživatel může před odesláním změnit.
 
     :param request: Parametr ``request`` se předává do volání ``add_message()``, ``check_stav_changed()``, pracuje se s atributy ``session``, ``method``, ovlivňuje větvení podmínek, vstupuje do návratové hodnoty.
     :param ident_cely: Parametr ``ident_cely`` se předává do volání ``get_object_or_404()``, ``JsonResponse()``, vstupuje do návratové hodnoty.
@@ -721,6 +742,7 @@ def potvrdit(request, ident_cely):
             initial={"old_stav": sn.stav},
             predano_hidden=False,
             predano_required=True,
+            predano_prefill=True,
             prefix="potvrdit",
         )
     context = {
@@ -776,10 +798,10 @@ def archivovat(request, ident_cely):
             return JsonResponse({"redirect": reverse("pas:detail", kwargs={"ident_cely": ident_cely})})
         except (DoiWriteError, FedoraError) as err:
             logger.info("pas.views.archivovat.error", extra={"error": err, "ident_cely": ident_cely})
-            transaction.set_rollback(True)
             fedora_transaction.rollback_transaction()
             if isinstance(err, FedoraError):
                 sn.igsn_hide(False)
+            transaction.set_rollback(True)
         return JsonResponse({"redirect": reverse("pas:detail", kwargs={"ident_cely": ident_cely})})
     else:
         # TODO: doplnit případné kontroly (warnings = sn.check_pred_archivaci()).
@@ -892,6 +914,7 @@ class SamostatnyNalezListView(SearchListView, PasPermissionFilterMixin):
         sort_params = self._get_sort_params()
         sort_params = [self.rename_field_for_ordering(x) for x in sort_params]
         qs = super().get_queryset()
+        sort_params = self.filter_valid_sort_params(qs, sort_params)
         qs = qs.order_by(*sort_params)
         qs = qs.distinct("pk", *sort_params)
         qs = (
@@ -962,6 +985,69 @@ class SamostatnyNalezListView(SearchListView, PasPermissionFilterMixin):
         )
 
         return self.check_filter_permission(qs)
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def presunout(request, ident_cely):
+    """
+    Funkce pohledu pro přesun samostatného nálezu do jiného projektu pomocí modalu.
+
+    Přístup má jen uživatel, který může nález editovat (bez ohledu na ``predano_organizace``). Nález dostane nový
+    ident podle cílového projektu, soubory a historie se zachovají, ve Fedoře vznikne nový kontejner
+    s ``dcterms:replaces`` a původní se označí jako smazaný (viz ``SamostatnyNalez.presun_do_projektu``).
+
+    :param request: Požadavek; používá se ``method``, ``POST`` a ``user``.
+    :param ident_cely: Ident přesouvaného samostatného nálezu.
+    :return: ``JsonResponse`` s adresou přesměrování po POST, jinak vykreslený modal s výběrem projektu.
+    :raises PermissionDenied: Pokud uživatel nemá oprávnění nález přesunout.
+    """
+    nalez: SamostatnyNalez = get_object_or_404(SamostatnyNalez, ident_cely=ident_cely)
+    if not check_presun_permission(request.user, nalez):
+        raise PermissionDenied()
+    detail_url = reverse("pas:detail", kwargs={"ident_cely": ident_cely})
+    if check_stav_changed(request, nalez):
+        return JsonResponse({"redirect": detail_url}, status=403)
+    if request.method == "POST":
+        form = PresunNalezForm(request.POST, user=request.user, nalez=nalez)
+        if form.is_valid():
+            novy_projekt = form.cleaned_data["projekt"]
+            fedora_transaction = nalez.create_transaction(request.user, ZAZNAM_USPESNE_EDITOVAN)
+            try:
+                # Savepoint: při chybě se změny v DB odrolují a nález zůstane v původním projektu.
+                with transaction.atomic():
+                    nalez.presun_do_projektu(novy_projekt, request.user, fedora_transaction)
+                return JsonResponse({"redirect": reverse("pas:detail", kwargs={"ident_cely": nalez.ident_cely})})
+            except MaximalIdentNumberError:
+                # Chyba nastane před jakýmkoli zápisem, otevřenou Fedora transakci je ale nutné zrušit.
+                messages.error(request, MAXIMUM_IDENT_DOSAZEN)
+                fedora_transaction.rollback_transaction()
+            except PresunNalezuNeniMozny:
+                # Nález už byl přesunut (souběh, dvojí odeslání): otevře se jeho aktuální detail.
+                messages.error(request, ZAZNAM_SE_NEPOVEDLO_EDITOVAT)
+                fedora_transaction.rollback_transaction()
+                return JsonResponse({"redirect": reverse("pas:detail", kwargs={"ident_cely": nalez.ident_cely})})
+            except (FedoraError, IntegrityError) as err:
+                logger.info("pas.views.presunout.error", extra={"error": err, "ident_cely": ident_cely})
+                messages.error(request, ZAZNAM_SE_NEPOVEDLO_EDITOVAT)
+                fedora_transaction.rollback_transaction()
+            except Exception:
+                fedora_transaction.rollback_transaction()
+                raise
+            return JsonResponse({"redirect": detail_url})
+        logger.info("pas.views.presunout.form_invalid", extra={"error": hodnota_pro_log(form.errors)})
+    else:
+        form = PresunNalezForm(user=request.user, nalez=nalez)
+    context = {
+        "object": nalez,
+        "object_identification": nalez.ident_cely,
+        "form": form,
+        "form_check": CheckStavNotChangedForm(initial={"old_stav": nalez.stav}),
+        "title": _("pas.views.presunout.title.text"),
+        "id_tag": "presunout-pas-form",
+        "button": _("pas.views.presunout.submitButton.text"),
+    }
+    return render(request, "core/transakce_modal.html", context)
 
 
 @login_required
@@ -1169,6 +1255,7 @@ class UzivatelSpolupraceListView(SearchListView):
                 "spolupracovnik__first_name",
                 "spolupracovnik__ident_cely",
             ]
+        sort_params = self.filter_valid_sort_params(qs, sort_params)
         qs = qs.order_by(*sort_params)
         qs = qs.distinct("pk", *sort_params)
         qs = qs.select_related(
@@ -1594,6 +1681,7 @@ def get_detail_template_shows(sn, user):
         "editovat": check_permissions(p.actionChoices.pas_edit, user, sn.ident_cely),
         "arch_links": show_arch_links,
         "smazat": check_permissions(p.actionChoices.pas_smazat, user, sn.ident_cely),
+        "presunout": check_presun_permission(user, sn),
         "ulozeni_edit": check_permissions(p.actionChoices.pas_ulozeni_edit, user, sn.ident_cely),
         "soubor_stahnout": check_permissions(p.actionChoices.soubor_stahnout_pas, user, sn.ident_cely),
         "soubor_nahled": check_permissions(p.actionChoices.soubor_nahled_pas, user, sn.ident_cely),

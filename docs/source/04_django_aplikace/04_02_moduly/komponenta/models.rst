@@ -3,6 +3,8 @@ KOMPONENTA modely
 
 Definice modelů.
 
+.. py:currentmodule:: komponenta.models
+
 Třídy
 ------
 

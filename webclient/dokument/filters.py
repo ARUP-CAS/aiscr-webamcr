@@ -1,11 +1,10 @@
 import logging
-import operator
-from functools import reduce
 
 import crispy_forms
 from core.constants import DOKUMENT_RELATION_TYPE, ROLE_ADMIN_ID, ROLE_ARCHIVAR_ID, ZMENA_KATASTRU
 from core.filters import GeomIntersectsFilterMixin
 from core.forms import SelectMultipleSeparator
+from core.ident_cely import get_uzemni_prislusnost_q
 from core.models import Soubor
 from core.widgets import AutocompleteModelSelect2Multiple
 from crispy_forms.layout import HTML, Div, Layout
@@ -1040,16 +1039,17 @@ class DokumentFilter(Model3DFilter):
 
     def filter_uzemni_prislusnost(self, queryset, name, value):
         """
-        Filtruje dokumenty podle územní příslušnosti.
+        Filtruje dokumenty podle územní příslušnosti určené úvodním segmentem identifikátoru.
 
         :param queryset: QuerySet dokumentů k filtrování.
         :param name: Jméno pole pro filtrování.
-        :param value: Hodnota pro filtrování.
-        :return: Filtrovaný QuerySet.
+        :param value: Vybrané hodnoty ``C-`` a ``M-``.
+        :return: Dokumenty kterékoli z vybraných oblastí; bez výběru nezměněný QuerySet.
         """
         logger.debug("dokument.filters.DokumentFilter.filter_uzemni_prislusnost", extra={"value": value})
-        query = reduce(operator.or_, (Q(ident_cely__contains=item) for item in value))
-        return queryset.filter(query)
+        if not value:
+            return queryset
+        return queryset.filter(get_uzemni_prislusnost_q(item.rstrip("-") for item in value))
 
     def filter_popisne_udaje(self, queryset, name, value):
         """

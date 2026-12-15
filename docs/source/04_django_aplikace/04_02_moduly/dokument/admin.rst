@@ -3,6 +3,8 @@ DOKUMENT admin
 
 Konfigurace Django admin.
 
+.. py:currentmodule:: dokument.admin
+
 Třídy
 ------
 

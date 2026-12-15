@@ -3,7 +3,6 @@ import socket
 from .base import *
 
 DEBUG = True
-FEDORA_INTEGRATION_TESTS = True
 USE_I18N = get_secret("USE_I18N", "true").lower() == "true"
 
 ALLOWED_HOSTS = ["*"]

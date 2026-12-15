@@ -3,6 +3,8 @@ PIAN formuláře
 
 Definice formulářů.
 
+.. py:currentmodule:: pian.forms
+
 Třídy
 ------
 

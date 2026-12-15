@@ -3,6 +3,8 @@ PID fields
 
 Modul fields.
 
+.. py:currentmodule:: pid.fields
+
 Třídy
 ------
 

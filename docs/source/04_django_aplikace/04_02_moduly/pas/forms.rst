@@ -3,6 +3,8 @@ PAS formuláře
 
 Definice formulářů.
 
+.. py:currentmodule:: pas.forms
+
 Třídy
 ------
 
@@ -21,6 +23,22 @@ Třídy
       :return: Vrací hodnotu podle větve zpracování.
 
 
+.. py:class:: PresunNalezForm
+
+   Formulář pro výběr cílového projektu při přesunu samostatného nálezu.
+
+   **Metody:**
+
+   .. py:method:: __init__()
+
+      Inicializuje formulář a omezí nabídku projektů podle standardních pravidel.
+
+      Nabízejí se projekty, které smí uživatel vybírat při zápisu nálezu, bez projektu, do kterého nález už patří.
+
+      :param user: Uživatel, pro kterého se sestavuje nabídka cílových projektů.
+      :param nalez: Přesouvaný samostatný nález; jeho aktuální projekt se z nabídky vynechá.
+
+
 .. py:class:: PotvrditNalezForm
 
    Hlavní formulář pro potvrzení nálezu lokality.
@@ -35,6 +53,9 @@ Třídy
       :param readonly: Parametr ``readonly`` slouží jako vstup pro logiku funkce ``__init__``.
       :param predano_required: Parametr ``predano_required`` slouží jako vstup pro logiku funkce ``__init__``.
       :param predano_hidden: Parametr ``predano_hidden`` ovlivňuje větvení podmínek; pokud je ``True``, pole ``predano_organizace`` se nezahrne do layoutu formuláře.
+      :param predano_prefill: Pokud je ``True`` a formulář nemá odeslaná data, předvyplní pole ``predano_organizace``
+          organizací navrženou metodou ``SamostatnyNalez.navrh_predano_organizace()``, nastaví atribut
+          ``predano_prefilled`` a pod pole přidá upozornění na předvyplnění. Nic se tím neukládá.
       :param kwargs: Parametr ``kwargs`` se předává do volání ``__init__()``.
 
 

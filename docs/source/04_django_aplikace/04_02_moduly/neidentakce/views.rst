@@ -3,6 +3,8 @@ NEIDENTAKCE views
 
 Definice views.
 
+.. py:currentmodule:: neidentakce.views
+
 Třídy
 ------
 

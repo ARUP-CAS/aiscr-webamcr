@@ -35,7 +35,8 @@ extensions = [
 ]
 
 templates_path = ["_templates"]
-exclude_patterns = []
+# Šablona, ze které docs/licenses/convert_to_rst.py skládá 12_zavislosti/python_knihovny.rst; samostatně se nesestavuje.
+exclude_patterns = ["knihovny_for_edit.rst"]
 
 language = "cs"
 

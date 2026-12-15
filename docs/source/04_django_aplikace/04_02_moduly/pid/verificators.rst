@@ -3,6 +3,8 @@ PID verificators
 
 Modul verificators.
 
+.. py:currentmodule:: pid.verificators
+
 Funkce
 ------
 

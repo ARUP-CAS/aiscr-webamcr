@@ -3,6 +3,8 @@ VYPIS views
 
 Definice views.
 
+.. py:currentmodule:: vypis.views
+
 Třídy
 ------
 

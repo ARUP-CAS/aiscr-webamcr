@@ -58,9 +58,9 @@ class Command(BaseCommand):
 
     Příklady použití::
 
-    python manage.py generate_metadata
-    python manage.py generate_metadata --model Projekt --limit 100
-    python manage.py generate_metadata --model Adb --start-with-pk 1000 --limit 50
+        python manage.py generate_metadata
+        python manage.py generate_metadata --model Projekt --limit 100
+        python manage.py generate_metadata --model Adb --start-with-pk 1000 --limit 50
     """
 
     help = _("core.management.commands.generate_metadata.Command.help")

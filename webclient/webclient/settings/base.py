@@ -365,6 +365,7 @@ TEMPLATES = [
                 "django.contrib.messages.context_processors.messages",
                 "core.context_processors.constants_import",
                 "core.context_processors.digi_links_from_settings",
+                "core.context_processors.app_version",
                 "core.context_processors.logout_next_url",
                 "core.context_processors.auto_logout_client",  # pro automatické odhlášení po nečinnosti
                 "core.context_processors.main_shows",
@@ -411,6 +412,12 @@ FORMAT_MODULE_PATH = ["webclient.formats"]
 USE_TZ = True
 
 LOCALE_PATHS = ["/vol/web/locale"]
+
+# Interval záložní kontroly revize v uWSGI a minimální odstup kontrol před úlohami Celery
+# v sekundách. uWSGI ověřuje revizi také při startu workeru a po oznámení o publikaci.
+# 0 znamená kontrolu před každou úlohou Celery a záložní interval uWSGI 60 sekund.
+# None vypne automatické převzetí v obou službách. Nastavení nemá vlastní proměnnou prostředí.
+TRANSLATION_CATALOG_CHECK_INTERVAL = 60
 
 ROSETTA_SHOW_AT_ADMIN_PANEL = False
 ROSETTA_WSGI_AUTO_RELOAD = False
@@ -624,6 +631,9 @@ EMAIL_HOST = get_mail_secret("EMAIL_HOST")
 EMAIL_PORT = get_mail_secret("EMAIL_PORT")
 EMAIL_HOST_USER = get_mail_secret("EMAIL_HOST_USER")
 EMAIL_HOST_PASSWORD = get_mail_secret("EMAIL_HOST_PASSWORD")
+# Timeout SMTP spojení v sekundách. Bez něj zaseknutý SMTP server blokuje volající kód neomezeně dlouho,
+# např. cron úlohy držící zámek proti souběhu.
+EMAIL_TIMEOUT = 60
 EMAIL_SERVER_DOMAIN_NAME = get_mail_secret("EMAIL_SERVER_DOMAIN_NAME", "http://mailtrap.io")
 # DEFAULT_FROM_EMAIL = "noreply@amcr.cz"
 
@@ -649,6 +659,11 @@ DIGI_LINKS = {
     "ARUP_MAIL": '<a href="mailto:oznameni@arup.cas.cz">oznameni@arup.cas.cz</a>',
     "ARUB_MAIL": "<a href='mailto:oznameni@arub.cz'>oznameni@arub.cz</a>",
 }
+
+# Verze nasazeného obrazu zobrazená v patičce. Proměnnou ``VERSION`` nastavuje obraz z build argumentu
+# ``VERSION_APP`` (``ENV VERSION`` v ``Dockerfile`` a ``Dockerfile-DEV``), není to tajná hodnota, proto
+# se nečte přes ``get_secret``. Mimo kontejner je prázdná a patička pak verzi nezobrazí.
+APP_VERSION = os.environ.get("VERSION", "").strip()
 
 # auto logout settings
 AUTO_LOGOUT = {
@@ -708,8 +723,12 @@ FEDORA_TRANSACTION_URL = get_secret("FEDORA_TRANSACTION_URL", "")
 # přijetí souboru počítá digest a při commitu přesouvá obsah do OCFL (na produkci nejvýš ~8 s).
 # Přenos souboru od klienta se do timeoutu nepočítá, tělo požadavku bufferuje nginx dřív, než
 # požadavek převezme Django.
+# GET mimo transakci (náhledy, stažení, historie) má 60 s: na produkci mají GETy p99 0,07 s a dlouhé
+# GETy (až ~98 s) se vyskytují jen v zápisových transakcích, kde čekají na zámek. Při zaseknuté Fedoře
+# by jinak každý náhled na stránce blokoval worker 300 s, náhled se záložním stažením originálu 600 s.
 FEDORA_CONNECT_TIMEOUT = float(get_secret("FEDORA_CONNECT_TIMEOUT", 10))
 FEDORA_READ_TIMEOUT = float(get_secret("FEDORA_READ_TIMEOUT", 300))
+FEDORA_GET_READ_TIMEOUT = float(get_secret("FEDORA_GET_READ_TIMEOUT", 60))
 FEDORA_CONTENT_READ_TIMEOUT = float(get_secret("FEDORA_CONTENT_READ_TIMEOUT", 600))
 
 DATACITE_URL = get_secret("DATACITE_URL", "")

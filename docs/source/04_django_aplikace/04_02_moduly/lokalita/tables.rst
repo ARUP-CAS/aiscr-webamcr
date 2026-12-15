@@ -3,6 +3,8 @@ LOKALITA tables
 
 Modul tables.
 
+.. py:currentmodule:: lokalita.tables
+
 Třídy
 ------
 

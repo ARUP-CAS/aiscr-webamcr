@@ -3,6 +3,8 @@ ARCH_Z validators
 
 Modul validators.
 
+.. py:currentmodule:: arch_z.validators
+
 Funkce
 ------
 

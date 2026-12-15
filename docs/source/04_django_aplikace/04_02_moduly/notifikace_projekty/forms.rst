@@ -3,6 +3,8 @@ NOTIFIKACE_PROJEKTY formuláře
 
 Definice formulářů.
 
+.. py:currentmodule:: notifikace_projekty.forms
+
 Třídy
 ------
 

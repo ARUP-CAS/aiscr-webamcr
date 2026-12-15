@@ -3,6 +3,8 @@ HISTORIE admin
 
 Konfigurace Django admin.
 
+.. py:currentmodule:: historie.admin
+
 Třídy
 ------
 

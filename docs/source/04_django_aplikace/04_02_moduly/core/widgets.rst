@@ -3,6 +3,8 @@ CORE widgety
 
 Definice widgetů.
 
+.. py:currentmodule:: core.widgets
+
 Třídy
 ------
 

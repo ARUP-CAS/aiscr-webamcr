@@ -3,6 +3,8 @@ CORE permission_validation
 
 Modul permission_validation.
 
+.. py:currentmodule:: core.permission_validation
+
 Přehled modulu
 --------------
 

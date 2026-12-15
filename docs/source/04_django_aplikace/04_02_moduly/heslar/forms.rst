@@ -3,6 +3,8 @@ HESLAR formuláře
 
 Definice formulářů.
 
+.. py:currentmodule:: heslar.forms
+
 Třídy
 ------
 

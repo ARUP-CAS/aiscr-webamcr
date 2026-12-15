@@ -243,17 +243,13 @@ class Modal {
         });
         $(".dateinput").not(".date_roky").datepicker({
             format: "d.m.yyyy",
-            language: 'cs',
-            todayHighlight: true,
-            endDate: new Date(2100, 12, 31)
+            todayHighlight: true
         });
         $(".date_roky").datepicker({
             format: "yyyy",
             viewMode: "years",
             minViewMode: "years",
-            language: 'cs',
-            todayHighlight: true,
-            endDate: new Date(2100, 12, 31)
+            todayHighlight: true
         });
     }
 }

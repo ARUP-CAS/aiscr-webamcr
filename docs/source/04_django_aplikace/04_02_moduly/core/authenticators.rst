@@ -3,6 +3,8 @@ CORE authenticators
 
 Modul authenticators.
 
+.. py:currentmodule:: core.authenticators
+
 Třídy
 ------
 

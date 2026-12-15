@@ -3,8 +3,15 @@ PAS modely
 
 Definice modelů.
 
+.. py:currentmodule:: pas.models
+
 Třídy
 ------
+
+.. py:class:: PresunNalezuNeniMozny
+
+   Nález už není ve výchozím projektu (souběžný nebo opakovaný přesun), proto se nepřesouvá znovu.
+
 
 .. py:class:: SamostatnyNalez
 
@@ -17,12 +24,6 @@ Třídy
       Vrací výchozí hodnotu dostupnosti.
 
       :return: Vrací atribut objektu.
-
-   .. py:method:: initial_pristupnost()
-
-      Provádí operaci initial pristupnost.
-
-      :param value: Parametr ``value`` slouží jako vstup pro logiku funkce ``initial_pristupnost``.
 
    .. py:method:: save()
 
@@ -145,9 +146,20 @@ Třídy
 
       Vrací create org.
 
-      Zahrnuje organizaci projektu i cílovou organizaci nálezu (``predano_organizace``), pokud je nastavena.
+      Zahrnuje organizaci projektu i cílovou organizaci nálezu (``predano_organizace``), pokud je nastavena
+      a nejde o kontrolu oprávnění k přesunu nálezu (viz ``check_presun_permission``).
 
       :return: Vrací n-tici.
+
+   .. py:method:: navrh_predano_organizace()
+
+      Vrátí organizaci projektu navrženou k předvyplnění pole „Předáno organizaci“.
+
+      Návrh vznikne jen tehdy, když nález nemá uloženou organizaci uložení (``predano_organizace``),
+      jeho projekt má organizaci a typ této organizace je muzeum (``TYP_ORGANIZACE_MUZEUM_ID``).
+      Metoda nic neukládá; zda návrh použít jako počáteční hodnotu formuláře, rozhoduje volající.
+
+      :return: Organizace projektu, nebo ``None``, pokud návrh nevznikne.
 
    .. py:method:: redis_snapshot_id()
 
@@ -168,6 +180,25 @@ Třídy
 
       :param records: Instance modelu, pro které se snapshoty generují.
       :return: Slovník ``{redis_snapshot_id: data}`` pro záznamy nalezené v databázi.
+
+   .. py:method:: presun_do_projektu()
+
+      Přesune nález do jiného projektu.
+
+      Nález dostane nový ident podle cílového projektu, v databázi zůstává stejný záznam (tím se zachová historie
+      nálezu i jeho souborů). Kontejner a soubory ve Fedoře se přesunou přes ``record_ident_change`` s
+      ``delete_container=False`` (původní kontejner se označí jako smazaný a nový dostane ``dcterms:replaces``).
+      Již přidělené IGSN se v nálezu vyprázdní a nové se přidělí při další archivaci. Skrytí původního záznamu
+      v DataCite (nevratné) se po commitu DB a Fedory zařadí jako Celery úloha s opakováním, takže při selhání
+      nezůstane nález s mrtvým IGSN. Před výpočtem identu se ve stálém pořadí zamknou oba projekty a přesouvaný
+      nález se znovu načte z DB, aby se neuložila zastaralá data. Údaj ``původní ident -> nový ident`` se doplní
+      do poznámky záznamu SN01 v historii. Fedora transakci uzavírá až poslední ``save()`` (callback po commitu DB).
+
+      :param novy_projekt: Cílový projekt typu průzkum.
+      :param user: Uživatel provádějící přesun (nepoužívá se; historie přesunu se doplňuje do existujícího záznamu SN01).
+      :param fedora_transaction: Aktivní Fedora transakce nálezu.
+      :raises MaximalIdentNumberError: Pokud cílový projekt již dosáhl maxima nálezů.
+      :raises PresunNalezuNeniMozny: Pokud už nález není ve výchozím projektu.
 
    .. py:method:: set_igsn()
 
@@ -331,3 +362,27 @@ Třídy
 
       :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``get()``, None.
 
+
+Funkce
+------
+
+.. py:function:: _zaradit_skryti_igsn(pk, puvodni_ident, puvodni_igsn)
+
+   Zařadí po commitu přesunu úlohu, která skryje původní IGSN v DataCite (s opakováním při chybě).
+
+   Selhání zařazení (např. nedostupný broker) se zaloguje jako chyba s původním identem a IGSN; přesun je už hotový.
+
+   :param pk: Primární klíč přesunutého nálezu (stabilní i při dalším přesunu).
+   :param puvodni_ident: Ident nálezu před přesunem.
+   :param puvodni_igsn: IGSN nálezu před přesunem.
+
+.. py:function:: check_presun_permission(user, sn)
+
+   Ověří, zda může uživatel přesunout samostatný nález do jiného projektu.
+
+   Platí samostatné oprávnění ``pas_presunout`` (pravidla v ``uzivatelska_prava.csv``, ve výchozím stavu shodná s
+   ``pas_edit``), ale vlastnictví odvozené z pole ``predano_organizace`` se při kontrole ignoruje.
+
+   :param user: Uživatel, jehož oprávnění se ověřuje.
+   :param sn: Samostatný nález, který se má přesunout.
+   :return: ``True``, pokud uživatel nález smí přesunout, jinak ``False``.

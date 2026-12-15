@@ -3,7 +3,6 @@ import logging
 import math
 import os
 import re
-import tempfile
 import unicodedata
 import zipfile
 from datetime import datetime
@@ -38,9 +37,12 @@ from core.message_constants import (
     SOUBOR_USPESNE_PREJMENOVAN,
     SPATNY_ZAZNAM_SOUBOR_VAZBA,
     SPATNY_ZAZNAM_ZAZNAM_VAZBA,
+    TRANSLATION_CATALOG_REVISION_ERROR,
     TRANSLATION_DELETE_CANNOT_MAIN,
     TRANSLATION_DELETE_ERROR,
     TRANSLATION_DELETE_SUCCESS,
+    TRANSLATION_EDIT_TARGET_CHANGED,
+    TRANSLATION_UPLOAD_ERROR,
     TRANSLATION_UPLOAD_SUCCESS,
     ZAZNAM_SE_NEPOVEDLO_SMAZAT,
     ZAZNAM_SE_NEPOVEDLO_SMAZAT_JINA_TRANSAKCE,
@@ -63,7 +65,14 @@ from core.soubor_naming import (
     get_next_soubor_name,
     get_soubor_suffix,
 )
-from core.translation import format_message
+from core.translation import (
+    CatalogRevisionPublicationError,
+    compiled_catalog_content,
+    current_catalog_revision,
+    format_message,
+    import_translation_catalog,
+    publish_catalog_revision,
+)
 from core.utils import (
     SessionIdentifier,
     check_import_report_directory,
@@ -85,7 +94,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.gis.db.models.functions import AsWKT, PointOnSurface
-from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.exceptions import FieldError, PermissionDenied, ValidationError
 from django.core.files.uploadedfile import TemporaryUploadedFile
 from django.core.validators import URLValidator
 from django.db import transaction
@@ -94,17 +103,19 @@ from django.http import (
     FileResponse,
     Http404,
     HttpResponse,
+    HttpResponseBadRequest,
     HttpResponseRedirect,
     JsonResponse,
     StreamingHttpResponse,
 )
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils.crypto import constant_time_compare, salted_hmac
 from django.utils.decorators import method_decorator
 from django.utils.functional import cached_property
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext as _
-from django.utils.translation import gettext_noop
+from django.utils.translation import gettext_noop, to_locale
 from django.views import View
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_protect
@@ -135,6 +146,7 @@ from projekt.models import Projekt
 from rosetta import get_version as get_rosetta_version
 from rosetta.access import can_translate_language
 from rosetta.conf import settings as rosetta_settings
+from rosetta.signals import post_save as rosetta_post_save
 from rosetta.views import (
     RosettaFileLevelMixin,
     TranslationFileDownload,
@@ -209,7 +221,6 @@ def delete_file_DZ(request, typ_vazby, ident_cely, pk):
     soubor.deleted_by_user = request.user
     soubor.active_transaction = fedora_transaction
     soubor_pk = soubor.pk
-    transaction_error = False
     # try je vně atomic bloku, aby výjimka z Fedory odrolovala i smazání v DB (savepoint);
     # jinak by DB smazání zůstalo zapsané, zatímco Fedora transakce je už odvolaná.
     try:
@@ -218,7 +229,7 @@ def delete_file_DZ(request, typ_vazby, ident_cely, pk):
             connector = FedoraRepositoryConnector(soubor.vazba.navazany_objekt, fedora_transaction)
             logger.debug("core.views.delete_file_DZ.deleted.delete_binary_file_completely", extra={"pk": soubor_pk})
             connector.delete_binary_file_completely(soubor)
-            fedora_transaction.mark_transaction_as_closed()
+            transaction.on_commit(fedora_transaction.mark_transaction_as_closed)
             return JsonResponse({"success": True})
     except FedoraUpdatedByAnotherTransactionError as err:
         logger.debug(
@@ -226,7 +237,6 @@ def delete_file_DZ(request, typ_vazby, ident_cely, pk):
             extra={"pk": soubor_pk, "error": err, "transaction": fedora_transaction.uid},
         )
         messages.add_message(request, messages.ERROR, ZAZNAM_SE_NEPOVEDLO_SMAZAT_JINA_TRANSAKCE)
-        transaction_error = True
     except FedoraBinaryFileAlreadyDeletedError as err:
         # Soubor mezitím smazal souběžný požadavek z jiného okna (issue #4174).
         logger.info(
@@ -234,27 +244,7 @@ def delete_file_DZ(request, typ_vazby, ident_cely, pk):
             extra={"pk": soubor_pk, "error": err, "transaction": fedora_transaction.uid},
         )
         messages.add_message(request, messages.ERROR, ZAZNAM_SE_NEPOVEDLO_SMAZAT)
-        transaction_error = True
-    if transaction_error is False and Soubor.objects.filter(pk=soubor_pk).exists():
-        # Není jisté, zda je 404 jediná správná varianta.
-        logger.debug("core.views.delete_file_DZ.not_deleted", extra={"soubor": soubor})
-        messages.add_message(request, messages.ERROR, ZAZNAM_SE_NEPOVEDLO_SMAZAT)
-        django_messages = []
-        for message in messages.get_messages(request):
-            django_messages.append(
-                {
-                    "level": message.level,
-                    "message": message.message,
-                    "extra_tags": message.tags,
-                }
-            )
-        fedora_transaction.rollback_transaction()
-        return JsonResponse({"success": False}, status=400)
-
-    if not transaction_error and fedora_transaction.status == FedoraTransactionStatus.ACTIVE:
-        fedora_transaction.mark_transaction_as_closed()
-    elif transaction_error and fedora_transaction.status == FedoraTransactionStatus.ACTIVE:
-        fedora_transaction.rollback_transaction()
+    # Úspěch vrací uvnitř ``atomic`` bloku; Fedora transakci při chybě odvolá už konektor před vyhozením výjimky.
     return JsonResponse({"success": False}, status=400)
 
 
@@ -302,8 +292,8 @@ def delete_file(request, typ_vazby, ident_cely, pk):
         soubor.deleted_by_user = request.user
         soubor.active_transaction = fedora_transaction
         soubor_pk = soubor.pk
-        transaction_error = False
         # try je vně atomic bloku, aby výjimka z Fedory odrolovala i smazání v DB (savepoint).
+        # Transakci Fedory před vyhozením obou zachycených výjimek odvolá už ``FedoraRepositoryConnector._send_request``.
         try:
             with transaction.atomic():
                 soubor.delete()
@@ -317,8 +307,6 @@ def delete_file(request, typ_vazby, ident_cely, pk):
                 extra={"pk": soubor_pk, "error": err, "transaction": fedora_transaction.uid},
             )
             messages.add_message(request, messages.ERROR, ZAZNAM_SE_NEPOVEDLO_SMAZAT_JINA_TRANSAKCE)
-            if fedora_transaction.status == FedoraTransactionStatus.ACTIVE:
-                fedora_transaction.rollback_transaction()
             return JsonResponse({"success": False}, status=400)
         except FedoraBinaryFileAlreadyDeletedError as err:
             # Soubor mezitím smazal souběžný požadavek z jiného okna (issue #4174).
@@ -327,24 +315,7 @@ def delete_file(request, typ_vazby, ident_cely, pk):
                 extra={"pk": soubor_pk, "error": err, "transaction": fedora_transaction.uid},
             )
             messages.add_message(request, messages.ERROR, ZAZNAM_SE_NEPOVEDLO_SMAZAT)
-            if fedora_transaction.status == FedoraTransactionStatus.ACTIVE:
-                fedora_transaction.rollback_transaction()
             return JsonResponse({"success": False}, status=400)
-        if transaction_error is False and Soubor.objects.filter(pk=soubor_pk).exists():
-            # Není jisté, zda je 404 jediná správná varianta.
-            logger.debug("core.views.delete_file.not_deleted", extra={"soubor": soubor})
-            messages.add_message(request, messages.ERROR, ZAZNAM_SE_NEPOVEDLO_SMAZAT)
-            django_messages = []
-            for message in messages.get_messages(request):
-                django_messages.append(
-                    {
-                        "level": message.level,
-                        "message": message.message,
-                        "extra_tags": message.tags,
-                    }
-                )
-            fedora_transaction.rollback_transaction()
-            return JsonResponse({"messages": django_messages}, status=400)
         next_url = request.POST.get("next")
         if next_url:
             if url_has_allowed_host_and_scheme(next_url, allowed_hosts=settings.ALLOWED_HOSTS):
@@ -354,10 +325,7 @@ def delete_file(request, typ_vazby, ident_cely, pk):
                 response = reverse("core:home")
         else:
             response = reverse("core:home")
-        if not transaction_error and fedora_transaction.status == FedoraTransactionStatus.ACTIVE:
-            fedora_transaction.mark_transaction_as_closed()
-        elif transaction_error and fedora_transaction.status == FedoraTransactionStatus.ACTIVE:
-            fedora_transaction.rollback_transaction()
+        transaction.on_commit(fedora_transaction.mark_transaction_as_closed)
         return JsonResponse({"redirect": response})
     else:
         context = {
@@ -756,7 +724,11 @@ class UploadFileView(LoginRequiredMixin, TemplateView):
         """
         Načte doménový záznam, ke kterému se budou soubory nahrávat.
 
+        Dokument musí svým typem odpovídat ``typ_vazby`` (``model3d`` jen 3D model, ``dokument`` jen
+        běžný dokument); neznámá hodnota ``typ_vazby`` se neinterpretuje jako projekt.
+
         :return: Vrací výsledek volání ``get_object_or_404()``.
+        :raises Http404: Záznam neexistuje, typ dokumentu neodpovídá ``typ_vazby`` nebo je ``typ_vazby`` neznámá.
         """
         self.typ_vazby = self.kwargs.get("typ_vazby")
         self.ident = self.kwargs.get("ident_cely")
@@ -766,15 +738,20 @@ class UploadFileView(LoginRequiredMixin, TemplateView):
         if self.typ_vazby == "pas":
             self.info_tooltip = _("core.upload_file_PAS.tooltip")
             return get_object_or_404(SamostatnyNalez, ident_cely=self.ident)
-        elif self.typ_vazby == "dokument":
-            self.info_tooltip = _("core.upload_file_dokument.tooltip")
-            return get_object_or_404(Dokument, ident_cely=self.ident)
-        elif self.typ_vazby == "model3d":
-            self.info_tooltip = _("core.upload_file_model3d.tooltip")
-            return get_object_or_404(Dokument, ident_cely=self.ident)
-        else:
+        elif self.typ_vazby in ("dokument", "model3d"):
+            self.info_tooltip = (
+                _("core.upload_file_model3d.tooltip")
+                if self.typ_vazby == "model3d"
+                else _("core.upload_file_dokument.tooltip")
+            )
+            dokument = get_object_or_404(Dokument, ident_cely=self.ident)
+            if not typ_vazby_odpovida_dokumentu(dokument, self.typ_vazby):
+                raise Http404
+            return dokument
+        elif self.typ_vazby == "projekt":
             self.info_tooltip = _("core.upload_file_projekt.tooltip")
             return get_object_or_404(Projekt, ident_cely=self.ident)
+        raise Http404
 
     def get_context_data(self, **kwargs):
         """
@@ -843,7 +820,8 @@ class BasePostUploadView(View):
     souboru potomkům přes handle_upload(). Potomci musí tuto metodu implementovat.
 
     :ivar http_method_names: Povolené HTTP metody — pouze POST.
-    :ivar source_url: URL zdroje souboru, pokud je specifikována.
+    :ivar source_url: Trasa uploadu odvozená z ``typ_vazby`` (``soubor/nahrat/<typ_vazby>/``); podle ní se volí
+        whitelist MIME typů. Hodnotu zaslanou klientem server nepoužívá.
     :ivar fedora_transaction: Instance transakce pro práci s Fedora repository.
     :ivar original_filename: Původní název nahrávaného souboru.
     """
@@ -865,13 +843,14 @@ class BasePostUploadView(View):
             400: Validační chyba (chybějící soubor, šifrovaný, virus, neplatný MIME typ)
             500: Neznámá chyba při zpracování
 
-        :param request: Parametr ``request`` předává se do volání ``warning()``, ``handle_upload()``, pracuje se s atributy ``POST``, ``FILES``, vstupuje do návratové hodnoty.
+        :param request: Parametr ``request`` předává se do volání ``warning()``, ``handle_upload()``, pracuje se s atributem ``FILES``, vstupuje do návratové hodnoty.
         :param args: Parametr ``args`` se předává do volání ``handle_upload()``, vstupuje do návratové hodnoty.
         :param kwargs: Parametr ``kwargs`` se předává do volání ``handle_upload()``, vstupuje do návratové hodnoty.
 
             :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``_unknown_error_response()``, výsledek volání ``JsonResponse()``, výsledek volání ``handle_upload()``.
         """
-        self.source_url = request.POST.get("source-url", "")
+        # Whitelist MIME typů se volí podle trasy, ne podle hodnoty ``source-url`` zaslané klientem.
+        self.source_url = f"soubor/nahrat/{kwargs.get('typ_vazby', '')}/"
         self.fedora_transaction = FedoraTransaction()
         soubor: TemporaryUploadedFile = request.FILES.get("file")
         if not soubor:
@@ -1137,6 +1116,13 @@ class NewFileUploadView(BasePostUploadView):
                 new_name = get_projekt_soubor_name(objekt, filename)
         elif typ_vazby in ("dokument", "model3d"):
             dokument = Dokument.objects.filter(ident_cely=ident_cely).first()
+            if dokument and not typ_vazby_odpovida_dokumentu(dokument, typ_vazby):
+                self.fedora_transaction.rollback_transaction()
+                logger.warning(
+                    "core.views.post_upload.error.typ_vazby_type_mismatch",
+                    extra={"ident_cely": ident_cely, "typ_vazby": typ_vazby},
+                )
+                return JsonResponse({"error": str(SPATNY_ZAZNAM_SOUBOR_VAZBA)}, status=400)
             if dokument:
                 objekt = dokument
                 new_name = get_next_soubor_name(objekt, filename)
@@ -1828,8 +1814,11 @@ class SearchListView(ExportMixin, LoginRequiredMixin, SingleTableMixin, FilterVi
 
         logger.debug("core.views.SearchListView.create_export.start", extra={"format": export_format})
         if self.redis_value_list_field and self.redis_snapshot_prefix:
+            export_suffix_string = self.request.GET.get("export_suffix_string")
+            if not export_suffix_string:
+                logger.warning("core.views.SearchListView.create_export.missing_export_suffix_string")
+                return HttpResponseBadRequest("Missing parameter export_suffix_string")
             r = RedisConnector.get_connection_decode()
-            export_suffix_string = self.request.GET["export_suffix_string"]
             redis_variable_name = f"export_{self.request.user.email.replace('@', '(at)')}_{export_suffix_string}"
             update_progress_bar(r, redis_variable_name, 0, _("core.templates.core.export_modal.collecting_data"))
             dataset = self.get_table_data()
@@ -1952,10 +1941,44 @@ class SearchListView(ExportMixin, LoginRequiredMixin, SingleTableMixin, FilterVi
         """
         Vrací sort params.
 
-        :return: Načtená data odpovídající zadaným vstupům.
+        Hodnoty ``sort`` pochází z URL, proto se duplicity zahodí a počet termínů se omezí na
+        ``max_sort_params``; další hodnoty se ignorují. Tím je omezená i práce, kterou
+        ``filter_valid_sort_params`` vynaloží na ověření řazení.
+
+        :return: Seznam unikátních názvů polí pro řazení, nejvýše ``max_sort_params``.
         """
-        sort_params = self.request.GET.getlist("sort")
-        return sort_params
+        sort_params = list(dict.fromkeys(self.request.GET.getlist("sort")))
+        return sort_params[: self.max_sort_params]
+
+    #: Nejvyšší počet termínů ``sort`` z URL, které seznam zohlední (viz ``_get_sort_params``).
+    max_sort_params = 8
+
+    @staticmethod
+    def filter_valid_sort_params(qs, sort_params):
+        """
+        Odstraní z parametrů řazení pole, která querysetu nelze použít pro ``order_by()``.
+
+        Parametr ``sort`` pochází z URL a uživatel (nebo bot) ho může libovolně změnit. Každá hodnota se
+        ověří sestavením SQL dotazu s řazením (``as_sql()``, bez spuštění dotazu v databázi). Samotné
+        ``order_by()`` odmítne jen neexistující pole modelu, kdežto neplatné pole přes vazbu
+        (např. ``vazba__neexistuje``) selže až při kompilaci dotazu. Neplatná pole se zalogují jako
+        varování a vynechají, takže se seznam zobrazí s ostatním (nebo výchozím) řazením místo HTTP 500.
+
+        :param qs: Queryset, nad kterým se bude řadit.
+        :param sort_params: Seznam názvů polí pro řazení (po případném přejmenování na pole modelu).
+        :return: Seznam polí, která lze použít v ``order_by()``.
+        """
+        valid_params = []
+        for param in sort_params:
+            try:
+                qs.order_by(param).query.get_compiler(using=qs.db).as_sql()
+            except FieldError:
+                logger.warning(
+                    "core.views.SearchListView.filter_valid_sort_params.invalid_field", extra={"sort": param}
+                )
+                continue
+            valid_params.append(param)
+        return valid_params
 
     def get_context_data(self, **kwargs):
         """
@@ -2350,30 +2373,90 @@ def post_ajax_get_list_map_data(request, layer):
     return JsonResponse({"heat": back, "algorithm": "heat", "count": len(back)}, status=200)
 
 
+def typ_vazby_odpovida_dokumentu(dokument, typ_vazby):
+    """
+    Zjistí, zda ``typ_vazby`` odpovídá skutečnému typu dokumentu.
+
+    Hodnoty ``model3d`` a ``dokument`` se k oprávněním i whitelistům MIME typů vážou odlišně, proto
+    smí ``model3d`` patřit jen 3D modelu a ``dokument`` jen běžnému dokumentu.
+
+    :param dokument: Dokument, ke kterému se soubor váže.
+    :param typ_vazby: Typ vazby z URL (``model3d`` nebo ``dokument``).
+    :return: ``True``, pokud typ vazby odpovídá typu dokumentu.
+    """
+    return dokument.je_model_3d == (typ_vazby == "model3d")
+
+
 def check_soubor_vazba(typ_vazby, ident, id_zaznamu):
     """
     Ověří soubor vazba.
 
-    :param typ_vazby: Parametr ``typ_vazby`` ovlivňuje větvení podmínek.
-    :param ident: Identifikátor ``ident`` používaný pro dohledání cílového záznamu.
-    :param id_zaznamu: Parametr ``id_zaznamu`` předává se do volání ``filter()``.
+    Hodnoty ``model3d`` a ``dokument`` se k oprávněním vážou odlišnými řádky matice, proto musí
+    ``typ_vazby`` odpovídat skutečnému typu dokumentu (3D model vs. běžný dokument); jinak by šlo
+    omezení přístupnosti obejít záměnou segmentu v URL.
 
-        :return: Vrací ``True`` nebo ``False`` podle vyhodnocení podmínek.
-        :raises ZaznamSouborNotmatching: Vyvolá se při splnění podmínky ``soubor.count() > 0``.
+    :param typ_vazby: Typ vazby z URL (``model3d``, ``dokument``, ``pas`` nebo ``projekt``).
+    :param ident: Identifikátor ``ident`` používaný pro dohledání cílového záznamu.
+    :param id_zaznamu: Primární klíč souboru, který musí patřit k záznamu.
+
+    :return: ``True``, pokud soubor patří k záznamu odpovídajícího typu.
+    :raises ZaznamSouborNotmatching: Soubor nepatří k záznamu nebo typ dokumentu neodpovídá ``typ_vazby``.
+    :raises Http404: ``typ_vazby`` je neznámá hodnota (nebo záznam neexistuje); volající ji nezachytává,
+        takže se vrací HTTP 404 místo chybové hlášky o vazbě.
     """
     if typ_vazby == "model3d" or typ_vazby == "dokument":
-        soubor = get_object_or_404(Dokument, ident_cely=ident).soubory.soubory.filter(pk=id_zaznamu)
+        dokument = get_object_or_404(Dokument, ident_cely=ident)
+        if not typ_vazby_odpovida_dokumentu(dokument, typ_vazby):
+            raise ZaznamSouborNotmatching
+        soubor = dokument.soubory.soubory.filter(pk=id_zaznamu)
     elif typ_vazby == "pas":
         soubor = get_object_or_404(SamostatnyNalez, ident_cely=ident).soubory.soubory.filter(pk=id_zaznamu)
     elif typ_vazby == "projekt":
         soubor = get_object_or_404(Projekt, ident_cely=ident).soubory.soubory.filter(pk=id_zaznamu)
+    else:
+        raise Http404
     if soubor.count() > 0:
         return True
     else:
         raise ZaznamSouborNotmatching
 
 
-class ReadTempValueView(View):
+class ExportTempValueMixin(LoginRequiredMixin):
+    """
+    Společný základ pohledů pracujících s dočasnými hodnotami exportu v Redis.
+
+    Vyžaduje přihlášení (anonym je přesměrován na přihlášení) a povoluje jen klíče
+    ``export_<e-mail>_<suffix>`` patřící přihlášenému uživateli, tj. stejný tvar jména,
+    jaký vytváří ``SearchListView.create_export``.
+    """
+
+    def get_temp_name(self):
+        """
+        Vrací ``temp_name`` z GET parametrů, pokud patří přihlášenému uživateli.
+
+        Shoda je přesná: za prefixem ``export_<e-mail>_`` musí následovat právě 20 alfanumerických znaků
+        (suffix generovaný v ``search_list.html``), takže e-mail, který je jen delším prefixem cizího e-mailu,
+        nemůže získat přístup ke klíčům jiného uživatele.
+
+        :return: Jméno dočasné hodnoty, nebo ``None`` pokud neodpovídá ``export_<e-mail>_<suffix>``.
+        """
+        temp_name = self.request.GET.get("temp_name", "")
+        prefix = f"export_{self.request.user.email.replace('@', '(at)')}_"
+        if re.fullmatch(re.escape(prefix) + r"[A-Za-z0-9]{20}", temp_name):
+            return temp_name
+        return None
+
+    @staticmethod
+    def forbidden_response():
+        """
+        Vrací JSON odpověď se stavem 403 pro cizí nebo neplatné jméno dočasné hodnoty.
+
+        :return: ``JsonResponse`` se stavem 403.
+        """
+        return JsonResponse({"error": "Access to this temporary value is forbidden"}, status=403)
+
+
+class ReadTempValueView(ExportTempValueMixin, View):
     """Implementuje komponentu ``ReadTempValueView`` v rámci aplikace."""
 
     def get(self, request):
@@ -2385,8 +2468,8 @@ class ReadTempValueView(View):
             :return: Vrací výsledek volání ``JsonResponse()``.
         """
         r = RedisConnector.get_connection_decode()
-        temp_name = request.GET.get("temp_name", "")
-        if temp_name.startswith("export_"):
+        temp_name = self.get_temp_name()
+        if temp_name:
             value = r.get(temp_name)
             try:
                 return JsonResponse(json.loads(value))
@@ -2394,11 +2477,10 @@ class ReadTempValueView(View):
                 # Ošetření případu, kdy klíč v Redis neexistuje.
                 return JsonResponse({"percent": 0, "text": _("core.templates.core.export_modal.file_being_generated")})
         else:
-            # Vrátí JSON odpověď se stavem 403 (zakázáno).
-            return JsonResponse({"error": "Access to 'export_' prefixed keys is forbidden"}, status=403)
+            return self.forbidden_response()
 
 
-class DeleteTempValueView(View):
+class DeleteTempValueView(ExportTempValueMixin, View):
     """Implementuje komponentu ``DeleteTempValueView`` v rámci aplikace."""
 
     def get(self, request):
@@ -2410,17 +2492,16 @@ class DeleteTempValueView(View):
             :return: Vrací výsledek volání ``JsonResponse()``.
         """
         r = RedisConnector.get_connection()
-        temp_name = request.GET.get("temp_name", "")
-        if temp_name.startswith("export_"):
+        temp_name = self.get_temp_name()
+        if temp_name:
             r.delete(temp_name)
             logger.debug("core.views.ResetTempValueView.get.result", extra={"value": temp_name})
             return JsonResponse({"result": "success"})
         else:
-            # Vrátí JSON odpověď se stavem 403 (zakázáno).
-            return JsonResponse({"error": "Access to 'export_' prefixed keys is forbidden"}, status=403)
+            return self.forbidden_response()
 
 
-class AbortDownloadUpdateTempValueView(View):
+class AbortDownloadUpdateTempValueView(ExportTempValueMixin, View):
     """Implementuje komponentu ``AbortDownloadUpdateTempValueView`` v rámci aplikace."""
 
     def get(self, request):
@@ -2432,14 +2513,13 @@ class AbortDownloadUpdateTempValueView(View):
             :return: Vrací výsledek volání ``JsonResponse()``.
         """
         r = RedisConnector.get_connection()
-        temp_name = request.GET.get("temp_name", "")
-        if temp_name.startswith("export_"):
+        temp_name = self.get_temp_name()
+        if temp_name:
             r.set(temp_name + "_stat", -1, ex=3500)
             logger.debug("core.views.AbortDownloadUpdateTempValueView.get.result", extra={"value": temp_name})
             return JsonResponse({"result": "success"})
         else:
-            # Vrátí JSON odpověď se stavem 403 (zakázáno).
-            return JsonResponse({"error": "Access to 'export_' prefixed keys is forbidden"}, status=403)
+            return self.forbidden_response()
 
 
 class RosettaFileLevelMixinWithBackup(RosettaFileLevelMixin):
@@ -2479,63 +2559,121 @@ class RosettaFileLevelMixinWithBackup(RosettaFileLevelMixin):
             raise Http404
         return path
 
+    @cached_property
+    def runtime_po_file_path(self):
+        """
+        Ověří, zda je vybraný katalog zapisovatelný runtime ``django.po`` pro zvolený jazyk.
 
-class TranslationImportView(FormView, RosettaFileLevelMixinWithBackup):
-    """Třída pohledu pro import překladových souborů."""
+        Cesta musí odpovídat umístění překladů v ``LOCALE_PATHS`` i po rozlišení symbolických odkazů.
+
+        :return: Kanonická cesta k cíli importu, nebo ``None`` pro ostatní katalogy.
+        """
+        path = Path(self.po_file_path)
+        if path.name != "django.po" or not self.po_file_is_writable:
+            return None
+        if self.language_id not in dict(settings.LANGUAGES):
+            return None
+
+        catalog = Path(to_locale(self.language_id), "LC_MESSAGES", "django.po")
+        for locale_path in settings.LOCALE_PATHS:
+            root = Path(os.path.abspath(locale_path))
+            if path != root / catalog:
+                continue
+            try:
+                resolved_path = path.resolve(strict=True)
+                if resolved_path == root.resolve(strict=True) / catalog and resolved_path.is_file():
+                    return str(resolved_path)
+            except (OSError, RuntimeError):
+                return None
+        return None
+
+    def _catalog_target_token(self, path):
+        """
+        Označí katalog pro ověření cíle při odeslání formuláře.
+
+        :param path: Cesta ke katalogu vybranému v aktuálním požadavku.
+        :return: Token svázaný s cestou ke katalogu a typem pohledu.
+        """
+        view = type(self)
+        return salted_hmac(
+            f"{view.__module__}.{view.__qualname__}.target",
+            path,
+            algorithm="sha256",
+        ).hexdigest()
+
+
+class TranslationImportView(RosettaFileLevelMixinWithBackup, FormView):
+    """
+    Třída pohledu pro import překladových souborů.
+
+    Mixin Rosetty musí být první, aby se uplatnily jeho dekorátory na ``dispatch``
+    (``user_passes_test`` a ``never_cache``).
+    """
 
     template_name = "rosetta/import_form.html"
     form_class = TranslationImportForm
 
+    @cached_property
+    def import_po_file_path(self):
+        """
+        Ověří oprávnění překládat zvolený jazyk a dostupnost cíle importu.
+
+        :return: Kanonická cesta k zapisovatelnému runtime katalogu ``django.po``.
+        :raises Http404: Pokud uživatel jazyk nesmí překládat nebo vybraný katalog nepřijímá import.
+        """
+        path = self.runtime_po_file_path
+        if path is None:
+            raise Http404
+        return path
+
+    def get_initial(self):
+        """
+        Sváže formulář s katalogem, na který právě ukazuje index v URL.
+
+        :return: Výchozí hodnoty formuláře s identifikátorem vypočteným z kanonické cesty.
+        :raises Http404: Pokud vybraný katalog nepřijímá import.
+        """
+        initial = super().get_initial()
+        initial["target_token"] = self._catalog_target_token(self.import_po_file_path)
+        return initial
+
     def form_valid(self, form):
         """
-        Provádí operaci form valid.
+        Importuje nahraný katalog ``.po`` do runtime katalogu zvoleného jazyka.
 
-        :param form: Parametr ``form`` pracuje se s atributy ``cleaned_data``.
+        Formulář při vytváření ověří cíl a při validaci jeho identifikátor. Potom pohled předá
+        nahraný soubor funkci ``import_translation_catalog`` (záloha, atomická náhrada ``.po``
+        a ``.mo``). Výsledek oznámí přeloženou hláškou a podrobnosti případné chyby zapíše do logu.
 
-            :return: Vrací výsledek volání ``redirect()``.
+        :param form: Validní ``TranslationImportForm``; nahraný soubor je v ``cleaned_data["file"]``.
+        :return: Přesměrování na seznam katalogů (``rosetta-file-list``).
+        :raises Http404: Pokud vybraný katalog nepřijímá import.
         """
         new_pofile = form.cleaned_data["file"]
-        tmp_path = None
+        po_file_path = self.import_po_file_path
         try:
-            # Zapíše nahraný InMemoryUploadedFile do dočasného souboru a předá jeho cestu nástroji pofile.
-            tmp = tempfile.NamedTemporaryFile(delete=False)
-            tmp_path = tmp.name
-            for chunk in new_pofile.chunks():
-                tmp.write(chunk)
-            tmp.flush()
-            tmp.close()
-            po_file = pofile(tmp_path)
-            # Dočasný soubor smaže až po načtení obsahu knihovnou polib.
-            try:
-                os.unlink(tmp_path)
-            except Exception:
-                pass
+            # Záloha a atomická náhrada .po i .mo; nahraný soubor se zapíše jen jednou. Běžící
+            # procesy nenačtou rozepsaný katalog a změnu převezmou při další kontrole katalogů.
+            import_translation_catalog(po_file_path, new_pofile)
+        except CatalogRevisionPublicationError:
+            logger.exception("core.views.TranslationImportView.publish_catalog_revision")
+            messages.add_message(self.request, messages.ERROR, TRANSLATION_CATALOG_REVISION_ERROR)
         except Exception as e:
-            # Úklid při chybě.
-            if tmp_path:
-                try:
-                    os.unlink(tmp_path)
-                except Exception:
-                    pass
             logger.error("core.views.TranslationImportView.form_valid", extra={"error": str(e)})
-            messages.add_message(self.request, messages.ERROR, str(e))
-            return redirect(reverse("rosetta-file-list", args=[self.po_filter]))
-        p = Path(self.po_file_path)
-        date_sufix = datetime.strftime(datetime.now(), "%d%m%Y%H%M%S")
-        p.rename(Path(p.parent, f"{p.stem}_backup_{date_sufix}{p.suffix}"))
-        self.handle_uploaded_file(new_pofile)
-        po_filepath, ext = os.path.splitext(self.po_file_path)
-        po_file.save_as_mofile(po_filepath + ".mo")
-        messages.add_message(self.request, messages.SUCCESS, TRANSLATION_UPLOAD_SUCCESS)
+            messages.add_message(self.request, messages.ERROR, TRANSLATION_UPLOAD_ERROR)
+        else:
+            messages.add_message(self.request, messages.SUCCESS, TRANSLATION_UPLOAD_SUCCESS)
         return redirect(reverse("rosetta-file-list", args=[self.po_filter]))
 
     def get_context_data(self, **kwargs):
         """
-        Vrací context data.
+        Vrací kontext formuláře importu pro zvolený jazyk a katalog.
+
+        Cílový katalog se ověří při vytváření formuláře.
 
         :param kwargs: Parametr ``kwargs`` se předává do volání ``get_context_data()``.
-
-            :return: Vrací proměnná ``context``.
+        :return: Kontext s filtrem katalogů, jazykem, indexem a názvem aplikace katalogu.
+        :raises Http404: Pokud vybraný katalog nepřijímá import.
         """
         context = super(TranslationImportView, self).get_context_data(**kwargs)
         rosetta_i18n_lang_name = str(dict(rosetta_settings.ROSETTA_LANGUAGES).get(self.language_id))
@@ -2545,21 +2683,11 @@ class TranslationImportView(FormView, RosettaFileLevelMixinWithBackup):
                 "lang_id": self.kwargs["lang_id"],
                 "idx": self.kwargs["idx"],
                 "rosetta_i18n_lang_name": rosetta_i18n_lang_name,
-                "rosetta_i18n_app": get_app_name(self.po_file_path),
+                "rosetta_i18n_app": get_app_name(self.import_po_file_path),
                 "rosetta_i18n_write": self.po_file_is_writable,
             }
         )
         return context
-
-    def handle_uploaded_file(self, f):
-        """
-        Zpracuje uploaded file.
-
-        :param f: Pomocný stream/objekt používaný interně funkcí.
-        """
-        with open(self.po_file_path, "wb+") as destination:
-            for chunk in f.chunks():
-                destination.write(chunk)
 
 
 class TranslationFileListWithBackupView(TranslationFileListView):
@@ -2604,7 +2732,58 @@ class TranslationFileListWithBackupView(TranslationFileListView):
 
 
 class TranslationFormWithBackupView(RosettaFileLevelMixinWithBackup, LoginRequiredMixin, TranslationFormView):
-    """Třída pohledu pro zobrazení formulaře s prekladmi i pro backup soubory"""
+    """Pohled pro překlady a prohlížení záložních katalogů."""
+
+    def _publish_saved_catalog(self, request, **kwargs):
+        """
+        Oznámí dokončený zápis, pokud nelze potvrdit shodu překladů a revize před uložením a po něm.
+
+        :param request: Požadavek, který Rosetta předala se signálem ``post_save``.
+        :param kwargs: Další argumenty signálu Rosetty.
+        """
+        if request is not self.request:
+            return
+        locale_root = Path(self.runtime_po_file_path).parents[2]
+        previous_content = self._catalog_before_save
+        previous_revision = self._revision_before_save
+        if (
+            previous_revision is not None
+            and previous_content is not None
+            and previous_content == compiled_catalog_content(self.runtime_po_file_path)
+            and previous_revision == current_catalog_revision(locale_root)
+        ):
+            return
+        try:
+            publish_catalog_revision(locale_root)
+        except OSError:
+            logger.exception("core.views.TranslationFormWithBackupView.publish_catalog_revision")
+            messages.error(request, TRANSLATION_CATALOG_REVISION_ERROR)
+
+    def post(self, request, *args, **kwargs):
+        """
+        Zaznamená revizi a překlady před úpravou katalogu a po potvrzení Rosetty posoudí jejich změnu.
+
+        :param request: Požadavek s úpravami překladu.
+        :param args: Poziční argumenty předané pohledu Rosetty.
+        :param kwargs: Pojmenované argumenty předané pohledu Rosetty.
+        :return: Odpověď Rosetty nebo přesměrování na seznam katalogů při změně cíle.
+        :raises Http404: Pokud vybraný katalog je záloha.
+        """
+        path = self.po_file_path
+        if "_backup_" in os.path.basename(path):
+            raise Http404
+        if not constant_time_compare(request.POST.get("target_token", ""), self._catalog_target_token(path)):
+            messages.error(request, TRANSLATION_EDIT_TARGET_CHANGED)
+            return redirect("rosetta-file-list", po_filter=self.po_filter)
+        if not rosetta_settings.AUTO_COMPILE or self.runtime_po_file_path is None:
+            return super().post(request, *args, **kwargs)
+        self._revision_before_save = current_catalog_revision(Path(self.runtime_po_file_path).parents[2])
+        self._catalog_before_save = compiled_catalog_content(self.runtime_po_file_path)
+        rosetta_post_save.connect(self._publish_saved_catalog)
+        try:
+            return super().post(request, *args, **kwargs)
+        finally:
+            rosetta_post_save.disconnect(self._publish_saved_catalog)
 
     def get_context_data(self, **kwargs):
         """
@@ -2615,9 +2794,11 @@ class TranslationFormWithBackupView(RosettaFileLevelMixinWithBackup, LoginRequir
             :return: Vrací proměnná ``context``.
         """
         context = super(TranslationFormWithBackupView, self).get_context_data(**kwargs)
-        po_filename = self.po_file_path.split("/")[-1]
+        po_filename = os.path.basename(self.po_file_path)
         context["po_filename"] = po_filename
         context["rosetta_i18n_write"] = self.po_file_is_writable and "_backup_" not in po_filename
+        context["rosetta_i18n_import"] = self.runtime_po_file_path is not None
+        context["target_token"] = self._catalog_target_token(self.po_file_path)
         return context
 
 

@@ -4,7 +4,7 @@
    contain the root `toctree` directive.
 
 Technická dokumentace Archeologické mapy České republiky (AMČR)
-========================================
+===============================================================
 
 Repozitář obsahuje webovou aplikaci Archeologická mapa České republiky.
 Aplikace je psaná pomocí frameworku Django a je rozdělená do funkčních modulů.

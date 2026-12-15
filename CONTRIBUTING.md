@@ -212,21 +212,24 @@ opravné PR míří do `test`, takže obnovené piny projdou běžným testovac�
 Ostatní PR do `main` (např. `hotfix/*`) a push do `main` běží v režimu `docs`:
 kompilují bez `--upgrade`, obnoví dokumentaci závislostí a provedou hooky, takže do
 nich nevstoupí nesouvisející upgrady pinů. Přímé autorské piny v `requirements*.in`
-se nemění. Běžné PR do `test` kompilují bez `--upgrade` a spouštějí kontroly bez
-obnovy dokumentace závislostí.
+se nemění. Běžné PR do `test` kompilují bez `--upgrade`. Z dokumentace závislostí
+v nich před hooky obnoví jen stránky Docker image, JavaScript knihoven a inventář
+GitHub Actions (`docs/generate_module_docs.py --dependency-docs-only`), tabulku
+Python knihoven ne.
 
 Běhy vyvolané účtem s příponou `[bot]`, PR autora Dependabot a zdrojové větve
 `dependabot/*`, `pre-commit-fixes/*` a `deps/python-pins-refresh` jsou úspěšné
 no-op běhy s vysvětlením ve workflow summary. Vyloučení platí i při aktualizaci
-nebo opakování běhu člověkem. Zahrnuje push `CITATION.cff` z release App: během
-release nevzniká další opravné PR. Ruční výběr režimu vyloučení neobchází.
+nebo opakování běhu člověkem. Zahrnuje release commit z release App, který nese
+`CITATION.cff`, `package.json` a `package-lock.json`: během release nevzniká další
+opravné PR. Ruční výběr režimu vyloučení neobchází.
 
 Ruční spuštění používá jediný vstup `mode` místo původních `dependencies` a
 `upgrade_python_pins`:
 
 | Režim | Kompilace a kontroly | Obnova pinů | Dokumentace závislostí |
 | --- | --- | --- | --- |
-| `checks` | Ano | Ne | Ne |
+| `checks` | Ano | Ne | Bez Python knihoven |
 | `docs` (výchozí) | Ano | Ne | Ano |
 | `refresh` | Ano | Ano | Ano |
 
@@ -260,6 +263,13 @@ zůstane červené, dokud se jeho opravné PR nesloučí do zdrojové větve a d
 neprojde. Po mergi tak nezůstávají zapomenuté opravné PR ani commity. Publikační
 selhání je označeno samostatně.
 
+Stránky závislostí (Docker image, JavaScript knihovny, inventář GitHub Actions) se
+ale obnoví už před hooky, a to v každém režimu. Drift, který v nich zanechal dřívější
+merge, typicky PR Dependabotu vyloučené z tohoto workflow, proto skončí v opravném
+PR, ale check sám neshodí. Chybu generátoru, například neplatný odkaz na akci nebo
+chybějící metadata Docker image, znovu ohlásí hook `generate-module-docs` a check
+selže.
+
 Konec logu hooků (`log_tail`, posledních 80 řádků) je dostupný ve sbalitelné sekci
 všech tří reportů. Každý diagnostický výpis má limit 6 000 bajtů UTF-8; při
 zkrácení konce logu zůstávají poslední řádky. Celkový rozpočet diagnostiky respektuje
@@ -271,14 +281,12 @@ Cílené regresní testy lze spustit bez Dockeru a GitHub přístupu:
 
 ```bash
 python -m unittest discover -s scripts -p 'test_pre_commit*.py' -v
-python -m unittest discover -s scripts -p 'test_generate_js_libraries.py' -v
-python -m unittest discover -s scripts -p 'test_deploy_readiness.py' -v
+python -m unittest discover -s scripts -p 'test_generate_*.py' -v
 ```
 
-Testy nasazovacích skriptů potřebují `bash` (na Windows je spusťte ve WSL); test
-zaseknutého Dockeru se bez GNU `timeout` přeskočí.
+Testy nasazovacích skriptů potřebují `bash` (na Windows je spusťte ve WSL).
 
-Workflow `pre-commit` spouští před hooky všechny tři uvedené sady a také Django
+Workflow `pre-commit` spouští před hooky obě uvedené sady a také Django
 testy oprávnění, stahování distribucí a trvalých identifikátorů nad jednorázovou
 databází PostGIS. Selhání kterékoli z nich zabrání publikaci. Django testy lokálně
 vyžadují Docker, závislosti z `webclient/requirements.txt` a nativní knihovny GDAL,
@@ -328,15 +336,15 @@ Některé soubory jsou modifikovány automaticky skripty nebo hooky:
 
 | Skript | Co generuje |
 | --- | --- |
-| `docs/generate_module_docs.py` | Sphinx dokumentaci modulů, `docs/source/12_zavislosti/docker_images.rst` (tagy z `docker-compose*.yml` / `Dockerfile-DB` a metadata v `docs/docker_images_meta.yaml`) a další generované RST bloky |
+| `docs/generate_module_docs.py` | Sphinx dokumentaci modulů, `docs/source/12_zavislosti/docker_images.rst` (tagy z `docker-compose*.yml` / `Dockerfile-DB` a metadata v `docs/docker_images_meta.yaml`), tabulku služeb compose souborů v `docs/source/02_instalace_nasazeni/nasazovani.rst` (služby z compose souborů režimů nasazení, popisy v `docs/compose_services_meta.yaml`) a další generované RST bloky; volba `--dependency-docs-only` obnoví jen stránky závislostí `docker_images.rst`, `javascript_knihovny.rst` a `github_actions.rst` |
 | `docs/generate_selenium_test_docs.py` | Dokumentaci Selenium testů |
-| `docs/licenses/convert_to_rst.py` | `docs/source/12_zavislosti/python_knihovny.rst` z `pip-licenses`; navíc obnoví `docker_images.rst` voláním `generate_module_docs.py --docker-images-only` |
+| `docs/licenses/convert_to_rst.py` | `docs/source/12_zavislosti/python_knihovny.rst` z `pip-licenses`; navíc obnoví `docker_images.rst`, `javascript_knihovny.rst` a `github_actions.rst` voláním `generate_module_docs.py --dependency-docs-only` |
 
 Pravidla:
 
 1. Ručně neupravujte auto-generované bloky.
 2. Po změně Selenium testů spusťte generátor dokumentace.
-3. Po změně závislostí zkontrolujte generování seznamu knihoven. Po změně tagů Docker image v compose nebo v `Dockerfile-DB` spusťte `docs/generate_module_docs.py` (nebo `docs/licenses/convert_to_rst.py`), aby zůstal v souladu soubor `docs/source/12_zavislosti/docker_images.rst`.
+3. Po změně závislostí zkontrolujte generování seznamu knihoven. Po změně tagů Docker image v compose nebo v `Dockerfile-DB` spusťte `docs/generate_module_docs.py` (nebo `docs/licenses/convert_to_rst.py`), aby zůstal v souladu soubor `docs/source/12_zavislosti/docker_images.rst`. Po přidání, odebrání nebo změně zdroje obrazu služby v `docker-compose.yml`, `docker-compose-proxy.yml`, `git_docker-compose.yml`, `git_docker-compose-proxy.yml` nebo `docker-compose-dev-local-db.yml` spusťte `docs/generate_module_docs.py`. Novou službu nejdřív popište v `docs/compose_services_meta.yaml` a popis odebrané služby z něj odstraňte, jinak generátor skončí chybou a tabulku služeb v `nasazovani.rst` nepřepíše.
 4. Tabulka Node.js knihoven (`docs/source/12_zavislosti/javascript_knihovny.rst`): metadata z `node_modules/` se použijí jen při shodě instalované verze s přesným pinem v `package.json`. Při nesouladu generátor vypíše upozornění s doporučením `npm ci` a cizí URL ani licenci nepoužije. Sloupec Odkaz se bere z platných metadat; chybí-li, zůstane odkaz z posledního uloženého generovaného bloku, jinak se doplní URL na npmjs.com. Sloupec Licence se bere z `package-lock.json`, pak z platných metadat a nakonec z posledního uloženého generovaného bloku. Pro aktualizaci odkazů z `homepage` / `repository` spusťte `npm ci` a znovu `docs/generate_module_docs.py`.
 5. Tabulka knihoven vkládaných jako statické soubory ve stejném souboru se generuje z `webclient/static_vendor.json`; upravujte manifest, ne RST.
 

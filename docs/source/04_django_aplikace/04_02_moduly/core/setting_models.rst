@@ -3,6 +3,8 @@ CORE setting_models
 
 Modul setting_models.
 
+.. py:currentmodule:: core.setting_models
+
 Třídy
 ------
 

@@ -3,6 +3,8 @@ CORE log_middleware
 
 Modul log_middleware.
 
+.. py:currentmodule:: core.log_middleware
+
 Třídy
 ------
 

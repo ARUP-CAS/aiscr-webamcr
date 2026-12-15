@@ -3,6 +3,8 @@ CORE logging_filters
 
 Modul logging_filters.
 
+.. py:currentmodule:: core.logging_filters
+
 Třídy
 ------
 

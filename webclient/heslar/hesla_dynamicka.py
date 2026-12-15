@@ -96,6 +96,8 @@ HESLAR_CONSTANTS = {
     "TYP_PROJEKTU_ZACHRANNY_ID": "HES-001136",
     "TYP_PROJEKTU_PRUZKUM_ID": "HES-001138",
     "TYP_PROJEKTU_BADATELSKY_ID": "HES-001137",
+    # Typ organizace muzeum; organizace projektu tohoto typu se nabízí jako organizace uložení PAS nálezu (#4574).
+    "TYP_ORGANIZACE_MUZEUM_ID": "HES-001127",
     "KULTURNI_PAMATKA_KP": "HES-000177",
     "KULTURNI_PAMATKA_NKP": "HES-000178",
     "KULTURNI_PAMATKA_PZ": "HES-000179",

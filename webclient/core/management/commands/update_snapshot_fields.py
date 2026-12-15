@@ -20,7 +20,7 @@ class Command(BaseCommand):
 
     Příklady použití::
 
-    python manage.py update_snapshot_fields
+        python manage.py update_snapshot_fields
     """
 
     help = _("core.management.commands.update_snapshot_fields.Command.help")

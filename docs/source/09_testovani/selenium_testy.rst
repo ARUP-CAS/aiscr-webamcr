@@ -3,36 +3,44 @@
 Automatické testy
 =================
 
-Ke spuštění testů slouží vývojový server (.24). Před spuštěním testů je nutné nasadit aktuální nebo požadovanou verzi aplikace WebAMČR.
-To se provede pomocí skriptu ``./scripts/test_deploy.sh``. Skript se při spuštění také zeptá, zda má stáhnout aktuální verzi WebAMČR origin/dev.
-Po nasazení verze je potřeba cca 5 minut počkat než se WebAMČR rozběhne
-Testy je možné spustit následujícím příkazem 
+Ke spuštění testů slouží vývojový server (.24). Před spuštěním testů
+nasaďte požadovanou verzi WebAMČR pomocí ``./scripts/test_deploy.sh``.
+Při interaktivním nasazení se skript zeptá, zda má pracovní kopii
+aktualizovat podle ``origin/main``. Příkaz ``./scripts/test_deploy.sh -h``
+zobrazí nápovědu bez přístupu k Dockeru a bez vytváření logů.
+Po nasazení vyčkejte přibližně pět minut, než se WebAMČR rozběhne.
 
-::
+.. code-block:: bash
 
-./scripts/start_selenium_tests.sh
+   ./scripts/start_selenium_tests.sh
 
-skript má následující parametry:
- * `-f`          Provede neúspěšné testy v tabulce 
- * `-a`          Provede všechny testy (výchozí)
- * `-t cislo`    Provede test zadaneho čísla
- * `-b`          Spustí všechny testy na pozadí, výstup se uloží do /opt/selenium_test/test.log a run.log
- * `-h`          Zobrazí nápovědu
-  
-Výsledky testů se uloží do /opt/selenium_test/results.xlsx. 
+Skript podporuje tyto volby.
 
-Neúspěšné testy se hlásí v tabulce a v souhrnu ``test_summary.env``; skript pro
-ně končí kódem ``0``. Nenulový kód znamená, že běh nepřinesl žádný výsledek
-(spadl spouštěč testů nebo příprava testů), a workflow ``Run tests`` pak skončí
-chybou bez stažení souhrnu. U běhu na pozadí (``-b``) se kód nevyhodnocuje.
+* ``-a`` spustí všechny testy (výchozí volba).
+* ``-f`` spustí neúspěšné testy podle výběrové tabulky.
+* ``-t <číslo>`` spustí jeden test se zadaným číslem z nasazené sady Selenium.
+* ``-b`` spustí všechny testy na pozadí. Spouštěcí skript přidává výstup
+  do ``/opt/selenium_test/run.log`` a nečeká na dokončení běhu.
+* ``-h`` zobrazí nápovědu.
 
-V tabulce se ukládá:
- * `index` Pořadové číslo testu
- * `date` Datum a čas provedení testu
- * `test name` Jméno testu
- * `result` Výsledek testu (OK, Fail nebo Error)
+Výsledky posledního běhu jsou na serveru v ``/opt/selenium_test/current/``.
+Na začátku každého běhu se tento adresář přesune do
+``/opt/selenium_test/previous/`` a starší výsledky se smažou. Výstup běžících
+testů se zapisuje do ``test_output.log``. Tabulka výsledků ``results.xlsx``
+a snímky obrazovky se ukládají do stejného adresáře, pokud je testy vytvoří.
+Kořenová tabulka ``/opt/selenium_test/results.xlsx`` průběžně uchovává
+výsledky pro opakování neúspěšných testů. Dokončený běh jednoho testu
+doplní nebo aktualizuje jeho řádek a v případě potřeby tabulku založí.
 
-V  adresáři ``/opt/selenium_test/`` se ukládají také screenshoty každého testu.
+Nespouštějte testy na serveru ručně, zatímco běží testy z Github Actions.
+Oba běhy by zapisovaly do stejného adresáře ``current/``.
+
+Tabulka výsledků obsahuje tyto sloupce.
+
+* ``index`` označuje pořadové číslo testu.
+* ``date`` uvádí datum a čas provedení.
+* ``test name`` obsahuje název testu.
+* ``result`` uvádí stav ``OK``, ``FAIL`` nebo ``ERROR``.
 
 **Pozn.** Pokud uživatel přeruší probíhající test, je potřeba před spuštěním nového testu počkat několik minut, než se ukonči Selenium.
 
@@ -44,7 +52,9 @@ Tlačítkem Run workflow otevřeme dialog, kde nahoře vybereme větev (Branch),
 
 * `vsechny`     Spustí všechny testy
 * `neuspesne`   Spustí pouze testy, které nebyly při minulém testování úspěšné
-* `konkretni`   Spustí jeden konkrétní test, jehož číslo se zapíše do textového rámečku pod výběrem
+* ``konkretni`` Spustí jeden test podle hodnoty zadané do pole **Číslo testu**.
+  Číslo se vyhledá v nasazené verzi, takže lze spustit i nově přidaný test
+  bez předchozího výsledku.
 
 Ve spodní části je ještě zaškrtávací políčko Nasadit aktuální verzi před testováním. 
 Tato volba způsobí, že se před začátkem testování nasadí větev, kterou uživatel zvolil, jinak se testování spustí rovnou, bez nasazení.
@@ -1423,6 +1433,14 @@ Přehled testů
        .. raw:: html
        
           <a class="reference internal" href="#selenium-test-core-165-test-165-distribuce-a-paradata-p-i-zm-n-identu-z-znamu-po" title="Test odeslání dokumentu s dočasným identem, jehož soubor má alternativní distribuci">Distribuce a paradata při změně identu záznamu (pozitivní scénář 1)</a>
+
+   * - 166
+     - arch_z
+     - | Badatel
+     -
+       .. raw:: html
+       
+          <a class="reference internal" href="#selenium-test-arch-z-166-test-166-kalend-u-akce-jazyk-rozhran-a-p-epnut-specifik" title="Test ověřuje, že kalendáře pro datum zahájení a ukončení akce mají jazyk rozhraní (česky i anglicky)">Kalendář u akce – jazyk rozhraní a přepnutí specifikace data (pozitivní scénář 1)</a>
 
 Arch Z
 ------
@@ -3724,6 +3742,53 @@ Stav testu
 
 Implementován v
 ``webclient.arch_z.tests.test_selenium.AkceSamostatneAkce.test_157_smazani_samostatne_akce_p_001``.
+
+
+.. _selenium-test-arch-z-166-test-166-kalend-u-akce-jazyk-rozhran-a-p-epnut-specifik:
+
+Test 166 Kalendář u akce – jazyk rozhraní a přepnutí specifikace data (pozitivní scénář 1)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Test ověřuje, že kalendáře pro datum zahájení a ukončení akce mají jazyk rozhraní (česky i anglicky)
+a že si ho ponechají i po přepnutí specifikace data mezi roky a přesným datem (issue #4545).
+
+Uživatelská role
+^^^^^^^^^^^^^^^^
+
+Badatel
+
+Předpoklady
+^^^^^^^^^^^
+
+- Uživatel je přihlášen.
+
+Uživatelské kroky
+^^^^^^^^^^^^^^^^^
+
+- Uživatel se přihlásí
+- Uživatel vstoupí do modulu Samostatné akce pro zápis nové akce
+- Samostatné akce → Zapsat
+- Uživatel zadá datum zahájení i ukončení “7.3.2024” a otevře kalendář
+- Uživatel přepne specifikaci data na “v letech přesně” a znovu otevře kalendář
+- Uživatel přepne specifikaci data zpět na přesné datum a znovu otevře kalendář
+- Uživatel přepne rozhraní do angličtiny tlačítkem v záhlaví a zopakuje otevření kalendáře
+  před i po přepnutí specifikace data
+
+Očekávané výsledky
+^^^^^^^^^^^^^^^^^^
+
+- V českém rozhraní kalendář zobrazuje české zkratky dnů začínající pondělím (Po, Út, St, Čt, Pá, So, Ne),
+  a to i po návratu na přesné datum.
+- Po přepnutí na “v letech přesně” se v polích ponechají jen roky (“2024”) a kalendář nabízí výběr roku.
+- Po návratu na přesné datum jsou v polích “1.1.2024” a “31.12.2024” a kalendář zobrazuje dny.
+- V anglickém rozhraní kalendář zobrazuje anglické zkratky dnů začínající pondělím (Mo, Tu, We, Th, Fr, Sa, Su),
+  před i po přepnutí specifikace data.
+
+Stav testu
+^^^^^^^^^^
+
+Implementován v
+``webclient.arch_z.tests.test_selenium.AkceSamostatneAkce.test_166_kalendar_akce_jazyk_a_specifikace_data_p_001``.
 
 
 Core
@@ -7139,6 +7204,7 @@ Testovací data
 ^^^^^^^^^^^^^^
 
 M-202105907
+M-202301170
 test.jpg
 test1.jpg
 
@@ -7152,6 +7218,8 @@ Uživatelské kroky
 - Smazání souboru
 - Editace záznamu Uložení
 - Smazání záznamu PAS
+- Přesun záznamu PAS do jiného projektu (M-202301170)
+- Přesun záznamu PAS zpět (M-202105907)
 
 Očekávané výsledky
 ^^^^^^^^^^^^^^^^^^
@@ -7287,13 +7355,13 @@ Uživatelské kroky
 1. Uživatel klikne na menu Projekty -> Vybrat projekty
 2. Uživatel kliká na záhlaví jednotlivých sloupců
 3. Uživatel skryje a znovu zobrazí jednotlivé sloupce pomocí výsuvného
-menu
+   menu
 
 Očekávané výsledky
 ^^^^^^^^^^^^^^^^^^
 
 1. Po kliknutí na název sloupce je do adresy stránky přidán řetězec
-``sort=sloupec``
+   ``sort=sloupec``
 2. Po skrytí sloupce zmizí název sloupce ze záhlaví
 3. Po zobrazení sloupce je sloupec v záhlaví tabulky
 
@@ -7330,23 +7398,33 @@ Testovací data
 | Field                 | Value                                       |
 +=======================+=============================================+
 | typ_projektu          | záchranný                                   |
++-----------------------+---------------------------------------------+
 | id_podnet             | test                                        |
++-----------------------+---------------------------------------------+
 | id_lokalizace         | test                                        |
++-----------------------+---------------------------------------------+
 | id_parcelni_cislo     | test                                        |
++-----------------------+---------------------------------------------+
 | id_planovane_zahajeni | dynamicky vložené datum (dnes + dva dny až  |
 |                       | dnes + pět dní)                             |
++-----------------------+---------------------------------------------+
 | id_oznamovatel        | test                                        |
++-----------------------+---------------------------------------------+
 | id_odpovedna_osoba    | test                                        |
++-----------------------+---------------------------------------------+
 | id_adresa             | test                                        |
++-----------------------+---------------------------------------------+
 | id_telefon            | +420123456789                               |
++-----------------------+---------------------------------------------+
 | id_email              | test@example.com                            |
++-----------------------+---------------------------------------------+
 
 Uživatelské kroky
 ^^^^^^^^^^^^^^^^^
 
 1. Uživatel klikne na menu Projekty -> Zapsat
 2. Uživatel vyplní data do formuláře a kliknutím na mapu vybere hlavní
-katastr
+   katastr
 3. Uživatel klikne na tlačítko Uložit
 
 Očekávané výsledky
@@ -7433,7 +7511,9 @@ Testovací data
 
 ================= =====================================
 Field ID          Value
+================= =====================================
 id_datum_zahajeni (date calculated: -5 days from today)
+================= =====================================
 
 Uživatelské kroky
 ^^^^^^^^^^^^^^^^^
@@ -7476,7 +7556,9 @@ Testovací data
 
 ================= =====================================
 Field ID          Value
+================= =====================================
 id_datum_ukonceni (date calculated: -1 days from today)
+================= =====================================
 
 Uživatelské kroky
 ^^^^^^^^^^^^^^^^^
@@ -7519,7 +7601,9 @@ Testovací data
 
 ================= =====================================
 Field ID          Value
+================= =====================================
 id_datum_ukonceni (date calculated: 90 days from today)
+================= =====================================
 
 Uživatelské kroky
 ^^^^^^^^^^^^^^^^^
@@ -7677,7 +7761,7 @@ Předpoklady
 
 -  Uživatel je přihlášen.
 -  Existuje projekt ve stavu A5, který má nearchivovanou projektovou
-akci.
+   akci.
 
 Testovací data
 ^^^^^^^^^^^^^^
@@ -7725,7 +7809,9 @@ Testovací data
 
 ========= =====
 Field ID  Value
+========= =====
 id_reason test
+========= =====
 
 Uživatelské kroky
 ^^^^^^^^^^^^^^^^^
@@ -7767,7 +7853,9 @@ Testovací data
 
 ========= =====
 Field ID  Value
+========= =====
 id_reason test
+========= =====
 
 Uživatelské kroky
 ^^^^^^^^^^^^^^^^^
@@ -7809,7 +7897,9 @@ Testovací data
 
 ========= =====
 Field ID  Value
+========= =====
 id_reason test
+========= =====
 
 Uživatelské kroky
 ^^^^^^^^^^^^^^^^^
@@ -7851,7 +7941,9 @@ Testovací data
 
 ========= =====
 Field ID  Value
+========= =====
 id_reason test
+========= =====
 
 Uživatelské kroky
 ^^^^^^^^^^^^^^^^^
@@ -7893,7 +7985,9 @@ Testovací data
 
 ========= =====
 Field ID  Value
+========= =====
 id_reason test
+========= =====
 
 Uživatelské kroky
 ^^^^^^^^^^^^^^^^^
@@ -7935,7 +8029,9 @@ Testovací data
 
 ======== ==========
 Field ID Value
+======== ==========
 reason   item no. 2
+======== ==========
 
 Uživatelské kroky
 ^^^^^^^^^^^^^^^^^
@@ -7977,8 +8073,10 @@ Testovací data
 
 ============= ==========
 Field ID      Value
+============= ==========
 reason        item no. 1
 id_projekt_id test
+============= ==========
 
 Uživatelské kroky
 ^^^^^^^^^^^^^^^^^
@@ -8020,7 +8118,9 @@ Testovací data
 
 ======== ==========
 Field ID Value
+======== ==========
 reason   item no. 2
+======== ==========
 
 Uživatelské kroky
 ^^^^^^^^^^^^^^^^^
@@ -8063,7 +8163,9 @@ Testovací data
 
 ============== =====
 Field ID       Value
+============== =====
 id_reason_text test
+============== =====
 
 Uživatelské kroky
 ^^^^^^^^^^^^^^^^^
