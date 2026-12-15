@@ -41,27 +41,27 @@ Zdrojem verze a commitu jsou workflow, nikoli ručně udržovaný seznam.
      - `actions <https://github.com/actions>`__
      - `v6.1.0 <https://github.com/actions/cache/releases/tag/v6.1.0>`__
      - `55cc8345863c7cc4c66a329aec7e433d2d1c52a9 <https://github.com/actions/cache/tree/55cc8345863c7cc4c66a329aec7e433d2d1c52a9>`__
-     - ``.github/workflows/pre_commit.yml:126``, ``.github/workflows/pre_commit.yml:135``
+     - ``.github/workflows/permission_policy.yml:42``, ``.github/workflows/pre_commit.yml:126``, ``.github/workflows/pre_commit.yml:135``
    * - ``actions/checkout``
      - `actions <https://github.com/actions>`__
      - `v7.0.1 <https://github.com/actions/checkout/releases/tag/v7.0.1>`__
      - `3d3c42e5aac5ba805825da76410c181273ba90b1 <https://github.com/actions/checkout/tree/3d3c42e5aac5ba805825da76410c181273ba90b1>`__
-     - ``.github/workflows/deployment.yml:69``, ``.github/workflows/deployment.yml:76``, ``.github/workflows/new-version.yml:273``, ``.github/workflows/new-version.yml:69``, ``.github/workflows/pre_commit.yml:111``, ``.github/workflows/publish_images.yml:74``, ``.github/workflows/run-tests.yml:79``
+     - ``.github/workflows/deployment.yml:69``, ``.github/workflows/deployment.yml:76``, ``.github/workflows/new-version.yml:273``, ``.github/workflows/new-version.yml:69``, ``.github/workflows/permission_policy.yml:32``, ``.github/workflows/pre_commit.yml:111``, ``.github/workflows/publish_images.yml:74``, ``.github/workflows/run-tests.yml:79``
    * - ``actions/create-github-app-token``
      - `actions <https://github.com/actions>`__
      - `v3.4.0 <https://github.com/actions/create-github-app-token/releases/tag/v3.4.0>`__
      - `f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc <https://github.com/actions/create-github-app-token/tree/f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc>`__
-     - ``.github/workflows/new-version.yml:265``, ``.github/workflows/new-version.yml:61``, ``.github/workflows/pre_commit.yml:290``
+     - ``.github/workflows/new-version.yml:265``, ``.github/workflows/new-version.yml:61``, ``.github/workflows/pre_commit.yml:316``
    * - ``actions/github-script``
      - `actions <https://github.com/actions>`__
      - `v9.0.0 <https://github.com/actions/github-script/releases/tag/v9.0.0>`__
      - `3a2844b7e9c422d3c10d287c895573f7108da1b3 <https://github.com/actions/github-script/tree/3a2844b7e9c422d3c10d287c895573f7108da1b3>`__
-     - ``.github/workflows/pre_commit.yml:349``
+     - ``.github/workflows/pre_commit.yml:375``
    * - ``actions/setup-python``
      - `actions <https://github.com/actions>`__
      - `v7.1.0 <https://github.com/actions/setup-python/releases/tag/v7.1.0>`__
      - `6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 <https://github.com/actions/setup-python/tree/6d4fd22b20465ccc0f7354476588e8df7c9ca0e0>`__
-     - ``.github/workflows/pre_commit.yml:120``
+     - ``.github/workflows/permission_policy.yml:37``, ``.github/workflows/pre_commit.yml:120``
    * - ``actions/upload-artifact``
      - `actions <https://github.com/actions>`__
      - `v7.0.2 <https://github.com/actions/upload-artifact/releases/tag/v7.0.2>`__

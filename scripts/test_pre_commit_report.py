@@ -218,6 +218,17 @@ class ReportTests(unittest.TestCase):
         self.assertEqual((self.root / "outputs").read_text(encoding="utf-8"), "changed=false\n")
         self.assertIn("Processing failed (compile)", report.common_report(record))
 
+    def test_native_setup_failure_is_named_in_the_report(self):
+        """Selhání nativních knihoven zůstane viditelné ve všech reportech."""
+        environment = {f"{step.upper()}_OUTCOME": "skipped" for step in report.STEPS}
+        environment["NATIVE_LIBRARIES_OUTCOME"] = "failure"
+        with patch.dict(os.environ, environment), patch.object(report, "git_output") as git:
+            record = report.capture(self.root / "record.json")
+            git.assert_not_called()
+        self.assertIn("Processing failed (native_libraries)", report.common_report(record))
+        self.assertIn("Native libraries: failure", report.common_report(record))
+        self.assert_shared_reports(record)
+
     def test_check_command_fails_for_processing_hooks_and_publication(self):
         """Požadovaný check selže při každém sledovaném typu selhání."""
         for failure in ("compile", "hooks", "published-hooks", "publication", "incomplete", "none"):
