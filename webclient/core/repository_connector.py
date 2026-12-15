@@ -3135,7 +3135,11 @@ def rollback_fedora_transaction_safely(transaction, log=None) -> None:
     :param transaction: Transakce ke zrušení; ``None`` a neaktivní transakce se ignorují.
     :param log: Logger, kterému se selhání rollbacku zapíše (výchozí je logger tohoto modulu).
     """
-    if transaction is None or transaction.status != FedoraTransactionStatus.ACTIVE:
+    # Základní a dry-run transakce nemají ``status`` a rollback je u nich prázdná operace, proto se berou jako aktivní.
+    if (
+        transaction is None
+        or getattr(transaction, "status", FedoraTransactionStatus.ACTIVE) != FedoraTransactionStatus.ACTIVE
+    ):
         return
     try:
         transaction.rollback_transaction()

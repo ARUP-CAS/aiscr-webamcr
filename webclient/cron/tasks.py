@@ -3482,8 +3482,7 @@ def run_data_import(job_id, user_id, lock_token):
                             # Throttled writes may lag; the last state must reach the report on every exit.
                             save_distribution_results()
                 except SouborMissingRepositoryUuidError as err:
-                    if fedora_transaction is not None:
-                        fedora_transaction.rollback_transaction()
+                    rollback_fedora_transaction_safely(fedora_transaction)
                     logger.error(
                         "cron.tasks.run_data_import.files.missing_repository_uuid",
                         extra={
@@ -3506,8 +3505,7 @@ def run_data_import(job_id, user_id, lock_token):
                     )
                     failed = True
                 except SouborMimeUnsupportedError as err:
-                    if fedora_transaction is not None:
-                        fedora_transaction.rollback_transaction()
+                    rollback_fedora_transaction_safely(fedora_transaction)
                     logger.error(
                         "cron.tasks.run_data_import.files.mime_unsupported",
                         extra={
@@ -3530,8 +3528,7 @@ def run_data_import(job_id, user_id, lock_token):
                     )
                     failed = True
                 except SouborMimeExtensionMismatchError as err:
-                    if fedora_transaction is not None:
-                        fedora_transaction.rollback_transaction()
+                    rollback_fedora_transaction_safely(fedora_transaction)
                     logger.error(
                         "cron.tasks.run_data_import.files.mime_extension_mismatch",
                         extra={
@@ -3554,8 +3551,7 @@ def run_data_import(job_id, user_id, lock_token):
                     )
                     failed = True
                 except SouborMimeNotAllowedError as err:
-                    if fedora_transaction is not None:
-                        fedora_transaction.rollback_transaction()
+                    rollback_fedora_transaction_safely(fedora_transaction)
                     logger.error(
                         "cron.tasks.run_data_import.files.mime_not_allowed",
                         extra={
@@ -3601,8 +3597,7 @@ def run_data_import(job_id, user_id, lock_token):
                     )
                     failed = True
                 except FedoraError as err:
-                    if fedora_transaction is not None:
-                        fedora_transaction.rollback_transaction()
+                    rollback_fedora_transaction_safely(fedora_transaction)
                     fedora_error_stack = traceback.format_exc()
                     logger.error(
                         "cron.tasks.run_data_import.files.fedora_error",
@@ -3629,12 +3624,10 @@ def run_data_import(job_id, user_id, lock_token):
                     )
                     failed = True
                 except ImportLockLostError:
-                    if fedora_transaction is not None:
-                        fedora_transaction.rollback_transaction()
+                    rollback_fedora_transaction_safely(fedora_transaction)
                     raise
                 except Exception as err:
-                    if fedora_transaction is not None:
-                        fedora_transaction.rollback_transaction()
+                    rollback_fedora_transaction_safely(fedora_transaction)
                     error_stack = traceback.format_exc()
                     logger.error(
                         "cron.tasks.run_data_import.directory_error",

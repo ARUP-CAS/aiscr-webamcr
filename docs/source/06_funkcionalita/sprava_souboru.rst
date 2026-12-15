@@ -49,26 +49,31 @@ pro spuštění Django shellu.
 
   docker exec -it swarm_webamcr_web.1.1q93chcyn82p3zdo8iu984uri python3 manage.py shell --settings=webclient.settings.production
 
-Poté je potřeba provést import třídy `FedoraRepositoryConnector`.
+Migraci provádějí příkazy ``save_single_file_from_storage`` a ``save_files_from_storage``; Django shell ani import
+třídy ``FedoraRepositoryConnector`` už není potřeba. Příkaz se spouští stejně jako shell, jen místo ``shell`` se uvede
+název příkazu a jeho argumenty.
 
-.. code:: py
+Pro migraci konkrétního souboru slouží ``save_single_file_from_storage``. Prvním argumentem je ID záznamu, druhým
+namapovaný adresář v kontejneru. Ve složce se soubory by název souboru měl být ve formátu `ID.ext`, např. `646372.txt`.
 
-  from core.repository_connector import FedoraRepositoryConnector
+.. code::
 
-Pro migraci konkrétního souboru je potřeba zavolat metodu `save_single_file_from_storage` třídy `FedoraRepositoryConnector`.
-Prvním argumentem je ID záznamu, druhým namapovaný adresář v kontejneru. Ve složce se soubory by název souboru měl být
-ve formátu `ID.ext`, např. `646372.txt`.
+  docker exec -it swarm_webamcr_web.1.1q93chcyn82p3zdo8iu984uri python3 manage.py save_single_file_from_storage 646372 /vol/data-migrace --settings=webclient.settings.production
 
-.. code:: py
+Pro import většího množství souborů slouží ``save_files_from_storage``. Prvním argumentem je namapovaný adresář, soubory
+se vybírají přepínačem ``--pks`` (seznam ID) nebo ``--range START END`` (rozsah ID).
 
-  FedoraRepositoryConnector.save_single_file_from_storage(646372, "/vol/data-migrace")
+.. code::
 
-Pro import většího množství souborů je možné použít metodu `save_files_from_storage`. Prvním argumentem musí být
-iterovatelný objekt, např. seznam nebo rozsah.
+  docker exec -it swarm_webamcr_web.1.1q93chcyn82p3zdo8iu984uri python3 manage.py save_files_from_storage /vol/data-migrace --range 646372 646373 --settings=webclient.settings.production
 
-.. code:: py
+Oba příkazy mají volitelné přepínače ``--save-thumbs`` (vygenerovat náhledy) a ``--disable-antivirus``.
 
-  FedoraRepositoryConnector.save_files_from_storage(range(646372, 646373), "/vol/data-migrace")
+.. note::
+
+  Tato cesta obnovy nepoužívá zpracování fotografií PAS při nahrání: obnovený soubor se **neprochází odstraněním GPS**
+  ani kontrolou rozměru. U obnovených fotografií PAS je proto nutné spustit příkaz ``remove_gps_data`` (viz
+  :ref:`fotografie-pas-gps`).
 
 
 .. _fotografie-pas-gps:
@@ -76,8 +81,8 @@ iterovatelný objekt, např. seznam nebo rozsah.
 Fotografie PAS: GPS metadata a velikost
 ---------------------------------------
 
-Fotografie přiložené k samostatným nálezům (JPEG, PNG, TIFF, HEIC, HEIF) se před archivací zbavují GPS
-souřadnic. Úprava probíhá přímo v bajtech souboru (``core.gps_strip``) a obraz se **nedekóduje ani nepřekóduje**:
+Fotografie přiložené k samostatným nálezům (JPEG, PNG, TIFF, HEIC, HEIF) se při nahrání přes web a API a při importu
+dat před archivací zbavují GPS souřadnic (obnova ze skladiště tuto kontrolu neprovádí, viz výše). Úprava probíhá přímo v bajtech souboru (``core.gps_strip``) a obraz se **nedekóduje ani nepřekóduje**:
 pixely, komprese, barevný profil, rozlišení i ostatní metadata zůstanou shodná s originálem a délka souboru se
 nemění. Odstraňuje se ukazatel na GPS IFD včetně jeho hodnot a XMP, které obsahuje GPS. Soubor bez GPS se archivuje
 beze změny.
@@ -121,8 +126,23 @@ U ostatních formátů (JPEG, PNG...) chyba náhledu dál znamená poškozený o
 
 Nasazení: fail-closed odstranění GPS musí platit pro všechny procesy, které fotografie PAS zpracovávají (web i Celery
 workery pro import dat). Skript ``scripts/prod_deploy.sh -u`` aktualizuje jen image služeb ``web`` a ``proxy``.
-Pouhý restart workerů nestačí, protože znovu použije původní image; workery by dál měly starou verzi ``remove_gps_data``,
-která při chybě vracela původní soubor se GPS, a starý limit dekompresní bomby Pillow. Po ``-u`` je proto nutné
-aktualizovat image i služeb s workery (``docker service update --image <nový image> <služba workeru>``) nebo použít plné
-nasazení ``prod_deploy.sh -t``. Rozpor v nápovědě skriptu (``-u`` je popsáno jako aktualizace všech služeb) sleduje
-issue #4541.
+Pouhý restart workerů nestačí, protože znovu použije původní image. Starý worker přitom nepracuje správně nejen při
+chybě: původní ``remove_gps_data`` vracelo originál, kdykoli EXIF chyběl, neobsahoval GPS nebo se soubor nepodařilo
+otevřít, a v ostatních případech upravovalo jen EXIF. Starý worker proto mohl archivovat fotografie s GPS jen v XMP
+a soubory, které nešlo otevřít (například HEIC/HEIF), beze změny a bez chyby; má také starý limit
+dekompresní bomby Pillow. Po ``-u`` je proto nutné aktualizovat image i služeb s workery
+(``docker service update --image <nový image> <služba workeru>``) nebo použít plné nasazení ``prod_deploy.sh -t``.
+Totéž platí při návratu na předchozí verzi: ``prod_deploy.sh -u <starý tag>`` vrátí jen ``web`` a ``proxy``, takže
+``celery_worker`` zůstane na nové verzi s fail-closed odstraněním GPS a import může dál odmítat soubory, zatímco webové
+rozhraní už je vrácené. Při návratu použijte ``prod_deploy.sh -t <starý tag>`` nebo aktualizujte image workerů ručně.
+Rozpor v nápovědě skriptu (``-u`` je popsáno jako aktualizace všech služeb) sleduje issue #4541.
+
+Po nasazení je vhodné dořešit data archivovaná před touto verzí:
+
+- **Náhledy:** fotografie, jimž dřív náhled nevznikl (například HEIC/HEIF nebo velké obrázky), mají místo něj ikonu typu.
+  Náhledy se vygenerují příkazem ``generate_thumbs --force`` (výběr souborů ``--pks``, ``--range`` nebo ``--csv``);
+  bez ``--force`` se existující náhledy přeskočí.
+- **GPS ve starších fotografiích:** soubory archivované před touto verzí nebyly zbaveny GPS (HEIC/HEIF a fotografie
+  s GPS jen v XMP). Odstraní se příkazem ``remove_gps_data <csv>``, kde CSV obsahuje sloupec ``record`` s cestami
+  souborů. Soubory, které nejde spolehlivě rozebrat, příkaz nepřepíše a započítá je jako chyby; po běhu proto zkontrolujte
+  řádky s chybou ve výstupu a v logu (``core.management.commands.remove_gps_data.error``) a takové soubory řešte ručně.

@@ -858,7 +858,6 @@ class BasePostUploadView(View):
         """
         # Whitelist MIME typů se volí podle trasy, ne podle hodnoty ``source-url`` zaslané klientem.
         self.source_url = f"soubor/nahrat/{kwargs.get('typ_vazby', '')}/"
-        self.fedora_transaction = FedoraTransaction()
         soubor: TemporaryUploadedFile = request.FILES.get("file")
         if not soubor:
             logger.error("core.views.post_upload.no_file")
@@ -891,10 +890,12 @@ class BasePostUploadView(View):
             help_translation = _("core.views.post_upload.antivirus_check.check_failed")
             return JsonResponse({"error": help_translation}, status=400)
         soubor.seek(0)
+        # Transakce se zakládá až po kontrolách souboru, aby předčasné návraty (HTTP 400) nenechaly viset aktivní transakci.
+        self.fedora_transaction = FedoraTransaction()
         try:
             return self.handle_upload(request, soubor, soubor_data, *args, **kwargs)
         except PasImageRejectedError as err:
-            logger.exception("core.views.post_upload.pas_image_rejected", extra={"error_type": type(err).__name__})
+            logger.warning("core.views.post_upload.pas_image_rejected", extra={"error_type": type(err).__name__})
             rollback_fedora_transaction_safely(self.fedora_transaction)
             return JsonResponse({"error": _(err.message_id)}, status=err.http_status)
 

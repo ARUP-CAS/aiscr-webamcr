@@ -8,6 +8,7 @@ from core.repository_connector import (
 )
 from core.translation import format_message
 from django.core.management.base import BaseCommand
+from django.db import transaction as db_transaction
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_noop
 
@@ -134,39 +135,42 @@ class Command(BaseCommand):
                 record.active_transaction = fedora_transaction
                 conn = FedoraRepositoryConnector(related_record, fedora_transaction)
 
-                rep_bin_file = conn.get_binary_file(record.repository_uuid)
-                if rep_bin_file:
-                    rep_bin_file_new = Soubor.remove_gps_data(rep_bin_file.content)
-                    # Ověří, zda byla GPS data opravdu odstraněna (změnil se obsah souboru).
-                    if rep_bin_file_new is not rep_bin_file.content:
-                        rep_bin_file = conn.update_binary_file(
-                            record.nazev, record.mimetype, rep_bin_file_new, record.repository_uuid
-                        )
-                        record.size_mb = rep_bin_file.size_mb
-                        record.sha_512 = rep_bin_file.sha_512
-                        record.zaznamenej_nahrani_nove_verze(admin_user, record.nazev)
-                        # update_binary_file regenerated the thumbnails, so log them as DIST01/DIST11.
-                        record.zaznamenej_distribuce(rep_bin_file.thumb_writes)
-                        record.save()
-                        updated_count += 1
-                        logger.info(
-                            "core.management.commands.remove_gps_data.file_updated",
-                            extra={"file": row["record"], "ident_cely": related_record.ident_cely, "pk": record.pk},
-                        )
+                # Řádek ``Soubor`` a jeho historie se ukládají atomicky spolu s uzavřením Fedora transakce: pokud uzavření
+                # selže, vrátí se zpět i DB a rollback Fedory pak nenechá rozpor mezi repozitářem a databází.
+                with db_transaction.atomic():
+                    rep_bin_file = conn.get_binary_file(record.repository_uuid)
+                    if rep_bin_file:
+                        rep_bin_file_new = Soubor.remove_gps_data(rep_bin_file.content)
+                        # Ověří, zda byla GPS data opravdu odstraněna (změnil se obsah souboru).
+                        if rep_bin_file_new is not rep_bin_file.content:
+                            rep_bin_file = conn.update_binary_file(
+                                record.nazev, record.mimetype, rep_bin_file_new, record.repository_uuid
+                            )
+                            record.size_mb = rep_bin_file.size_mb
+                            record.sha_512 = rep_bin_file.sha_512
+                            record.zaznamenej_nahrani_nove_verze(admin_user, record.nazev)
+                            # update_binary_file regenerated the thumbnails, so log them as DIST01/DIST11.
+                            record.zaznamenej_distribuce(rep_bin_file.thumb_writes)
+                            record.save()
+                            updated_count += 1
+                            logger.info(
+                                "core.management.commands.remove_gps_data.file_updated",
+                                extra={"file": row["record"], "ident_cely": related_record.ident_cely, "pk": record.pk},
+                            )
+                        else:
+                            skipped_count += 1
                     else:
                         skipped_count += 1
-                else:
-                    skipped_count += 1
-                    logger.warning(
-                        "core.management.commands.remove_gps_data.binary_file_not_found",
-                        extra={
-                            "file": row["record"],
-                            "ident_cely": related_record.ident_cely,
-                            "uuid": record.repository_uuid,
-                        },
-                    )
+                        logger.warning(
+                            "core.management.commands.remove_gps_data.binary_file_not_found",
+                            extra={
+                                "file": row["record"],
+                                "ident_cely": related_record.ident_cely,
+                                "uuid": record.repository_uuid,
+                            },
+                        )
 
-                fedora_transaction.mark_transaction_as_closed()
+                    fedora_transaction.mark_transaction_as_closed()
                 success_count += 1
 
             except Soubor.DoesNotExist:

@@ -181,6 +181,19 @@ Třídy
       :param type_id: Typ pole TIFF.
       :return: Celočíselná hodnota.
 
+   .. py:method:: _pointer_value()
+
+      Vrátí offset IFD z ukazatele (GPS, Exif, Interoperability); jiný typ než LONG/IFD nebo počet než 1 odmítne.
+
+      Čtečky u takového ukazatele nemusí vzít stejný offset jako tento modul, a proto by se mohl odstranit nebo
+      vynulovat jiný rozsah, než na který ukazatel míří.
+
+      :param entry: Absolutní pozice záznamu IFD.
+      :param type_id: Typ pole TIFF.
+      :param count: Počet hodnot.
+      :return: Offset IFD od začátku TIFF bloku.
+      :raises GpsStripError: Pokud má ukazatel nepřípustný typ nebo počet.
+
    .. py:method:: _value_range()
 
       Vrátí absolutní rozsah dat pole, ať jsou v záznamu, nebo mimo něj.
@@ -391,6 +404,23 @@ Funkce
    :param ctx: Stav průchodu; započítává se do něj souhrn rozbalených bajtů.
    :return: Rozbalená data.
    :raises GpsStripError: Pokud výstup přesáhne rozpočet, nebo jsou data neplatná či neúplná.
+
+.. py:function:: _is_inspected_png_text(key)
+
+   Zjistí, zda se text PNG s tímto klíčem hledá na GPS (XMP a raw profily).
+
+   :param key: Klíč textového chunku.
+   :return: ``True`` u XMP a profilů „Raw profile type“.
+
+.. py:function:: _charge_plain_text(key, text, ctx)
+
+   Započítá nekomprimovaný text PNG do stejného rozpočtu jako rozbalený text, ale jen u textů, které se čtou.
+
+   :param key: Klíč textového chunku.
+   :param text: Nekomprimovaný text.
+   :param ctx: Stav průchodu.
+   :return: Nezměněný text.
+   :raises GpsStripError: Pokud je čtený text delší než limit jednoho chunku nebo rozpočet celku.
 
 .. py:function:: _png_text(chunk_type, data, ctx)
 

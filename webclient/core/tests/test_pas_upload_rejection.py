@@ -5,7 +5,7 @@ from unittest import mock
 
 from core.exceptions import GpsDataRemovalError, PasImageTooLargeError
 from core.models import AntivirusCheckResult
-from core.repository_connector import FedoraTransactionStatus
+from core.repository_connector import FedoraTransactionStatus, rollback_fedora_transaction_safely
 from core.views import NewFileUploadView
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import RequestFactory, SimpleTestCase
@@ -65,3 +65,23 @@ class WebPasUploadRejectionTests(SimpleTestCase):
         ):
             response = NewFileUploadView().post(request, typ_vazby="pas", ident_cely="C-1")
         self.assertEqual(response.status_code, 422)
+
+    def test_early_rejection_does_not_create_a_fedora_transaction(self):
+        """Odmítnutí souboru před ``handle_upload`` (HTTP 400) nezaloží Fedora transakci, takže nemá co zůstat viset."""
+        request = RequestFactory().post(
+            "/soubor/nahrat/odeslat/pas/C-1", {"file": SimpleUploadedFile("photo.png", b"data")}
+        )
+        request.user = mock.Mock(pk=1, is_authenticated=True)
+        with (
+            mock.patch("core.views.FedoraTransaction") as factory,
+            mock.patch("core.views.Soubor.check_mime_for_url", return_value=False),
+        ):
+            response = NewFileUploadView().post(request, typ_vazby="pas", ident_cely="C-1")
+        self.assertEqual(response.status_code, 400)
+        factory.assert_not_called()
+
+    def test_rollback_helper_accepts_transactions_without_status(self):
+        """Základní a dry-run transakce nemají ``status``; pomocná funkce je zruší, místo aby vyvolala AttributeError."""
+        transaction = mock.Mock(spec=["rollback_transaction"])
+        rollback_fedora_transaction_safely(transaction)
+        transaction.rollback_transaction.assert_called_once()

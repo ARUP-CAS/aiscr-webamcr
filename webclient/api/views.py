@@ -3481,7 +3481,7 @@ class SamostatnyNalezFotografieUploadView(PasApiBaseView):
                 soubor_instance.save()
             self._update_igsn_if_archived(instance)
         except PasImageRejectedError as err:
-            logger.exception(
+            logger.warning(
                 "api.views.SamostatnyNalezFotografieUploadView.post.pas_image_rejected",
                 extra={"error_type": type(err).__name__},
             )

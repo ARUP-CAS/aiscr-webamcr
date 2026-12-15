@@ -1121,7 +1121,7 @@ class LeakGapTests(SimpleTestCase):
     def test_gps_pointer_to_regular_ifd_removes_pointer_but_keeps_ifd(self):
         """Ukazatel GPS na IFD, který už se prošel jako běžný, se odstraní; obsah toho IFD se nenuluje."""
         exif_off = 8 + 2 + 24 + 4
-        ifd0 = ifd_bytes([(0x8769, 4, 1, exif_off), (0x8825, 4, 0, exif_off)])
+        ifd0 = ifd_bytes([(0x8769, 4, 1, exif_off), (0x8825, 4, 1, exif_off)])
         exif = ifd_bytes([(0x829A, 3, 1, 7), (0x9003, 3, 1, 9)])
         data = tiff_blob([ifd0, exif])
         result, changed = remove_gps_lossless(data)
@@ -1513,3 +1513,86 @@ class Base64InXmpTests(SimpleTestCase):
         result, changed = remove_gps_lossless(data)
         self.assertTrue(changed)
         self.assertNotIn(b"GPSLatitude", result)
+
+
+def png_with_chunks(*chunks):
+    """Vloží chunky těsně před IEND malého PNG.
+
+    :param chunks: Hotové chunky (bajty včetně délky a CRC).
+    :return: Bajty PNG.
+    """
+    png = plain_png()
+    return png[:-12] + b"".join(chunks) + png[-12:]
+
+
+class ReviewRound7Tests(SimpleTestCase):
+    """Regrese nálezů z posledního kola review: ukazatele IFD, obrazová data, miniatury, PNG a rozpočty."""
+
+    def test_ifd_pointer_with_wrong_type_or_count_is_rejected(self):
+        """Ukazatel na GPS IFD jiného typu než LONG/IFD nebo s počtem jiným než 1 se odmítne (fail-closed)."""
+        gps_off = 8 + 2 + 12 + 4
+        for type_id, count in ((3, 1), (4, 2), (4, 0)):
+            with self.subTest(type_id=type_id, count=count):
+                data = tiff_blob([ifd_bytes([(0x8825, type_id, count, gps_off)]), ifd_bytes([(1, 2, 2, 0x4E)])])
+                with self.assertRaises(GpsStripError):
+                    remove_gps_lossless(data)
+
+    def test_unpaired_strip_arrays_are_rejected(self):
+        """Pruhy obrazu, jejichž pole offsetů a velikostí mají různý počet, se odmítnou, místo aby zůstaly nechráněné."""
+        extra = struct.pack("<II", 100, 200)
+        ifd0 = ifd_bytes([(273, 4, 2, 8 + 2 + 24 + 4), (279, 4, 1, 10)])
+        with self.assertRaises(GpsStripError):
+            remove_gps_lossless(tiff_blob([ifd0], extra=extra))
+
+    def test_truncated_ifd_with_thumbnail_or_image_data_tags_is_rejected(self):
+        """Zkrácený IFD v řetězu s ukazatelem na miniaturu nebo obrazová data se odmítne, protože zůstane neprohlédnutý."""
+        first = ifd_bytes([(0x0112, 3, 1, 1)], link=8 + 2 + 12 + 4)
+        for tag in (0x0201, 0x0202, 273, 279, 324, 325):
+            with self.subTest(tag=tag):
+                truncated = struct.pack("<H", 100) + struct.pack("<HHII", tag, 4, 1, 0)
+                with self.assertRaises(GpsStripError):
+                    remove_gps_lossless(tiff_blob([first, truncated]))
+
+    def test_non_jpeg_thumbnail_is_protected_from_gps_wipe(self):
+        """GPS hodnota ležící v miniatuře jiného formátu než JPEG se neprepíše, soubor se odmítne."""
+        gps_off = 8 + 2 + 36 + 4
+        thumb_off = gps_off + 2 + 12 + 4
+        ifd0 = ifd_bytes([(0x8825, 4, 1, gps_off), (0x0201, 4, 1, thumb_off), (0x0202, 4, 1, 32)])
+        gps = ifd_bytes([(2, 5, 3, thumb_off)])
+        data = tiff_blob([ifd0, gps], extra=b"NOTJPEG!" + bytes(24))
+        with self.assertRaises(GpsStripError):
+            remove_gps_lossless(data)
+
+    def test_uncompressed_png_text_is_limited_before_decoding(self):
+        """Nekomprimovaný text PNG, který se čte (XMP, raw profil), má limit; ostatní texty se neomezují."""
+        big = b"x" * 200
+        with mock.patch("core.gps_strip._MAX_PNG_TEXT_BYTES", 100):
+            for key in (b"XML:com.adobe.xmp", b"Raw profile type exif"):
+                with self.subTest(key=key):
+                    data = png_with_chunks(png_chunk(b"tEXt", key + b"\x00" + big))
+                    with self.assertRaises(GpsStripError):
+                        remove_gps_lossless(data)
+            harmless = png_with_chunks(png_chunk(b"tEXt", b"Comment\x00" + big))
+            self.assertEqual(remove_gps_lossless(harmless), (harmless, False))
+
+    def test_png_chunks_are_budgeted(self):
+        """Počet chunků PNG se započítává do rozpočtu práce."""
+        data = png_with_chunks(*[png_chunk(b"tEXt", b"Comment\x00x")] * 50)
+        self.assertEqual(remove_gps_lossless(data), (data, False))
+        with mock.patch("core.gps_strip._MAX_WORK", 20):
+            with self.assertRaises(GpsStripError):
+                remove_gps_lossless(data)
+
+    def test_jpeg_size_stops_at_eoi(self):
+        """Čtečka rozměru JPEG nehledá rámec za EOI: falešný SOF za koncem obrazu se nepoužije."""
+        fake = b"\xff\xd8\xff\xd9\x00\x02\xff\xc0\x00\x0b\x08\x00\x10\x00\x10\x01\x01\x11\x00"
+        self.assertIsNone(image_dimensions(fake))
+
+    def test_jpeg_scan_count_is_budgeted(self):
+        """Počítání skenů JPEG má strop kroků; při jeho překročení se bere konzervativně jako více skenů."""
+        from core.image_dimensions import _jpeg_scan_count
+
+        data = b"\xff\xd8" + b"\xff\xd8" * 50
+        self.assertEqual(_jpeg_scan_count(data), 0)
+        with mock.patch("core.image_dimensions._MAX_JPEG_SEGMENTS", 10):
+            self.assertEqual(_jpeg_scan_count(data), 2)

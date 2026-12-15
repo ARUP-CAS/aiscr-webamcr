@@ -82,6 +82,12 @@ MAX_IFDS = 100000
 #: Souhrnný počet záznamů IFD za celý průchod souborem (brání práci s překrývajícími se poli záznamů).
 _MAX_TOTAL_ENTRIES = 1_000_000
 #: Nejvyšší velikost jednoho rozbaleného textového chunku PNG a souhrn všech rozbalených chunků v jednom průchodu.
+#: Tagy, které se ve zkráceném IFD v řetězu nesmějí objevit: nesou GPS, XMP, ukazatele na další IFD, miniaturu
+#: nebo obrazová data, jež by zůstala neprohlédnutá nebo bez ochrany.
+_UNSCANNABLE_TRUNCATED_TAGS = frozenset(
+    {TAG_GPS_IFD, TAG_XMP, TAG_EXIF_IFD, TAG_INTEROP_IFD, TAG_SUB_IFDS, TAG_THUMB_OFFSET, TAG_THUMB_LENGTH}
+    | {tag for pair in _IMAGE_DATA_TAG_PAIRS for tag in pair}
+)
 _MAX_PNG_TEXT_BYTES = 16 * 1024 * 1024
 _MAX_PNG_INFLATED_TOTAL = 64 * 1024 * 1024
 #: Řetězec GPS v kódování, v němž může být uložen XMP (UTF-8 a ASCII, UTF-16 a UTF-32 v obou pořadích bajtů).
@@ -309,7 +315,7 @@ class _Tiff:
         for index in range(fitting):
             entry = base + 2 + 12 * index
             tag = struct.unpack(self.e + "H", bytes(self.buf[entry : entry + 2]))[0]
-            if tag in (TAG_GPS_IFD, TAG_XMP, TAG_EXIF_IFD, TAG_INTEROP_IFD, TAG_SUB_IFDS):
+            if tag in _UNSCANNABLE_TRUNCATED_TAGS:
                 raise GpsStripError("Zkrácený IFD v řetězu obsahuje záznam, který nelze prohlédnout")
 
     def _ifd_state(self, offset: int) -> str:
@@ -396,8 +402,9 @@ class _Tiff:
                 continue
             offsets = self._read_int_array(*image_tags[offsets_tag])
             sizes = self._read_int_array(*image_tags[sizes_tag])
-            if offsets is None or sizes is None:
-                continue
+            if offsets is None or sizes is None or len(offsets) != len(sizes):
+                # Nepřečtená nebo nespárovaná pole by nechala část obrazových dat mimo ochranu před nulováním.
+                raise GpsStripError("Pruhy nebo dlaždice obrazu nelze spárovat s jejich velikostmi")
             for offset, size in zip(offsets, sizes):
                 begin = self.start + offset
                 if size and begin >= self.start and begin + size <= self.end:
@@ -432,6 +439,22 @@ class _Tiff:
         if type_id == 3:
             return struct.unpack(self.e + "H", bytes(self.buf[entry + 8 : entry + 10]))[0]
         return struct.unpack(self.e + "I", bytes(self.buf[entry + 8 : entry + 12]))[0]
+
+    def _pointer_value(self, entry: int, type_id: int, count: int) -> int:
+        """Vrátí offset IFD z ukazatele (GPS, Exif, Interoperability); jiný typ než LONG/IFD nebo počet než 1 odmítne.
+
+        Čtečky u takového ukazatele nemusí vzít stejný offset jako tento modul, a proto by se mohl odstranit nebo
+        vynulovat jiný rozsah, než na který ukazatel míří.
+
+        :param entry: Absolutní pozice záznamu IFD.
+        :param type_id: Typ pole TIFF.
+        :param count: Počet hodnot.
+        :return: Offset IFD od začátku TIFF bloku.
+        :raises GpsStripError: Pokud má ukazatel nepřípustný typ nebo počet.
+        """
+        if type_id not in (4, 13) or count != 1:
+            raise GpsStripError("Ukazatel na IFD má nepřípustný typ nebo počet hodnot")
+        return self._inline_value(entry, type_id)
 
     def _value_range(self, entry: int, type_id: int, count: int, value: int) -> tuple:
         """Vrátí absolutní rozsah dat pole, ať jsou v záznamu, nebo mimo něj.
@@ -483,7 +506,7 @@ class _Tiff:
             tag, type_id, n, value = struct.unpack(e + "HHII", bytes(buf[entry : entry + 12]))
             if tag == TAG_GPS_IFD:
                 ctx.found += 1
-                target = self._inline_value(entry, type_id)
+                target = self._pointer_value(entry, type_id, n)
                 state = self._ifd_state(target)
                 if ctx.collect and state == "ok":
                     ctx.gps_ifds.append((e, self._read_gps_ifd(target)))
@@ -505,7 +528,7 @@ class _Tiff:
                     continue
             elif tag in (TAG_EXIF_IFD, TAG_INTEROP_IFD):
                 # GPS IFD smí ležet i uvnitř Exif IFD; odkaz celý mimo blok čtečky ignorují, takže i tady.
-                target = self._inline_value(entry, type_id)
+                target = self._pointer_value(entry, type_id, n)
                 state = self._ifd_state(target)
                 if state == "truncated":
                     raise GpsStripError("Exif IFD vybíhá z bloku")
@@ -548,9 +571,9 @@ class _Tiff:
             return
         # Deklarovaná délka miniatury bývá u reálných souborů delší než blok; prohledá se jen to, co v bloku je.
         length = min(length, self.end - begin)
+        self._claim(begin, begin + length)  # i miniatura jiného formátu je chráněná před nulováním cizími rozsahy
         if bytes(self.buf[begin : begin + 3]) != _JPEG_SOI:
             return
-        self._claim(begin, begin + length)
         if (begin, length) in self.ctx.thumbs:
             return
         self.ctx.thumbs.add((begin, length))
@@ -580,6 +603,9 @@ class _Tiff:
         self._need(base, 2)
         count = struct.unpack(e + "H", bytes(buf[base : base + 2]))[0]
         self._need(base, 2 + 12 * count)  # koncový odkaz na další IFD je volitelný, jako u odstranění
+        self.ctx.entries += count
+        if self.ctx.entries > _MAX_TOTAL_ENTRIES:
+            raise GpsStripError("Příliš mnoho záznamů IFD")
         values = {}
         for index in range(count):
             entry = base + 2 + 12 * index
@@ -834,6 +860,8 @@ def _scan_jpeg_run(buf, start: int, end: int, ctx: _Context) -> None:
         attempts += 1
         if attempts > _MAX_TRAILING_CANDIDATES:
             raise GpsStripError("Za koncem JPEG je příliš mnoho kandidátů na další obraz")
+        found_before = ctx.found
+        extension_before = {guid: (total, list(chunks)) for guid, (total, chunks) in ctx.xmp_extension.items()}
         try:
             pos = _scan_jpeg(buf, candidate, end, ctx)
             if pos >= end and bytes(buf[end - 2 : end]) != _JPEG_EOI and _has_metadata_signature(buf, candidate, end):
@@ -843,6 +871,9 @@ def _scan_jpeg_run(buf, start: int, end: int, ctx: _Context) -> None:
             # Neplatný kandidát se přeskočí, ale pokud za ním leží EXIF nebo XMP, nelze prohlásit, že je soubor čistý.
             if _has_metadata_signature(buf, candidate, end):
                 raise
+            # Přeskočený kandidát nesmí v kontextu nechat nález ani neúplné rozšířené XMP.
+            ctx.found = found_before
+            ctx.xmp_extension = extension_before
             logger.debug("core.gps_strip.trailing_candidate_skipped", extra={"offset": candidate})
             pos = candidate + 3
     if _has_metadata_signature(buf, pos, end):
@@ -877,6 +908,33 @@ def _inflate_limited(data: bytes, ctx: "_Context") -> bytes:
     return out
 
 
+def _is_inspected_png_text(key: bytes) -> bool:
+    """Zjistí, zda se text PNG s tímto klíčem hledá na GPS (XMP a raw profily).
+
+    :param key: Klíč textového chunku.
+    :return: ``True`` u XMP a profilů „Raw profile type“.
+    """
+    return key == b"XML:com.adobe.xmp" or key.startswith(b"Raw profile type")
+
+
+def _charge_plain_text(key: bytes, text: bytes, ctx: "_Context") -> bytes:
+    """Započítá nekomprimovaný text PNG do stejného rozpočtu jako rozbalený text, ale jen u textů, které se čtou.
+
+    :param key: Klíč textového chunku.
+    :param text: Nekomprimovaný text.
+    :param ctx: Stav průchodu.
+    :return: Nezměněný text.
+    :raises GpsStripError: Pokud je čtený text delší než limit jednoho chunku nebo rozpočet celku.
+    """
+    if _is_inspected_png_text(key):
+        if len(text) > _MAX_PNG_TEXT_BYTES:
+            raise GpsStripError("Textový chunk PNG je příliš velký")
+        ctx.inflated += len(text)
+        if ctx.inflated > _MAX_PNG_INFLATED_TOTAL:
+            raise GpsStripError("Textové chunky PNG jsou dohromady příliš velké")
+    return text
+
+
 def _png_text(chunk_type: bytes, data: bytes, ctx: "_Context"):
     """Rozebere textový chunk PNG.
 
@@ -891,13 +949,13 @@ def _png_text(chunk_type: bytes, data: bytes, ctx: "_Context"):
         raise GpsStripError("Chunk PNG bez klíče")
     try:
         if chunk_type == b"tEXt":
-            return key, rest
+            return key, _charge_plain_text(key, rest, ctx)
         if chunk_type == b"zTXt":
             return key, _inflate_limited(rest[1:], ctx)
         compressed = rest[0]
         rest = rest[2:]
         rest = rest.split(b"\x00", 1)[1].split(b"\x00", 1)[1]
-        return key, _inflate_limited(rest, ctx) if compressed else rest
+        return key, _inflate_limited(rest, ctx) if compressed else _charge_plain_text(key, rest, ctx)
     except (IndexError, zlib.error) as err:
         raise GpsStripError("Chunk PNG nelze rozbalit") from err
 
@@ -915,8 +973,16 @@ def _raw_profile_has_gps(text: bytes, key: bytes, ctx: "_Context | None" = None)
         blob = bytes.fromhex(b"".join(lines[2:]).decode("ascii"))
     except ValueError as err:
         raise GpsStripError("Neplatný profil PNG") from err
+    if ctx is not None:
+        ctx.inflated += len(blob)  # dekódovaný profil se počítá do téhož rozpočtu jako rozbalený text
+        if ctx.inflated > _MAX_PNG_INFLATED_TOTAL:
+            raise GpsStripError("Textové chunky PNG jsou dohromady příliš velké")
     kind = key.lower()
     if b"xmp" in kind:
+        if ctx is not None:
+            ctx.xmp_scanned += len(blob)
+            if ctx.xmp_scanned > _MAX_XMP_SCAN_BYTES:
+                raise GpsStripError("XMP je dohromady příliš velké")
         return _xmp_has_gps(blob)
     if b"exif" not in kind and b"app1" not in kind:
         # IPTC, ICC a další profily nejsou struktura TIFF a GPS v nich není.
@@ -924,8 +990,12 @@ def _raw_profile_has_gps(text: bytes, key: bytes, ctx: "_Context | None" = None)
     if blob.startswith(_JPEG_EXIF_PREFIX):
         blob = blob[6:]
     probe = _Context(edit=False, collect=ctx is not None and ctx.collect)
+    if ctx is not None:
+        # Rozpočty jsou společné pro celý soubor, ne pro každý chunk zvlášť.
+        probe.entries, probe.work, probe.xmp_scanned = ctx.entries, ctx.work, ctx.xmp_scanned
     _Tiff(bytearray(blob), 0, len(blob), probe).process()
     if ctx is not None:
+        ctx.entries, ctx.work, ctx.xmp_scanned = probe.entries, probe.work, probe.xmp_scanned
         ctx.gps_ifds.extend(probe.gps_ifds)
     return probe.found > 0
 
@@ -953,6 +1023,7 @@ def _process_png(buf, ctx: _Context) -> None:
     pos = 8
     after_iend = False
     while pos + 12 <= len(buf):
+        ctx.charge(1)  # každý chunk se započítává do společného rozpočtu práce
         length = struct.unpack(">I", bytes(buf[pos : pos + 4]))[0]
         chunk_type = bytes(buf[pos + 4 : pos + 8])
         data_start, data_end = pos + 8, pos + 8 + length

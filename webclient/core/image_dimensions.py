@@ -58,8 +58,10 @@ def _jpeg_size(data):
                 return None
             height, width = struct.unpack(">HH", bytes(data[pos + 5 : pos + 9]))
             return width, height
-        elif marker == 0xDA:
-            return None
+        elif marker in (0xD9, 0xDA):
+            return None  # konec obrazu nebo začátek dat: za nimi už rámec nehledáme
+        elif marker == 0x00:
+            pos += 2  # vyplněný bajt mimo entropická data není segment s délkou
         else:
             pos += 2 + struct.unpack(">H", bytes(data[pos + 2 : pos + 4]))[0]
     return None
@@ -197,7 +199,11 @@ def _jpeg_scan_count(data, limit=2):
     """
     pos = 2
     scans = 0
+    steps = 0
     while scans < limit:
+        steps += 1
+        if steps > _MAX_JPEG_SEGMENTS:
+            return limit  # příliš mnoho markerů: konzervativně se bere jako progresivní kódování
         marker = _JPEG_MARKER_AFTER_FF.search(data, pos)
         if marker is None:
             break
