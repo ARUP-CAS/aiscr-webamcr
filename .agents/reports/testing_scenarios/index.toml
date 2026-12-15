@@ -1,0 +1,11 @@
+schema_version = 1
+
+[[scenario]]
+key = "pas-upload-foto-size-limit"
+kind = "feature"
+title = "PAS API photo upload size limit"
+features = ["PAS API photo upload size limit"]
+entities = ["samostatny_nalez"]
+surfaces = ["POST /api/pas/nalez/{ident_cely}/upload-foto", "nginx proxy", "PAS API documentation", "opt-in HTTP integration test"]
+issues = ["ARUP-CAS/aiscr-webamcr#4225", "ARUP-CAS/aiscr-webamcr#3196", "ARUP-CAS/aiscr-webamcr#4428"]
+last_verified = "2026-12-06"
