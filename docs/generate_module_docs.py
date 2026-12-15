@@ -2642,29 +2642,39 @@ class DockerImageScanner:
     def _compose_images(self) -> List[str]:
         """Extrahuje plné tagy image ze souborů docker-compose.
 
-        Přeskočí proměnné (``${...}``) a testovací image
-        (``docker.io/library/test_*``).
+        Soubory načítá jako YAML a čte klíč ``image`` u každé služby v ``services``,
+        takže správně zpracuje i hodnoty zalomené na více řádků. Přeskočí proměnné
+        (``${...}``), testovací image (``docker.io/library/test_*``) a služby bez
+        image. Soubor, který nelze přečíst nebo naparsovat jako YAML, přeskočí
+        s varováním.
 
         :return: Seznam plných tagů image (např. ``redis:8.4.0``).
         :rtype: List[str]
         """
         images: List[str] = []
-        image_re = re.compile(r"^\s+image:\s*(.+)")
 
         for compose_file in self._ordered_compose_files():
             try:
-                text = compose_file.read_text(encoding="utf-8")
-            except OSError:
+                data = yaml.safe_load(compose_file.read_text(encoding="utf-8"))
+            except (OSError, yaml.YAMLError) as e:
+                print(f"  ⚠ Nelze načíst {compose_file.name}: {e}")
                 continue
 
-            for line in text.splitlines():
-                m = image_re.match(line)
-                if not m:
+            services = data.get("services") if isinstance(data, dict) else None
+            if not isinstance(services, dict):
+                continue
+
+            for service in services.values():
+                if not isinstance(service, dict):
                     continue
 
-                full_tag = m.group(1).strip()
+                full_tag = service.get("image")
+                if not isinstance(full_tag, str):
+                    continue
 
-                if full_tag.startswith("${") or full_tag.startswith("docker.io/library/test_"):
+                full_tag = full_tag.strip()
+
+                if not full_tag or full_tag.startswith("${") or full_tag.startswith("docker.io/library/test_"):
                     continue
 
                 images.append(full_tag)

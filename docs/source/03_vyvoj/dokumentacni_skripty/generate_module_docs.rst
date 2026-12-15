@@ -79,8 +79,11 @@ Třídy
 
       Extrahuje plné tagy image ze souborů docker-compose.
 
-      Přeskočí proměnné (``${...}``) a testovací image
-      (``docker.io/library/test_*``).
+      Soubory načítá jako YAML a čte klíč ``image`` u každé služby v ``services``,
+      takže správně zpracuje i hodnoty zalomené na více řádků. Přeskočí proměnné
+      (``${...}``), testovací image (``docker.io/library/test_*``) a služby bez
+      image. Soubor, který nelze přečíst nebo naparsovat jako YAML, přeskočí
+      s varováním.
 
       :return: Seznam plných tagů image (např. ``redis:8.4.0``).
       :rtype: List[str]
