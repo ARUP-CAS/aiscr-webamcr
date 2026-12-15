@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, mock_open, patch
 from core.constants import IMPORT, SN_ZAPSANY, SOUBOR_RELATION_TYPE
 from core.forms import ImportDataAdminForm
 from core.models import Soubor
+from core.repository_connector import FedoraError
 from core.tests.fake_redis import FakeRedis
 from cron.tests._run_data_import_mapper_base import JOB_ID, RunDataImportMapperTestBase
 from historie.models import Historie, HistorieVazby
@@ -135,6 +136,11 @@ class RunDataImportSouborTest(RunDataImportMapperTestBase):
     def _fedora_update_result(self, fake_redis):
         raw = fake_redis.get(f"import_fedora_result_tr_{JOB_ID}")
         return json.loads(raw.decode("utf-8"))
+
+    def _row_statuses(self, fake_redis):
+        return [
+            entry.decode("utf-8") for entry in fake_redis.lrange(f"import_data_progress_details_tr_{JOB_ID}", 0, -1)
+        ]
 
     def _file_import_results(self, fake_redis):
         return [json.loads(entry.decode("utf-8")) for entry in fake_redis.lrange(f"import_data_files_{JOB_ID}", 0, -1)]
@@ -276,6 +282,71 @@ class RunDataImportSouborTest(RunDataImportMapperTestBase):
             any(self.dokument.ident_cely in item for item in fedora_update_result["0"]),
             "Report musí obsahovat informaci o aktualizaci Fedora metadat navázaného záznamu.",
         )
+
+    def test_related_metadata_refresh_failure_is_reported_on_file_row(self):
+        """Chyba obnovy metadat navázaného záznamu nahradí u řádku souboru čekací text v reportu Fedory."""
+        from dokument.models import Dokument
+
+        def failing_refresh(instance, *args, **kwargs):
+            # Only the refresh runs after the file phase has created the Soubor; the metadata phase runs before it.
+            if (
+                isinstance(instance, Dokument)
+                and Soubor.objects.filter(vazba=instance.soubory, nazev="refresh-failure.txt").exists()
+            ):
+                raise FedoraError("http://fedora.test", "Simulované selhání obnovy metadat.", 500)
+
+        fake_redis, _ = self._run_soubor_import(
+            [{"vazba": self.dokument.ident_cely, "nazev": "refresh-failure.txt"}],
+            save_metadata_side_effect=failing_refresh,
+        )
+
+        self.assert_import_failed(fake_redis)
+        reported = self._fedora_update_result(fake_redis)["0"]
+        self.assertNotIn("cron.tasks.run_data_import.fedora_waiting_data_import", reported)
+        (error,) = [json.loads(item) for item in reported]
+        self.assertEqual(error["id"], "cron.tasks.run_data_import.fedora_error")
+        self.assertIn("Simulované selhání obnovy metadat.", error["params"]["message"])
+
+    def test_related_metadata_refresh_creates_missing_link_in_separate_transaction(self):
+        """Obnova metadat navázaného záznamu založí chybějící link až v samostatné transakci po commitu."""
+        from dokument.models import Dokument
+
+        refresh_transactions = []
+
+        def refresh_without_link(instance, fedora_transaction, *args, **kwargs):
+            # Only the refresh runs after the file phase has created the Soubor; the metadata phase runs before it.
+            if (
+                isinstance(instance, Dokument)
+                and Soubor.objects.filter(vazba=instance.soubory, nazev="refresh-link.txt").exists()
+            ):
+                self.assertTrue(instance.defer_fedora_link)
+                instance.fedora_link_missing = True
+                refresh_transactions.append(fedora_transaction)
+
+        fake_redis, _ = self._run_soubor_import(
+            [{"vazba": self.dokument.ident_cely, "nazev": "refresh-link.txt"}],
+            save_metadata_side_effect=refresh_without_link,
+        )
+
+        self.assert_import_success(fake_redis)
+        (refresh_transaction,) = refresh_transactions
+        (link_connector,) = [c for c in self.connector_instances if c.create_link.called]
+        link_record, link_transaction = link_connector.init_args
+        self.assertEqual(link_record.pk, self.dokument.pk)
+        self.assertIsNot(link_transaction, refresh_transaction)
+        refresh_transaction.mark_transaction_as_closed.assert_called_once_with()
+        link_transaction.mark_transaction_as_closed.assert_called_once_with()
+
+    def test_insert_soubor_history_note_contains_only_file_name(self):
+        """Poznámka historie importovaného souboru obsahuje jen název souboru, ne cestu na svazku."""
+        file_name = "note-check.txt"
+        fake_redis, _ = self._run_soubor_import([{"vazba": self.dokument.ident_cely, "nazev": file_name}])
+
+        self.assert_import_success(fake_redis)
+        soubor = Soubor.objects.get(vazba=self.dokument.soubory, nazev=file_name)
+        poznamka = Historie.objects.get(vazba=soubor.historie, typ_zmeny=IMPORT).poznamka
+        self.assertTrue(poznamka.endswith(f" {file_name}"), poznamka)
+        self.assertNotIn("/", poznamka)
 
     def test_insert_soubor_saves_related_record_metadata_for_all_supported_vazba_types(self):
         """INSERT Souboru musí uložit metadata objektu navázaného přes ``Soubor.vazba``."""
@@ -709,6 +780,32 @@ class RunDataImportSouborTest(RunDataImportMapperTestBase):
             transaction_mock.rollback_transaction.assert_called()
         self.assertTrue(Soubor.objects.filter(id=existing.id).exists())
 
+    def test_failed_delete_with_continue_after_error_marks_row_as_failed(self):
+        """Selhané mazání Souboru při pokračování po chybě přepíše stav řádku na chybu Fedory.
+
+        Stav řádku zapisuje datová fáze jako úspěch ještě před odloženým mazáním; selhané mazání ho
+        musí přepsat, jinak by report ukazoval úspěšný řádek s chybou ve sloupci Fedory."""
+        souborys = [self._create_existing_soubor(nazev="delete-continue-{}.txt".format(index)) for index in range(2)]
+        failing_id = souborys[1].id
+        original_delete = Soubor.delete
+
+        def delete_failing_for_second(soubor, *args, **kwargs):
+            if soubor.id == failing_id:
+                raise RuntimeError("Simulované selhání mazání.")
+            return original_delete(soubor, *args, **kwargs)
+
+        with patch.object(Soubor, "delete", delete_failing_for_second):
+            fake_redis, _ = self._run_soubor_import(
+                [{"id": "soub-{}".format(soubor.id)} for soubor in souborys],
+                performed_action=ImportDataAdminForm.PERFORMED_ACTION_DELETE,
+                pre_redis_keys={f"import_stop_when_error_{JOB_ID}": "0"},
+            )
+
+        details = self._import_details(fake_redis)["details"]
+        self.assertNotIn("cron.tasks.run_data_import.fedora_error", details[0])
+        self.assertIn("cron.tasks.run_data_import.fedora_error", details[1])
+        self.assertTrue(Soubor.objects.filter(id=failing_id).exists())
+
     def test_update_rename_to_conflicting_name_skips_file(self):
         """UPDATE Souboru na již obsazený ``nazev`` téže vazby přeskočí soubor, import ale doběhne.
 
@@ -730,7 +827,12 @@ class RunDataImportSouborTest(RunDataImportMapperTestBase):
         self.assert_import_success(fake_redis)
         file_results = self._file_import_results(fake_redis)
         self.assertEqual(file_results[0]["file_name"], "taken-name.txt")
-        self.assertIn("already_exists", file_results[0]["additional_info_tr"])
+        self.assertEqual(file_results[0]["additional_info_tr"], "cron.tasks.run_data_import.file_name_exists_update")
+        # The row's processing status and Fedora result name the same reason as the file table.
+        self.assertEqual(
+            self._fedora_update_result(fake_redis)["0"], ["cron.tasks.run_data_import.file_name_exists_update"]
+        )
+        self.assertEqual(self._row_statuses(fake_redis), ["cron.tasks.run_data_import.file_name_exists_update"])
         self.assert_skipped_files_reported(fake_redis, 1)
 
     def test_insert_existing_target_file_record_skips_file(self):
@@ -743,7 +845,11 @@ class RunDataImportSouborTest(RunDataImportMapperTestBase):
         self.assert_import_success(fake_redis)
         file_results = self._file_import_results(fake_redis)
         self.assertEqual(file_results[0]["file_name"], "already-present.txt")
-        self.assertIn("already_exists", file_results[0]["additional_info_tr"])
+        self.assertEqual(file_results[0]["additional_info_tr"], "cron.tasks.run_data_import.file_name_exists_insert")
+        self.assertEqual(
+            self._fedora_update_result(fake_redis)["0"], ["cron.tasks.run_data_import.file_name_exists_insert"]
+        )
+        self.assertEqual(self._row_statuses(fake_redis), ["cron.tasks.run_data_import.file_name_exists_insert"])
         self.assert_skipped_files_reported(fake_redis, 1)
 
     def test_missing_binary_file_skips_file(self):
@@ -756,7 +862,13 @@ class RunDataImportSouborTest(RunDataImportMapperTestBase):
         self.assert_import_success(fake_redis)
         file_results = self._file_import_results(fake_redis)
         self.assertEqual(file_results[0]["file_name"], "missing-binary.txt")
-        self.assertIn("file_not_found_in_directory", file_results[0]["additional_info_tr"])
+        self.assertEqual(
+            file_results[0]["additional_info_tr"], "cron.tasks.run_data_import.file_not_found_in_directory"
+        )
+        self.assertEqual(
+            self._fedora_update_result(fake_redis)["0"], ["cron.tasks.run_data_import.file_not_found_in_directory"]
+        )
+        self.assertEqual(self._row_statuses(fake_redis), ["cron.tasks.run_data_import.file_not_found_in_directory"])
         self.assert_skipped_files_reported(fake_redis, 1)
 
     def test_skipped_file_does_not_block_remaining_files(self):
@@ -775,7 +887,10 @@ class RunDataImportSouborTest(RunDataImportMapperTestBase):
         self.assert_import_success(fake_redis)
         file_results = self._file_import_results(fake_redis)
         results_by_name = {item["file_name"]: item for item in file_results}
-        self.assertIn("already_exists", results_by_name["conflicting.txt"]["additional_info_tr"])
+        self.assertEqual(
+            results_by_name["conflicting.txt"]["additional_info_tr"],
+            "cron.tasks.run_data_import.file_name_exists_insert",
+        )
         self.assertIsNone(results_by_name["conflicting.txt"]["size_mb"])
         self.assertIsNotNone(
             results_by_name["importable.txt"]["size_mb"],
@@ -909,6 +1024,22 @@ class RunDataImportSouborTest(RunDataImportMapperTestBase):
         self.assertIsNotNone(status_raw)
         self.assertIn("failed_lock_lost", status_raw.decode("utf-8"))
         self.assert_import_failed(fake_redis)
+
+    def test_lock_is_refreshed_before_each_file_of_one_owner(self):
+        """S jedním vláknem se zámek obnoví před každým souborem vlastníka, ne jednou za vlastníka."""
+        fake_redis, _ = self._run_soubor_import(
+            [
+                {"vazba": self.dokument.ident_cely, "nazev": "first.txt"},
+                {"vazba": self.dokument.ident_cely, "nazev": "second.txt"},
+            ],
+            # The lock is lost once the first file has been uploaded.
+            refresh_lock_side_effect=lambda *args, **kwargs: not self.connector_instances,
+        )
+
+        status_raw = fake_redis.get(f"import_data_status_message_tr_{JOB_ID}")
+        self.assertIn("failed_lock_lost", status_raw.decode("utf-8"))
+        self.assertEqual(len(self.connector_instances), 1)
+        self.assertFalse(Soubor.objects.filter(vazba=self.dokument.soubory, nazev="second.txt").exists())
 
     def test_successful_import_writes_file_marker_into_progress_details(self):
         """Úspěšný import Souboru zapíše do ``import_data_progress_details_tr_{JOB_ID}`` značku ``file``.

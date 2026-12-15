@@ -23,9 +23,11 @@ Dokumentace modulu core.
    decorators
    distribution_names
    exceptions
+   fedora_parallel
    ident_cely
    import_data_mappers
    import_maintenance
+   import_settings
    log_middleware
    logging_filters
    message_constants

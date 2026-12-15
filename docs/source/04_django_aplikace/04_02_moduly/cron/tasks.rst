@@ -8,6 +8,31 @@ Modul tasks.
 Třídy
 ------
 
+.. py:class:: RedisResultFlushThrottle
+
+   Časové omezení průběžných zápisů celých map výsledků importu do Redisu.
+
+   Mapy výsledků celého běhu se zapisují vcelku, proto se průběžně přepisují nejvýš jednou za interval,
+   aby jejich serializace nerostla s kvadrátem počtu řádků. Konečný stav zapisuje každá fáze po svém
+   dokončení. Interval nastavuje ``REDIS_RESULT_FLUSH_SECONDS`` v nastavení importu.
+
+   **Metody:**
+
+   .. py:method:: __init__()
+
+      Začne měřit interval od okamžiku vytvoření.
+
+      :param interval_seconds: Nejkratší doba mezi dvěma průběžnými zápisy v sekundách.
+
+   .. py:method:: should_flush()
+
+      Vrátí, zda od posledního zápisu uplynul nastavený interval.
+
+      Při kladné odpovědi si zaznamená aktuální čas jako okamžik zápisu, volající pak mapu zapíše.
+
+      :return: ``True``, pokud má volající mapu zapsat; jinak ``False``.
+
+
 .. py:class:: SouborMissingRepositoryUuidError
 
    Vyvoláno při pokusu o UPDATE binárního souboru, jehož ``repository_uuid`` je None.
@@ -77,6 +102,24 @@ Třídy
       :param navazany_ident_cely: Identifikátor navázaného záznamu, pro který MIME typ není povolen.
 
 
+.. py:class:: FedoraTargetWriteError
+
+   Zápis jednoho cíle Fedora fáze importu selhal.
+
+   Nese původní výjimku, záznam a selhanou transakci, aby hlavní vlákno mohlo chybu zapsat do reportu
+   stejně jako dřívější sériová smyčka.
+
+   **Metody:**
+
+   .. py:method:: __init__()
+
+      Inicializuje výjimku.
+
+      :param error: Původní výjimka zápisu.
+      :param record: Zapisovaný záznam, nebo ``None``, pokud se ho nepodařilo načíst.
+      :param fedora_transaction: Transakce, ve které zápis selhal, nebo ``None``.
+
+
 .. py:class:: ImportLockLostError
 
    Vyvoláno, když ``refresh_import_lock`` zjistí, že importní lock byl ztracen.
@@ -119,6 +162,16 @@ Funkce
        výjimku použijte ``raw=True`` a ``message=<str(err)>``.
    :return: Hodnota připravená k zápisu do Redis (ID nebo JSON obálka).
 
+.. py:function:: import_error_translation_value(err)
+
+   Převede chybu importu na hodnotu pro Redis, kterou přeloží až čtenář.
+
+   Chyba s překladovým ID (``ImportDataError.message_id``) se uloží jako ID s parametry, takže se přeloží
+   v jazyce čtenáře a nezávisí na překladech načtených workerem. Ostatní chyby se uloží jako text výjimky.
+
+   :param err: Zachycená výjimka.
+   :return: Hodnota pro Redis (obálka ``{id, params}`` nebo text výjimky).
+
 .. py:function:: send_notifications_enz()
 
    Každý den zkontrolovat a případně odeslat upozornění uživatelům na základě pole projekt.datum_odevzdani_NZ,
@@ -134,6 +187,19 @@ Funkce
 .. py:function:: send_notifications_en()
 
    Každý den kontrola a odeslání emailů E-N-01 a E-N-02
+
+.. py:function:: skip_while_data_import_running(task_func)
+
+   Dekorátor periodické úlohy: během zapisující fáze importu dat se úloha odloží, případně vynechá.
+
+   Spuštěná jako Celery úloha se odloží o ``DATA_IMPORT_GUARD_RETRY_COUNTDOWN_SECONDS``, nejvýš
+   ``DATA_IMPORT_GUARD_MAX_RETRIES``krát; potom (a při přímém volání) se běh jen zaloguje a vynechá.
+   Úlohy vybírají práci podle stavu dat, takže vynechaný běh dohoní další plánovaný běh. Zaseknutý
+   import úlohy neblokuje trvale: ``RedisConnector.is_data_import_running`` platí jen s živým zámkem
+   importu, který má TTL.
+
+   :param task_func: Funkce periodické úlohy.
+   :return: Obalená funkce.
 
 .. py:function:: _last_cancellation_date(projekt)
 
@@ -313,6 +379,18 @@ Funkce
    postavit alert v monitoringu. Výsledek se neukládá, aby nepřibývaly záznamy
    v ``django_celery_results``.
 
+.. py:function:: _import_cell_value(cell, null_values)
+
+   Vrátí hodnotu buňky importovaného CSV, nebo ``None`` pro prázdnou buňku.
+
+   Prázdná je buňka bez textu nebo jen s mezerami a buňka, jejíž text bez okolních mezer je jednou
+   z hodnot, které admin zadal do pole ``null_values`` formuláře importu. Jiné texty se nemění,
+   mezery kolem nich zůstávají.
+
+   :param cell: Hodnota buňky načtená jako text (chybějící buňka na konci řádku je ``NaN``).
+   :param null_values: Hodnoty pro prázdnou buňku zvolené ve formuláři importu.
+   :return: Původní text buňky, nebo ``None``.
+
 .. py:function:: _normalize_import_file_name(name)
 
    Normalizuje název souboru ze ZIP archivu na formát pro porovnání s mapery.
@@ -326,6 +404,15 @@ Funkce
 
    :param pk: Primární klíč z mapperu, typicky slovník složeného klíče nebo skalární hodnota.
    :return: Textová reprezentace klíče vhodná pro zobrazení ve validační tabulce.
+
+.. py:function:: _model_to_comparable_dict(record)
+
+   Vrátí hodnoty polí záznamu pro zjištění změny importem.
+
+   Geometrie se převádí na EWKB, protože porovnání ``GEOSGeometry`` ignoruje souřadnici Z.
+
+   :param record: Instance modelu.
+   :return: Slovník ``model_to_dict`` s geometriemi jako EWKB.
 
 .. py:function:: reset_import_job(redis_connector, job_id)
 
@@ -422,6 +509,10 @@ Funkce
    Samotný import neprovádí — po úspěšné validaci nechává lock držený a přechází do fáze
    ``awaiting_approval``; při chybě nebo zastavení lock uvolní.
 
+   CSV se čtou bez výchozích prázdných hodnot pandas (``NA``, ``null``, ``nan`` … zůstanou textem).
+   Jako prázdná hodnota (``None``) se načte prázdná buňka a buňka rovná některé z hodnot v Redis klíči
+   ``import_null_values_{job_id}`` (JSON seznam zvolený adminem ve formuláři importu); použité hodnoty se logují.
+
    Kontrakt read-only: ``create_records`` se během validace volá pouze pro serializaci a musí
    zůstat read-only — nesmí volat ``save()``/``delete()`` ani jinak měnit databázi.
 
@@ -442,6 +533,9 @@ Funkce
    :param job_id: Identifikátor objektu ``job``.
    :param user_id: Identifikátor objektu ``user``.
    :param lock_token: Token pro ověření vlastnictví importního zámku v Redis.
+
+   Import běží v ``defer_digiarchiv_update``: commity Fedora transakcí nespouštějí aktualizaci DigiArchivu
+   jednotlivě, spustí se jednou po importu, pokud se ve Fedoře něco změnilo.
 
    Možné hodnoty Redis klíče ``import_data_status_message_tr_{job_id}`` (ukládá se překladové
    ID, případně obálka ``{id, params}`` pro parametrizované zprávy; překlad provádí až čtenář
@@ -489,6 +583,14 @@ Funkce
          - Při importu souborů nastane chyba čtení z adresáře nebo zpracování souboru.
        * - ``cron.tasks.run_data_import.finished``
          - Import doběhl úspěšně, nebyl zastaven a nebyla nastavena chyba.
+       * - ``cron.tasks.run_data_import.finished_with_errors``
+         - Import pokračoval po chybách (``import_stop_when_error_{job_id}`` = ``0``) a doběhl do konce.
+
+   Redis klíč ``import_stop_when_error_{job_id}`` nese rozhodnutí admina z formuláře. Výchozí ``1``
+   ukončí import po první chybě. Při ``0`` import pokračuje: chybný datový řádek se vrátí na svůj
+   savepoint a vypadne z plánu historie i Fedory, chybný cíl historie, Fedory, soubor nebo skupina
+   distribucí se zapíše do reportu a zpracování pokračuje dalším. Chyby, po kterých pokračovat nelze
+   (uložení reportu, nastavení adresáře, selhání celé datové transakce), import ukončí vždy.
 
    Pokud import zpracovával organizační záznamy, závěrečný blok ``finally`` při úklidu po
    importní fázi zkontroluje celou hierarchii organizací, i když importní transakce selhala
