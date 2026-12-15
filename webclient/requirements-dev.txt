@@ -312,7 +312,7 @@ pycryptodomex==3.24.2
     # via
     #   -r requirements-test.txt
     #   py7zr
-pyopenssl==26.4.0
+pyopenssl==26.5.1
     # via -r requirements-dev.in
 pyparsing==3.3.3
     # via
