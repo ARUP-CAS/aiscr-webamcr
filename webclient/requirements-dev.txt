@@ -188,7 +188,7 @@ et-xmlfile==2.0.0
     # via
     #   -r requirements-test.txt
     #   openpyxl
-filelock==4.5.3
+filelock==4.6.1
     # via
     #   python-discovery
     #   virtualenv
@@ -276,7 +276,7 @@ pillow==13.0.0
     #   reportlab
 pip-tools==7.7.0
     # via -r requirements-dev.in
-platformdirs==4.14.10
+platformdirs==4.15.1
     # via virtualenv
 polib==1.2.0
     # via
@@ -345,7 +345,7 @@ python-dateutil==4.0.0
     #   celery
     #   freezegun
     #   pandas
-python-discovery==1.9.12
+python-discovery==1.9.14
     # via virtualenv
 python-logstash==0.4.8
     # via -r requirements-test.txt
@@ -353,7 +353,7 @@ python-magic==0.4.27
     # via -r requirements-test.txt
 pytz==2026.6
     # via -r requirements-test.txt
-pyyaml==6.0.4
+pyyaml==6.0.5
     # via
     #   -r requirements-dev.in
     #   -r requirements-test.txt
@@ -438,7 +438,7 @@ tzlocal==5.4.5
     # via
     #   -r requirements-test.txt
     #   celery
-urllib3==2.8.0
+urllib3==2.8.1
     # via
     #   -r requirements-test.txt
     #   requests
@@ -451,7 +451,7 @@ vine==5.1.0
     #   amqp
     #   celery
     #   kombu
-virtualenv==21.17.5
+virtualenv==21.18.1
     # via pre-commit
 wcwidth==0.9.6
     # via

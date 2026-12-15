@@ -296,7 +296,7 @@ python-magic==0.4.27
     # via -r requirements.txt
 pytz==2026.6
     # via -r requirements.txt
-pyyaml==6.0.4
+pyyaml==6.0.5
     # via
     #   -r requirements.txt
     #   sphinxcontrib-mermaid
@@ -387,7 +387,7 @@ tzlocal==5.4.5
     # via
     #   -r requirements.txt
     #   celery
-urllib3==2.8.0
+urllib3==2.8.1
     # via
     #   -r requirements.txt
     #   requests

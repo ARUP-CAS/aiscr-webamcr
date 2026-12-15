@@ -217,7 +217,7 @@ python-magic==0.4.27
     # via -r requirements.in
 pytz==2026.6
     # via -r requirements.in
-pyyaml==6.0.4
+pyyaml==6.0.5
     # via tablib
 rarfile==4.5
     # via -r requirements.in
@@ -260,7 +260,7 @@ tzdata==2026.6
     #   python-dateutil
 tzlocal==5.4.5
     # via celery
-urllib3==2.8.0
+urllib3==2.8.1
     # via requests
 uwsgi==2.0.31
     # via -r requirements.in
