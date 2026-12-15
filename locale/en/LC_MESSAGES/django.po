@@ -8970,9 +8970,21 @@ msgstr "Path to the ZIP archive with VFR ST_UZSZ (definition points)."
 msgid ""
 "heslar.management.commands.aktualizuj_ruian_shp.Command.add_arguments.valid_to_help"
 msgstr ""
-"Data validity date in YYYY-MM-DD format. Optional: for the 1.zip archive "
-"from ČÚZK it is derived as the day before the archive was generated; the "
-"generation date and later dates are rejected."
+"Anchor date in YYYY-MM-DD format: the last day whose changes the SHP data "
+"contain. Optional; if omitted, it is determined from the SHP content. A "
+"given date is checked against the content: the same or an earlier date is "
+"used, a later one is rejected. Required with --bez-overeni-obsahu, which "
+"skips the content check."
+
+#: heslar/management/commands/aktualizuj_ruian_shp.py:159
+msgid ""
+"heslar.management.commands.aktualizuj_ruian_shp.Command.add_arguments.bez_overeni_obsahu_help"
+msgstr ""
+"Do not verify the anchor against the SHP content, for when ČÚZK is "
+"unavailable and the daily change files cannot be downloaded. Requires "
+"--valid-to, which is then the operator's responsibility: with an anchor "
+"later than the state the SHP data actually contain, the daily sync silently "
+"skips the changes in between."
 
 #: heslar/migrations/0014_ruian_geom_srid_5514.py:248
 #: heslar/migrations/0014_ruian_geom_srid_5514.py:265

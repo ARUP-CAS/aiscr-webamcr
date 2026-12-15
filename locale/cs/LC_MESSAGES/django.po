@@ -8945,9 +8945,19 @@ msgstr "Cesta k archivu ZIP s VFR ST_UZSZ (definiční body)."
 msgid ""
 "heslar.management.commands.aktualizuj_ruian_shp.Command.add_arguments.valid_to_help"
 msgstr ""
-"Datum platnosti dat ve formátu RRRR-MM-DD. Nepovinné: u archivu 1.zip od "
-"ČÚZK se odvodí jako den před datem vygenerování archivu; datum vygenerování "
-"a pozdější se odmítne."
+"Kotva ve formátu RRRR-MM-DD: poslední den, jehož změny SHP obsahuje. "
+"Nepovinná – bez zadání se určí podle obsahu SHP. Zadaná kotva se proti "
+"obsahu ověří: stejná nebo dřívější se použije, pozdější se odmítne. S --bez-"
+"overeni-obsahu je povinná a proti obsahu se neověřuje."
+
+#: heslar/management/commands/aktualizuj_ruian_shp.py:159
+msgid ""
+"heslar.management.commands.aktualizuj_ruian_shp.Command.add_arguments.bez_overeni_obsahu_help"
+msgstr ""
+"Neověřovat kotvu podle obsahu SHP – pro případ, kdy ČÚZK není dostupné a "
+"denní změnové soubory nejde stáhnout. Vyžaduje --valid-to, za jehož "
+"správnost pak odpovídá operátor: s pozdější kotvou, než jaký stav SHP "
+"opravdu obsahuje, denní sync tiše přeskočí změny mezi nimi."
 
 #: heslar/migrations/0014_ruian_geom_srid_5514.py:248
 #: heslar/migrations/0014_ruian_geom_srid_5514.py:265
