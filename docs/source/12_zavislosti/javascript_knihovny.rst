@@ -43,7 +43,7 @@ Knihovny instalované pomocí Node.js
      - MIT
      - https://www.dropzone.dev/
    * - jquery
-     - 4.0.0
+     - 4.1.0
      - MIT
      - https://jquery.com
    * - jquery-migrate

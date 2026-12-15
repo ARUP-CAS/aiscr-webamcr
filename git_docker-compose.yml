@@ -1,4 +1,3 @@
-
 services:
   web:
     build:
@@ -50,7 +49,7 @@ services:
 
   redis:
     build: ./redis
-    image: redis:8.12.2
+    image: redis:8.12.0
     ports:
       - "6379:6379"
     secrets:
