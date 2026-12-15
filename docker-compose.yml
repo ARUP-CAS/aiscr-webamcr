@@ -192,7 +192,7 @@ services:
       - "--web.enable-admin-api"
 
   logstash:
-    image: docker.elastic.co/logstash/logstash:9.5.6@sha256:1c121727d99978dd119c7c748cff53b76508263618785bb1fa03f17c5ef31d32
+    image: docker.elastic.co/logstash/logstash:9.6.0@sha256:1d29ec360c788c3525e37e39440a230bbbeff250323bd9ef32761b8904cb518c
     restart: always
     # Image Logstashe neumí *_FILE proměnné; heslo pro logstash.conf (${ES_PASSWORD}) se načte ze secretu.
     entrypoint:
@@ -208,7 +208,7 @@ services:
       - logstash_elastic_pass
 
   elasticsearch:
-    image: docker.elastic.co/elasticsearch/elasticsearch:9.5.6@sha256:79b4f1de4c15e6eca824723086a51e5934406d614d410cc11be77748cafac537
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.6.0@sha256:af6b869f3145a0f58406a780a6a212e50f54ab52f7eee94b402790d45858cb17
     hostname: elasticsearch
     restart: always
     environment:
@@ -237,7 +237,7 @@ services:
           memory: "4G"
 
   kibana:
-    image: docker.elastic.co/kibana/kibana:9.5.6@sha256:c7ed45da5c3cfea020fc6c99ce027f4d21d19dab330379c5115d5eb95f6ecebc
+    image: docker.elastic.co/kibana/kibana:9.6.0@sha256:3f5058edf5156bd99aa0c0fb0dac50a662f46e87b56fbbc64a98aa4b21a1e3d4
     restart: always
     environment:
       - ELASTICSEARCH_URL=http://elasticsearch:9200
