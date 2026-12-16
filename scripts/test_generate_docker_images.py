@@ -102,6 +102,23 @@ class DockerImageReferenceTests(unittest.TestCase):
         self.assertTrue(generator._compose_load_failed)
         self.assertIn("warning: docker-compose.yml nemá sekci services", stderr.getvalue())
 
+    def test_malformed_service_definition_is_skipped(self):
+        """Služba bez mapování nebo s neplatnou hodnotou image se označí jako chyba."""
+        self.enterContext(mock.patch.object(generator, "_compose_load_failed", False))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "docker-compose.yml").write_text(
+                "services:\n  bad:\n    - item\n  worse:\n    image: [redis]\n",
+                encoding="utf-8",
+            )
+            with redirect_stderr(io.StringIO()) as stderr:
+                versions = generator._parse_compose_versions(root)
+        self.assertEqual(versions, {})
+        self.assertTrue(generator._compose_load_failed)
+        output = stderr.getvalue()
+        self.assertIn("služba bad nemá mapování", output)
+        self.assertIn("služba worse má neplatnou hodnotu image", output)
+
     def test_parse_compose_versions_marks_read_error(self):
         """Chyba compose souboru označí běh generování závislostí jako neúspěšný."""
         self.enterContext(mock.patch.object(generator, "_compose_load_failed", False))

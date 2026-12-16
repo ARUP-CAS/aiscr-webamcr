@@ -39,6 +39,10 @@ Třídy
 
       Soubor bez mapování services se přeskočí s varováním a označí jako chyba.
 
+   .. py:method:: test_malformed_service_definition_is_skipped()
+
+      Služba bez mapování nebo s neplatnou hodnotou image se označí jako chyba.
+
    .. py:method:: test_parse_compose_versions_marks_read_error()
 
       Chyba compose souboru označí běh generování závislostí jako neúspěšný.

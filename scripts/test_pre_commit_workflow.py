@@ -220,7 +220,8 @@ class WorkflowTests(unittest.TestCase):
     def test_hooks_still_run_after_dependency_documentation_failure(self):
         """Selhání kroku dokumentace nesmí připravit report o diagnostiku hooků."""
         condition = STEPS["hooks"]["if"]
-        self.assertIn("always()", condition)
+        self.assertIn("!cancelled()", condition)
+        self.assertNotIn("always()", condition)
         self.assertNotIn("docs.outcome", condition)
         for step in ("checkout", "python", "compile", "install", "tests"):
             self.assertIn(f"steps.{step}.outcome == 'success'", condition)

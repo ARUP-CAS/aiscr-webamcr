@@ -19,7 +19,8 @@ compose souborů podle režimu nasazení v
 docs/source/02_instalace_nasazeni/nasazovani.rst (popisy služeb jsou ručně
 v docs/compose_services_meta.yaml; služba bez popisu nebo popis bez služby běh
 ukončí kódem 1 a stránku nepřepíše). Pokud některý soubor ``docker-compose``
-nelze přečíst nebo naparsovat, generování závislostí skončí kódem 2.
+nelze přečíst, naparsovat nebo nemá platnou strukturu ``services``, generování
+závislostí skončí kódem 2.
 
 Použití::
 
@@ -83,8 +84,9 @@ Třídy
       Soubory načítá jako YAML a čte klíč ``image`` u každé služby v ``services``,
       takže správně zpracuje i hodnoty zalomené na více řádků. Přeskočí proměnné
       (``${...}``), testovací image (``docker.io/library/test_*``) a služby bez
-      image. Soubor, který nelze přečíst (včetně kódování jiného než UTF-8)
-      nebo naparsovat jako YAML, přeskočí s varováním na stderr.
+      image. Soubor, který nelze přečíst (včetně kódování jiného než UTF-8),
+      naparsovat jako YAML nebo nemá platnou strukturu ``services``, přeskočí
+      s varováním na stderr.
 
       :return: Seznam plných tagů image (např. ``redis:8.4.0``).
       :rtype: List[str]
@@ -1012,11 +1014,12 @@ Funkce
    Postupně obnoví stránku Docker image, stránku JavaScript knihoven a inventář
    GitHub Actions. Volá ji plný běh generátoru i volba ``--dependency-docs-only``,
    kterou pre-commit CI spouští před hooky; změněný soubor nastaví
-   ``changes_detected``. Pokud některý ``docker-compose`` soubor nelze načíst,
-   generování skončí výjimkou ``SystemExit`` s kódem 2.
+   ``changes_detected``. Pokud některý ``docker-compose`` soubor nelze načíst
+   nebo nemá platnou strukturu ``services``, generování skončí výjimkou
+   ``SystemExit`` s kódem 2.
 
    :raises ValueError: Při neplatném odkazu na externí akci ve workflow; inventář se nepřepíše.
-   :raises SystemExit: Když některý ``docker-compose`` soubor nelze načíst; generování skončí kódem 2.
+   :raises SystemExit: Když některý ``docker-compose`` soubor nelze načíst nebo nemá platnou strukturu ``services``; generování skončí kódem 2.
 
 .. py:function:: main()
 
