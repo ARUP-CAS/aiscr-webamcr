@@ -2525,6 +2525,286 @@ msgstr "Bulk import reports"
 msgid "core.admin_site.AmcrCustomAdminSite.spravovat_doi_igsn"
 msgstr "Manage DOI/IGSN"
 
+#: core/admin_sites.py
+msgid "core.admin_site.AmcrCustomAdminSite.kopie_db"
+msgstr "Database copy"
+
+#: core/admin_sites.py
+msgid "core.db_copy.job.refresh"
+msgstr "Rolling copy refresh"
+
+#: core/admin_sites.py
+msgid "core.db_copy.job.snapshot"
+msgstr "Snapshot creation"
+
+#: core/admin_sites.py
+msgid "core.db_copy.job.delete_snapshot"
+msgstr "Snapshot deletion"
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.not_configured"
+msgstr "The database copy is not configured."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.busy.import"
+msgstr "A bulk import is running; the copy job did not start."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.busy.copy"
+msgstr "Another database copy job is running; the job did not start."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.failure.lock_lost"
+msgstr "The job lost the import lock and was aborted."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.failure.constraint"
+msgstr "The data violate key {constraint} of table {table}."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.failure.insufficient_resources"
+msgstr "The target server ran out of space or other resources; free some space (for example by deleting a snapshot) and try again."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.failure.missing_reader_role"
+msgstr "The reader role {role} does not exist on the target server."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.failure.configuration"
+msgstr "Configuration error: {detail}"
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.failure.connection"
+msgstr "Connection failed: {detail}"
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.failure.unexpected"
+msgstr "Unexpected error ({error}); see the log for details."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.snapshot.invalid_name"
+msgstr "The snapshot name “{name}” is not valid."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.snapshot.reserved_name"
+msgstr "The name “{name}” is reserved."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.snapshot.name_taken"
+msgstr "Snapshot “{name}” already exists."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.snapshot.busy"
+msgstr "Snapshot “{name}” is being read; try again later."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.snapshot.not_found"
+msgstr "Snapshot “{name}” does not exist."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.snapshot.not_owned"
+msgstr "Schema “{name}” was not created by the database copy and cannot be deleted here."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.failure.reader_access"
+msgstr "Access of the reader role {role} (memberships and schema privileges) could not be synchronized; the job stopped before reading production."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.failure.foreign_schema"
+msgstr "Schema “{name}” in the copy database was not created by the database copy; the application does not rename or delete it."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.warning.missing_account"
+msgstr "Account {account} does not exist on the target server."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.warning.retired_cleanup"
+msgstr "The replaced version of the copy could not be dropped; the next refresh or snapshot drops it."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.warning.schema_busy"
+msgstr "Schema “{schema}” is being read and could not be dropped; a later refresh or snapshot drops it, or an IT administrator can drop it manually."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.failure.publish_busy"
+msgstr "Publishing “{name}” did not obtain in time a lock held by another transaction in the copy database; the existing version was left unchanged. Try again later."
+
+#: core/db_copy/messages.py
+msgid "core.db_copy.failure.reader_not_revoked"
+msgstr "Accounts {accounts} can still read through the reader role {role} because their membership was granted by an account other than the writer, which the application cannot revoke; an IT administrator must remove it. The job stopped before reading production."
+
+#: core/db_copy/messages.py
+msgid "core.templates.admin.db_copy.queued.refresh"
+msgstr "The rolling copy refresh has been queued."
+
+#: core/db_copy/messages.py
+msgid "core.templates.admin.db_copy.queued.snapshot"
+msgstr "Creation of snapshot {name} has been queued."
+
+#: core/db_copy/messages.py
+msgid "core.templates.admin.db_copy.deleted"
+msgstr "Snapshot {name} has been deleted."
+
+#: core/db_copy/messages.py
+msgid "core.templates.admin.db_copy.unknown_action"
+msgstr "Unknown action."
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.heading"
+msgstr "Readable copy of the AMČR database"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.description"
+msgstr "A separate database with AMČR data in the bulk-import CSV form, readable through PgAdmin or MS Access (ODBC). The rolling copy is in the schema aktualni, named snapshots in their own schemas; reader accounts are set in the system settings."
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.not_configured"
+msgstr "The database copy is not configured. Add the db_copy_settings item of the db_copy group in the system settings and the writer password to the server secret under the key DB_COPY_PASS."
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.target"
+msgstr "Target database"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.writer"
+msgstr "Writer account"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.reader_role"
+msgstr "Reader role"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.refresh_time"
+msgstr "Scheduled refresh"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.refresh_time_none"
+msgstr "not set"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.parallel_connections"
+msgstr "Parallel read connections"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.target_unavailable"
+msgstr "The target database is not reachable"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.state"
+msgstr "Status"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.running"
+msgstr "Running"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.import_running"
+msgstr "A bulk import is running; copy jobs cannot start now."
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.last_refresh"
+msgstr "Last successful refresh"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.snapshot_at"
+msgstr "Data as of"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.duration"
+msgstr "Duration (s)"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.no_refresh"
+msgstr "There is no rolling copy yet."
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.last_failure"
+msgstr "Last failure"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.warnings"
+msgstr "Warnings from the last job:"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.refresh_now"
+msgstr "Refresh now"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.snapshots"
+msgstr "Named snapshots"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.snapshot_name"
+msgstr "Snapshot name"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.size_mb"
+msgstr "Size (MB)"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.delete_confirm"
+msgstr "Really delete snapshot"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.delete"
+msgstr "Delete"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.no_snapshots"
+msgstr "No snapshots."
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.create_snapshot"
+msgstr "Create snapshot"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.snapshot_name_help"
+msgstr "Lowercase letters without diacritics, digits and underscores, at most 40 characters, starting with a letter. Snapshots are never deleted automatically."
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.leftovers"
+msgstr "Schemas waiting to be dropped"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.leftover_name"
+msgstr "Schema"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.leftover_kind"
+msgstr "Kind"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.leftover_status"
+msgstr "Status"
+
+#: templates/admin/db_copy/db_copy.html
+msgid "core.templates.admin.db_copy.leftovers_help"
+msgstr "The next refresh or snapshot drops each of these schemas that no other session holds. A schema that a reader session holds stays until that session ends its transaction; the copy DB documentation describes what to do."
+
+#: core/admin_sites.py
+msgid "core.templates.admin.db_copy.leftover.kind.staging"
+msgstr "Working schema of a job"
+
+#: core/admin_sites.py
+msgid "core.templates.admin.db_copy.leftover.kind.retired"
+msgstr "Replaced version of the rolling copy"
+
+#: core/admin_sites.py
+msgid "core.templates.admin.db_copy.leftover.status.running_job"
+msgstr "Belongs to the running job"
+
+#: core/admin_sites.py
+msgid "core.templates.admin.db_copy.leftover.status.held"
+msgstr "Held by another session"
+
+#: core/admin_sites.py
+msgid "core.templates.admin.db_copy.leftover.status.next_job"
+msgstr "The next refresh or snapshot drops it"
+
+#: templates/admin/import_data/import_data.html
+msgid "core.templates.admin.import_data.db_copy_is_running"
+msgstr "A database copy job is running; a bulk import cannot start now."
+
 #: core/admin_sites.py:124
 msgid "core.admin_site.AmcrCustomAdminSite.sprava_heslaru"
 msgstr "Vocabulary management"
