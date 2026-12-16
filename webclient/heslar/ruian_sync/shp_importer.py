@@ -66,8 +66,8 @@ _SHP_LAYERS = {
     "katastr": "KATUZE_P",
 }
 
-#: Atribut s kódem nadřazeného prvku v jednotlivých vrstvách – stejná pole
-#: čtou ``_load_okresy`` a ``_load_katastry``. Kraj nadřazený prvek nemá.
+#: Atribut s kódem nadřazeného prvku v jednotlivých vrstvách – jediné místo,
+#: odkud ho čtou ``_load_okresy``, ``_load_katastry`` i ``prvky_shp``. Kraj nadřazený prvek nemá.
 _POLE_NADRAZENEHO = {
     "okres": "VUSC_KOD",
     "katastr": "OKRES_KOD",
@@ -404,7 +404,7 @@ class ShpUzszSource(RuianSource):
         for feat in self._iter_shp_features("okres"):
             kod = self._safe_int(feat.get("KOD"))
             nazev = (feat.get("NAZEV") or "").strip()
-            kraj_kod = self._safe_int(feat.get("VUSC_KOD"))
+            kraj_kod = self._safe_int(feat.get(_POLE_NADRAZENEHO["okres"]))
             if kod is None or not nazev:
                 continue
             hranice_wkt = self._geom_to_multipolygon_wkt(feat.geom)
@@ -445,7 +445,7 @@ class ShpUzszSource(RuianSource):
         for feat in self._iter_shp_features("katastr"):
             kod = self._safe_int(feat.get("KOD"))
             nazev = (feat.get("NAZEV") or "").strip()
-            okres_kod = self._safe_int(feat.get("OKRES_KOD"))
+            okres_kod = self._safe_int(feat.get(_POLE_NADRAZENEHO["katastr"]))
             if kod is None or not nazev:
                 continue
             hranice_wkt = self._geom_to_multipolygon_wkt(feat.geom)

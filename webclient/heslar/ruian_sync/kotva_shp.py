@@ -7,34 +7,52 @@ stav dat zjistit nejde: archiv má stálou URL a nedatovaný název a časy
 souborů uvnitř říkají jen to, kdy ho ČÚZK vygeneroval. Porovnání se stavovými
 a změnovými VFR (issue #372, prosinec 2026) ukázalo, že to nestačí:
 
-* archivy vygenerované 10. 11. a 9. 12. 2026 obsahovaly změny až do dne
-  vygenerování včetně,
+* archivy vygenerované 10. 11., 9. 12. a 11. 12. 2026 obsahovaly změny až do
+  dne vygenerování včetně,
 * archiv vygenerovaný 12. 10. 2026 obsahoval jen změny do 2. 10. – data
   byla o 8–10 dní starší, než napovídaly časy souborů. Kotva 11. 10.
   odvozená z času proto přeskočila změny z 5.–10. 10. a pokrytí na testu
   se rozpadlo (díry a ``TopologyException`` v ``ST_CoverageUnion``).
 
 Kotva se proto určuje z obsahu: změny krajů, okresů a katastrů z denních
-změnových souborů se porovnají se SHP a kotvou je poslední den, jehož změny
-SHP obsahuje všechny. Dny po ní denní sync znovu aplikuje – zopakování změny,
-kterou data už mají, je neškodné.
+změnových souborů se porovnají se SHP. Dny po kotvě denní sync znovu
+aplikuje – zopakování změny, kterou data už mají, je neškodné.
 
-Postup (:func:`urci_kotvu`) jde od posledního dne zpět:
+Postup (:func:`urci_kotvu`) prohlédne **celé okno** dní od posledního zpět:
 
 * u každého dne se posuzují jen prvky, které se v pozdějších dnech už
   neměnily – jejich stav v SHP určuje nejpozdější změna, ne tahle;
-* změna je **obsažena** podle :func:`_je_obsazena`: prvek s novou hranicí
-  musí mít v SHP shodnou hranici (:func:`hranice_se_shoduji`), shodný název
-  i nadřazený prvek (kraj u okresu, okres u katastru); zaniklý prvek
-  a katastr bez hranice (kandidát zrušení) v SHP chybět musí; odmítnutou
-  hranici ověřit nejde a změna se bere jako chybějící;
-* první den (od konce), ve kterém je obsažená každá posuzovaná změna a aspoň
-  jedna taková je, je kotva. Den, ve kterém některá chybí, se zapíše
-  a hledá se dál zpět.
+* každá změna se posoudí (:func:`_posud_zmenu`) jako **obsažená**,
+  **chybějící** nebo **neprůkazná**. Nová hranice katastru je obsažená, když
+  SHP má shodnou hranici (:func:`hranice_se_shoduji`), název i okres.
+  Zánik (i katastru bez hranice) chybí, když prvek v SHP pořád je; když
+  v SHP není, je neprůkazný – nepřítomnost je i stav před vznikem prvku,
+  který vznikl po stavu SHP. Odmítnutou hranici katastru ověřit nejde –
+  chybí vždy;
+* u **krajů a okresů** se porovnává jen název a nadřazený kraj: neshoda
+  chybí, shoda je neprůkazná. Jejich hranice v SHP se od VFR liší i pro týž
+  stav – v archivu z 9. 12. 2026 u 28 z 90 krajů a okresů o 0,01–3 m²
+  (pár vrcholů navíc nebo méně), přestože delta z 30. 11. se stavovým
+  souborem ST_UKSH k témuž dni souhlasila přesně. Hranice krajů a okresů se
+  ale skládají z hranic katastrů a jejich změnu dokládá ověření katastrů
+  téhož dne;
+* **důkazem** je den s aspoň jednou obsaženou a žádnou chybějící změnou;
+* kotvou je poslední důkazní den **před nejstarším dnem s chybějící
+  změnou** (bez chybějící změny poslední důkazní den vůbec). Samotný
+  důkazní den totiž nestačí: změna, která porovnávaný stav nezměnila
+  (jiný definiční bod, stejné atributy), sedí i na starší SHP. Den
+  s chybějící změnou ale dokládá, že SHP je starší, a kotva musí ležet před
+  ním.
 
 Dny bez změnového souboru (HTTP 404) a dny bez posuzované změny důkazem
-nejsou, kotvou se nestanou a přeskočí se. Kotva je tak nanejvýš opatrná:
-dřívější kotva jen způsobí opakování dní, pozdější by změny tiše ztratila.
+nejsou. Kotva je tak nanejvýš opatrná: dřívější kotva jen způsobí opakování
+dní, pozdější by změny tiše ztratila.
+
+Rozhodnutí o zrušení katastru bez hranice tu záměrně není stejné jako v denním
+syncu (``syncer._vyhodnot_katastry_bez_hranice`` ho ruší jen při dostatečném
+pokrytí sousedy): obě odchylky jsou bezpečné. Katastr, který denní sync
+ponechá a SHP má, den zablokuje – kotva vyjde dřív a den se zopakuje;
+katastr, který v SHP chybí, je neprůkazný a den nedoloží.
 """
 
 from __future__ import annotations
@@ -56,7 +74,7 @@ from heslar.ruian_sync.provider import (
 
 logger = logging.getLogger(__name__)
 
-#: Kolik dní zpět od posledního dne se hledá kotva. Archiv z 12. 10. 2026 byl
+#: Kolik dní zpět od posledního dne se prohlíží. Archiv z 12. 10. 2026 byl
 #: o 8–10 dní pozadu; tři týdny dávají rezervu a pořád jde jen o desítky MB.
 OKNO_OVERENI_DNU = 21
 
@@ -76,6 +94,11 @@ _HRANICE = "hranice"
 _ATRIBUTY = "atributy"
 _ZANIK = "zanik"
 _NEOVERITELNA = "neoveritelna"
+
+#: Výsledky posouzení změny – viz :func:`_posud_zmenu`.
+_OBSAZENA = "obsazena"
+_CHYBI = "chybi"
+_NEPRUKAZNA = "neprukazna"
 
 
 @dataclass
@@ -100,12 +123,12 @@ class _Zmena:
     """
     Posuzovaná změna jednoho prvku ze změnového souboru.
 
-    :param druh: :data:`_HRANICE`, :data:`_ATRIBUTY`, :data:`_ZANIK` nebo
-        :data:`_NEOVERITELNA`.
+    :param druh: :data:`_HRANICE` (katastr), :data:`_ATRIBUTY` (kraj, okres),
+        :data:`_ZANIK` nebo :data:`_NEOVERITELNA`.
     :param nazev: Nový název (u :data:`_HRANICE` a :data:`_ATRIBUTY`).
     :param nadrazeny_kod: Nový nadřazený prvek, ``None`` nebo ``0``, když ho
         změnový soubor neuvádí.
-    :param hranice_wkt: Nová hranice (jen u :data:`_HRANICE`).
+    :param hranice_wkt: Nová hranice (u :data:`_HRANICE`).
     """
 
     druh: str
@@ -122,12 +145,15 @@ class VysledekDne:
     :param den: Den změnového souboru.
     :param soubor: ``False``, když změnový soubor pro den neexistuje (HTTP 404).
     :param obsazeno: Počet posuzovaných změn, které SHP obsahuje.
+    :param neprukazne: Počet změn, které SHP nevyvrací, ale ani nedokládá –
+        zánik prvku, který v SHP není, a kraj či okres se shodnými atributy.
     :param chybi: Změny, které SHP neobsahuje, jako dvojice ``(úroveň, kód)``.
     """
 
     den: date
     soubor: bool = True
     obsazeno: int = 0
+    neprukazne: int = 0
     chybi: List[Tuple[str, int]] = field(default_factory=list)
 
     @property
@@ -135,7 +161,7 @@ class VysledekDne:
         """
         Zda den dokládá, že SHP obsahuje jeho změny.
 
-        :return: ``True``, když je posuzovaná aspoň jedna změna a žádná nechybí.
+        :return: ``True``, když je aspoň jedna změna obsažená a žádná nechybí.
         """
         return self.obsazeno > 0 and not self.chybi
 
@@ -145,8 +171,8 @@ class UrceniKotvy:
     """
     Výsledek hledání kotvy podle obsahu SHP.
 
-    :param kotva: Poslední den, jehož změny SHP obsahuje, nebo ``None``, když
-        se v okně žádný takový den nenašel.
+    :param kotva: Poslední důkazní den před nejstarším dnem s chybějící
+        změnou, nebo ``None``, když v okně takový den není.
     :param dny: Prohlédnuté dny od nejpozdějšího.
     """
 
@@ -163,13 +189,17 @@ class UrceniKotvy:
         for d in self.dny:
             if not d.soubor:
                 stav = "změnový soubor neexistuje"
-            elif not d.obsazeno and not d.chybi:
+            elif not d.obsazeno and not d.chybi and not d.neprukazne:
                 stav = "žádná posuzovaná změna"
             else:
                 stav = f"v SHP {d.obsazeno}, chybí {len(d.chybi)}"
+                if d.neprukazne:
+                    stav += f", neprůkazné {d.neprukazne}"
                 if d.chybi:
                     priklady = ", ".join(f"{_POPIS_UROVNE[u]} {k}" for u, k in d.chybi[:5])
                     stav += f" (např. {priklady})"
+            if d.den == self.kotva:
+                stav += "  <- kotva"
             radky.append(f"    {d.den.isoformat()}: {stav}")
         return "\n".join(radky)
 
@@ -186,14 +216,15 @@ def hranice_se_shoduji(wkt_a: str, wkt_b: str) -> bool:
 
     :param wkt_a: WKT první hranice v EPSG:5514 (záporná forma).
     :param wkt_b: WKT druhé hranice v téže formě.
-    :return: ``True``, když jde o tutéž hranici; nevalidní geometrie, nad
-        kterou GEOS rozdíl nespočítá, je neshoda.
+    :return: ``True``, když jde o tutéž hranici. Geometrie, kterou GEOS
+        nepřijme (krátký prstenec, nekonečné souřadnice) nebo nad kterou rozdíl
+        nespočítá, je neshoda – den pak nedoloží, ale určení kotvy nespadne.
     """
-    a = GEOSGeometry(wkt_a, srid=5514)
-    b = GEOSGeometry(wkt_b, srid=5514)
-    if a.equals_exact(b, 0.001):
-        return True
     try:
+        a = GEOSGeometry(wkt_a, srid=5514)
+        b = GEOSGeometry(wkt_b, srid=5514)
+        if a.equals_exact(b, 0.001):
+            return True
         return a.sym_difference(b).area < _TOLERANCE_PLOCHY_M2
     except Exception:  # noqa: BLE001 — nevalidní geometrie se bere jako neshoda
         return False
@@ -222,12 +253,13 @@ def _posledni_zmeny(udalosti: Iterable[RuianChangeEvent]) -> Dict[Tuple[str, int
 
     * ``delete`` → zánik prvku;
     * ``upsert`` s hranicí → nová hranice a atributy;
-    * ``upsert`` s odmítnutou hranicí (``hranice_odmitnuta``) → změnu ověřit
-      nejde; denní sync v tom případě ponechá starou hranici, SHP ji může mít
-      jinou;
-    * ``upsert`` katastru bez hranice → kandidát zrušení, stejně jako ho
-      vyhodnocuje denní sync (``_vyhodnot_katastry_bez_hranice``);
-    * ``upsert`` kraje nebo okresu bez hranice → změna atributů.
+    * ``upsert`` katastru s odmítnutou hranicí (``hranice_odmitnuta``) →
+      ověřit nejde; denní sync v tom případě ponechá starou hranici, SHP ji
+      může mít jinou;
+    * ``upsert`` katastru bez hranice → zánik (kandidát zrušení);
+    * ``upsert`` kraje nebo okresu → změna atributů; hranice se u nich se
+      SHP neporovnává (viz docstring modulu), takže na tom, zda ji parser
+      odmítl, nezáleží.
 
     Události se konzumují jedním průchodem, takže stačí i generátor
     z parseru, který drží v paměti jen rozpracovaný element.
@@ -246,6 +278,8 @@ def _posledni_zmeny(udalosti: Iterable[RuianChangeEvent]) -> Dict[Tuple[str, int
             zmeny[klic] = _Zmena(druh=_ZANIK)
         elif ev.event_type != EVENT_UPSERT:
             zmeny[klic] = _Zmena(druh=_NEOVERITELNA)
+        elif ev.level != LEVEL_KATASTR:
+            zmeny[klic] = _Zmena(druh=_ATRIBUTY, nazev=p.nazev, nadrazeny_kod=_nadrazeny_kod(ev.level, p))
         elif getattr(p, "hranice_odmitnuta", False):
             zmeny[klic] = _Zmena(druh=_NEOVERITELNA)
         elif getattr(p, "hranice_wkt", None):
@@ -255,36 +289,37 @@ def _posledni_zmeny(udalosti: Iterable[RuianChangeEvent]) -> Dict[Tuple[str, int
                 nadrazeny_kod=_nadrazeny_kod(ev.level, p),
                 hranice_wkt=p.hranice_wkt,
             )
-        elif ev.level == LEVEL_KATASTR:
-            zmeny[klic] = _Zmena(druh=_ZANIK)
         else:
-            zmeny[klic] = _Zmena(druh=_ATRIBUTY, nazev=p.nazev, nadrazeny_kod=_nadrazeny_kod(ev.level, p))
+            zmeny[klic] = _Zmena(druh=_ZANIK)
     return zmeny
 
 
-def _je_obsazena(zmena: _Zmena, prvek: Optional[PrvekShp]) -> bool:
+def _posud_zmenu(zmena: _Zmena, prvek: Optional[PrvekShp]) -> str:
     """
-    Rozhodne, zda SHP obsahuje změnu ze změnového souboru.
+    Posoudí, zda SHP obsahuje změnu ze změnového souboru.
 
     :param zmena: Posuzovaná změna.
     :param prvek: Stav prvku v SHP, nebo ``None``, když ve vrstvě není.
-    :return: ``True``, když stav v SHP odpovídá stavu po změně. Zánik je
-        obsažen jen tehdy, když prvek ve vrstvě opravdu chybí – prvek, jehož
-        geometrii převést nejde, ve vrstvě je. Nadřazený prvek se porovnává,
-        jen když ho uvádí změnový soubor (u katastrů v jiné obci než změněné
-        ho parser nezná).
+    :return: :data:`_OBSAZENA`, :data:`_CHYBI`, nebo :data:`_NEPRUKAZNA` pro
+        zánik prvku, který v SHP není (zanikl, nebo vznikl až po stavu SHP),
+        a pro kraj či okres se shodným názvem a krajem.
+        Prvek, jehož geometrii převést nejde, ve vrstvě je. Nadřazený prvek se
+        porovnává, když ho uvádí změnový soubor (u katastrů v jiné obci než
+        změněné ho parser nezná); když ho uvádí a SHP ne, je to neshoda.
     """
     if zmena.druh == _ZANIK:
-        return prvek is None
+        return _NEPRUKAZNA if prvek is None else _CHYBI
     if zmena.druh == _NEOVERITELNA or prvek is None:
-        return False
+        return _CHYBI
     if (zmena.nazev or "").strip() != (prvek.nazev or "").strip():
-        return False
-    if zmena.nadrazeny_kod and prvek.nadrazeny_kod and zmena.nadrazeny_kod != prvek.nadrazeny_kod:
-        return False
+        return _CHYBI
+    if zmena.nadrazeny_kod and zmena.nadrazeny_kod != prvek.nadrazeny_kod:
+        return _CHYBI
     if zmena.druh == _ATRIBUTY:
-        return True
-    return bool(prvek.hranice_wkt) and hranice_se_shoduji(zmena.hranice_wkt, prvek.hranice_wkt)
+        return _NEPRUKAZNA
+    if prvek.hranice_wkt and hranice_se_shoduji(zmena.hranice_wkt, prvek.hranice_wkt):
+        return _OBSAZENA
+    return _CHYBI
 
 
 def urci_kotvu(
@@ -297,8 +332,9 @@ def urci_kotvu(
     """
     Najde poslední den, jehož změny krajů, okresů a katastrů SHP obsahuje.
 
-    Postup popisuje docstring modulu. Hledá se od ``posledni_den`` nejvýš
-    ``okno_dnu`` dní zpět a skončí u prvního dne, který je důkazem.
+    Postup popisuje docstring modulu. Prohlédne se vždy celé okno
+    ``okno_dnu`` dní od ``posledni_den`` zpět – nejstarší den s chybějící
+    změnou může ležet i před prvním důkazním dnem.
 
     :param posledni_den: Nejpozdější den, jehož změnový soubor se prohlédne –
         typicky den vygenerování archivu.
@@ -306,7 +342,7 @@ def urci_kotvu(
         když soubor neexistuje. Události se projdou hned a jen jednou.
     :param prvky_shp: Pro úroveň a kódy vrátí stav prvků v SHP
         (:class:`PrvekShp`); kód, který ve vrstvě není, ve výsledku chybí.
-    :param okno_dnu: Kolik dní nejvýš prohlédnout.
+    :param okno_dnu: Kolik dní prohlédnout.
     :return: :class:`UrceniKotvy` s kotvou (nebo ``None``) a prohlédnutými dny.
     """
     dny: List[VysledekDne] = []
@@ -327,8 +363,11 @@ def urci_kotvu(
                 continue
             shp = prvky_shp(level, kody)
             for kod in kody:
-                if _je_obsazena(posuzovane[(level, kod)], shp.get(kod)):
+                posudek = _posud_zmenu(posuzovane[(level, kod)], shp.get(kod))
+                if posudek == _OBSAZENA:
                     vysledek.obsazeno += 1
+                elif posudek == _NEPRUKAZNA:
+                    vysledek.neprukazne += 1
                 else:
                     vysledek.chybi.append((level, kod))
         dny.append(vysledek)
@@ -336,6 +375,8 @@ def urci_kotvu(
             "heslar.ruian_sync.kotva_shp.urci_kotvu.den",
             extra={"day": den.isoformat(), "count": vysledek.obsazeno, "missing": len(vysledek.chybi)},
         )
-        if vysledek.je_dukaz:
-            return UrceniKotvy(kotva=den, dny=dny)
-    return UrceniKotvy(kotva=None, dny=dny)
+
+    dny_s_chybou = [d.den for d in dny if d.chybi]
+    hranice = min(dny_s_chybou) if dny_s_chybou else None
+    dukazy = [d.den for d in dny if d.je_dukaz and (hranice is None or d.den < hranice)]
+    return UrceniKotvy(kotva=max(dukazy) if dukazy else None, dny=dny)

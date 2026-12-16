@@ -2142,6 +2142,22 @@ def _udalost_okresu(kod, wkt):
     )
 
 
+def _udalost_kraje(kod, wkt):
+    """
+    Vrátí událost změnového souboru s novou hranicí kraje.
+
+    :param kod: Kód kraje.
+    :param wkt: Nová hranice jako WKT, nebo ``None``.
+    :return: :class:`RuianChangeEvent` typu ``upsert``.
+    """
+    return RuianChangeEvent(
+        level=LEVEL_KRAJ,
+        event_type=EVENT_UPSERT,
+        kod=kod,
+        payload=RuianKrajDTO(kod=kod, nazev=f"Kraj {kod}", hranice_wkt=wkt),
+    )
+
+
 def _udalost_hranice(kod, wkt):
     """
     Vrátí událost změnového souboru s novou hranicí katastru.
@@ -2322,7 +2338,9 @@ class DatumSnapshotuTests(SimpleTestCase):
             kotva = self.command._urci_kotvu_podle_obsahu(source, datetime.date(2026, 12, 9))
 
         self.assertEqual(kotva, datetime.date(2026, 12, 8))
-        self.assertEqual(stazene, [datetime.date(2026, 12, 9), datetime.date(2026, 12, 8)])
+        # Stáhne se celé okno od dne vygenerování zpět.
+        self.assertEqual(stazene[:2], [datetime.date(2026, 12, 9), datetime.date(2026, 12, 8)])
+        self.assertEqual(len(stazene), 21)
         self.assertIn("2026-12-09: v SHP 0, chybí 1 (např. KÚ 1)", self.vystup.getvalue())
         # Indexy vrstev SHP se po hledání uvolní, plný import je nepotřebuje.
         source.uvolni_prvky_shp.assert_called_once()
@@ -2386,6 +2404,46 @@ class DatumSnapshotuTests(SimpleTestCase):
             call_command("aktualizuj_ruian_shp", shp=str(adresar), uzsz=str(adresar))
 
         stahovani.assert_not_called()
+
+    def test_neplatne_valid_to_se_odmitne_pred_stahovanim(self):
+        """
+        Budoucí ``--valid-to`` nebo kotva mimo retenci se odmítne dřív, než se cokoli stáhne.
+
+        Chyba stahování (nedostupné ČÚZK) by jinak zakryla správný důvod odmítnutí.
+        """
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+
+        @contextlib.contextmanager
+        def zamek_ziskan():
+            yield True
+
+        adresar = Path(tempfile.gettempdir())
+        for valid_to, duvod in (("2026-09-02", "leží v budoucnosti"), ("2026-05-01", "mimo retenci")):
+            with self.subTest(valid_to=valid_to), mock.patch(f"{_PRIKAZ}.ShpUzszSource"), mock.patch(
+                f"{_PRIKAZ}.ruian_sync_lock", zamek_ziskan
+            ), mock.patch(f"{_PRIKAZ}.download_change_file") as stahovani, self.assertRaises(CommandError) as chyceno:
+                call_command("aktualizuj_ruian_shp", shp=str(adresar), uzsz=str(adresar), valid_to=valid_to)
+
+            self.assertIn(duvod, str(chyceno.exception))
+            stahovani.assert_not_called()
+
+    def test_vadny_zmenovy_soubor_skonci_chybou_prikazu(self):
+        """Chyba parseru při ověření kotvy skončí srozumitelnou ``CommandError``, ne tracebackem."""
+        from django.core.management.base import CommandError
+
+        def vadny_parser(cesta):
+            raise zipfile.BadZipFile("File is not a zip file")
+            yield  # pragma: no cover – generátor jako parse_changes
+
+        source = mock.Mock()
+        with mock.patch(
+            f"{_PRIKAZ}.download_change_file", side_effect=lambda den, adresar: adresar / "x.zip"
+        ), mock.patch(f"{_PRIKAZ}.parse_changes", side_effect=vadny_parser), self.assertRaises(CommandError) as chyceno:
+            self.command._urci_kotvu_podle_obsahu(source, datetime.date(2026, 8, 31))
+
+        self.assertIn("Ověření stavu SHP selhalo", str(chyceno.exception))
+        source.uvolni_prvky_shp.assert_called_once()
 
     def test_bez_overeni_obsahu_vyzaduje_valid_to(self):
         """``--bez-overeni-obsahu`` bez ``--valid-to`` se odmítne dřív, než se otevřou vstupy."""
@@ -2463,7 +2521,7 @@ class KotvaPodleObsahuShpTests(SimpleTestCase):
     i změny téhož dne. Kotva se proto hledá porovnáním SHP se změnovými soubory.
     """
 
-    def _urci(self, dny, shp, posledni_den=datetime.date(2026, 10, 12), okno_dnu=21, okresy=None):
+    def _urci(self, dny, shp, posledni_den=datetime.date(2026, 10, 12), okno_dnu=21, okresy=None, kraje=None):
         """
         Spustí :func:`urci_kotvu` nad připravenými změnovými soubory a stavem SHP.
 
@@ -2473,6 +2531,7 @@ class KotvaPodleObsahuShpTests(SimpleTestCase):
         :param posledni_den: Den, od kterého se hledá zpět.
         :param okno_dnu: Kolik dní nejvýš prohlédnout.
         :param okresy: Kód okresu → :class:`PrvekShp` ve vrstvě okresů.
+        :param kraje: Kód kraje → :class:`PrvekShp` ve vrstvě krajů.
         :return: Výsledek :class:`UrceniKotvy`.
         """
         from heslar.ruian_sync.kotva_shp import PrvekShp, urci_kotvu
@@ -2483,6 +2542,7 @@ class KotvaPodleObsahuShpTests(SimpleTestCase):
                 for k, v in shp.items()
             },
             LEVEL_OKRES: okresy or {},
+            LEVEL_KRAJ: kraje or {},
         }
         return urci_kotvu(
             posledni_den,
@@ -2511,8 +2571,9 @@ class KotvaPodleObsahuShpTests(SimpleTestCase):
 
         self.assertEqual(urceni.kotva, d(2026, 10, 2))
         self.assertEqual([x.den for x in urceni.dny if x.chybi], [d(2026, 10, 12), d(2026, 10, 5)])
-        # Hledání skončí u prvního důkazu, 1. 10. se už nestahuje.
-        self.assertEqual(urceni.dny[-1].den, d(2026, 10, 2))
+        # Prohlédne se celé okno – i dny před kotvou.
+        self.assertEqual(len(urceni.dny), 21)
+        self.assertEqual(urceni.dny[-1].den, d(2026, 9, 22))
 
     def test_shp_s_dnem_vygenerovani_je_kotvou_ten_den(self):
         """Archiv obsahující i změny dne vygenerování (10. 11. a 9. 12. 2026) má kotvu v ten den."""
@@ -2551,7 +2612,7 @@ class KotvaPodleObsahuShpTests(SimpleTestCase):
         urceni = self._urci(dny, shp, posledni_den=d(2026, 10, 6))
 
         self.assertEqual(urceni.kotva, d(2026, 10, 2))
-        self.assertEqual(urceni.dny[-1].obsazeno, 1)
+        self.assertEqual(next(x for x in urceni.dny if x.den == d(2026, 10, 2)).obsazeno, 1)
 
     def test_den_jen_s_pozdeji_zmenenymi_katastry_neni_dukaz(self):
         """Den, ve kterém se posuzovat nemá co, kotvou není – hledá se dál zpět."""
@@ -2586,12 +2647,14 @@ class KotvaPodleObsahuShpTests(SimpleTestCase):
         self.assertEqual(urceni.kotva, d(2026, 10, 5))
         self.assertEqual((urceni.dny[0].obsazeno, urceni.dny[0].chybi), (1, [(LEVEL_KATASTR, 2)]))
 
-    def test_chybejici_zmena_okresu_blokuje_den(self):
+    def test_zmena_okresu_se_overuje_podle_atributu(self):
         """
-        Změna okresu, kterou SHP nemá, z dne důkaz nedělá, i když katastry sedí.
+        Změna okresu, jejíž název nebo kraj SHP nemá, den blokuje; hranice okresu se neporovnává.
 
-        Kotva je globální: denní sync po ní pokračuje i pro kraje a okresy,
-        takže den se změnou okresu mimo SHP by se už nikdy neaplikoval.
+        Kotva je globální, takže den se změnou okresu mimo SHP by se už nikdy
+        neaplikoval. Hranice okresů a krajů ale SHP kreslí jinak než VFR
+        i pro týž stav (0,01–3 m²), proto se při shodných atributech bere
+        změna jako neprůkazná a den dokládají katastry.
         """
         from heslar.ruian_sync.kotva_shp import PrvekShp
 
@@ -2604,15 +2667,17 @@ class KotvaPodleObsahuShpTests(SimpleTestCase):
             d(2026, 10, 5): [_udalost_hranice(2, _ctverec_wkt(100, 0, 10))],
         }
         shp = {1: _ctverec_wkt(0, 0, 10), 2: _ctverec_wkt(100, 0, 10)}
-        stary_okres = {3701: PrvekShp(nazev="Okres 3701", nadrazeny_kod=116, hranice_wkt=_ctverec_wkt(0, 0, 40))}
-        novy_okres = {3701: PrvekShp(nazev="Okres 3701", nadrazeny_kod=116, hranice_wkt=_ctverec_wkt(0, 0, 50))}
+        jiny_kraj = {3701: PrvekShp(nazev="Okres 3701", nadrazeny_kod=108, hranice_wkt=_ctverec_wkt(0, 0, 50))}
+        jina_hranice = {3701: PrvekShp(nazev="Okres 3701", nadrazeny_kod=116, hranice_wkt=_ctverec_wkt(0, 0, 49))}
 
-        urceni = self._urci(dny, shp, posledni_den=d(2026, 10, 6), okresy=stary_okres)
+        urceni = self._urci(dny, shp, posledni_den=d(2026, 10, 6), okresy=jiny_kraj)
         self.assertEqual(urceni.kotva, d(2026, 10, 5))
         self.assertEqual(urceni.dny[0].chybi, [(LEVEL_OKRES, 3701)])
         self.assertIn("okres 3701", urceni.popis())
 
-        self.assertEqual(self._urci(dny, shp, posledni_den=d(2026, 10, 6), okresy=novy_okres).kotva, d(2026, 10, 6))
+        urceni = self._urci(dny, shp, posledni_den=d(2026, 10, 6), okresy=jina_hranice)
+        self.assertEqual(urceni.kotva, d(2026, 10, 6))
+        self.assertEqual((urceni.dny[0].obsazeno, urceni.dny[0].neprukazne), (1, 1))
 
     def test_odmitnuta_hranice_blokuje_den(self):
         """Odmítnutou hranici ověřit nejde – denní sync ponechá starou, SHP může mít novou."""
@@ -2644,10 +2709,11 @@ class KotvaPodleObsahuShpTests(SimpleTestCase):
 
     def test_zanik_katastru(self):
         """
-        Zaniklý katastr je obsažen, jen když ve vrstvě opravdu chybí.
+        Zánik katastru, který v SHP pořád je, chybí; zánik nepřítomného katastru je neprůkazný.
 
-        Prvek, jehož geometrii převést nejde, ve vrstvě je – plný sync ho
-        načte, takže zánik nedokládá.
+        Nepřítomnost v SHP je i stav před vznikem katastru, který vznikl až po
+        stavu SHP, takže zánik sám den nedoloží. Prvek, jehož geometrii převést
+        nejde, ve vrstvě je – plný sync ho načte, zánik tedy chybí.
         """
         from heslar.ruian_sync.kotva_shp import PrvekShp
 
@@ -2655,9 +2721,110 @@ class KotvaPodleObsahuShpTests(SimpleTestCase):
         dny = {den: [RuianChangeEvent(level=LEVEL_KATASTR, event_type=EVENT_DELETE, kod=7)]}
         bez_geometrie = PrvekShp(nazev="KÚ 7", nadrazeny_kod=1, hranice_wkt=None)
 
-        self.assertEqual(self._urci(dny, {}, posledni_den=den, okno_dnu=1).kotva, den)
-        self.assertIsNone(self._urci(dny, {7: _ctverec_wkt(0, 0, 10)}, posledni_den=den, okno_dnu=1).kotva)
-        self.assertIsNone(self._urci(dny, {7: bez_geometrie}, posledni_den=den, okno_dnu=1).kotva)
+        urceni = self._urci(dny, {}, posledni_den=den, okno_dnu=1)
+        self.assertIsNone(urceni.kotva)
+        self.assertEqual((urceni.dny[0].neprukazne, urceni.dny[0].chybi), (1, []))
+        for prvek in (_ctverec_wkt(0, 0, 10), bez_geometrie):
+            with self.subTest(prvek=prvek):
+                urceni = self._urci(dny, {7: prvek}, posledni_den=den, okno_dnu=1)
+                self.assertIsNone(urceni.kotva)
+                self.assertEqual(urceni.dny[0].chybi, [(LEVEL_KATASTR, 7)])
+
+    def test_vznik_a_zanik_po_stavu_shp_den_nedolozi(self):
+        """
+        Katastr vzniklý i zaniklý až po stavu SHP v SHP chybí – zánik přesto den nedoloží.
+
+        Bez toho by se den zániku stal kotvou a denní sync by přeskočil
+        ostatní změny mezi stavem SHP a tímto dnem.
+        """
+        d = datetime.date
+        dny = {
+            d(2026, 10, 9): [RuianChangeEvent(level=LEVEL_KATASTR, event_type=EVENT_DELETE, kod=9)],
+            d(2026, 10, 7): [_udalost_hranice(9, _ctverec_wkt(500, 0, 10))],
+            d(2026, 10, 6): [_udalost_hranice(2, _ctverec_wkt(100, 0, 11))],
+            d(2026, 10, 2): [_udalost_hranice(3, _ctverec_wkt(200, 0, 10))],
+        }
+        shp = {2: _ctverec_wkt(100, 0, 10), 3: _ctverec_wkt(200, 0, 10)}
+
+        urceni = self._urci(dny, shp, posledni_den=d(2026, 10, 9))
+
+        self.assertEqual(urceni.kotva, d(2026, 10, 2))
+
+    def test_zmena_beze_zmeny_porovnavaneho_stavu_kotvu_neposune(self):
+        """
+        Den, jehož změna porovnávaný stav nezměnila, sedí i na starší SHP – kotvu za chybějící den neposune.
+
+        Katastr 1 dostal 9. 10. jen jiný definiční bod: hranice, název i okres
+        zůstaly, takže SHP z 2. 10. se s ním shoduje. Změna z 6. 10. ale v SHP
+        chybí, kotva proto musí ležet před 6. 10.
+        """
+        d = datetime.date
+        dny = {
+            d(2026, 10, 9): [_udalost_hranice(1, _ctverec_wkt(0, 0, 10))],
+            d(2026, 10, 6): [_udalost_hranice(2, _ctverec_wkt(100, 0, 11))],
+            d(2026, 10, 2): [_udalost_hranice(3, _ctverec_wkt(200, 0, 10))],
+        }
+        shp = {k: _ctverec_wkt(100 * (k - 1), 0, 10) for k in (1, 2, 3)}
+
+        urceni = self._urci(dny, shp, posledni_den=d(2026, 10, 9))
+
+        self.assertTrue(urceni.dny[0].je_dukaz)
+        self.assertEqual(urceni.kotva, d(2026, 10, 2))
+        self.assertIn("2026-10-02: v SHP 1, chybí 0  <- kotva", urceni.popis())
+
+    def test_kraj_a_okres_samy_den_nedolozi(self):
+        """
+        Kraj nebo okres se shodnými atributy je neprůkazný – den bez katastru kotvou není.
+
+        Platí i bez hranice: tu u krajů a okresů parser odmítnutou od chybějící
+        neodliší, ale se SHP se jejich hranice stejně neporovnává.
+        """
+        from heslar.ruian_sync.kotva_shp import PrvekShp
+
+        den = datetime.date(2026, 11, 4)
+        for udalost, vrstvy in (
+            (_udalost_okresu(3701, None), {"okresy": {3701: PrvekShp("Okres 3701", 116, _ctverec_wkt(0, 0, 50))}}),
+            (_udalost_kraje(116, _ctverec_wkt(0, 0, 90)), {"kraje": {116: PrvekShp("Kraj 116", None, None)}}),
+        ):
+            with self.subTest(level=udalost.level):
+                urceni = self._urci({den: [udalost]}, {}, posledni_den=den, okno_dnu=1, **vrstvy)
+                self.assertIsNone(urceni.kotva)
+                self.assertEqual((urceni.dny[0].neprukazne, urceni.dny[0].chybi), (1, []))
+
+    def test_prejmenovani_kraje_chybejici_v_shp_blokuje_den(self):
+        """Nový název kraje, který SHP ještě nemá, den blokuje i při shodě katastrů."""
+        from heslar.ruian_sync.kotva_shp import PrvekShp
+
+        den = datetime.date(2026, 12, 3)
+        dny = {den: [_udalost_kraje(116, _ctverec_wkt(0, 0, 90)), _udalost_hranice(2, _ctverec_wkt(100, 0, 10))]}
+        shp = {2: _ctverec_wkt(100, 0, 10)}
+
+        for nazev, kotva in (("Kraj 116", den), ("Starý název", None)):
+            with self.subTest(nazev=nazev):
+                kraje = {116: PrvekShp(nazev=nazev, nadrazeny_kod=None, hranice_wkt=_ctverec_wkt(0, 0, 80))}
+                self.assertEqual(self._urci(dny, shp, posledni_den=den, okno_dnu=1, kraje=kraje).kotva, kotva)
+
+    def test_chybejici_nadrazeny_prvek_v_shp_je_neshoda(self):
+        """Uvádí-li změna okres a SHP žádný nemá (chybějící nebo nulový atribut), změna chybí."""
+        from heslar.ruian_sync.kotva_shp import PrvekShp
+
+        den = datetime.date(2026, 11, 4)
+        dny = {den: [_udalost_hranice(1, _ctverec_wkt(0, 0, 10))]}
+
+        for nadrazeny in (None, 0):
+            with self.subTest(nadrazeny=nadrazeny):
+                prvek = PrvekShp(nazev="KÚ 1", nadrazeny_kod=nadrazeny, hranice_wkt=_ctverec_wkt(0, 0, 10))
+                self.assertIsNone(self._urci(dny, {1: prvek}, posledni_den=den, okno_dnu=1).kotva)
+
+    def test_nevalidni_geometrie_je_neshoda(self):
+        """Geometrie, kterou GEOS nepřijme, je neshoda – určení kotvy kvůli ní nespadne."""
+        from heslar.ruian_sync.kotva_shp import hranice_se_shoduji
+
+        zaklad = _ctverec_wkt(0, 0, 10)
+        for vadna in ("MULTIPOLYGON(((0 0, 1 1, 0 0)))", "MULTIPOLYGON(((0 0, nan 0, 1 1, 0 0)))", "není WKT"):
+            with self.subTest(vadna=vadna):
+                self.assertFalse(hranice_se_shoduji(vadna, zaklad))
+                self.assertFalse(hranice_se_shoduji(zaklad, vadna))
 
     def test_zmena_nazvu_nebo_okresu_se_shodnou_hranici_neni_obsazena(self):
         """
@@ -2734,6 +2901,112 @@ class KotvaPodleObsahuShpTests(SimpleTestCase):
         b = wkt([(0, 0), (5, 5), (10, 0), (10, 10), (0, 10)])
 
         self.assertFalse(hranice_se_shoduji(a, b))
+
+
+class PrvkyShpTests(SimpleTestCase):
+    """
+    Testy :meth:`ShpUzszSource.prvky_shp` – čtení stavu prvků pro ověření kotvy.
+
+    Vrstva se nahrazuje jednoduchou náhradou ``DataSource``: atributy podle
+    názvu, ``fid`` a geometrie s WKT v kladné EPSG:5514, jak ji dodává SHP.
+    """
+
+    class _Geom:
+        """Náhrada geometrie GDAL s ``wkt``."""
+
+        def __init__(self, wkt):
+            """:param wkt: WKT v kladné EPSG:5514."""
+            self.wkt = wkt
+
+    class _Feat:
+        """Náhrada prvku vrstvy s atributy, ``fid`` a geometrií."""
+
+        def __init__(self, fid, atributy, wkt):
+            """
+            :param fid: Identifikátor prvku ve vrstvě.
+            :param atributy: Atributy prvku podle názvu pole.
+            :param wkt: WKT geometrie, nebo ``None`` pro prvek bez geometrie.
+            """
+            self.fid = fid
+            self._atributy = atributy
+            self.geom = None if wkt is None else PrvkyShpTests._Geom(wkt)
+
+        def get(self, pole):
+            """
+            :param pole: Název pole.
+            :return: Hodnota pole, nebo ``None``.
+            """
+            return self._atributy.get(pole)
+
+    def _zdroj(self, vrstvy):
+        """
+        Vytvoří zdroj, jehož vrstvy vrací náhrada ``DataSource``.
+
+        :param vrstvy: Název vrstvy (``KATUZE_P``…) → seznam prvků.
+        :return: Dvojice ``(zdroj, mock DataSource)``.
+        """
+        from heslar.ruian_sync import shp_importer
+
+        zdroj = shp_importer.ShpUzszSource.__new__(shp_importer.ShpUzszSource)
+        zdroj.shp_path = Path("1.zip")
+
+        def otevri(cesta):
+            prvky = vrstvy[Path(cesta).stem]
+            vrstva = mock.MagicMock()
+            vrstva.__iter__.side_effect = lambda: iter(prvky)
+            vrstva.__getitem__.side_effect = lambda fid: next(p for p in prvky if p.fid == fid)
+            return [vrstva]
+
+        patcher_ds = mock.patch.object(shp_importer, "DataSource", side_effect=otevri)
+        patcher_vrstva = mock.patch.object(
+            shp_importer.ShpUzszSource, "_resolve_shp_layer", side_effect=lambda nazev: Path(f"{nazev}.shp")
+        )
+        ds = patcher_ds.start()
+        patcher_vrstva.start()
+        self.addCleanup(patcher_ds.stop)
+        self.addCleanup(patcher_vrstva.stop)
+        return zdroj, ds
+
+    def test_nadrazeny_prvek_geometrie_a_nepritomnost(self):
+        """
+        Okres katastru z ``OKRES_KOD``, kraj okresu z ``VUSC_KOD``, geometrie v záporné formě.
+
+        Prvek bez geometrie ve výsledku je s ``hranice_wkt=None``, kód, který
+        ve vrstvě není, ve výsledku chybí.
+        """
+        ctverec = "POLYGON((700000 1100000, 700010 1100000, 700010 1100010, 700000 1100010, 700000 1100000))"
+        zdroj, _ = self._zdroj(
+            {
+                "KATUZE_P": [
+                    self._Feat(0, {"KOD": 600001, "NAZEV": " Lhota ", "OKRES_KOD": 3701}, ctverec),
+                    self._Feat(1, {"KOD": 600002, "NAZEV": "Bez geometrie", "OKRES_KOD": 3701}, None),
+                ],
+                "OKRESY_P": [self._Feat(0, {"KOD": 3701, "NAZEV": "Blansko", "VUSC_KOD": 116}, ctverec)],
+            }
+        )
+
+        katastry = zdroj.prvky_shp("katastr", [600001, 600002, 600003])
+        okresy = zdroj.prvky_shp("okres", [3701])
+
+        self.assertEqual(sorted(katastry), [600001, 600002])
+        self.assertEqual((katastry[600001].nazev, katastry[600001].nadrazeny_kod), ("Lhota", 3701))
+        self.assertTrue(katastry[600001].hranice_wkt.startswith("MULTIPOLYGON"))
+        self.assertIn("-700000", katastry[600001].hranice_wkt)
+        self.assertIsNone(katastry[600002].hranice_wkt)
+        self.assertEqual((okresy[3701].nazev, okresy[3701].nadrazeny_kod), ("Blansko", 116))
+
+    def test_vrstva_se_otevre_jednou_za_hledani(self):
+        """Index vrstvy se sestaví při prvním dotazu; další dny ho použijí a uvolnění ho zahodí."""
+        ctverec = "POLYGON((700000 1100000, 700010 1100000, 700010 1100010, 700000 1100000))"
+        zdroj, ds = self._zdroj({"KATUZE_P": [self._Feat(0, {"KOD": 1, "NAZEV": "A", "OKRES_KOD": 2}, ctverec)]})
+
+        zdroj.prvky_shp("katastr", [1])
+        zdroj.prvky_shp("katastr", [1])
+        self.assertEqual(ds.call_count, 1)
+
+        zdroj.uvolni_prvky_shp()
+        zdroj.prvky_shp("katastr", [1])
+        self.assertEqual(ds.call_count, 2)
 
 
 class PollingProtokolTests(SimpleTestCase):

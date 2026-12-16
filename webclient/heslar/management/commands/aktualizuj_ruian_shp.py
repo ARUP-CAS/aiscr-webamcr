@@ -33,13 +33,20 @@ Příklady použití::
 
     # ručně zadaná kotva se ověří proti obsahu (smí být jen stejná nebo dřívější)
     python manage.py aktualizuj_ruian_shp \\
+        --shp /vol/data-migrace/1.zip \\
+        --uzsz /vol/data-migrace/20260228_ST_UZSZ.xml.zip \\
+        --valid-to 2026-03-10
+
+    # rozbalený adresář: ověření začíná od dneška a sahá 21 dní zpět, starší
+    # data ověřit nejde – kotva jen ručně a na odpovědnost operátora
+    python manage.py aktualizuj_ruian_shp \\
         --shp /home/admin/ARUP/Katastry/ \\
         --uzsz /vol/data-migrace/20260228_ST_UZSZ.xml.zip \\
-        --valid-to 2026-02-28
-
-    # bez ověření (ČÚZK nedostupné) – kotva jen ručně a na odpovědnost operátora
-    python manage.py aktualizuj_ruian_shp --shp ... --uzsz ... \\
         --valid-to 2026-02-28 --bez-overeni-obsahu
+
+    # bez ověření (ČÚZK nedostupné) – stejně jako u adresáře
+    python manage.py aktualizuj_ruian_shp --shp ... --uzsz ... \\
+        --valid-to 2026-03-10 --bez-overeni-obsahu
 """
 
 import logging
@@ -206,6 +213,10 @@ class Command(BaseCommand):
                     "anonymizace_dat nebo jiný plný sync). Počkejte na jeho dokončení, nebo zastavte běžící úlohu. "
                     "Souběh plného synchu a denní delty by nenávratně zahodil změny zpracované mezitím."
                 )
+            if zadana is not None:
+                # Zadaná hodnota se zkontroluje dřív, než se cokoli stáhne:
+                # budoucí datum nebo kotvu mimo retenci odmítne sama, bez ČÚZK.
+                self._zkontroluj_valid_to(shp_path, uzsz_path, zadana, s_uzsz=False)
             valid_to = self._urci_valid_to(source, shp_path, zadana, bez_overeni)
 
             logger.debug(
@@ -351,6 +362,13 @@ class Command(BaseCommand):
 
             try:
                 urceni = urci_kotvu(posledni_den, nacti_den, source.prvky_shp)
+            except CommandError:
+                raise
+            except Exception as exc:  # noqa: BLE001 — vadný změnový soubor nebo vrstva SHP
+                raise CommandError(
+                    f"Ověření stavu SHP selhalo: {exc}. Poškozený změnový soubor zkuste stáhnout později; "
+                    f"u chyby čtení SHP ověřte archiv 1.zip (vrstvy VUSC_P, OKRESY_P, KATUZE_P)."
+                ) from exc
             finally:
                 source.uvolni_prvky_shp()
 
@@ -388,7 +406,7 @@ class Command(BaseCommand):
             )
         return zadana
 
-    def _zkontroluj_valid_to(self, shp_path, uzsz_path, valid_to):
+    def _zkontroluj_valid_to(self, shp_path, uzsz_path, valid_to, *, s_uzsz: bool = True):
         """
         Ověří kotvu proti datům, která o vstupech víme bez porovnání obsahu.
 
@@ -427,6 +445,9 @@ class Command(BaseCommand):
         :param shp_path: Cesta k ``1.zip`` nebo k adresáři s vrstvami.
         :param uzsz_path: Cesta k souboru ÚZSZ.
         :param valid_to: Kotva určená podle obsahu nebo zadaná přes ``--valid-to``.
+        :param s_uzsz: ``False`` vynechá upozornění k ÚZSZ – pro předběžnou
+            kontrolu zadané hodnoty před stahováním, po které se kontroluje
+            ještě výsledná kotva.
         :raises CommandError: Když kotva leží v budoucnosti, je pozdější než
             den vygenerování SHP, nebo by po ní denní sync navazoval souborem
             mimo retenci ČÚZK.
@@ -455,6 +476,8 @@ class Command(BaseCommand):
                 f"{(datum_shp + timedelta(days=1)).isoformat()} až {valid_to.isoformat()}."
             )
 
+        if not s_uzsz:
+            return
         datum_uzsz = self._datum_snapshotu(uzsz_path)
         if datum_uzsz is None:
             self.stdout.write(self.style.WARNING(f"  Z názvu {uzsz_path.name} nejde vyčíst datum vydání ÚZSZ."))

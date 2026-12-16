@@ -104,15 +104,32 @@ obsahuje**.
 
 Kotvu příkaz **určí sám podle obsahu SHP** a vypíše ji (``Podle obsahu SHP
 bude kotva …``) i s přehledem prohlédnutých dní. Stáhne denní změnové soubory
-od dne vygenerování ``1.zip`` zpět (nejvýš 21 dní) a u každého porovná změny
-krajů, okresů a katastrů se SHP: novou hranici, název a nadřazený prvek, u
-zaniklého prvku (i katastru bez hranice) jeho nepřítomnost. Odmítnutou
-hranici ověřit nejde a bere se jako chybějící změna. Kotvou je poslední den,
-jehož změny SHP obsahuje všechny. Den, kdy chybí byť jedna změna, kotvou není
-– denní sync ho po plném syncu zopakuje, což je neškodné. Když SHP neobsahuje
-změny ze žádného dne v okně, příkaz skončí chybou: stáhněte aktuální
-``1.zip``. Kotva se určuje až pod zámkem synchronizace, takže souběžný denní
-sync nebo jiný plný sync příkaz odmítne dřív, než začne cokoli stahovat.
+za celé okno 21 dní od dne vygenerování ``1.zip`` zpět (každý po zpracování
+hned smaže) a každou změnu posoudí jako obsaženou, chybějící, nebo
+neprůkaznou:
+
+* **katastr** s novou hranicí je obsažený, když SHP má shodnou hranici,
+  název i okres; odmítnutou hranici ověřit nejde a bere se jako chybějící;
+* **kraj a okres** se porovnávají jen názvem a nadřazeným krajem – neshoda
+  chybí, shoda je neprůkazná. Jejich hranice SHP kreslí jinak než VFR i pro
+  týž stav (rozdíly 0,01–3 m²); skládají se ale z hranic katastrů, jejichž
+  změny se ověřují;
+* **zánik** (i katastru bez hranice) chybí, když prvek v SHP pořád je; když
+  v SHP není, je neprůkazný – stejně by v SHP chyběl prvek, který vznikl až
+  po jeho stavu.
+
+Den je **důkazem**, když má aspoň jednu obsaženou a žádnou chybějící změnu.
+Kotvou je poslední důkazní den **před nejstarším dnem s chybějící změnou**.
+Den bez změnového souboru, bez posuzované změny nebo jen se změnami, které
+se v pozdějších dnech změnily znovu, důkazem není. Proto se prohlíží celé
+okno: změna, která porovnávaný stav nezměnila (např. jen definiční bod),
+sedí i na starší SHP, takže pozdější důkazní den sám nestačí. Dny po kotvě
+denní sync po plném syncu zopakuje, což je neškodné. Když v okně žádný
+důkazní den před chybějící změnou není, příkaz skončí chybou, i když změnové
+soubory existují: stáhněte aktuální ``1.zip``. Kotva se určuje až pod
+zámkem synchronizace, takže souběžný denní sync nebo jiný plný sync příkaz
+odmítne dřív, než začne cokoli stahovat; zadané ``--valid-to`` se ještě
+předtím zkontroluje proti dnešku a retenci.
 
 Z času vygenerování se stav dat určit nedá. ``1.zip`` má stálou URL
 a nedatovaný název, časy souborů uvnitř (např. ``1/OKRESY_P.shp`` 2026-11-10
