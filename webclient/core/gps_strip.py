@@ -6,7 +6,8 @@ a zachovávají jeho délku, takže pixely, kvantizační tabulky, podvzorkován
 i ostatní metadata zůstanou shodná s originálem. Odstraňuje se jen:
 
 * ukazatel na GPS IFD (tag ``0x8825``) a obsah GPS IFD včetně jeho hodnot uložených mimo záznam,
-* XMP, které obsahuje řetězec ``GPS`` (JPEG APP1, PNG ``iTXt``, TIFF tag ``0x02BC``).
+* XMP, které obsahuje řetězec ``GPS`` (JPEG APP1, PNG ``tEXt``/``zTXt``/``iTXt`` s klíčem ``XML:com.adobe.xmp``,
+  TIFF tag ``0x02BC``).
 
 Rozšířené XMP v JPEG (``xmp/extension``, XMP nad 64 kB rozdělené do více segmentů APP1, třeba mapa hloubky z Google
 Camera) se skládá podle GUID a offsetu a kontroluje se jako celek, aby text GPS na hranici dvou segmentů neunikl. Neúplné
@@ -45,13 +46,29 @@ _MAX_IMAGE_DATA_CHUNKS = 100_000
 TAG_THUMB_LENGTH = 0x0202
 
 #: Velikost jedné hodnoty v bajtech podle typu pole TIFF.
-_TYPE_SIZES = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 13: 4}
+_TYPE_SIZES = {
+    1: 1,
+    2: 1,
+    3: 2,
+    4: 4,
+    5: 8,
+    6: 1,
+    7: 1,
+    8: 2,
+    9: 4,
+    10: 8,
+    11: 4,
+    12: 8,
+    13: 4,
+}
 
 _JPEG_SOI = b"\xff\xd8\xff"
 _JPEG_EOI = bytes([0xFF, 0xD9])
 _JPEG_EXIF_PREFIX = b"Exif\x00\x00"
-#: Signatury XMP (základní i rozšířené), které ve spojení s textem GPS za koncem JPEG znemožňují prohlásit soubor za čistý.
-_TRAILING_XMP_SIGNATURES = (b"http://ns.adobe.com/xap/1.0/", b"http://ns.adobe.com/xmp/extension/")
+#: Signatura základního XMP; ve spojení s textem GPS za koncem JPEG znemožňuje prohlásit soubor za čistý.
+_TRAILING_XMP_SIGNATURE = b"http://ns.adobe.com/xap/1.0/"
+#: Signatura rozšířeného XMP; za koncem JPEG znemožňuje prohlásit soubor za čistý i bez souvislého textu GPS.
+_TRAILING_XMP_EXTENSION_SIGNATURE = b"http://ns.adobe.com/xmp/extension/"
 _JPEG_XMP_PREFIXES = (b"http://ns.adobe.com/xap/1.0/\x00",)
 #: Rozšířené XMP (extended XMP) se skládá z více segmentů APP1; text GPS může ležet na hranici dvou z nich, a proto
 #: se segmenty se stejným GUID skládají a kontrolují jako celek (viz :func:`_finish_extended_xmp`).
@@ -85,7 +102,15 @@ _MAX_TOTAL_ENTRIES = 1_000_000
 #: Tagy, které se ve zkráceném IFD v řetězu nesmějí objevit: nesou GPS, XMP, ukazatele na další IFD, miniaturu
 #: nebo obrazová data, jež by zůstala neprohlédnutá nebo bez ochrany.
 _UNSCANNABLE_TRUNCATED_TAGS = frozenset(
-    {TAG_GPS_IFD, TAG_XMP, TAG_EXIF_IFD, TAG_INTEROP_IFD, TAG_SUB_IFDS, TAG_THUMB_OFFSET, TAG_THUMB_LENGTH}
+    {
+        TAG_GPS_IFD,
+        TAG_XMP,
+        TAG_EXIF_IFD,
+        TAG_INTEROP_IFD,
+        TAG_SUB_IFDS,
+        TAG_THUMB_OFFSET,
+        TAG_THUMB_LENGTH,
+    }
     | {tag for pair in _IMAGE_DATA_TAG_PAIRS for tag in pair}
 )
 _MAX_PNG_TEXT_BYTES = 16 * 1024 * 1024
@@ -104,6 +129,12 @@ _MAX_TRAILING_CANDIDATES = 64
 _MAX_SUB_IFDS = 1000
 #: Souhrnný rozpočet „práce“ mimo záznamy IFD (boxy HEIF, položky a extenty ``iloc``) za jeden průchod souborem.
 _MAX_WORK = 500_000
+#: Typy textových chunků PNG.
+_PNG_TEXT_CHUNKS = (b"tEXt", b"zTXt", b"iTXt")
+#: Nejvíc bajtů klíče textového chunku PNG, které se čtou (specifikace povoluje klíč dlouhý nejvýš 79 bajtů).
+_PNG_KEY_PROBE = 80
+#: Počet bajtů, jejichž prohledání se započítá jako jedna jednotka práce (``bytes.find`` přes zbytek souboru).
+_SCAN_BYTES_PER_UNIT = 16384
 #: Nejvyšší počet boxů jednoho kontejneru ISO BMFF, který ``iter_boxes`` vypíše.
 _MAX_BOXES = 100_000
 #: Nejvyšší velikost boxu ``ftyp`` (skutečný ``ftyp`` má desítky bajtů); větší se nepovažuje za HEIF.
@@ -390,7 +421,12 @@ class _Tiff:
         self.ctx.entries += count
         if self.ctx.entries > _MAX_TOTAL_ENTRIES:
             raise GpsStripError("Příliš mnoho záznamů IFD")
-        return list(struct.unpack(self.e + "%d%s" % (count, "H" if size == 2 else "I"), bytes(self.buf[begin:finish])))
+        return list(
+            struct.unpack(
+                self.e + "%d%s" % (count, "H" if size == 2 else "I"),
+                bytes(self.buf[begin:finish]),
+            )
+        )
 
     def _claim_image_data(self, image_tags: dict) -> None:
         """Zaznamená bajty obrazových dat (pruhy a dlaždice) tohoto IFD, aby do nich metadata nezasahovala.
@@ -398,7 +434,10 @@ class _Tiff:
         :param image_tags: Záznamy tagů pruhů a dlaždic ``{tag: (záznam, typ, počet, hodnota)}``.
         """
         for offsets_tag, sizes_tag in _IMAGE_DATA_TAG_PAIRS:
-            if offsets_tag not in image_tags or sizes_tag not in image_tags:
+            if (offsets_tag in image_tags) != (sizes_tag in image_tags):
+                # Pruh nebo dlaždice bez protějšku nejde zařadit mezi chráněná obrazová data.
+                raise GpsStripError("Pruhy nebo dlaždice obrazu nemají protějšek s velikostmi nebo offsety")
+            if offsets_tag not in image_tags:
                 continue
             offsets = self._read_int_array(*image_tags[offsets_tag])
             sizes = self._read_int_array(*image_tags[sizes_tag])
@@ -583,7 +622,10 @@ class _Tiff:
         if self.ctx.depth >= _MAX_THUMB_DEPTH:
             raise GpsStripError("Příliš hluboké vnoření miniatur")
         self.ctx.depth += 1
-        outer_extension, self.ctx.xmp_extension = self.ctx.xmp_extension, {}  # rozšířené XMP miniatury je samostatné
+        outer_extension, self.ctx.xmp_extension = (
+            self.ctx.xmp_extension,
+            {},
+        )  # rozšířené XMP miniatury je samostatné
         try:
             _scan_jpeg_run(self.buf, begin, begin + length, self.ctx)
             _finish_extended_xmp(self.buf, self.ctx)
@@ -705,7 +747,7 @@ def _scan_jpeg(buf, start: int, end: int, ctx: _Context) -> int:
     :param end: Horní mez prohledávání.
     :param ctx: Stav průchodu.
     :return: Pozice těsně za EOI, nebo ``end`` u souboru bez EOI.
-    :raises GpsStripError: Pokud je struktura segmentů porušená.
+    :raises GpsStripError: Pokud je struktura segmentů porušená nebo za posledním segmentem zůstal EXIF či XMP s GPS.
     """
     if bytes(buf[start : start + 2]) != b"\xff\xd8":
         raise GpsStripError("Chybí JPEG SOI")
@@ -713,6 +755,9 @@ def _scan_jpeg(buf, start: int, end: int, ctx: _Context) -> int:
     while True:
         marker = _JPEG_MARKER_RE.search(buf, pos, end)
         if marker is None:
+            if _has_metadata_signature(buf, pos, end, ctx):
+                # Zbytek bez dalšího markeru se nerozebral; ukrýt v něm EXIF nebo XMP s GPS by šlo bez EOI.
+                raise GpsStripError("Za posledním segmentem JPEG zůstala nerozebraná data s EXIF nebo XMP")
             return end
         ctx.charge(1)  # každý segment JPEG se započítává do společného rozpočtu práce
         code = buf[marker.start() + 1]
@@ -754,7 +799,7 @@ def _process_app1(buf, marker_pos: int, payload: int, payload_end: int, ctx: _Co
     elif head.startswith(_JPEG_XMP_EXTENSION_PREFIX):
         _collect_extended_xmp(buf, marker_pos, payload, payload_end, ctx)
     elif head.startswith(_JPEG_XMP_PREFIXES):
-        if _xmp_has_gps(buf[payload:payload_end]):
+        if ctx.xmp_has_gps_at(buf, payload, payload_end):
             ctx.found += 1
             if ctx.edit:
                 buf[marker_pos + 1] = 0xEF
@@ -776,7 +821,8 @@ def _collect_extended_xmp(buf, marker_pos: int, payload: int, payload_end: int, 
     guid_at = payload + len(_JPEG_XMP_EXTENSION_PREFIX)
     guid = bytes(buf[guid_at : guid_at + _XMP_EXTENSION_GUID_SIZE])
     total, offset = struct.unpack(
-        ">II", bytes(buf[guid_at + _XMP_EXTENSION_GUID_SIZE : guid_at + _XMP_EXTENSION_GUID_SIZE + 8])
+        ">II",
+        bytes(buf[guid_at + _XMP_EXTENSION_GUID_SIZE : guid_at + _XMP_EXTENSION_GUID_SIZE + 8]),
     )
     if guid not in ctx.xmp_extension and len(ctx.xmp_extension) >= _MAX_XMP_EXTENSION_GUIDS:
         raise GpsStripError("Příliš mnoho různých rozšířených XMP")
@@ -819,22 +865,32 @@ def _finish_extended_xmp(buf, ctx: _Context) -> None:
                     buf[seg_start:end] = bytes(end - seg_start)
 
 
-def _has_metadata_signature(buf, start: int, end: int) -> bool:
+def _has_metadata_signature(buf, start: int, end: int, ctx: _Context) -> bool:
     """Zjistí, zda rozsah může nést metadata s GPS, která by zůstala neprohlédnutá.
 
-    Signatura EXIF (``Exif`` a dva nulové bajty) stačí vždy. XMP (včetně rozšířeného) se bere jen tehdy, když se
-    v rozsahu vyskytuje i text GPS; samotný jmenný prostor XMP bez GPS neškodí (nese ho každý paket XMP).
+    Signatura EXIF (``Exif`` a dva nulové bajty) a předpona rozšířeného XMP (``xmp/extension``) stačí vždy: text GPS
+    v rozšířeném XMP může ležet na hranici dvou segmentů, a proto ho v neprohlédnutém rozsahu nejde hledat jako souvislý
+    řetězec. Základní XMP se bere jen tehdy, když se v rozsahu vyskytuje i text GPS; samotný jmenný prostor XMP bez GPS
+    neškodí (nese ho každý paket XMP).
+
+    Prohledání rozsahu se započítává do rozpočtu práce (jedna jednotka na ``_SCAN_BYTES_PER_UNIT`` bajtů), aby opakované
+    prohledávání dlouhého zbytku souboru nešlo zneužít k dlouhému výpočtu.
 
     :param buf: Bajty souboru.
     :param start: Začátek rozsahu.
     :param end: Konec rozsahu.
+    :param ctx: Stav průchodu (rozpočet práce).
     :return: ``True``, pokud se v rozsahu nachází některá ze signatur metadat.
+    :raises GpsStripError: Pokud je rozpočet práce vyčerpán.
     """
     if start >= end:
         return False
+    ctx.charge(1 + (end - start) // _SCAN_BYTES_PER_UNIT)
     if buf.find(_JPEG_EXIF_PREFIX, start, end) != -1:
         return True
-    has_xmp = any(buf.find(prefix, start, end) != -1 for prefix in _TRAILING_XMP_SIGNATURES)
+    if buf.find(_TRAILING_XMP_EXTENSION_SIGNATURE, start, end) != -1:
+        return True
+    has_xmp = buf.find(_TRAILING_XMP_SIGNATURE, start, end) != -1
     return has_xmp and any(buf.find(needle, start, end) != -1 for needle in _GPS_NEEDLES)
 
 
@@ -864,19 +920,23 @@ def _scan_jpeg_run(buf, start: int, end: int, ctx: _Context) -> None:
         extension_before = {guid: (total, list(chunks)) for guid, (total, chunks) in ctx.xmp_extension.items()}
         try:
             pos = _scan_jpeg(buf, candidate, end, ctx)
-            if pos >= end and bytes(buf[end - 2 : end]) != _JPEG_EOI and _has_metadata_signature(buf, candidate, end):
+            if (
+                pos >= end
+                and bytes(buf[end - 2 : end]) != _JPEG_EOI
+                and _has_metadata_signature(buf, candidate, end, ctx)
+            ):
                 # Falešné SOI, které „pohltilo“ zbytek bez EOI: nelze říct, kam obraz sahá, a za ním může ležet EXIF.
                 raise GpsStripError("Za falešným JPEG zůstala data, která mohou nést EXIF nebo XMP")
         except GpsStripError:
             # Neplatný kandidát se přeskočí, ale pokud za ním leží EXIF nebo XMP, nelze prohlásit, že je soubor čistý.
-            if _has_metadata_signature(buf, candidate, end):
+            if _has_metadata_signature(buf, candidate, end, ctx):
                 raise
             # Přeskočený kandidát nesmí v kontextu nechat nález ani neúplné rozšířené XMP.
             ctx.found = found_before
             ctx.xmp_extension = extension_before
             logger.debug("core.gps_strip.trailing_candidate_skipped", extra={"offset": candidate})
             pos = candidate + 3
-    if _has_metadata_signature(buf, pos, end):
+    if _has_metadata_signature(buf, pos, end, ctx):
         raise GpsStripError("Za koncem JPEG zůstala data, která mohou nést EXIF nebo XMP a nelze je rozebrat")
 
 
@@ -917,6 +977,29 @@ def _is_inspected_png_text(key: bytes) -> bool:
     return key == b"XML:com.adobe.xmp" or key.startswith(b"Raw profile type")
 
 
+def _is_ignorable_png_text(buf, chunk_type: bytes, data_start: int, data_end: int) -> bool:
+    """Zjistí, zda je nekomprimovaný textový chunk PNG takový, že se nečte (klíč není XMP ani raw profil).
+
+    Klíč se čte přímo z bufferu a obsah se nekopíruje, takže velký chunk typu ``Comment`` nezabere paměť navíc.
+    Komprimované chunky a chunky bez klíče se vždy rozeberou (:func:`_png_text`), aby se vadná struktura odmítla.
+
+    :param buf: Bajty souboru.
+    :param chunk_type: Typ chunku (``tEXt``, ``zTXt`` nebo ``iTXt``).
+    :param data_start: Začátek dat chunku.
+    :param data_end: Konec dat chunku.
+    :return: ``True``, pokud lze chunk přeskočit bez kopie.
+    """
+    if chunk_type == b"zTXt":
+        return False
+    sep = buf.find(b"\x00", data_start, data_end)
+    if sep == -1:
+        return False
+    if chunk_type == b"iTXt" and (sep + 1 >= data_end or buf[sep + 1] != 0):
+        return False
+    key = bytes(buf[data_start : min(sep, data_start + _PNG_KEY_PROBE)])
+    return not _is_inspected_png_text(key)
+
+
 def _charge_plain_text(key: bytes, text: bytes, ctx: "_Context") -> bytes:
     """Započítá nekomprimovaný text PNG do stejného rozpočtu jako rozbalený text, ale jen u textů, které se čtou.
 
@@ -955,7 +1038,7 @@ def _png_text(chunk_type: bytes, data: bytes, ctx: "_Context"):
         compressed = rest[0]
         rest = rest[2:]
         rest = rest.split(b"\x00", 1)[1].split(b"\x00", 1)[1]
-        return key, _inflate_limited(rest, ctx) if compressed else _charge_plain_text(key, rest, ctx)
+        return key, (_inflate_limited(rest, ctx) if compressed else _charge_plain_text(key, rest, ctx))
     except (IndexError, zlib.error) as err:
         raise GpsStripError("Chunk PNG nelze rozbalit") from err
 
@@ -992,25 +1075,38 @@ def _raw_profile_has_gps(text: bytes, key: bytes, ctx: "_Context | None" = None)
     probe = _Context(edit=False, collect=ctx is not None and ctx.collect)
     if ctx is not None:
         # Rozpočty jsou společné pro celý soubor, ne pro každý chunk zvlášť.
-        probe.entries, probe.work, probe.xmp_scanned = ctx.entries, ctx.work, ctx.xmp_scanned
+        probe.entries, probe.work, probe.xmp_scanned = (
+            ctx.entries,
+            ctx.work,
+            ctx.xmp_scanned,
+        )
     _Tiff(bytearray(blob), 0, len(blob), probe).process()
     if ctx is not None:
-        ctx.entries, ctx.work, ctx.xmp_scanned = probe.entries, probe.work, probe.xmp_scanned
+        ctx.entries, ctx.work, ctx.xmp_scanned = (
+            probe.entries,
+            probe.work,
+            probe.xmp_scanned,
+        )
         ctx.gps_ifds.extend(probe.gps_ifds)
     return probe.found > 0
 
 
-def _trailer_may_carry_gps(trailer) -> bool:
+def _trailer_may_carry_gps(buf, begin: int, ctx: _Context) -> bool:
     """Zjistí, zda data za koncem PNG (IEND) vypadají jako metadata s možným GPS.
 
     Dekodéry data za IEND ignorují, ale jiné nástroje je čtou. Pokud se zbytek nedá rozebrat po chuncích
-    a obsahuje EXIF nebo text GPS, nelze o souboru prohlásit, že GPS neobsahuje.
+    a obsahuje EXIF nebo text GPS, nelze o souboru prohlásit, že GPS neobsahuje. Prohledání se započítává do
+    rozpočtu práce a prohledaných bajtů XMP a zbytek se nekopíruje.
 
-    :param trailer: Bajty za posledním rozebraným chunkem.
+    :param buf: Bajty souboru.
+    :param begin: Začátek bajtů za posledním rozebraným chunkem.
+    :param ctx: Stav průchodu (rozpočet práce a prohledaných bajtů).
     :return: ``True``, pokud zbytek nese chunk ``eXIf``, signaturu Exif nebo text GPS.
+    :raises GpsStripError: Pokud je rozpočet práce nebo prohledaných bajtů vyčerpán.
     """
-    raw = bytes(trailer)
-    return b"eXIf" in raw or b"Exif" in raw or _xmp_has_gps(raw)
+    end = len(buf)
+    ctx.charge(1 + (end - begin) // _SCAN_BYTES_PER_UNIT)
+    return buf.find(b"eXIf", begin) != -1 or buf.find(b"Exif", begin) != -1 or ctx.xmp_has_gps_at(buf, begin, end)
 
 
 def _process_png(buf, ctx: _Context) -> None:
@@ -1028,14 +1124,18 @@ def _process_png(buf, ctx: _Context) -> None:
         chunk_type = bytes(buf[pos + 4 : pos + 8])
         data_start, data_end = pos + 8, pos + 8 + length
         if data_end + 4 > len(buf):
-            if after_iend and not _trailer_may_carry_gps(buf[pos:]):
-                return
+            if after_iend:
+                head = bytes(buf[data_start : data_start + _PNG_KEY_PROBE])
+                if chunk_type in _PNG_TEXT_CHUNKS and _is_inspected_png_text(head.partition(b"\x00")[0]):
+                    raise GpsStripError("Za koncem PNG je zkrácený textový chunk s XMP nebo profilem")
+                if not _trailer_may_carry_gps(buf, pos, ctx):
+                    return
             raise GpsStripError("Zkrácený chunk PNG")
         before = ctx.found
         neutralize = False
         if chunk_type == b"eXIf":
             _Tiff(buf, data_start, data_end, ctx).process()
-        elif chunk_type in (b"tEXt", b"zTXt", b"iTXt"):
+        elif chunk_type in _PNG_TEXT_CHUNKS and not _is_ignorable_png_text(buf, chunk_type, data_start, data_end):
             key, text = _png_text(chunk_type, bytes(buf[data_start:data_end]), ctx)
             if key == b"XML:com.adobe.xmp":
                 neutralize = _xmp_has_gps(text)
@@ -1051,7 +1151,7 @@ def _process_png(buf, ctx: _Context) -> None:
         pos = data_end + 4
         if chunk_type == b"IEND":
             after_iend = True
-    if after_iend and pos < len(buf) and _trailer_may_carry_gps(buf[pos:]):
+    if after_iend and pos < len(buf) and _trailer_may_carry_gps(buf, pos, ctx):
         raise GpsStripError("Za koncem PNG zůstala data, která mohou nést GPS a nelze je rozebrat")
 
 
@@ -1127,7 +1227,8 @@ def _heif_items(buf, meta_start: int, meta_end: int, ctx: _Context) -> dict:
                     continue
                 infe_version = buf[inner_begin]
                 if infe_version < 2:
-                    continue
+                    # Položky ve verzích 0 a 1 nenesou typ ``Exif``/``mime`` stejným způsobem; nelze říct, co obsahují.
+                    raise GpsStripError("Položka infe ve verzi 0 nebo 1 nelze rozebrat")
                 id_size = 2 if infe_version == 2 else 4
                 item_id = _read_uint(buf, inner_begin + 4, id_size)
                 item_type = bytes(buf[inner_begin + 4 + id_size + 2 : inner_begin + 4 + id_size + 6])
@@ -1149,7 +1250,11 @@ def _heif_items(buf, meta_start: int, meta_end: int, ctx: _Context) -> dict:
     begin, finish = iloc
     version = buf[begin]
     sizes = _read_uint(buf, begin + 4, 2)
-    offset_size, length_size, base_size = sizes >> 12, (sizes >> 8) & 0xF, (sizes >> 4) & 0xF
+    offset_size, length_size, base_size = (
+        sizes >> 12,
+        (sizes >> 8) & 0xF,
+        (sizes >> 4) & 0xF,
+    )
     index_size = sizes & 0xF if version in (1, 2) else 0
     if offset_size + length_size + index_size == 0:
         raise GpsStripError("Neplatná velikost polí v boxu iloc")
@@ -1310,7 +1415,10 @@ def remove_gps_lossless(data: bytes) -> tuple:
     except (struct.error, IndexError) as err:
         raise GpsStripError("Soubor má porušenou strukturu") from err
     if check.found:
-        logger.error("core.gps_strip.verification_failed", extra={"kind": kind, "remaining": check.found})
+        logger.error(
+            "core.gps_strip.verification_failed",
+            extra={"kind": kind, "remaining": check.found},
+        )
         raise GpsStripError("Po úpravě v souboru zůstala GPS data")
     logger.debug("core.gps_strip.removed", extra={"kind": kind, "found": probe.found})
     return bytes(buf), True
@@ -1366,7 +1474,15 @@ def _ascii(field: tuple | None) -> str | None:
     return field[2].split(b"\x00", 1)[0].decode("ascii", "replace").strip() or None
 
 
-def _degrees(endian: str, values: dict, tag: int, ref_tag: int, positive: str, negative: str, limit: float):
+def _degrees(
+    endian: str,
+    values: dict,
+    tag: int,
+    ref_tag: int,
+    positive: str,
+    negative: str,
+    limit: float,
+):
     """Převede souřadnici ve stupních, minutách a vteřinách na desetinné stupně.
 
     :param endian: Pořadí bajtů.

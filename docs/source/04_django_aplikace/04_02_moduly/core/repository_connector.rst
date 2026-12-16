@@ -1211,8 +1211,8 @@ Funkce
    Obslužné větve odmítnutí fotografie (HTTP 413/422, zastavení importu) nesmějí kvůli selhání rollbacku
    vrátit jinou odpověď ani přerušit zpracování dalších souborů.
 
-   Je to jediné místo, které toto chování vlastní; ``api.views`` a ``cron.tasks`` na něj jen delegují
-   (a předávají svůj ``logger``, aby se varování zapsalo pod jejich jménem).
+   Je to jediné místo, které toto chování vlastní; volající na něj jen delegují (a mohou předat svůj ``logger``,
+   aby se varování zapsalo pod jejich jménem).
 
    :param transaction: Transakce ke zrušení; ``None`` a neaktivní transakce se ignorují.
    :param log: Logger, kterému se selhání rollbacku zapíše (výchozí je logger tohoto modulu).

@@ -139,9 +139,10 @@ Rozpor v nápovědě skriptu (``-u`` je popsáno jako aktualizace všech služeb
 
 Po nasazení je vhodné dořešit data archivovaná před touto verzí:
 
-- **Náhledy:** fotografie, jimž dřív náhled nevznikl (například HEIC/HEIF nebo velké obrázky), mají místo něj ikonu typu.
-  Náhledy se vygenerují příkazem ``generate_thumbs --force`` (výběr souborů ``--pks``, ``--range`` nebo ``--csv``);
-  bez ``--force`` se existující náhledy přeskočí.
+- **Náhledy:** fotografie, jimž dřív náhled nevznikl (například velké obrázky), mají místo něj ikonu typu. Náhledy se
+  vygenerují příkazem ``generate_thumbs --force`` (výběr souborů ``--pks``, ``--range`` nebo ``--csv``); bez ``--force``
+  se existující náhledy přeskočí. HEIC/HEIF ani po tomto příkazu skutečný náhled nedostanou, protože aplikace nemá
+  dekodér těchto formátů (``pillow-heif``) a vždy se použije ikona typu.
 - **GPS ve starších fotografiích:** soubory archivované před touto verzí nebyly zbaveny GPS (HEIC/HEIF a fotografie
   s GPS jen v XMP). Odstraní se příkazem ``remove_gps_data <csv>``, kde CSV obsahuje sloupec ``record`` s cestami
   souborů. Soubory, které nejde spolehlivě rozebrat, příkaz nepřepíše a započítá je jako chyby; po běhu proto zkontrolujte

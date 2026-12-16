@@ -5,10 +5,13 @@ Rozměr se čte přímo z bajtů (JPEG ``SOFn``, PNG ``IHDR``, TIFF tagy 256/257
 velmi velký obrázek nezabere paměť ani čas a nenarazí na ochranu Pillow před dekompresními bombami.
 """
 
-import re
 import struct
 
-from core.gps_strip import MAX_IFDS, GpsStripError, iter_boxes, new_budget
+from core.gps_strip import _JPEG_MARKER_RE as _JPEG_MARKER_AFTER_FF
+from core.gps_strip import _JPEG_SOI as _JPEG_SIGNATURE
+from core.gps_strip import _MAX_SUB_IFDS as _MAX_TIFF_SUB_IFDS
+from core.gps_strip import _MAX_TOTAL_ENTRIES as _MAX_TIFF_TOTAL_ENTRIES
+from core.gps_strip import _PNG_SIGNATURE, MAX_IFDS, TAG_SUB_IFDS, GpsStripError, iter_boxes, new_budget
 from PIL import Image, JpegImagePlugin
 
 #: Nejdelší povolená strana obrázku v pixelech u fotografií PAS (pravidlo pro uživatele).
@@ -22,16 +25,10 @@ THUMB_JPEG_MAX_PIXELS = 1_000_000_000
 #: u 4:4:4; naměřeno +310 MB při 100 Mpx proti +11 MB u baseline JPEG).
 THUMB_PROGRESSIVE_JPEG_MAX_PIXELS = 100_000_000
 
-#: Souhrnný počet záznamů IFD přes všechny snímky TIFF (brání práci s překrývajícími se poli záznamů).
-_MAX_TIFF_TOTAL_ENTRIES = 1_000_000
 #: Nejvyšší počet segmentů JPEG, které čtečka rozměru projde (stejný řád jako rozpočet práce ``gps_strip``).
 _MAX_JPEG_SEGMENTS = 500_000
-_TIFF_TAG_SUB_IFDS = 0x014A
-_MAX_TIFF_SUB_IFDS = 1000
-_JPEG_SIGNATURE = b"\xff\xd8\xff"
 #: Markery ``SOFn``; ``C4`` (DHT), ``C8`` (JPG) a ``CC`` (DAC) mezi nimi nejsou.
 _JPEG_SOF = frozenset(set(range(0xC0, 0xD0)) - {0xC4, 0xC8, 0xCC})
-_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
 def _jpeg_size(data):
@@ -104,7 +101,7 @@ def _tiff_size(data):
         for index in range(count):
             entry = offset + 2 + 12 * index
             tag, type_id, n = struct.unpack(e + "HHI", bytes(data[entry : entry + 8]))
-            if tag == _TIFF_TAG_SUB_IFDS and type_id in (4, 13) and 0 < n <= _MAX_TIFF_SUB_IFDS:
+            if tag == TAG_SUB_IFDS and type_id in (4, 13) and 0 < n <= _MAX_TIFF_SUB_IFDS:
                 total_entries += n
                 if total_entries > _MAX_TIFF_TOTAL_ENTRIES:
                     return None
@@ -136,21 +133,27 @@ def _heif_size(data):
     :param data: Bajty souboru.
     :return: Dvojice ``(šířka, výška)``, nebo ``None``.
     """
-    width = height = 0
+    sizes = []
     budget = new_budget()  # jeden rozpočet práce pro všechny úrovně vnoření
-    for box_type, begin, finish in iter_boxes(data, 0, len(data), budget):
-        if box_type != b"meta":
-            continue
-        for inner_type, inner_begin, inner_end in iter_boxes(data, begin + 4, finish, budget):
-            if inner_type != b"iprp":
+    try:
+        for box_type, begin, finish in iter_boxes(data, 0, len(data), budget):
+            if box_type != b"meta":
                 continue
-            for prop_type, prop_begin, prop_end in iter_boxes(data, inner_begin, inner_end, budget):
-                if prop_type != b"ipco":
+            for inner_type, inner_begin, inner_end in iter_boxes(data, begin + 4, finish, budget):
+                if inner_type != b"iprp":
                     continue
-                for leaf_type, leaf_begin, leaf_end in iter_boxes(data, prop_begin, prop_end, budget):
-                    if leaf_type == b"ispe" and leaf_end - leaf_begin >= 12:
-                        w, h = struct.unpack(">II", bytes(data[leaf_begin + 4 : leaf_begin + 12]))
-                        width, height = max(width, w), max(height, h)
+                for prop_type, prop_begin, prop_end in iter_boxes(data, inner_begin, inner_end, budget):
+                    if prop_type != b"ipco":
+                        continue
+                    for leaf_type, leaf_begin, leaf_end in iter_boxes(data, prop_begin, prop_end, budget):
+                        if leaf_type == b"ispe" and leaf_end - leaf_begin >= 12:
+                            sizes.append(struct.unpack(">II", bytes(data[leaf_begin + 4 : leaf_begin + 12])))
+    except GpsStripError:
+        # Vyčerpaný rozpočet nesmí smazat už přečtený rozměr: ``ispe`` před ním může limit prokazatelně překračovat.
+        if not sizes:
+            raise
+    width = max((w for w, _ in sizes), default=0)
+    height = max((h for _, h in sizes), default=0)
     return (width, height) if width and height else None
 
 
@@ -185,9 +188,6 @@ def exceeds_max_side(data, limit=PAS_MAX_IMAGE_SIDE_PX):
     """
     size = image_dimensions(data)
     return size is not None and max(size) > limit
-
-
-_JPEG_MARKER_AFTER_FF = re.compile(rb"\xff[^\x00\xd0-\xd7\xff]")
 
 
 def _jpeg_scan_count(data, limit=2):
@@ -275,7 +275,8 @@ def open_for_thumbnail(image):
         return opened
     if opened.format == "JPEG":
         _check_jpeg_pixels(
-            opened, image.getvalue() if opened.width * opened.height > THUMB_PROGRESSIVE_JPEG_MAX_PIXELS else None
+            opened,
+            (image.getvalue() if opened.width * opened.height > THUMB_PROGRESSIVE_JPEG_MAX_PIXELS else None),
         )
     elif opened.width * opened.height > MAX_THUMBNAIL_PIXELS:
         raise Image.DecompressionBombError(

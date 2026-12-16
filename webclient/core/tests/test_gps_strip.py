@@ -418,7 +418,10 @@ def build_heif(with_gps=True, xmp=None, exif=None):
     if xmp is not None:
         items.append((2, b"mime", xmp, b"application/rdf+xml\x00"))
     infes = b"".join(
-        box(b"infe", struct.pack(">BBBBHH", 2, 0, 0, 0, item_id, 0) + item_type + b"x\x00" + ctype)
+        box(
+            b"infe",
+            struct.pack(">BBBBHH", 2, 0, 0, 0, item_id, 0) + item_type + b"x\x00" + ctype,
+        )
         for item_id, item_type, _data, ctype in items
     )
     iinf = box(b"iinf", struct.pack(">BBBBH", 0, 0, 0, 0, len(items)) + infes)
@@ -505,7 +508,15 @@ def gps_ifd_exif(endian="<", entries=()):
 
 
 def gps_entries(
-    e, lat=(50, 5, 12), lat_ref=b"N", lon=(14, 25, 30), lon_ref=b"E", alt=None, alt_ref=0, status=None, datum=None
+    e,
+    lat=(50, 5, 12),
+    lat_ref=b"N",
+    lon=(14, 25, 30),
+    lon_ref=b"E",
+    alt=None,
+    alt_ref=0,
+    status=None,
+    datum=None,
 ):
     """Připraví záznamy GPS IFD pro :func:`gps_ifd_exif`.
 
@@ -1072,7 +1083,10 @@ class LeakGapTests(SimpleTestCase):
         """Jmenný prostor XMP za EOI neškodí; spolu s textem GPS (i rozšířené XMP) se odmítne."""
         harmless = plain_jpeg() + b"<x:xmpmeta xmlns:xap='http://ns.adobe.com/xap/1.0/'>autor</x:xmpmeta>"
         self.assertEqual(remove_gps_lossless(harmless), (harmless, False))
-        for prefix in (b"http://ns.adobe.com/xap/1.0/", b"http://ns.adobe.com/xmp/extension/"):
+        for prefix in (
+            b"http://ns.adobe.com/xap/1.0/",
+            b"http://ns.adobe.com/xmp/extension/",
+        ):
             with self.subTest(prefix=prefix):
                 with self.assertRaises(GpsStripError):
                     remove_gps_lossless(plain_jpeg() + prefix + b" exif:GPSLatitude='50,5N'")
@@ -1170,7 +1184,10 @@ def build_heif_with_image_item(xmp, overlap):
     :return: Bajty souboru.
     """
     image = bytes(range(200))
-    infe_xmp = box(b"infe", struct.pack(">BBBBHH", 2, 0, 0, 0, 1, 0) + b"mime" + b"x\x00" + b"application/rdf+xml\x00")
+    infe_xmp = box(
+        b"infe",
+        struct.pack(">BBBBHH", 2, 0, 0, 0, 1, 0) + b"mime" + b"x\x00" + b"application/rdf+xml\x00",
+    )
     infe_img = box(b"infe", struct.pack(">BBBBHH", 2, 0, 0, 0, 2, 0) + b"hvc1" + b"y\x00")
     iinf = box(b"iinf", struct.pack(">BBBBH", 0, 0, 0, 0, 2) + infe_xmp + infe_img)
     ftyp = box(b"ftyp", b"heic\x00\x00\x00\x00mif1heic")
@@ -1206,7 +1223,10 @@ class OwnershipAndBudgetTests(SimpleTestCase):
         truncated = struct.pack("<H", 65000) + struct.pack("<HHII", 0x0112, 3, 1, 1)
         data = tiff_blob([ifd0], extra=sub_array + empties + truncated)
         with mock.patch.object(
-            module._Tiff, "_check_truncated_prefix", autospec=True, side_effect=module._Tiff._check_truncated_prefix
+            module._Tiff,
+            "_check_truncated_prefix",
+            autospec=True,
+            side_effect=module._Tiff._check_truncated_prefix,
         ) as check:
             self.assertEqual(remove_gps_lossless(data), (data, False))
         self.assertEqual(check.call_count, 1)
@@ -1223,7 +1243,13 @@ class OwnershipAndBudgetTests(SimpleTestCase):
         ifd_size = 2 + 3 * 12 + 4
         strip_off = 8 + ifd_size
         pixels = b"xxGPSxxx" + bytes(24)
-        ifd0 = ifd_bytes([(273, 4, 1, strip_off), (279, 4, 1, len(pixels)), (0x02BC, 1, 8, strip_off)])
+        ifd0 = ifd_bytes(
+            [
+                (273, 4, 1, strip_off),
+                (279, 4, 1, len(pixels)),
+                (0x02BC, 1, 8, strip_off),
+            ]
+        )
         data = tiff_blob([ifd0], extra=pixels)
         with self.assertRaises(GpsStripError):
             remove_gps_lossless(data)
@@ -1261,7 +1287,7 @@ class OwnershipAndBudgetTests(SimpleTestCase):
         """Čtečka rozměru HEIF používá jeden rozpočet práce pro všechny úrovně vnoření."""
         data = heif_like_nested(boxes=60)
         self.assertIsNotNone(image_dimensions(data))
-        with mock.patch("core.gps_strip._MAX_WORK", 20):
+        with mock.patch("core.gps_strip._MAX_WORK", 2):
             self.assertIsNone(image_dimensions(data))
 
     def test_tiff_subifd_of_ifd_type_counts_for_dimensions(self):
@@ -1324,7 +1350,10 @@ class SharedRangeAndIntervalTests(SimpleTestCase):
         gps_size = 2 + 12 * count + 4
         shared_off = gps_off + gps_size
         entries = [(0x1000 + (i % 1000), 1, shared_size, shared_off) for i in range(count)]
-        data = tiff_blob([ifd_bytes([(0x8825, 4, 1, gps_off)]), ifd_bytes(entries)], extra=b"G" * shared_size)
+        data = tiff_blob(
+            [ifd_bytes([(0x8825, 4, 1, gps_off)]), ifd_bytes(entries)],
+            extra=b"G" * shared_size,
+        )
         started = time.perf_counter()
         result, changed = remove_gps_lossless(data)
         elapsed = time.perf_counter() - started
@@ -1376,7 +1405,15 @@ class XmpBudgetAndDimensionCapTests(SimpleTestCase):
         """Souhrn bajtů odlišných rozsahů XMP je omezen."""
         xmp = b"<GPS>" + b"x" * 95
         data = tiff_blob(
-            [ifd_bytes([(0x02BC, 1, 100, 8 + 2 + 24 + 4), (0x02BC, 1, 100, 8 + 2 + 24 + 4 + 100)])], extra=xmp * 2
+            [
+                ifd_bytes(
+                    [
+                        (0x02BC, 1, 100, 8 + 2 + 24 + 4),
+                        (0x02BC, 1, 100, 8 + 2 + 24 + 4 + 100),
+                    ]
+                )
+            ],
+            extra=xmp * 2,
         )
         self.assertTrue(remove_gps_lossless(data)[1])
         with mock.patch("core.gps_strip._MAX_XMP_SCAN_BYTES", 150):
@@ -1435,7 +1472,9 @@ class ExtendedXmpTests(SimpleTestCase):
         """
         total = len(first) + len(second)
         return with_segments(
-            plain_jpeg(), self.extension_segment(first, 0, total), self.extension_segment(second, len(first), total)
+            plain_jpeg(),
+            self.extension_segment(first, 0, total),
+            self.extension_segment(second, len(first), total),
         )
 
     def test_gps_text_split_across_segments_is_found_and_neutralized(self):
@@ -1447,6 +1486,23 @@ class ExtendedXmpTests(SimpleTestCase):
         self.assertNotIn(b"SLatitude", result)
         self.assertNotIn(b"xmp/extension", result)
         self.assertEqual(remove_gps_lossless(result), (result, False))
+
+    def test_extended_xmp_in_unscanned_tail_is_rejected(self):
+        """Rozšířené XMP za koncem JPEG, které se nerozebralo (bez SOI nebo v odmítnutém kandidátovi), se odmítne.
+
+        Text GPS rozdělený mezi segmenty tam nejde najít jako souvislý řetězec, takže signatura rozšířeného XMP stačí.
+        """
+        total = 24
+        first = self.extension_segment(b"<x exif:GP", 0, total)
+        second = self.extension_segment(b"SLatitude='50,5N'/>", 10, total)
+        main = plain_jpeg()
+        for name, tail in (
+            ("bez SOI", first + second),
+            ("kandidát s vadným segmentem", b"\xff\xd8" + first + second + b"\xff\xe0\x00\x01"),
+        ):
+            with self.subTest(tail=name):
+                with self.assertRaises(GpsStripError):
+                    remove_gps_lossless(main + tail)
 
     def test_extended_xmp_without_gps_is_kept(self):
         """Rozšířené XMP bez GPS (např. mapa hloubky) se nemění."""
@@ -1469,11 +1525,17 @@ class ExtendedXmpTests(SimpleTestCase):
     def test_incomplete_or_discontinuous_extended_xmp_is_rejected(self):
         """Mezera, překryv nebo jiná celková délka znamenají, že rozšířené XMP nelze prohlédnout: soubor se odmítne."""
         gap = with_segments(
-            plain_jpeg(), self.extension_segment(b"<x>", 0, 20), self.extension_segment(b"</x>", 10, 20)
+            plain_jpeg(),
+            self.extension_segment(b"<x>", 0, 20),
+            self.extension_segment(b"</x>", 10, 20),
         )
         short = with_segments(plain_jpeg(), self.extension_segment(b"<x>", 0, 100))
         truncated_header = with_segments(plain_jpeg(), app1(b"http://ns.adobe.com/xmp/extension/\x00" + b"0" * 10))
-        for label, data in (("mezera", gap), ("kratsi", short), ("hlavicka", truncated_header)):
+        for label, data in (
+            ("mezera", gap),
+            ("kratsi", short),
+            ("hlavicka", truncated_header),
+        ):
             with self.subTest(label):
                 with self.assertRaises(GpsStripError):
                     remove_gps_lossless(data)
@@ -1482,7 +1544,10 @@ class ExtendedXmpTests(SimpleTestCase):
         """Běžné XMP (do 64 kB) se zpracovává jako dřív: bez GPS beze změny, s GPS se neutralizuje."""
         clean = with_segments(plain_jpeg(), app1(b"http://ns.adobe.com/xap/1.0/\x00<x>autor</x>"))
         self.assertEqual(remove_gps_lossless(clean), (clean, False))
-        with_gps = with_segments(plain_jpeg(), app1(b"http://ns.adobe.com/xap/1.0/\x00<x exif:GPSLatitude='50'/>"))
+        with_gps = with_segments(
+            plain_jpeg(),
+            app1(b"http://ns.adobe.com/xap/1.0/\x00<x exif:GPSLatitude='50'/>"),
+        )
         result, changed = remove_gps_lossless(with_gps)
         self.assertTrue(changed)
         self.assertNotIn(b"GPSLatitude", result)
@@ -1496,7 +1561,8 @@ class Base64InXmpTests(SimpleTestCase):
     def test_gps_letters_inside_base64_blob_do_not_trigger_removal(self):
         """XMP s dlouhým úsekem base64 obsahujícím GPS se nemění (běžné XMP i rozšířené XMP)."""
         standard = with_segments(
-            plain_jpeg(), app1(b"http://ns.adobe.com/xap/1.0/\x00<x><d>" + self.BLOB + b"</d></x>")
+            plain_jpeg(),
+            app1(b"http://ns.adobe.com/xap/1.0/\x00<x><d>" + self.BLOB + b"</d></x>"),
         )
         self.assertEqual(remove_gps_lossless(standard), (standard, False))
         payload = self.BLOB
@@ -1533,7 +1599,12 @@ class ReviewRound7Tests(SimpleTestCase):
         gps_off = 8 + 2 + 12 + 4
         for type_id, count in ((3, 1), (4, 2), (4, 0)):
             with self.subTest(type_id=type_id, count=count):
-                data = tiff_blob([ifd_bytes([(0x8825, type_id, count, gps_off)]), ifd_bytes([(1, 2, 2, 0x4E)])])
+                data = tiff_blob(
+                    [
+                        ifd_bytes([(0x8825, type_id, count, gps_off)]),
+                        ifd_bytes([(1, 2, 2, 0x4E)]),
+                    ]
+                )
                 with self.assertRaises(GpsStripError):
                     remove_gps_lossless(data)
 
@@ -1596,3 +1667,90 @@ class ReviewRound7Tests(SimpleTestCase):
         self.assertEqual(_jpeg_scan_count(data), 0)
         with mock.patch("core.image_dimensions._MAX_JPEG_SEGMENTS", 10):
             self.assertEqual(_jpeg_scan_count(data), 2)
+
+
+class ReviewRound8Tests(SimpleTestCase):
+    """Regrese nálezů z dalšího kola review: protějšky pruhů, konce JPEG, HEIF infe, PNG texty a rozpočty prohledávání."""
+
+    def test_strip_or_tile_array_without_counterpart_is_rejected(self):
+        """Pruhy nebo dlaždice bez tagu s velikostmi (a naopak) se odmítnou, aby jejich data nezůstala nechráněná."""
+        for tag in (273, 279, 324, 325):
+            with self.subTest(tag=tag):
+                data = tiff_blob([ifd_bytes([(tag, 4, 1, 100)])], extra=bytes(200))
+                with self.assertRaises(GpsStripError):
+                    remove_gps_lossless(data)
+
+    def test_jpeg_without_eoi_rejects_unparsed_tail_with_exif(self):
+        """Za posledním segmentem bez dalšího markeru se nesmí skrýt Exif; bez signatury zůstane soubor beze změny."""
+        head = b"\xff\xd8\xff\xfe\x00\x02"
+        with self.assertRaises(GpsStripError):
+            remove_gps_lossless(head + b"Exif\x00\x00" + b"II*\x00\x08\x00\x00\x00")
+        clean = head + b"no metadata here"
+        self.assertEqual(remove_gps_lossless(clean), (clean, False))
+
+    def test_heif_infe_version_below_two_is_rejected(self):
+        """Položka ``infe`` ve verzi 0 nebo 1 se nedá spolehlivě rozebrat, a soubor se proto odmítne."""
+        data, _image = build_heif(with_gps=False)
+        for version in (0, 1):
+            with self.subTest(version=version):
+                patched = bytearray(data)
+                patched[patched.index(b"infe") + 4] = version
+                with self.assertRaises(GpsStripError):
+                    remove_gps_lossless(bytes(patched))
+
+    def test_scanning_rejected_trailing_candidates_is_charged_to_work_budget(self):
+        """Prohledání zbytku za JPEG se započítává do rozpočtu práce podle délky, ne jen podle počtu kandidátů."""
+        data = plain_jpeg() + b"\xff\xd8\xff\x00" + bytes(300)
+        self.assertEqual(remove_gps_lossless(data), (data, False))
+        with mock.patch("core.gps_strip._SCAN_BYTES_PER_UNIT", 1), mock.patch("core.gps_strip._MAX_WORK", 100):
+            with self.assertRaises(GpsStripError):
+                remove_gps_lossless(data)
+
+    def test_standard_jpeg_xmp_is_charged_to_xmp_budget(self):
+        """Standardní XMP v APP1 se prohledává přes společnou cache a rozpočet prohledaných bajtů."""
+        xmp = b"http://ns.adobe.com/xap/1.0/\x00" + b"<x:xmpmeta>" + b" " * 300 + b"</x:xmpmeta>"
+        data = with_segments(plain_jpeg(), app1(xmp))
+        self.assertEqual(remove_gps_lossless(data), (data, False))
+        with mock.patch("core.gps_strip._MAX_XMP_SCAN_BYTES", 100):
+            with self.assertRaises(GpsStripError):
+                remove_gps_lossless(data)
+
+    def test_png_trailer_after_iend_is_charged_to_xmp_budget(self):
+        """Zbytek za IEND se prohledává v rozpočtu prohledaných bajtů a nekopíruje se celý."""
+        data = plain_png() + b"junk!"
+        self.assertEqual(remove_gps_lossless(data), (data, False))
+        with mock.patch("core.gps_strip._MAX_XMP_SCAN_BYTES", 2):
+            with self.assertRaises(GpsStripError):
+                remove_gps_lossless(data)
+
+    def test_truncated_text_chunk_with_xmp_key_after_iend_is_rejected(self):
+        """Zkrácený chunk s klíčem XMP nebo raw profilu za IEND nese případné GPS jen v komprimované podobě."""
+        for key in (b"XML:com.adobe.xmp", b"Raw profile type exif"):
+            with self.subTest(key=key):
+                payload = key + b"\x00\x00" + zlib.compress(b"<x>GPS</x>")
+                chunk = struct.pack(">I", len(payload) + 50) + b"zTXt" + payload
+                with self.assertRaises(GpsStripError):
+                    remove_gps_lossless(plain_png() + chunk)
+        harmless = plain_png() + struct.pack(">I", 99) + b"tEXt" + b"Comment\x00short"
+        self.assertEqual(remove_gps_lossless(harmless), (harmless, False))
+
+    def test_uninspected_png_text_is_not_copied(self):
+        """Velký text s klíčem, který se nečte (například ``Comment``), se nekopíruje; čtený klíč se rozebere."""
+        import core.gps_strip as module
+
+        harmless = png_with_chunks(png_chunk(b"tEXt", b"Comment\x00" + b"x" * 200))
+        with mock.patch.object(module, "_png_text", wraps=module._png_text) as parse:
+            self.assertEqual(remove_gps_lossless(harmless), (harmless, False))
+            parse.assert_not_called()
+            inspected = png_with_chunks(png_chunk(b"tEXt", b"XML:com.adobe.xmp\x00<x/>"))
+            remove_gps_lossless(inspected)
+            parse.assert_called_once()
+
+    def test_heif_size_survives_exhausted_box_budget(self):
+        """Už přečtený ``ispe`` se po vyčerpání rozpočtu boxů neztratí, takže limit 20 000 px se vynutí i tak."""
+        ispe = box(b"ispe", struct.pack(">BBBBII", 0, 0, 0, 0, 30000, 100))
+        ipco = box(b"ipco", ispe + box(b"free", b"") * 10)
+        heif = box(b"ftyp", b"heic\x00\x00\x00\x00mif1heic") + box(b"meta", b"\x00\x00\x00\x00" + box(b"iprp", ipco))
+        with mock.patch("core.gps_strip._MAX_BOXES", 4):
+            self.assertEqual(image_dimensions(heif), (30000, 100))
+            self.assertTrue(exceeds_max_side(heif))

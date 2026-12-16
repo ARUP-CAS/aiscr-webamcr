@@ -15,7 +15,8 @@ a zachovávají jeho délku, takže pixely, kvantizační tabulky, podvzorkován
 i ostatní metadata zůstanou shodná s originálem. Odstraňuje se jen:
 
 * ukazatel na GPS IFD (tag ``0x8825``) a obsah GPS IFD včetně jeho hodnot uložených mimo záznam,
-* XMP, které obsahuje řetězec ``GPS`` (JPEG APP1, PNG ``iTXt``, TIFF tag ``0x02BC``).
+* XMP, které obsahuje řetězec ``GPS`` (JPEG APP1, PNG ``tEXt``/``zTXt``/``iTXt`` s klíčem ``XML:com.adobe.xmp``,
+  TIFF tag ``0x02BC``).
 
 Rozšířené XMP v JPEG (``xmp/extension``, XMP nad 64 kB rozdělené do více segmentů APP1, třeba mapa hloubky z Google
 Camera) se skládá podle GUID a offsetu a kontroluje se jako celek, aby text GPS na hranici dvou segmentů neunikl. Neúplné
@@ -322,7 +323,7 @@ Funkce
    :param end: Horní mez prohledávání.
    :param ctx: Stav průchodu.
    :return: Pozice těsně za EOI, nebo ``end`` u souboru bez EOI.
-   :raises GpsStripError: Pokud je struktura segmentů porušená.
+   :raises GpsStripError: Pokud je struktura segmentů porušená nebo za posledním segmentem zůstal EXIF či XMP s GPS.
 
 .. py:function:: _process_app1(buf, marker_pos, payload, payload_end, ctx)
 
@@ -363,17 +364,24 @@ Funkce
    :param ctx: Stav průchodu; po úpravě (``ctx.edit``) se segmenty s GPS přetypují na APP15 a vynulují.
    :raises GpsStripError: Pokud je rozšířené XMP neúplné nebo nesouvislé, nebo se nevejde do rozpočtu.
 
-.. py:function:: _has_metadata_signature(buf, start, end)
+.. py:function:: _has_metadata_signature(buf, start, end, ctx)
 
    Zjistí, zda rozsah může nést metadata s GPS, která by zůstala neprohlédnutá.
 
-   Signatura EXIF (``Exif`` a dva nulové bajty) stačí vždy. XMP (včetně rozšířeného) se bere jen tehdy, když se
-   v rozsahu vyskytuje i text GPS; samotný jmenný prostor XMP bez GPS neškodí (nese ho každý paket XMP).
+   Signatura EXIF (``Exif`` a dva nulové bajty) a předpona rozšířeného XMP (``xmp/extension``) stačí vždy: text GPS
+   v rozšířeném XMP může ležet na hranici dvou segmentů, a proto ho v neprohlédnutém rozsahu nejde hledat jako souvislý
+   řetězec. Základní XMP se bere jen tehdy, když se v rozsahu vyskytuje i text GPS; samotný jmenný prostor XMP bez GPS
+   neškodí (nese ho každý paket XMP).
+
+   Prohledání rozsahu se započítává do rozpočtu práce (jedna jednotka na ``_SCAN_BYTES_PER_UNIT`` bajtů), aby opakované
+   prohledávání dlouhého zbytku souboru nešlo zneužít k dlouhému výpočtu.
 
    :param buf: Bajty souboru.
    :param start: Začátek rozsahu.
    :param end: Konec rozsahu.
+   :param ctx: Stav průchodu (rozpočet práce).
    :return: ``True``, pokud se v rozsahu nachází některá ze signatur metadat.
+   :raises GpsStripError: Pokud je rozpočet práce vyčerpán.
 
 .. py:function:: _scan_jpeg_run(buf, start, end, ctx)
 
@@ -412,6 +420,19 @@ Funkce
    :param key: Klíč textového chunku.
    :return: ``True`` u XMP a profilů „Raw profile type“.
 
+.. py:function:: _is_ignorable_png_text(buf, chunk_type, data_start, data_end)
+
+   Zjistí, zda je nekomprimovaný textový chunk PNG takový, že se nečte (klíč není XMP ani raw profil).
+
+   Klíč se čte přímo z bufferu a obsah se nekopíruje, takže velký chunk typu ``Comment`` nezabere paměť navíc.
+   Komprimované chunky a chunky bez klíče se vždy rozeberou (:func:`_png_text`), aby se vadná struktura odmítla.
+
+   :param buf: Bajty souboru.
+   :param chunk_type: Typ chunku (``tEXt``, ``zTXt`` nebo ``iTXt``).
+   :param data_start: Začátek dat chunku.
+   :param data_end: Konec dat chunku.
+   :return: ``True``, pokud lze chunk přeskočit bez kopie.
+
 .. py:function:: _charge_plain_text(key, text, ctx)
 
    Započítá nekomprimovaný text PNG do stejného rozpočtu jako rozbalený text, ale jen u textů, které se čtou.
@@ -441,15 +462,19 @@ Funkce
    :param ctx: Stav průchodu; při čtení polohy se do něj přenesou nalezená GPS IFD.
    :return: Zda profil GPS obsahuje.
 
-.. py:function:: _trailer_may_carry_gps(trailer)
+.. py:function:: _trailer_may_carry_gps(buf, begin, ctx)
 
    Zjistí, zda data za koncem PNG (IEND) vypadají jako metadata s možným GPS.
 
    Dekodéry data za IEND ignorují, ale jiné nástroje je čtou. Pokud se zbytek nedá rozebrat po chuncích
-   a obsahuje EXIF nebo text GPS, nelze o souboru prohlásit, že GPS neobsahuje.
+   a obsahuje EXIF nebo text GPS, nelze o souboru prohlásit, že GPS neobsahuje. Prohledání se započítává do
+   rozpočtu práce a prohledaných bajtů XMP a zbytek se nekopíruje.
 
-   :param trailer: Bajty za posledním rozebraným chunkem.
+   :param buf: Bajty souboru.
+   :param begin: Začátek bajtů za posledním rozebraným chunkem.
+   :param ctx: Stav průchodu (rozpočet práce a prohledaných bajtů).
    :return: ``True``, pokud zbytek nese chunk ``eXIf``, signaturu Exif nebo text GPS.
+   :raises GpsStripError: Pokud je rozpočet práce nebo prohledaných bajtů vyčerpán.
 
 .. py:function:: _process_png(buf, ctx)
 

@@ -298,6 +298,8 @@ Třídy
           200: Soubor úspěšně nahrán
           400: Chyba při nahrávání (transakční konflikt, MIME typ, atd.)
           403: Nedostatečná oprávnění nebo překročen limit souborů
+          413: Fotografie PAS má některou stranu delší než ``PAS_MAX_IMAGE_SIDE_PX``
+          422: Fotografii PAS nelze bezpečně zbavit GPS (nezpracovatelný soubor)
           500: Neexistující záznam nebo jiná interní chyba
 
       :param request: HTTP request s informacemi o uživateli a session.
@@ -354,6 +356,8 @@ Třídy
           200: Soubor úspěšně aktualizován
           400: Chyba vazby, transakční konflikt, MIME typ nebo neplatný typ_vazby
           403: Nedostatečná oprávnění k nahrazení souboru
+          413: Fotografie PAS má některou stranu delší než ``PAS_MAX_IMAGE_SIDE_PX``
+          422: Fotografii PAS nelze bezpečně zbavit GPS (nezpracovatelný soubor)
           500: Chybějící vazba nebo jiná interní chyba
 
       :param request: HTTP request s informacemi o přihlášeném uživateli.
