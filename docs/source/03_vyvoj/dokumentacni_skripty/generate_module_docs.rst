@@ -951,7 +951,8 @@ Funkce
    :type definition: Dict[str, Any]
    :return: Text buňky tabulky ve tvaru „build <Dockerfile>“ nebo „obraz <název>“
        (cesta i název jako inline literál), případně None, pokud služba nemá
-       ``build`` ani ``image`` nebo má neplatnou hodnotu ``image``.
+       ``build`` ani neprázdnou řetězcovou hodnotu ``image``. Platnost hodnoty
+       ``image`` před voláním ověřuje :func:`collect_compose_services`.
    :rtype: Optional[str]
 
 .. py:function:: collect_compose_services(root)
@@ -1001,8 +1002,8 @@ Funkce
    Služby čte ze souborů režimů :data:`COMPOSE_DEPLOYMENT_MODES`, popisy
    z ``docs/compose_services_meta.yaml``. Před zápisem ověří, že každá služba má
    popis, každý popis patří definované službě a stránka obsahuje obě značky bloku.
-   Při jakémkoli problému vypíše dotčené názvy, nastaví ``changes_detected`` (běh
-   skončí kódem 1) a stránku nepřepíše.
+   Při jakémkoli problému vypíše dotčené názvy, nastaví ``changes_detected`` a stránku
+   nepřepíše; běh skončí kódem 1, případně kódem 2 při neplatném compose souboru.
 
    :return: True, pokud je tabulka aktuální nebo byla přepsána; False při problému.
    :rtype: bool

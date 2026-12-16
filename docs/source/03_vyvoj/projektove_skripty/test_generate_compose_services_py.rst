@@ -92,6 +92,10 @@ Třídy
 
       Neplatná hodnota image se ohlásí jako problém a stránku nepřepíše.
 
+   .. py:method:: test_invalid_image_with_build_fails_without_traceback()
+
+      Neplatná hodnota image selže i u služby s build.
+
    .. py:method:: test_page_without_markers_fails()
 
       Bez značek se blok nevloží na začátek stránky, generování selže.

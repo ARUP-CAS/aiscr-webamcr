@@ -114,7 +114,9 @@ class DockerImageReferenceTests(unittest.TestCase):
                 "  worse:\n"
                 "    image: [redis]\n"
                 "  blank:\n"
-                '    image: "   "\n',
+                '    image: "   "\n'
+                "  missing:\n"
+                "    image:\n",
                 encoding="utf-8",
             )
             with redirect_stderr(io.StringIO()) as stderr:
@@ -125,6 +127,7 @@ class DockerImageReferenceTests(unittest.TestCase):
         self.assertIn("služba bad nemá mapování", output)
         self.assertIn("služba worse má neplatnou hodnotu image", output)
         self.assertIn("služba blank má prázdnou hodnotu image", output)
+        self.assertIn("služba missing má prázdnou hodnotu image", output)
 
     def test_warning_components_are_single_line(self):
         """Znaky nového řádku v názvu služby nerozdělí varování do více řádků."""

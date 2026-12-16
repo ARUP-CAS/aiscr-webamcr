@@ -2704,10 +2704,12 @@ class DockerImageScanner:
                     print(f"warning: {display_name}: služba {service_label} nemá mapování", file=sys.stderr)
                     continue
 
+                if "image" not in service:
+                    continue
                 full_tag = service.get("image")
                 if full_tag is None:
-                    continue
-                if not isinstance(full_tag, str):
+                    full_tag = ""
+                elif not isinstance(full_tag, str):
                     self.skipped_files.append(compose_file.name)
                     print(
                         f"warning: {display_name}: služba {service_label} má neplatnou hodnotu image",
@@ -3813,7 +3815,8 @@ def compose_service_source(definition: Dict[str, Any]) -> Optional[str]:
     :type definition: Dict[str, Any]
     :return: Text buňky tabulky ve tvaru „build <Dockerfile>“ nebo „obraz <název>“
         (cesta i název jako inline literál), případně None, pokud služba nemá
-        ``build`` ani ``image`` nebo má neplatnou hodnotu ``image``.
+        ``build`` ani neprázdnou řetězcovou hodnotu ``image``. Platnost hodnoty
+        ``image`` před voláním ověřuje :func:`collect_compose_services`.
     :rtype: Optional[str]
     """
     build = definition.get("build")
@@ -3869,10 +3872,11 @@ def collect_compose_services(root: Path) -> Tuple[Dict[str, List[Optional[str]]]
                 if not isinstance(definition, dict):
                     problems.append(f"služba {label} v {filename} nemá mapování")
                     continue
-                image = definition.get("image")
-                if image is not None and not isinstance(image, str):
-                    problems.append(f"služba {label} v {filename} má neplatnou hodnotu image")
-                    continue
+                if "image" in definition:
+                    image = definition.get("image")
+                    if not isinstance(image, str) or not image.strip():
+                        problems.append(f"služba {label} v {filename} má neplatnou hodnotu image")
+                        continue
                 source = compose_service_source(definition)
                 if source is None:
                     problems.append(f"služba {label} v {filename} nemá build ani image")
@@ -3939,8 +3943,8 @@ def generate_compose_services_rst() -> bool:
     Služby čte ze souborů režimů :data:`COMPOSE_DEPLOYMENT_MODES`, popisy
     z ``docs/compose_services_meta.yaml``. Před zápisem ověří, že každá služba má
     popis, každý popis patří definované službě a stránka obsahuje obě značky bloku.
-    Při jakémkoli problému vypíše dotčené názvy, nastaví ``changes_detected`` (běh
-    skončí kódem 1) a stránku nepřepíše.
+    Při jakémkoli problému vypíše dotčené názvy, nastaví ``changes_detected`` a stránku
+    nepřepíše; běh skončí kódem 1, případně kódem 2 při neplatném compose souboru.
 
     :return: True, pokud je tabulka aktuální nebo byla přepsána; False při problému.
     :rtype: bool
