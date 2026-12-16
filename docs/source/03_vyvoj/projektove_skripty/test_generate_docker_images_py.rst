@@ -27,6 +27,14 @@ Třídy
 
       Připnuté image v compose souboru se spárují se záznamem metadat podle názvu bez tagu.
 
+   .. py:method:: test_wrapped_image_value_is_read_whole()
+
+      Hodnota ``image:`` zalomená na další řádek se načte celá, ne jako prázdný název.
+
+   .. py:method:: test_unreadable_compose_file_is_skipped()
+
+      Neplatný YAML ani soubor mimo UTF-8 neshodí sběr verzí, ostatní soubory se načtou.
+
 Zdrojový kód
 ------------
 

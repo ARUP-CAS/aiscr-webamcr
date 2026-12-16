@@ -2645,8 +2645,8 @@ class DockerImageScanner:
         Soubory načítá jako YAML a čte klíč ``image`` u každé služby v ``services``,
         takže správně zpracuje i hodnoty zalomené na více řádků. Přeskočí proměnné
         (``${...}``), testovací image (``docker.io/library/test_*``) a služby bez
-        image. Soubor, který nelze přečíst nebo naparsovat jako YAML, přeskočí
-        s varováním.
+        image. Soubor, který nelze přečíst (včetně kódování jiného než UTF-8)
+        nebo naparsovat jako YAML, přeskočí s varováním na stderr.
 
         :return: Seznam plných tagů image (např. ``redis:8.4.0``).
         :rtype: List[str]
@@ -2656,8 +2656,8 @@ class DockerImageScanner:
         for compose_file in self._ordered_compose_files():
             try:
                 data = yaml.safe_load(compose_file.read_text(encoding="utf-8"))
-            except (OSError, yaml.YAMLError) as e:
-                print(f"  ⚠ Nelze načíst {compose_file.name}: {e}")
+            except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
+                print(f"  ⚠ Nelze načíst {compose_file.name}: {e}", file=sys.stderr)
                 continue
 
             services = data.get("services") if isinstance(data, dict) else None
