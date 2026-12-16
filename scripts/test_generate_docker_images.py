@@ -90,6 +90,18 @@ class DockerImageReferenceTests(unittest.TestCase):
         self.assertTrue(any("line" in line and "column" in line for line in lines))
         self.assertNotIn("⚠", output)
 
+    def test_compose_file_without_services_is_skipped(self):
+        """Soubor bez mapování services se přeskočí s varováním a označí jako chyba."""
+        self.enterContext(mock.patch.object(generator, "_compose_load_failed", False))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "docker-compose.yml").write_text("services: []\n", encoding="utf-8")
+            with redirect_stderr(io.StringIO()) as stderr:
+                versions = generator._parse_compose_versions(root)
+        self.assertEqual(versions, {})
+        self.assertTrue(generator._compose_load_failed)
+        self.assertIn("warning: docker-compose.yml nemá sekci services", stderr.getvalue())
+
     def test_parse_compose_versions_marks_read_error(self):
         """Chyba compose souboru označí běh generování závislostí jako neúspěšný."""
         self.enterContext(mock.patch.object(generator, "_compose_load_failed", False))

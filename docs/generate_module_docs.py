@@ -2690,6 +2690,8 @@ class DockerImageScanner:
 
             services = data.get("services") if isinstance(data, dict) else None
             if not isinstance(services, dict):
+                self.skipped_files.append(compose_file.name)
+                print(f"warning: {compose_file.name} nemá sekci services", file=sys.stderr)
                 continue
 
             for service in services.values():

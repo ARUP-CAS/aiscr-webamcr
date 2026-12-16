@@ -190,7 +190,7 @@ jobs:
 
       - name: Run pre-commit
         id: hooks
-        if: steps.gate.outputs.run == 'true'
+        if: always() && steps.gate.outputs.run == 'true' && steps.checkout.outcome == 'success' && steps.python.outcome == 'success' && steps.compile.outcome == 'success' && steps.install.outcome == 'success' && steps.tests.outcome == 'success'
         env:
           DOCSTRING_CHECK_BYPASS_EXCLUSIONS: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.bypass_docstring_exclusions == 'true' || 'false' }}
         run: |

@@ -35,6 +35,10 @@ Třídy
 
       Neplatný YAML ani soubor mimo UTF-8 neshodí sběr verzí, ostatní soubory se načtou.
 
+   .. py:method:: test_compose_file_without_services_is_skipped()
+
+      Soubor bez mapování services se přeskočí s varováním a označí jako chyba.
+
    .. py:method:: test_parse_compose_versions_marks_read_error()
 
       Chyba compose souboru označí běh generování závislostí jako neúspěšný.
