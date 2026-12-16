@@ -19,8 +19,8 @@ compose souborů podle režimu nasazení v
 docs/source/02_instalace_nasazeni/nasazovani.rst (popisy služeb jsou ručně
 v docs/compose_services_meta.yaml; služba bez popisu nebo popis bez služby běh
 ukončí kódem 1 a stránku nepřepíše). Pokud některý soubor ``docker-compose``
-nelze přečíst, naparsovat nebo nemá platnou strukturu ``services``, generování
-závislostí skončí kódem 2.
+nelze přečíst, naparsovat nebo nemá platnou strukturu ``services`` či hodnoty
+``image``, generování závislostí skončí kódem 2.
 
 Použití::
 
@@ -85,8 +85,8 @@ Třídy
       takže správně zpracuje i hodnoty zalomené na více řádků. Přeskočí proměnné
       (``${...}``), testovací image (``docker.io/library/test_*``) a služby bez
       image. Soubor, který nelze přečíst (včetně kódování jiného než UTF-8),
-      naparsovat jako YAML nebo nemá platnou strukturu ``services``, přeskočí
-      s varováním na stderr.
+      naparsovat jako YAML nebo nemá platnou strukturu ``services`` či hodnoty
+      ``image``, přeskočí s varováním na stderr.
 
       :return: Seznam plných tagů image (např. ``redis:8.4.0``).
       :rtype: List[str]
@@ -951,7 +951,7 @@ Funkce
    :type definition: Dict[str, Any]
    :return: Text buňky tabulky ve tvaru „build <Dockerfile>“ nebo „obraz <název>“
        (cesta i název jako inline literál), případně None, pokud služba nemá
-       ``build`` ani ``image``.
+       ``build`` ani ``image`` nebo má neplatnou hodnotu ``image``.
    :rtype: Optional[str]
 
 .. py:function:: collect_compose_services(root)
@@ -961,8 +961,8 @@ Funkce
    Řádky jsou v pořadí prvního výskytu: režimy zleva doprava, soubory v pořadí
    režimu a služby v pořadí souboru. Každý řádek má jednu buňku za režim; None
    znamená, že režim službu nespouští. Chybějící nebo nečitelný soubor, službu
-   definovanou v jednom režimu dvakrát a službu bez ``build`` i ``image`` vrátí jako
-   problém.
+   definovanou v jednom režimu dvakrát a službu bez ``build`` i ``image`` nebo s neplatnou
+   hodnotou ``image`` vrátí jako problém.
 
    :param root: Kořenový adresář projektu s compose soubory.
    :type root: Path
@@ -1015,11 +1015,11 @@ Funkce
    GitHub Actions. Volá ji plný běh generátoru i volba ``--dependency-docs-only``,
    kterou pre-commit CI spouští před hooky; změněný soubor nastaví
    ``changes_detected``. Pokud některý ``docker-compose`` soubor nelze načíst
-   nebo nemá platnou strukturu ``services``, generování skončí výjimkou
-   ``SystemExit`` s kódem 2.
+   nebo nemá platnou strukturu ``services`` či hodnoty ``image``, generování
+   skončí výjimkou ``SystemExit`` s kódem 2.
 
    :raises ValueError: Při neplatném odkazu na externí akci ve workflow; inventář se nepřepíše.
-   :raises SystemExit: Když některý ``docker-compose`` soubor nelze načíst nebo nemá platnou strukturu ``services``; generování skončí kódem 2.
+   :raises SystemExit: Když některý ``docker-compose`` soubor nelze načíst nebo nemá platnou strukturu ``services`` či hodnoty ``image``; generování skončí kódem 2.
 
 .. py:function:: main()
 

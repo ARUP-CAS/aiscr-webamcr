@@ -11,8 +11,8 @@ compose souborů podle režimu nasazení v
 docs/source/02_instalace_nasazeni/nasazovani.rst (popisy služeb jsou ručně
 v docs/compose_services_meta.yaml; služba bez popisu nebo popis bez služby běh
 ukončí kódem 1 a stránku nepřepíše). Pokud některý soubor ``docker-compose``
-nelze přečíst, naparsovat nebo nemá platnou strukturu ``services``, generování
-závislostí skončí kódem 2.
+nelze přečíst, naparsovat nebo nemá platnou strukturu ``services`` či hodnoty
+``image``, generování závislostí skončí kódem 2.
 
 Použití::
 
@@ -2673,8 +2673,8 @@ class DockerImageScanner:
         takže správně zpracuje i hodnoty zalomené na více řádků. Přeskočí proměnné
         (``${...}``), testovací image (``docker.io/library/test_*``) a služby bez
         image. Soubor, který nelze přečíst (včetně kódování jiného než UTF-8),
-        naparsovat jako YAML nebo nemá platnou strukturu ``services``, přeskočí
-        s varováním na stderr.
+        naparsovat jako YAML nebo nemá platnou strukturu ``services`` či hodnoty
+        ``image``, přeskočí s varováním na stderr.
 
         :return: Seznam plných tagů image (např. ``redis:8.4.0``).
         :rtype: List[str]
@@ -2682,24 +2682,26 @@ class DockerImageScanner:
         images: List[str] = []
 
         for compose_file in self._ordered_compose_files():
+            display_name = " ".join(compose_file.name.split())
             try:
                 data = yaml.safe_load(compose_file.read_text(encoding="utf-8"))
             except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
                 self.skipped_files.append(compose_file.name)
                 detail = " ".join(str(e).split())
-                print(f"warning: Nelze načíst {compose_file.name}: {detail}", file=sys.stderr)
+                print(f"warning: Nelze načíst {display_name}: {detail}", file=sys.stderr)
                 continue
 
             services = data.get("services") if isinstance(data, dict) else None
             if not isinstance(services, dict):
                 self.skipped_files.append(compose_file.name)
-                print(f"warning: {compose_file.name} nemá sekci services", file=sys.stderr)
+                print(f"warning: {display_name} nemá sekci services", file=sys.stderr)
                 continue
 
             for service_name, service in services.items():
+                service_label = " ".join(str(service_name).split())
                 if not isinstance(service, dict):
                     self.skipped_files.append(compose_file.name)
-                    print(f"warning: {compose_file.name}: služba {service_name} nemá mapování", file=sys.stderr)
+                    print(f"warning: {display_name}: služba {service_label} nemá mapování", file=sys.stderr)
                     continue
 
                 full_tag = service.get("image")
@@ -2708,14 +2710,21 @@ class DockerImageScanner:
                 if not isinstance(full_tag, str):
                     self.skipped_files.append(compose_file.name)
                     print(
-                        f"warning: {compose_file.name}: služba {service_name} má neplatnou hodnotu image",
+                        f"warning: {display_name}: služba {service_label} má neplatnou hodnotu image",
                         file=sys.stderr,
                     )
                     continue
 
                 full_tag = full_tag.strip()
+                if not full_tag:
+                    self.skipped_files.append(compose_file.name)
+                    print(
+                        f"warning: {display_name}: služba {service_label} má prázdnou hodnotu image",
+                        file=sys.stderr,
+                    )
+                    continue
 
-                if not full_tag or full_tag.startswith("${") or full_tag.startswith("docker.io/library/test_"):
+                if full_tag.startswith("${") or full_tag.startswith("docker.io/library/test_"):
                     continue
 
                 images.append(full_tag)
@@ -3804,7 +3813,7 @@ def compose_service_source(definition: Dict[str, Any]) -> Optional[str]:
     :type definition: Dict[str, Any]
     :return: Text buňky tabulky ve tvaru „build <Dockerfile>“ nebo „obraz <název>“
         (cesta i název jako inline literál), případně None, pokud služba nemá
-        ``build`` ani ``image``.
+        ``build`` ani ``image`` nebo má neplatnou hodnotu ``image``.
     :rtype: Optional[str]
     """
     build = definition.get("build")
@@ -3816,8 +3825,8 @@ def compose_service_source(definition: Dict[str, Any]) -> Optional[str]:
             context, dockerfile = str(build), "Dockerfile"
         return f"build ``{posixpath.normpath(posixpath.join(context, dockerfile))}``"
     image = definition.get("image")
-    if image:
-        return f"obraz ``{DockerImageScanner._base_image(str(image))}``"
+    if isinstance(image, str) and image.strip():
+        return f"obraz ``{DockerImageScanner._base_image(image.strip())}``"
     return None
 
 
@@ -3827,8 +3836,8 @@ def collect_compose_services(root: Path) -> Tuple[Dict[str, List[Optional[str]]]
     Řádky jsou v pořadí prvního výskytu: režimy zleva doprava, soubory v pořadí
     režimu a služby v pořadí souboru. Každý řádek má jednu buňku za režim; None
     znamená, že režim službu nespouští. Chybějící nebo nečitelný soubor, službu
-    definovanou v jednom režimu dvakrát a službu bez ``build`` i ``image`` vrátí jako
-    problém.
+    definovanou v jednom režimu dvakrát a službu bez ``build`` i ``image`` nebo s neplatnou
+    hodnotou ``image`` vrátí jako problém.
 
     :param root: Kořenový adresář projektu s compose soubory.
     :type root: Path
@@ -3852,13 +3861,21 @@ def collect_compose_services(root: Path) -> Tuple[Dict[str, List[Optional[str]]]
                 problems.append(f"{filename} nemá sekci services")
                 continue
             for name, definition in services.items():
+                label = " ".join(str(name).split())
                 if name in defined_in:
-                    problems.append(f"služba {name} je v jednom režimu definována v {defined_in[name]} i v {filename}")
+                    problems.append(f"služba {label} je v jednom režimu definována v {defined_in[name]} i v {filename}")
                     continue
                 defined_in[name] = filename
-                source = compose_service_source(definition if isinstance(definition, dict) else {})
+                if not isinstance(definition, dict):
+                    problems.append(f"služba {label} v {filename} nemá mapování")
+                    continue
+                image = definition.get("image")
+                if image is not None and not isinstance(image, str):
+                    problems.append(f"služba {label} v {filename} má neplatnou hodnotu image")
+                    continue
+                source = compose_service_source(definition)
                 if source is None:
-                    problems.append(f"služba {name} v {filename} nemá build ani image")
+                    problems.append(f"služba {label} v {filename} nemá build ani image")
                     continue
                 rows.setdefault(name, [None] * len(COMPOSE_DEPLOYMENT_MODES))[column] = source
     return rows, problems
@@ -3971,11 +3988,11 @@ def generate_dependency_docs() -> None:
     GitHub Actions. Volá ji plný běh generátoru i volba ``--dependency-docs-only``,
     kterou pre-commit CI spouští před hooky; změněný soubor nastaví
     ``changes_detected``. Pokud některý ``docker-compose`` soubor nelze načíst
-    nebo nemá platnou strukturu ``services``, generování skončí výjimkou
-    ``SystemExit`` s kódem 2.
+    nebo nemá platnou strukturu ``services`` či hodnoty ``image``, generování
+    skončí výjimkou ``SystemExit`` s kódem 2.
 
     :raises ValueError: Při neplatném odkazu na externí akci ve workflow; inventář se nepřepíše.
-    :raises SystemExit: Když některý ``docker-compose`` soubor nelze načíst nebo nemá platnou strukturu ``services``; generování skončí kódem 2.
+    :raises SystemExit: Když některý ``docker-compose`` soubor nelze načíst nebo nemá platnou strukturu ``services`` či hodnoty ``image``; generování skončí kódem 2.
     """
     global _compose_load_failed
     _compose_load_failed = False

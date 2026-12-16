@@ -43,6 +43,10 @@ Třídy
 
       Služba bez mapování nebo s neplatnou hodnotou image se označí jako chyba.
 
+   .. py:method:: test_warning_components_are_single_line()
+
+      Znaky nového řádku v názvu služby nerozdělí varování do více řádků.
+
    .. py:method:: test_parse_compose_versions_marks_read_error()
 
       Chyba compose souboru označí běh generování závislostí jako neúspěšný.

@@ -227,6 +227,12 @@ class ComposeServicesTableTests(unittest.TestCase):
         )
         self.assert_fails_naming("docker-compose.yml nelze načíst")
 
+    def test_non_string_image_fails_without_traceback(self):
+        """Neplatná hodnota image se ohlásí jako problém a stránku nepřepíše."""
+        self.services["docker-compose.yml"]["web"] = {"image": ["redis"]}
+        self.write_inputs()
+        self.assert_fails_naming("služba web v docker-compose.yml má neplatnou hodnotu image")
+
     def test_page_without_markers_fails(self):
         """Bez značek se blok nevloží na začátek stránky, generování selže."""
         self.write_page("Bez generovaného bloku.\n")

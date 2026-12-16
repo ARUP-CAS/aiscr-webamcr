@@ -108,7 +108,13 @@ class DockerImageReferenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "docker-compose.yml").write_text(
-                "services:\n  bad:\n    - item\n  worse:\n    image: [redis]\n",
+                "services:\n"
+                "  bad:\n"
+                "    - item\n"
+                "  worse:\n"
+                "    image: [redis]\n"
+                "  blank:\n"
+                '    image: "   "\n',
                 encoding="utf-8",
             )
             with redirect_stderr(io.StringIO()) as stderr:
@@ -118,6 +124,19 @@ class DockerImageReferenceTests(unittest.TestCase):
         output = stderr.getvalue()
         self.assertIn("služba bad nemá mapování", output)
         self.assertIn("služba worse má neplatnou hodnotu image", output)
+        self.assertIn("služba blank má prázdnou hodnotu image", output)
+
+    def test_warning_components_are_single_line(self):
+        """Znaky nového řádku v názvu služby nerozdělí varování do více řádků."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "docker-compose.yml").write_text('services:\n  "bad\\nkey": []\n', encoding="utf-8")
+            with redirect_stderr(io.StringIO()) as stderr:
+                generator.DockerImageScanner(root).collect_versions()
+        lines = stderr.getvalue().splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("warning:"))
+        self.assertIn("bad key", lines[0])
 
     def test_parse_compose_versions_marks_read_error(self):
         """Chyba compose souboru označí běh generování závislostí jako neúspěšný."""
