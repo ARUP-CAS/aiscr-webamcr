@@ -10,9 +10,10 @@ Plný běh obnovuje i další generované stránky a bloky, mimo jiné tabulku s
 compose souborů podle režimu nasazení v
 docs/source/02_instalace_nasazeni/nasazovani.rst (popisy služeb jsou ručně
 v docs/compose_services_meta.yaml; služba bez popisu nebo popis bez služby běh
-ukončí kódem 1 a stránku nepřepíše). Pokud některý soubor ``docker-compose``
+ukončí kódem 1 a stránku nepřepíše). Pokud některý soubor ``docker-compose*.yml``
 nelze přečíst, naparsovat nebo nemá platnou strukturu ``services`` či hodnoty
-``image``, generování závislostí skončí kódem 2.
+``image``, generování závislostí skončí kódem 2; problémy souborů
+``git_docker-compose*.yml`` ukončí tabulku služeb kódem 1.
 
 Použití::
 
@@ -3944,7 +3945,9 @@ def generate_compose_services_rst() -> bool:
     z ``docs/compose_services_meta.yaml``. Před zápisem ověří, že každá služba má
     popis, každý popis patří definované službě a stránka obsahuje obě značky bloku.
     Při jakémkoli problému vypíše dotčené názvy, nastaví ``changes_detected`` a stránku
-    nepřepíše; běh skončí kódem 1, případně kódem 2 při neplatném compose souboru.
+    nepřepíše; běh skončí kódem 1, případně kódem 2 při neplatném souboru
+    ``docker-compose*.yml``, který ukončí i generování závislostí. Problémy souborů
+    ``git_docker-compose*.yml`` končí kódem 1.
 
     :return: True, pokud je tabulka aktuální nebo byla přepsána; False při problému.
     :rtype: bool
@@ -3991,12 +3994,12 @@ def generate_dependency_docs() -> None:
     Postupně obnoví stránku Docker image, stránku JavaScript knihoven a inventář
     GitHub Actions. Volá ji plný běh generátoru i volba ``--dependency-docs-only``,
     kterou pre-commit CI spouští před hooky; změněný soubor nastaví
-    ``changes_detected``. Pokud některý ``docker-compose`` soubor nelze načíst
+    ``changes_detected``. Pokud některý ``docker-compose*.yml`` soubor nelze načíst
     nebo nemá platnou strukturu ``services`` či hodnoty ``image``, generování
     skončí výjimkou ``SystemExit`` s kódem 2.
 
     :raises ValueError: Při neplatném odkazu na externí akci ve workflow; inventář se nepřepíše.
-    :raises SystemExit: Když některý ``docker-compose`` soubor nelze načíst nebo nemá platnou strukturu ``services`` či hodnoty ``image``; generování skončí kódem 2.
+    :raises SystemExit: Když některý ``docker-compose*.yml`` soubor nelze načíst nebo nemá platnou strukturu ``services`` či hodnoty ``image``; generování skončí kódem 2.
     """
     global _compose_load_failed
     _compose_load_failed = False
