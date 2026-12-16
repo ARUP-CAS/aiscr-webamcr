@@ -3831,7 +3831,7 @@ def collect_compose_services(root: Path) -> Tuple[Dict[str, List[Optional[str]]]
             path = root / filename
             try:
                 data = yaml.safe_load(path.read_text(encoding="utf-8"))
-            except (OSError, yaml.YAMLError) as exc:
+            except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
                 problems.append(f"{filename} nelze načíst: {exc}")
                 continue
             services = data.get("services") if isinstance(data, dict) else None
@@ -3864,7 +3864,7 @@ def load_compose_service_descriptions(meta_file: Path) -> Tuple[Dict[str, str], 
     """
     try:
         data = yaml.safe_load(meta_file.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         return {}, [f"{meta_file.name} nelze načíst: {exc}"]
     services = data.get("services") if isinstance(data, dict) else None
     if not isinstance(services, dict):
