@@ -11,7 +11,7 @@ compose souborů podle režimu nasazení v
 docs/source/02_instalace_nasazeni/nasazovani.rst (popisy služeb jsou ručně
 v docs/compose_services_meta.yaml; služba bez popisu nebo popis bez služby běh
 ukončí kódem 1 a stránku nepřepíše). Pokud některý soubor ``docker-compose``
-nelze přečíst nebo naparsovat, generování závislostí skončí kódem 1.
+nelze přečíst nebo naparsovat, generování závislostí skončí kódem 2.
 
 Použití::
 
@@ -3958,10 +3958,10 @@ def generate_dependency_docs() -> None:
     GitHub Actions. Volá ji plný běh generátoru i volba ``--dependency-docs-only``,
     kterou pre-commit CI spouští před hooky; změněný soubor nastaví
     ``changes_detected``. Pokud některý ``docker-compose`` soubor nelze načíst,
-    generování skončí výjimkou ``SystemExit`` s kódem 1.
+    generování skončí výjimkou ``SystemExit`` s kódem 2.
 
     :raises ValueError: Při neplatném odkazu na externí akci ve workflow; inventář se nepřepíše.
-    :raises SystemExit: Když některý ``docker-compose`` soubor nelze načíst; generování skončí kódem 1.
+    :raises SystemExit: Když některý ``docker-compose`` soubor nelze načíst; generování skončí kódem 2.
     """
     global _compose_load_failed
     _compose_load_failed = False
@@ -3971,7 +3971,7 @@ def generate_dependency_docs() -> None:
             "error: Dokumentaci Docker image nelze spolehlivě vygenerovat kvůli nečitelnému compose souboru.",
             file=sys.stderr,
         )
-        sys.exit(1)
+        sys.exit(2)
     generate_js_libraries_rst()
     generate_github_actions_rst()
 

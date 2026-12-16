@@ -115,7 +115,7 @@ class DockerImageReferenceTests(unittest.TestCase):
         actions_docs = self.enterContext(mock.patch.object(generator, "generate_github_actions_rst", return_value=True))
         with redirect_stderr(io.StringIO()) as stderr, self.assertRaises(SystemExit) as result:
             generator.generate_dependency_docs()
-        self.assertEqual(result.exception.code, 1)
+        self.assertEqual(result.exception.code, 2)
         self.assertIn("compose", stderr.getvalue().lower())
         js_docs.assert_not_called()
         actions_docs.assert_not_called()
