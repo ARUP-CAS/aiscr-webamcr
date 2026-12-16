@@ -57,6 +57,7 @@ from yaml.nodes import MappingNode, ScalarNode, SequenceNode
 from yaml.tokens import ScalarToken
 
 sys.stdout.reconfigure(encoding="utf-8")
+sys.stderr.reconfigure(encoding="utf-8")
 
 # Define paths
 docs_dir = Path(__file__).parent
@@ -81,6 +82,7 @@ DOCUMENTED_PACKAGES: Dict[str, Tuple[str, ...]] = {"core": ("db_copy",)}
 
 # Sleduje, zda došlo ke změně souborů.
 changes_detected = False
+_compose_load_failed = False
 
 # Verbose výstup (zapnuto přes --verbose).
 VERBOSE: bool = False
@@ -2638,6 +2640,7 @@ class DockerImageScanner:
         :type project_root: Path
         """
         self.project_root = project_root
+        self.skipped_files: List[str] = []
 
     def collect_versions(self) -> Dict[str, str]:
         """Shromáždí verze image ze souborů docker-compose a Dockerfile-DB.
@@ -2679,7 +2682,8 @@ class DockerImageScanner:
             try:
                 data = yaml.safe_load(compose_file.read_text(encoding="utf-8"))
             except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
-                print(f"  ⚠ Nelze načíst {compose_file.name}: {e}", file=sys.stderr)
+                self.skipped_files.append(compose_file.name)
+                print(f"warning: Nelze načíst {compose_file.name}: {e}", file=sys.stderr)
                 continue
 
             services = data.get("services") if isinstance(data, dict) else None
@@ -2776,7 +2780,11 @@ def _parse_compose_versions(project_root: Path) -> Dict[str, str]:
     :return: Slovník ``{základní název image: plný tag}``.
     :rtype: Dict[str, str]
     """
-    return DockerImageScanner(project_root).collect_versions()
+    global _compose_load_failed
+    scanner = DockerImageScanner(project_root)
+    versions = scanner.collect_versions()
+    _compose_load_failed = _compose_load_failed or bool(scanner.skipped_files)
+    return versions
 
 
 def _check_missing_meta_images(
@@ -3949,9 +3957,17 @@ def generate_dependency_docs() -> None:
 
     :raises ValueError: Při neplatném odkazu na externí akci ve workflow; inventář se nepřepíše.
     """
+    global _compose_load_failed
+    _compose_load_failed = False
     generate_docker_images_rst()
     generate_js_libraries_rst()
     generate_github_actions_rst()
+    if _compose_load_failed:
+        print(
+            "error: Dokumentaci Docker image nelze spolehlivě vygenerovat kvůli nečitelnému compose souboru.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
 
 
 def main() -> None:

@@ -35,6 +35,14 @@ Třídy
 
       Neplatný YAML ani soubor mimo UTF-8 neshodí sběr verzí, ostatní soubory se načtou.
 
+   .. py:method:: test_parse_compose_versions_marks_read_error()
+
+      Chyba compose souboru označí běh generování závislostí jako neúspěšný.
+
+   .. py:method:: test_compose_read_error_exits_generation()
+
+      Nečitelný compose soubor ukončí generování závislostí nenulovým kódem.
+
 Zdrojový kód
 ------------
 

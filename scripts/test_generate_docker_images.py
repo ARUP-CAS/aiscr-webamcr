@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "docs"))
@@ -80,8 +81,40 @@ class DockerImageReferenceTests(unittest.TestCase):
             with redirect_stderr(io.StringIO()) as stderr:
                 versions = generator.DockerImageScanner(root).collect_versions()
         self.assertEqual(versions, {"redis": "redis:8.12.0"})
-        self.assertIn("docker-compose-broken.yml", stderr.getvalue())
-        self.assertIn("docker-compose-latin2.yml", stderr.getvalue())
+        output = stderr.getvalue()
+        warning_lines = [line for line in output.splitlines() if line.startswith("warning:")]
+        self.assertEqual(len(warning_lines), 2)
+        self.assertTrue(any("docker-compose-broken.yml" in line for line in warning_lines))
+        self.assertTrue(any("docker-compose-latin2.yml" in line for line in warning_lines))
+        self.assertNotIn("⚠", output)
+
+    def test_parse_compose_versions_marks_read_error(self):
+        """Chyba compose souboru označí běh generování závislostí jako neúspěšný."""
+        self.enterContext(mock.patch.object(generator, "_compose_load_failed", False))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "docker-compose-broken.yml").write_text("services: [\n", encoding="utf-8")
+            with redirect_stderr(io.StringIO()):
+                versions = generator._parse_compose_versions(root)
+        self.assertEqual(versions, {})
+        self.assertTrue(generator._compose_load_failed)
+
+    def test_compose_read_error_exits_generation(self):
+        """Nečitelný compose soubor ukončí generování závislostí nenulovým kódem."""
+        self.enterContext(mock.patch.object(generator, "_compose_load_failed", False))
+        self.enterContext(
+            mock.patch.object(
+                generator,
+                "generate_docker_images_rst",
+                side_effect=lambda: setattr(generator, "_compose_load_failed", True),
+            )
+        )
+        self.enterContext(mock.patch.object(generator, "generate_js_libraries_rst", return_value=True))
+        self.enterContext(mock.patch.object(generator, "generate_github_actions_rst", return_value=True))
+        with redirect_stderr(io.StringIO()) as stderr, self.assertRaises(SystemExit) as result:
+            generator.generate_dependency_docs()
+        self.assertEqual(result.exception.code, 1)
+        self.assertIn("compose", stderr.getvalue().lower())
 
 
 if __name__ == "__main__":
