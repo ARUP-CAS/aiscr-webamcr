@@ -10,7 +10,8 @@ Plný běh obnovuje i další generované stránky a bloky, mimo jiné tabulku s
 compose souborů podle režimu nasazení v
 docs/source/02_instalace_nasazeni/nasazovani.rst (popisy služeb jsou ručně
 v docs/compose_services_meta.yaml; služba bez popisu nebo popis bez služby běh
-ukončí kódem 1 a stránku nepřepíše).
+ukončí kódem 1 a stránku nepřepíše). Pokud některý soubor ``docker-compose``
+nelze přečíst nebo naparsovat, generování závislostí skončí kódem 1.
 
 Použití::
 
@@ -2683,7 +2684,8 @@ class DockerImageScanner:
                 data = yaml.safe_load(compose_file.read_text(encoding="utf-8"))
             except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
                 self.skipped_files.append(compose_file.name)
-                print(f"warning: Nelze načíst {compose_file.name}: {e}", file=sys.stderr)
+                detail = " ".join(str(e).split())
+                print(f"warning: Nelze načíst {compose_file.name}: {detail}", file=sys.stderr)
                 continue
 
             services = data.get("services") if isinstance(data, dict) else None
@@ -2783,7 +2785,7 @@ def _parse_compose_versions(project_root: Path) -> Dict[str, str]:
     global _compose_load_failed
     scanner = DockerImageScanner(project_root)
     versions = scanner.collect_versions()
-    _compose_load_failed = _compose_load_failed or bool(scanner.skipped_files)
+    _compose_load_failed = bool(scanner.skipped_files)
     return versions
 
 
@@ -2877,6 +2879,10 @@ def generate_docker_images_rst() -> bool:
     vprint("\n  Generating Docker images documentation")
     vprint(f"  Output: {output_file}")
 
+    versions = _parse_compose_versions(project_root)
+    if _compose_load_failed:
+        return False
+
     if not meta_file.exists():
         vprint(f"  ⊝ {meta_file} not found, skipping")
         return False
@@ -2887,8 +2893,6 @@ def generate_docker_images_rst() -> bool:
     if not images_meta:
         vprint("  ⊝ No image entries found in docker_images_meta.yaml")
         return False
-
-    versions = _parse_compose_versions(project_root)
 
     # Ověří, zda jsou všechny image z docker-compose souborů zahrnuty v metadatech.
     missing = _check_missing_meta_images(versions, images_meta)
@@ -3953,21 +3957,23 @@ def generate_dependency_docs() -> None:
     Postupně obnoví stránku Docker image, stránku JavaScript knihoven a inventář
     GitHub Actions. Volá ji plný běh generátoru i volba ``--dependency-docs-only``,
     kterou pre-commit CI spouští před hooky; změněný soubor nastaví
-    ``changes_detected``.
+    ``changes_detected``. Pokud některý ``docker-compose`` soubor nelze načíst,
+    generování skončí výjimkou ``SystemExit`` s kódem 1.
 
     :raises ValueError: Při neplatném odkazu na externí akci ve workflow; inventář se nepřepíše.
+    :raises SystemExit: Když některý ``docker-compose`` soubor nelze načíst; generování skončí kódem 1.
     """
     global _compose_load_failed
     _compose_load_failed = False
     generate_docker_images_rst()
-    generate_js_libraries_rst()
-    generate_github_actions_rst()
     if _compose_load_failed:
         print(
             "error: Dokumentaci Docker image nelze spolehlivě vygenerovat kvůli nečitelnému compose souboru.",
             file=sys.stderr,
         )
         sys.exit(1)
+    generate_js_libraries_rst()
+    generate_github_actions_rst()
 
 
 def main() -> None:

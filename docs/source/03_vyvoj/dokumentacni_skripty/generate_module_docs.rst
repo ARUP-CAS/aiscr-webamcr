@@ -18,7 +18,8 @@ Plný běh obnovuje i další generované stránky a bloky, mimo jiné tabulku s
 compose souborů podle režimu nasazení v
 docs/source/02_instalace_nasazeni/nasazovani.rst (popisy služeb jsou ručně
 v docs/compose_services_meta.yaml; služba bez popisu nebo popis bez služby běh
-ukončí kódem 1 a stránku nepřepíše).
+ukončí kódem 1 a stránku nepřepíše). Pokud některý soubor ``docker-compose``
+nelze přečíst nebo naparsovat, generování závislostí skončí kódem 1.
 
 Použití::
 
@@ -1011,9 +1012,11 @@ Funkce
    Postupně obnoví stránku Docker image, stránku JavaScript knihoven a inventář
    GitHub Actions. Volá ji plný běh generátoru i volba ``--dependency-docs-only``,
    kterou pre-commit CI spouští před hooky; změněný soubor nastaví
-   ``changes_detected``.
+   ``changes_detected``. Pokud některý ``docker-compose`` soubor nelze načíst,
+   generování skončí výjimkou ``SystemExit`` s kódem 1.
 
    :raises ValueError: Při neplatném odkazu na externí akci ve workflow; inventář se nepřepíše.
+   :raises SystemExit: Když některý ``docker-compose`` soubor nelze načíst; generování skončí kódem 1.
 
 .. py:function:: main()
 

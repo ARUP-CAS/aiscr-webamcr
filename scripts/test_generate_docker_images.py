@@ -82,10 +82,12 @@ class DockerImageReferenceTests(unittest.TestCase):
                 versions = generator.DockerImageScanner(root).collect_versions()
         self.assertEqual(versions, {"redis": "redis:8.12.0"})
         output = stderr.getvalue()
-        warning_lines = [line for line in output.splitlines() if line.startswith("warning:")]
-        self.assertEqual(len(warning_lines), 2)
-        self.assertTrue(any("docker-compose-broken.yml" in line for line in warning_lines))
-        self.assertTrue(any("docker-compose-latin2.yml" in line for line in warning_lines))
+        lines = output.splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(all(line.startswith("warning:") for line in lines))
+        self.assertTrue(any("docker-compose-broken.yml" in line for line in lines))
+        self.assertTrue(any("docker-compose-latin2.yml" in line for line in lines))
+        self.assertTrue(any("line" in line and "column" in line for line in lines))
         self.assertNotIn("⚠", output)
 
     def test_parse_compose_versions_marks_read_error(self):
@@ -109,12 +111,29 @@ class DockerImageReferenceTests(unittest.TestCase):
                 side_effect=lambda: setattr(generator, "_compose_load_failed", True),
             )
         )
-        self.enterContext(mock.patch.object(generator, "generate_js_libraries_rst", return_value=True))
-        self.enterContext(mock.patch.object(generator, "generate_github_actions_rst", return_value=True))
+        js_docs = self.enterContext(mock.patch.object(generator, "generate_js_libraries_rst", return_value=True))
+        actions_docs = self.enterContext(mock.patch.object(generator, "generate_github_actions_rst", return_value=True))
         with redirect_stderr(io.StringIO()) as stderr, self.assertRaises(SystemExit) as result:
             generator.generate_dependency_docs()
         self.assertEqual(result.exception.code, 1)
         self.assertIn("compose", stderr.getvalue().lower())
+        js_docs.assert_not_called()
+        actions_docs.assert_not_called()
+
+    def test_compose_read_error_detected_before_missing_metadata(self):
+        """Chyba compose souboru se pozná i při chybějícím docker_images_meta.yaml."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "docker-compose-broken.yml").write_text("services: [\n", encoding="utf-8")
+            docs = root / "docs"
+            docs.mkdir()
+            self.enterContext(mock.patch.object(generator, "project_root", root))
+            self.enterContext(mock.patch.object(generator, "docs_dir", docs))
+            self.enterContext(mock.patch.object(generator, "_compose_load_failed", False))
+            with redirect_stderr(io.StringIO()):
+                result = generator.generate_docker_images_rst()
+        self.assertFalse(result)
+        self.assertTrue(generator._compose_load_failed)
 
 
 if __name__ == "__main__":

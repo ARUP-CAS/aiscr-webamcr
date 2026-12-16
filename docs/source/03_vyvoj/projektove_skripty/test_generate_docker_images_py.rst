@@ -43,6 +43,10 @@ Třídy
 
       Nečitelný compose soubor ukončí generování závislostí nenulovým kódem.
 
+   .. py:method:: test_compose_read_error_detected_before_missing_metadata()
+
+      Chyba compose souboru se pozná i při chybějícím docker_images_meta.yaml.
+
 Zdrojový kód
 ------------
 
