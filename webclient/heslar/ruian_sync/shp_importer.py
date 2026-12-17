@@ -66,6 +66,9 @@ _SHP_LAYERS = {
     "katastr": "KATUZE_P",
 }
 
+#: Názvy vrstev, které plný sync a ověření kotvy čtou – pro hlášky operátorovi.
+NAZVY_VRSTEV = tuple(_SHP_LAYERS.values())
+
 #: Atribut s kódem nadřazeného prvku v jednotlivých vrstvách – jediné místo,
 #: odkud ho čtou ``_load_okresy``, ``_load_katastry`` i ``prvky_shp``. Kraj nadřazený prvek nemá.
 _POLE_NADRAZENEHO = {

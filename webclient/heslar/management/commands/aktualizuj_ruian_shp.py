@@ -24,7 +24,8 @@ Kotva ``--valid-to`` (poslední den, jehož změny data obsahují) se určuje
 několik posledních denních změnových souborů a najde poslední den, jehož
 změny hranic SHP obsahuje. Čas vygenerování archivu na to nestačí.
 
-Příklady použití::
+Příklady použití (``RRRR-MM-DD`` je kotva; její následující den musí být
+v retenci změnových souborů ČÚZK, tj. nanejvýš 92 dní starý)::
 
     # kotva se určí podle obsahu 1.zip
     python manage.py aktualizuj_ruian_shp \\
@@ -35,18 +36,19 @@ Příklady použití::
     python manage.py aktualizuj_ruian_shp \\
         --shp /vol/data-migrace/1.zip \\
         --uzsz /vol/data-migrace/20260228_ST_UZSZ.xml.zip \\
-        --valid-to 2026-03-10
+        --valid-to RRRR-MM-DD
 
     # rozbalený adresář: ověření začíná od dneška a sahá 21 dní zpět, starší
     # data ověřit nejde – kotva jen ručně a na odpovědnost operátora
     python manage.py aktualizuj_ruian_shp \\
         --shp /home/admin/ARUP/Katastry/ \\
         --uzsz /vol/data-migrace/20260228_ST_UZSZ.xml.zip \\
-        --valid-to 2026-02-28 --bez-overeni-obsahu
+        --valid-to RRRR-MM-DD --bez-overeni-obsahu
 
-    # bez ověření (ČÚZK nedostupné) – stejně jako u adresáře
+    # 1.zip bez ověření obsahu (ČÚZK nedostupné) – na rozdíl od adresáře se
+    # pořád odmítne kotva pozdější než den vygenerování archivu
     python manage.py aktualizuj_ruian_shp --shp ... --uzsz ... \\
-        --valid-to 2026-03-10 --bez-overeni-obsahu
+        --valid-to RRRR-MM-DD --bez-overeni-obsahu
 """
 
 import logging
@@ -64,6 +66,7 @@ from heslar.models import RuianSyncRun
 from heslar.ruian_sync import ShpUzszSource
 from heslar.ruian_sync import syncer as ruian_syncer
 from heslar.ruian_sync.kotva_shp import OKNO_OVERENI_DNU, urci_kotvu
+from heslar.ruian_sync.shp_importer import NAZVY_VRSTEV
 from heslar.ruian_sync.souhrn_varovani import SberVarovani
 from heslar.ruian_sync.vfr_download import RUIAN_RETENCE_ZDROJE_DNU, download_change_file, kotva_mimo_retenci
 from heslar.ruian_sync.vfr_parser import parse_changes
@@ -367,7 +370,7 @@ class Command(BaseCommand):
             except Exception as exc:  # noqa: BLE001 — vadný změnový soubor nebo vrstva SHP
                 raise CommandError(
                     f"Ověření stavu SHP selhalo: {exc}. Poškozený změnový soubor zkuste stáhnout později; "
-                    f"u chyby čtení SHP ověřte archiv 1.zip (vrstvy VUSC_P, OKRESY_P, KATUZE_P)."
+                    f"u chyby čtení SHP ověřte archiv 1.zip (vrstvy {', '.join(NAZVY_VRSTEV)})."
                 ) from exc
             finally:
                 source.uvolni_prvky_shp()
@@ -404,6 +407,12 @@ class Command(BaseCommand):
                 f"{(kotva + timedelta(days=1)).isoformat()} až {zadana.isoformat()}. Zadejte "
                 f"--valid-to {kotva.isoformat()} nebo dřívější, nebo ho vynechte."
             )
+        self.stdout.write(
+            self.style.WARNING(
+                f"  Použije se zadaná kotva {zadana.isoformat()}"
+                + (f" (podle obsahu SHP by byla {kotva.isoformat()})." if zadana < kotva else ".")
+            )
+        )
         return zadana
 
     def _zkontroluj_valid_to(self, shp_path, uzsz_path, valid_to, *, s_uzsz: bool = True):

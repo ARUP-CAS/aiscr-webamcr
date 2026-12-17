@@ -2280,6 +2280,9 @@ class DatumSnapshotuTests(SimpleTestCase):
         for zadana in (datetime.date(2026, 10, 2), datetime.date(2026, 9, 30)):
             with self.subTest(zadana=zadana):
                 self.assertEqual(self.command._vyber_kotvu(zadana, datetime.date(2026, 10, 2)), zadana)
+        self.assertIn(
+            "Použije se zadaná kotva 2026-09-30 (podle obsahu SHP by byla 2026-10-02)", self.vystup.getvalue()
+        )
 
     def test_pozdejsi_zadana_kotva_se_odmitne(self):
         """
@@ -2444,6 +2447,56 @@ class DatumSnapshotuTests(SimpleTestCase):
 
         self.assertIn("Ověření stavu SHP selhalo", str(chyceno.exception))
         source.uvolni_prvky_shp.assert_called_once()
+
+    def test_bez_overeni_obsahu_nestahuje_a_kontroluje_kotvu(self):
+        """
+        S ``--bez-overeni-obsahu`` se nic nestahuje, kotva se ale zkontroluje proti ZIP i retenci.
+
+        Platná kotva projde až do plného synchu; kotva po dni vygenerování
+        archivu nebo mimo retenci se odmítne dřív, než se sync spustí.
+        """
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+
+        @contextlib.contextmanager
+        def zamek_ziskan():
+            yield True
+
+        archiv = self._shp_zip((2026, 8, 13, 20, 27, 14))
+        uzsz = Path(tempfile.gettempdir())
+        for valid_to, duvod in (
+            ("2026-08-13", None),
+            ("2026-08-14", "pozdější než den, kdy ČÚZK archiv vygeneroval"),
+            ("2026-05-01", "mimo retenci"),
+        ):
+            with self.subTest(valid_to=valid_to), mock.patch(f"{_PRIKAZ}.ShpUzszSource"), mock.patch(
+                f"{_PRIKAZ}.ruian_sync_lock", zamek_ziskan
+            ), mock.patch(f"{_PRIKAZ}.download_change_file") as stahovani, mock.patch.object(
+                type(self.command), "_proved_sync"
+            ) as sync:
+                if duvod is None:
+                    call_command(
+                        "aktualizuj_ruian_shp",
+                        shp=str(archiv),
+                        uzsz=str(uzsz),
+                        valid_to=valid_to,
+                        bez_overeni_obsahu=True,
+                        stdout=self.vystup,
+                    )
+                    self.assertEqual(sync.call_args.args[-1], datetime.date(2026, 8, 13))
+                else:
+                    with self.assertRaises(CommandError) as chyceno:
+                        call_command(
+                            "aktualizuj_ruian_shp",
+                            shp=str(archiv),
+                            uzsz=str(uzsz),
+                            valid_to=valid_to,
+                            bez_overeni_obsahu=True,
+                            stdout=self.vystup,
+                        )
+                    self.assertIn(duvod, str(chyceno.exception))
+                    sync.assert_not_called()
+                stahovani.assert_not_called()
 
     def test_bez_overeni_obsahu_vyzaduje_valid_to(self):
         """``--bez-overeni-obsahu`` bez ``--valid-to`` se odmítne dřív, než se otevřou vstupy."""
@@ -2678,6 +2731,40 @@ class KotvaPodleObsahuShpTests(SimpleTestCase):
         urceni = self._urci(dny, shp, posledni_den=d(2026, 10, 6), okresy=jina_hranice)
         self.assertEqual(urceni.kotva, d(2026, 10, 6))
         self.assertEqual((urceni.dny[0].obsazeno, urceni.dny[0].neprukazne), (1, 1))
+
+    def test_pozdejsi_nepouzitelna_zmena_neprebije_drivejsi(self):
+        """
+        Odmítnutou pozdější hranici, nebo takovou, kterou GEOS vůbec nenačte, denní sync nepoužije.
+
+        Rozhoduje pak dřívější změna a musí se posoudit.
+
+        Katastr 1 dostal 6. 10. novou hranici a 10. 10. hranici, kterou denní
+        sync odmítne. Kdyby pozdější změna dřívější vyřadila, stal by se
+        6. 10. (s jinou obsaženou změnou) kotvou a hranice z 6. 10., kterou
+        SHP nemá, by se už nikdy nepoužila.
+        """
+        d = datetime.date
+        odmitnuta = _udalost_hranice(1, None)
+        odmitnuta.payload.hranice_odmitnuta = True
+        for pozdejsi in (odmitnuta, _udalost_hranice(1, "není WKT")):
+            with self.subTest(pozdejsi=pozdejsi.payload.hranice_wkt):
+                dny = {
+                    d(2026, 10, 10): [pozdejsi],
+                    d(2026, 10, 6): [
+                        _udalost_hranice(1, _ctverec_wkt(0, 0, 11)),
+                        _udalost_hranice(2, _ctverec_wkt(100, 0, 10)),
+                    ],
+                    d(2026, 10, 2): [_udalost_hranice(3, _ctverec_wkt(200, 0, 10))],
+                }
+                shp = {k: _ctverec_wkt(100 * (k - 1), 0, 10) for k in (1, 2, 3)}
+
+                urceni = self._urci(dny, shp, posledni_den=d(2026, 10, 10))
+                self.assertEqual(urceni.kotva, d(2026, 10, 2))
+                self.assertEqual(urceni.dny[4].chybi, [(LEVEL_KATASTR, 1)])
+
+                # SHP má hranici z 6. 10. – den 6. 10. je důkazem, kotvu drží jen odmítnutá změna z 10. 10.
+                shp[1] = _ctverec_wkt(0, 0, 11)
+                self.assertEqual(self._urci(dny, shp, posledni_den=d(2026, 10, 10)).kotva, d(2026, 10, 6))
 
     def test_odmitnuta_hranice_blokuje_den(self):
         """Odmítnutou hranici ověřit nejde – denní sync ponechá starou, SHP může mít novou."""

@@ -21,7 +21,9 @@ aplikuje – zopakování změny, kterou data už mají, je neškodné.
 Postup (:func:`urci_kotvu`) prohlédne **celé okno** dní od posledního zpět:
 
 * u každého dne se posuzují jen prvky, které se v pozdějších dnech už
-  neměnily – jejich stav v SHP určuje nejpozdější změna, ne tahle;
+  neměnily – jejich stav v SHP určuje nejpozdější změna, ne tahle. Pozdější
+  změna, kterou denní sync nepoužije (odmítnutá nebo nečitelná hranice),
+  dřívější nepřebije (:func:`_sync_ji_pouzije`);
 * každá změna se posoudí (:func:`_posud_zmenu`) jako **obsažená**,
   **chybějící** nebo **neprůkazná**. Nová hranice katastru je obsažená, když
   SHP má shodnou hranici (:func:`hranice_se_shoduji`), název i okres.
@@ -294,6 +296,25 @@ def _posledni_zmeny(udalosti: Iterable[RuianChangeEvent]) -> Dict[Tuple[str, int
     return zmeny
 
 
+def _sync_ji_pouzije(zmena: _Zmena) -> bool:
+    """
+    Zda denní sync změnu použije, a přebije tak dřívější změny téhož prvku.
+
+    :param zmena: Změna ze změnového souboru.
+    :return: ``False`` pro neověřitelnou změnu (odmítnutá hranice katastru)
+        a pro hranici, kterou GEOS nepřečte – denní sync u obou ponechá
+        dosavadní hranici (``syncer._upsert_katastr``); jinak ``True``.
+    """
+    if zmena.druh == _NEOVERITELNA:
+        return False
+    if zmena.druh == _HRANICE:
+        try:
+            GEOSGeometry(zmena.hranice_wkt, srid=5514)
+        except Exception:  # noqa: BLE001 — nečitelná hranice se nepoužije
+            return False
+    return True
+
+
 def _posud_zmenu(zmena: _Zmena, prvek: Optional[PrvekShp]) -> str:
     """
     Posoudí, zda SHP obsahuje změnu ze změnového souboru.
@@ -355,7 +376,10 @@ def urci_kotvu(
             continue
         zmeny = _posledni_zmeny(udalosti)
         posuzovane = {klic: z for klic, z in zmeny.items() if klic not in zmenene_pozdeji}
-        zmenene_pozdeji.update(zmeny)
+        # Dřívější změnu prvku přebije jen pozdější změna, kterou denní sync
+        # opravdu použije. Odmítnutou nebo pro GEOS nečitelnou hranici ponechá
+        # denní sync starou – rozhoduje pak dřívější změna a musí se posoudit.
+        zmenene_pozdeji.update(klic for klic, z in zmeny.items() if _sync_ji_pouzije(z))
         vysledek = VysledekDne(den=den)
         for level in _UROVNE:
             kody = sorted(kod for (lvl, kod) in posuzovane if lvl == level)
