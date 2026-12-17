@@ -467,7 +467,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - BSD-3-Clause
      - https://github.com/prettytable/prettytable
    * - prometheus_client
-     - 0.26.0
+     - 0.27.0
      - Apache-2.0 AND BSD-2-Clause
      - https://github.com/prometheus/client_python
    * - prompt_toolkit
@@ -503,11 +503,11 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - BSD License; BSD, Public Domain; Public Domain
      - https://www.pycryptodome.org
    * - pyparsing
-     - 3.3.3
+     - 3.3.4
      - MIT
      - https://github.com/pyparsing/pyparsing/
    * - pypdf
-     - 7.3.0
+     - 7.3.1
      - BSD-3-Clause
      - https://github.com/py-pdf/pypdf
    * - pyppmd
