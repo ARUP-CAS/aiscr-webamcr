@@ -25,14 +25,17 @@ class CustomAdminSettings(ExportModelOperationsMixin("custom_admin_settings"), m
         Ověří konzistenci hodnoty nastavení před validací formuláře a uložením.
 
         Pro skupinu ``pas_api`` deleguje validaci na helper v aplikaci PAS, aby se stejná
-        pravidla používala v administraci i za běhu API.
+        pravidla používala v administraci i za běhu API. Pro skupinu ``db_copy`` ověří nastavení
+        kopie DB a odmítne hodnotu obsahující heslo.
 
         :raises ValidationError: Pokud hodnota nastavení neodpovídá očekávanému formátu.
         """
         super().clean()
+        from core.db_copy.config import validate_custom_admin_setting as validate_db_copy_setting
         from core.news_feed_config import validate_news_feed_setting
 
         validate_news_feed_setting(self)
+        validate_db_copy_setting(self)
         from api.views import PasApiPermissionMixin
 
         PasApiPermissionMixin.validate_custom_admin_setting(self)

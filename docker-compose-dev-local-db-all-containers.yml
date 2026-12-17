@@ -1,4 +1,4 @@
-# -----------------------------
+﻿# -----------------------------
 # DISCLAIMER : this file is for local dev. Cannot solve all local dev needs so it might be needed to slightly modify it, if current setup doesn't support desired scenario/setup.
 # Nominal case for this file is that this docker-compose-dev-local-db.yml is triggered via
 # ./scripts/dev_local.sh, use "./scripts/dev_deploy.sh -h" for help how to use this script
@@ -100,7 +100,8 @@ services:
     command: sh -c 'redis-server /home/redis/redis.conf'
 
   redis-exporter:
-    image: oliver006/redis_exporter:v1.99.0-alpine@sha256:7c3fbd30b73ffa151654f092713ff7b39a98dcbf35266439c4e8f08ad93b005e
+    image: 
+      oliver006/redis_exporter:v1.99.0-alpine@sha256:7c3fbd30b73ffa151654f092713ff7b39a98dcbf35266439c4e8f08ad93b005e
     ports:
       - "9121:9121"
     secrets:
@@ -113,7 +114,8 @@ services:
     entrypoint: ["/bin/sh", "/docker-entrypoint.d/redis_exporter_entrypoint.sh"]
 
   grafana:
-    image: grafana/grafana-enterprise:13.3@sha256:dbaedd1c24b184e4e2cb3838a6da6b0d6800df7b5c7e5314b7ebdf144f8a9f14
+    image: 
+      grafana/grafana-enterprise:13.3@sha256:dbaedd1c24b184e4e2cb3838a6da6b0d6800df7b5c7e5314b7ebdf144f8a9f14
     restart: always
     depends_on:
       - prometheus
@@ -128,7 +130,8 @@ services:
       - "3000:3000"
 
   prometheus:
-    image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+    image: 
+      prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
     volumes:
       - ./prometheus:/etc/prometheus
     ports:
@@ -178,7 +181,8 @@ services:
         condition: service_started
 
   celery_exporter:
-    image: danihodovic/celery-exporter:0.10.14@sha256:7e4622746e7d07eca0040a476ba4d904383f70ef7f90ef2db68a49bdf4c1b203
+    image: 
+      danihodovic/celery-exporter:0.10.14@sha256:7e4622746e7d07eca0040a476ba4d904383f70ef7f90ef2db68a49bdf4c1b203
     secrets:
       - redis_pass
       - redis_host
@@ -191,14 +195,16 @@ services:
     entrypoint: ["/bin/sh", "/docker-entrypoint.d/celery_exporter_entrypoint.sh"]
 
   selenium:
-    image: selenium/standalone-chromium:156.0@sha256:63b48b7cfab51ae3604bd11f83d62146961f707bebbce4f98ac542e0be29b645
+    image: 
+      selenium/standalone-chromium:156.0@sha256:63b48b7cfab51ae3604bd11f83d62146961f707bebbce4f98ac542e0be29b645
     ports:
       - 4444:4444
       - 5900:5900
     shm_size: '2gb'
 
   logstash:
-    image: docker.elastic.co/logstash/logstash:9.6.0@sha256:1d29ec360c788c3525e37e39440a230bbbeff250323bd9ef32761b8904cb518c
+    image: 
+      docker.elastic.co/logstash/logstash:9.6.0@sha256:1d29ec360c788c3525e37e39440a230bbbeff250323bd9ef32761b8904cb518c
     depends_on:
       - elasticsearch
     ports:
@@ -212,7 +218,8 @@ services:
       - ./logstash/logstash.conf:/usr/share/logstash/pipeline/logstash.conf
 
   elasticsearch:
-    image: docker.elastic.co/elasticsearch/elasticsearch:9.6.0@sha256:af6b869f3145a0f58406a780a6a212e50f54ab52f7eee94b402790d45858cb17
+    image: 
+      docker.elastic.co/elasticsearch/elasticsearch:9.6.0@sha256:af6b869f3145a0f58406a780a6a212e50f54ab52f7eee94b402790d45858cb17
     environment:
       - discovery.type=single-node
       - http.host=0.0.0.0
@@ -224,7 +231,8 @@ services:
       - elasticsearch_volume:/usr/share/elasticsearch/data
 
   kibana:
-    image: docker.elastic.co/kibana/kibana:9.6.0@sha256:3f5058edf5156bd99aa0c0fb0dac50a662f46e87b56fbbc64a98aa4b21a1e3d4
+    image: 
+      docker.elastic.co/kibana/kibana:9.6.0@sha256:3f5058edf5156bd99aa0c0fb0dac50a662f46e87b56fbbc64a98aa4b21a1e3d4
     restart: always
     ports:
       - 5601:5601

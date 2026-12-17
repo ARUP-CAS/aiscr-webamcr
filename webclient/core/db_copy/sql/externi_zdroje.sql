@@ -1,0 +1,22 @@
+SELECT
+    ez.ident_cely,
+    ez.doi,
+    ez.stav,
+    (SELECT ident_cely FROM heslar h WHERE h.id = ez.typ) as typ,
+    ez.rok_vydani_vzniku,
+    ez.nazev,
+    ez.sbornik_nazev,
+    ez.edice_rada,
+    ez.casopis_denik_nazev,
+    ez.casopis_rocnik,
+    ez.isbn,
+    ez.issn,
+    ez.misto,
+    ez.vydavatel,
+    ez.datum_rd,
+    ez.paginace_titulu,
+    ez.link,
+    (SELECT ident_cely FROM heslar h WHERE h.id = ez.typ_dokumentu) as typ_dokumentu,
+    ez.organizace,
+    ez.poznamka
+FROM externi_zdroj ez;
