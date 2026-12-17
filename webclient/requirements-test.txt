@@ -243,7 +243,7 @@ polib==1.2.0
     # via
     #   -r requirements.txt
     #   django-rosetta
-prometheus-client==0.26.0
+prometheus-client==0.27.0
     # via
     #   -r requirements.txt
     #   django-prometheus
@@ -269,7 +269,7 @@ pycryptodomex==3.24.2
     # via
     #   -r requirements.txt
     #   py7zr
-pyparsing==3.3.3
+pyparsing==3.3.4
     # via
     #   -r requirements.txt
     #   pyrtf3
