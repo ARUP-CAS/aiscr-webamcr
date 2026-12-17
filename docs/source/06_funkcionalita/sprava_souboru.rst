@@ -71,9 +71,10 @@ Oba příkazy mají volitelné přepínače ``--save-thumbs`` (vygenerovat náhl
 
 .. note::
 
-  Tato cesta obnovy nepoužívá zpracování fotografií PAS při nahrání: obnovený soubor se **neprochází odstraněním GPS**
-  ani kontrolou rozměru. U obnovených fotografií PAS je proto nutné spustit příkaz ``remove_gps_data`` (viz
-  :ref:`fotografie-pas-gps`).
+  Fotografie PAS (soubory samostatných nálezů) procházejí při obnově stejným zpracováním jako při nahrání: odstraní se
+  z nich GPS a kontroluje se rozměr (viz :ref:`fotografie-pas-gps`). Fotografii, kterou nelze bezpečně zpracovat nebo
+  která překračuje limit rozměru, příkaz neuloží; důvod je ve varování ``pas_image_rejected`` v logu a záznam zůstane
+  beze změny.
 
 
 .. _fotografie-pas-gps:
@@ -81,8 +82,9 @@ Oba příkazy mají volitelné přepínače ``--save-thumbs`` (vygenerovat náhl
 Fotografie PAS: GPS metadata a velikost
 ---------------------------------------
 
-Fotografie přiložené k samostatným nálezům (JPEG, PNG, TIFF, HEIC, HEIF) se při nahrání přes web a API a při importu
-dat před archivací zbavují GPS souřadnic (obnova ze skladiště tuto kontrolu neprovádí, viz výše). Úprava probíhá přímo v bajtech souboru (``core.gps_strip``) a obraz se **nedekóduje ani nepřekóduje**:
+Fotografie přiložené k samostatným nálezům (JPEG, PNG, TIFF, HEIC, HEIF) se při nahrání přes web a API, při importu
+dat i při obnově ze skladiště před archivací zbavují GPS souřadnic. Úprava probíhá přímo v bajtech souboru
+(``core.gps_strip``) a obraz se **nedekóduje ani nepřekóduje**:
 pixely, komprese, barevný profil, rozlišení i ostatní metadata zůstanou shodná s originálem a délka souboru se
 nemění. Odstraňuje se ukazatel na GPS IFD včetně jeho hodnot a XMP, které obsahuje GPS. Soubor bez GPS se archivuje
 beze změny.
