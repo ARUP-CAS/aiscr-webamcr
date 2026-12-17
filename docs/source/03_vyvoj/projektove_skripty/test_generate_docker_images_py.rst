@@ -27,6 +27,38 @@ Třídy
 
       Připnuté image v compose souboru se spárují se záznamem metadat podle názvu bez tagu.
 
+   .. py:method:: test_wrapped_image_value_is_read_whole()
+
+      Hodnota ``image:`` zalomená na další řádek se načte celá, ne jako prázdný název.
+
+   .. py:method:: test_unreadable_compose_file_is_skipped()
+
+      Neplatný YAML ani soubor mimo UTF-8 neshodí sběr verzí, ostatní soubory se načtou.
+
+   .. py:method:: test_compose_file_without_services_is_skipped()
+
+      Soubor bez mapování services se přeskočí s varováním a označí jako chyba.
+
+   .. py:method:: test_malformed_service_definition_is_skipped()
+
+      Služba bez mapování nebo s neplatnou hodnotou image se označí jako chyba.
+
+   .. py:method:: test_warning_components_are_single_line()
+
+      Znaky nového řádku v názvu služby nerozdělí varování do více řádků.
+
+   .. py:method:: test_parse_compose_versions_marks_read_error()
+
+      Chyba compose souboru označí běh generování závislostí jako neúspěšný.
+
+   .. py:method:: test_compose_read_error_exits_generation()
+
+      Nečitelný compose soubor ukončí generování závislostí nenulovým kódem.
+
+   .. py:method:: test_compose_read_error_detected_before_missing_metadata()
+
+      Chyba compose souboru se pozná i při chybějícím docker_images_meta.yaml.
+
 Zdrojový kód
 ------------
 

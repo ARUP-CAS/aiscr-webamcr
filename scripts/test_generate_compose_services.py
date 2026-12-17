@@ -220,6 +220,25 @@ class ComposeServicesTableTests(unittest.TestCase):
         self.write_inputs()
         self.assert_fails_naming("služba web je v jednom režimu definována")
 
+    def test_non_utf8_compose_file_fails_without_traceback(self):
+        """NeUTF-8 compose soubor se ohlásí jako problém a stránku nepřepíše."""
+        (self.root / "docker-compose.yml").write_bytes(
+            "services:\n  web:\n    image: web:1  # Žluťoučký\n".encode("iso-8859-2")
+        )
+        self.assert_fails_naming("docker-compose.yml nelze načíst")
+
+    def test_non_string_image_fails_without_traceback(self):
+        """Neplatná hodnota image se ohlásí jako problém a stránku nepřepíše."""
+        self.services["docker-compose.yml"]["web"] = {"image": ["redis"]}
+        self.write_inputs()
+        self.assert_fails_naming("služba web v docker-compose.yml má neplatnou hodnotu image")
+
+    def test_invalid_image_with_build_fails_without_traceback(self):
+        """Neplatná hodnota image selže i u služby s build."""
+        self.services["docker-compose.yml"]["web"] = {"build": ".", "image": "   "}
+        self.write_inputs()
+        self.assert_fails_naming("služba web v docker-compose.yml má neplatnou hodnotu image")
+
     def test_page_without_markers_fails(self):
         """Bez značek se blok nevloží na začátek stránky, generování selže."""
         self.write_page("Bez generovaného bloku.\n")
