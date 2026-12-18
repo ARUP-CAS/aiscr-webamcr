@@ -15,7 +15,9 @@ from unittest import mock
 
 import numpy as np
 from core.gps_strip import (
+    GpsStripBudgetError,
     GpsStripError,
+    _Context,
     _intervals_overlap,
     _merge_intervals,
     iter_boxes,
@@ -1288,7 +1290,9 @@ class OwnershipAndBudgetTests(SimpleTestCase):
         data = heif_like_nested(boxes=60)
         self.assertIsNotNone(image_dimensions(data))
         with mock.patch("core.gps_strip._MAX_WORK", 2):
-            self.assertIsNone(image_dimensions(data))
+            with self.assertRaises(GpsStripBudgetError):
+                image_dimensions(data)
+            self.assertTrue(exceeds_max_side(data))  # nedočtená hlavička selže zavřeně
 
     def test_tiff_subifd_of_ifd_type_counts_for_dimensions(self):
         """SubIFD typu IFD (13) se při zjišťování rozměru prochází stejně jako typ LONG."""
@@ -1754,3 +1758,104 @@ class ReviewRound8Tests(SimpleTestCase):
         with mock.patch("core.gps_strip._MAX_BOXES", 4):
             self.assertEqual(image_dimensions(heif), (30000, 100))
             self.assertTrue(exceeds_max_side(heif))
+
+
+def heif_with_ipco(*children):
+    """Složí HEIF, jehož ``ipco`` nese dané boxy.
+
+    :param children: Hotové boxy vložené do ``ipco``.
+    :return: Bajty HEIF.
+    """
+    ipco = box(b"ipco", b"".join(children))
+    return box(b"ftyp", b"heic\x00\x00\x00\x00mif1heic") + box(b"meta", b"\x00\x00\x00\x00" + box(b"iprp", ipco))
+
+
+def ispe_box(width, height):
+    """Složí box ``ispe`` s rozměry obrazové položky.
+
+    :param width: Šířka v pixelech.
+    :param height: Výška v pixelech.
+    :return: Bajty boxu.
+    """
+    return box(b"ispe", struct.pack(">BBBBII", 0, 0, 0, 0, width, height))
+
+
+class ReviewRound9Tests(SimpleTestCase):
+    """Regrese nálezů z dalšího kola review: duplicitní tagy pruhů, HEIF rozměry, kopie PNG a rozpočet rozsahů XMP."""
+
+    def test_duplicate_strip_tag_is_rejected(self):
+        """Druhý záznam tagu pruhů by přepsal první; GPS IFD uvnitř jeho dat by pak vynuloval obraz, proto se odmítne."""
+        gps_ifd = ifd_bytes([(1, 2, 2, 0x4E)])
+        entries = [(273, 4, 1, 100), (273, 4, 1, 200), (279, 4, 1, len(gps_ifd)), (0x8825, 4, 1, 100)]
+        data = bytearray(tiff_blob([ifd_bytes(entries)], extra=bytes(300)))
+        data[100 : 100 + len(gps_ifd)] = gps_ifd
+        with self.assertRaises(GpsStripError):
+            remove_gps_lossless(bytes(data))
+
+    def test_heif_structural_error_after_ispe_does_not_return_partial_size(self):
+        """Vadný box za ``ispe`` není vyčerpaný rozpočet: rozměr se nevrací a hlavička se považuje za nečitelnou."""
+        data = heif_with_ipco(ispe_box(300, 200), struct.pack(">I4s", 5000, b"free"))
+        self.assertIsNone(image_dimensions(data))
+        self.assertFalse(exceeds_max_side(data))
+
+    def test_heif_budget_exhausted_without_oversized_ispe_is_rejected_as_too_large(self):
+        """Bez prokázaného rozměru po vyčerpání rozpočtu boxů se hlavička HEIF nedá ověřit, a proto limit selže zavřeně."""
+        for children in (
+            [box(b"free", b"")] * 10 + [ispe_box(30000, 100)],
+            [ispe_box(100, 100)] * 10 + [ispe_box(30000, 100)],
+        ):
+            with self.subTest(children=len(children)):
+                data = heif_with_ipco(*children)
+                with mock.patch("core.gps_strip._MAX_BOXES", 4):
+                    self.assertTrue(exceeds_max_side(data))
+        small = heif_with_ipco(ispe_box(100, 100))
+        with mock.patch("core.gps_strip._MAX_BOXES", 4):
+            self.assertFalse(exceeds_max_side(small))
+
+    def test_oversized_png_text_chunk_is_rejected_before_copying(self):
+        """Čtený textový chunk delší než limit se odmítne dřív, než se jeho data zkopírují."""
+        payload = b"XML:com.adobe.xmp\x00" + bytes(300)
+        data = png_with_chunks(png_chunk(b"tEXt", payload))
+        self.assertEqual(remove_gps_lossless(data), (data, False))
+        with mock.patch("core.gps_strip._MAX_PNG_TEXT_BYTES", 16):
+            with mock.patch("core.gps_strip._png_text") as png_text:
+                with self.assertRaises(GpsStripError):
+                    remove_gps_lossless(data)
+        png_text.assert_not_called()
+
+    def test_xmp_search_in_long_range_uses_windows_and_finds_gps_on_window_edge(self):
+        """Dlouhý rozsah XMP se prohledává po oknech s překrytím, takže se nekopíruje celý a GPS na hranici okna se najde."""
+        needle = b"GPSLatitude"
+        window = 256
+        for offset in (0, window - 5, window - 1, window, 3 * window - 2):
+            with self.subTest(offset=offset):
+                buf = bytearray(b"-" * (4 * window))
+                buf[offset : offset + len(needle)] = needle
+                with mock.patch("core.gps_strip._XMP_SCAN_WINDOW", window):
+                    self.assertTrue(_Context(edit=False).xmp_has_gps_at(bytes(buf), 0, len(buf)))
+        with mock.patch("core.gps_strip._XMP_SCAN_WINDOW", window):
+            self.assertFalse(_Context(edit=False).xmp_has_gps_at(b"-" * (4 * window), 0, 4 * window))
+            self.assertFalse(_Context(edit=False).xmp_has_gps_at(b"", 0, 0))
+
+    def test_png_trailer_scan_does_not_copy_the_whole_trailer(self):
+        """Zbytek za IEND se kopíruje po oknech, takže špička paměti nenarůstá s délkou zbytku."""
+        data = plain_png() + b"-" * (3 * 1024 * 1024)
+        with mock.patch("core.gps_strip._XMP_SCAN_WINDOW", 256 * 1024):
+            tracemalloc.start()
+            try:
+                self.assertEqual(remove_gps_lossless(data), (data, False))
+                peak = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+        self.assertLess(peak, 2 * 1024 * 1024)
+
+    def test_each_distinct_xmp_range_costs_work_units(self):
+        """Drobné odlišné rozsahy XMP se počítají do rozpočtu práce, takže jich nelze uložit neomezeně mnoho."""
+        ctx = _Context(edit=False)
+        buf = b"x" * 64
+        with mock.patch("core.gps_strip._MAX_WORK", 8 * 3):
+            for begin in range(3):
+                ctx.xmp_has_gps_at(buf, begin, begin + 1)
+            ctx.xmp_has_gps_at(buf, 0, 1)  # stejný rozsah se bere z cache a nic nestojí
+            with self.assertRaises(GpsStripError):
+                ctx.xmp_has_gps_at(buf, 10, 11)

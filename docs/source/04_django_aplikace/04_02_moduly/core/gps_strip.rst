@@ -41,6 +41,11 @@ Třídy
    Soubor nelze spolehlivě zbavit GPS metadat, nebo jej nelze rozebrat.
 
 
+.. py:class:: GpsStripBudgetError
+
+   Rozbor souboru vyčerpal souhrnný rozpočet práce nebo počet boxů; soubor nemusí být poškozený.
+
+
 .. py:class:: _Context
 
    Stav jednoho průchodu souborem.
@@ -54,13 +59,16 @@ Třídy
 
    .. py:method:: xmp_has_gps_at()
 
-      Zjistí, zda XMP v rozsahu nese text GPS; každý odlišný rozsah se prohledá jednou a má rozpočet bajtů.
+      Zjistí, zda XMP v rozsahu nese text GPS; každý odlišný rozsah se prohledá jednou a má rozpočet.
+
+      Odlišný rozsah stojí pevný počet jednotek práce a jeho bajty se počítají do rozpočtu prohledaných bajtů.
+      Dlouhý rozsah se prohledává po oknech s překrytím, takže se nikdy nekopíruje celý.
 
       :param buf: Bajty souboru.
       :param begin: Začátek XMP.
       :param end: Konec XMP.
       :return: ``True``, pokud rozsah text GPS obsahuje.
-      :raises GpsStripError: Pokud souhrn prohledaných bajtů překročí rozpočet.
+      :raises GpsStripError: Pokud souhrn prohledaných bajtů nebo práce překročí rozpočet.
 
    .. py:method:: charge()
 
@@ -468,7 +476,7 @@ Funkce
 
    Dekodéry data za IEND ignorují, ale jiné nástroje je čtou. Pokud se zbytek nedá rozebrat po chuncích
    a obsahuje EXIF nebo text GPS, nelze o souboru prohlásit, že GPS neobsahuje. Prohledání se započítává do
-   rozpočtu práce a prohledaných bajtů XMP a zbytek se nekopíruje.
+   rozpočtu práce a prohledaných bajtů XMP; zbytek se kopíruje jen po oknech omezené velikosti.
 
    :param buf: Bajty souboru.
    :param begin: Začátek bajtů za posledním rozebraným chunkem.

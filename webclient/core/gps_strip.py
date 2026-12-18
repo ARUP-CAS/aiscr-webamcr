@@ -135,6 +135,12 @@ _PNG_TEXT_CHUNKS = (b"tEXt", b"zTXt", b"iTXt")
 _PNG_KEY_PROBE = 80
 #: Počet bajtů, jejichž prohledání se započítá jako jedna jednotka práce (``bytes.find`` přes zbytek souboru).
 _SCAN_BYTES_PER_UNIT = 16384
+#: Velikost okna, v němž se prohledává XMP; delší rozsah (např. zbytek za koncem PNG) se nekopíruje celý.
+_XMP_SCAN_WINDOW = 4 * 1024 * 1024
+#: Překrytí oken, aby text GPS na hranici nebyl přehlédnut (nejdelší jehla je v UTF-32 pod 32 bajtů).
+_XMP_SCAN_OVERLAP = 64
+#: Jednotky práce za každý odlišný rozsah XMP; drobné rozsahy by jinak obešly rozpočet prohledaných bajtů.
+_XMP_RANGE_WORK = 8
 #: Nejvyšší počet boxů jednoho kontejneru ISO BMFF, který ``iter_boxes`` vypíše.
 _MAX_BOXES = 100_000
 #: Nejvyšší velikost boxu ``ftyp`` (skutečný ``ftyp`` má desítky bajtů); větší se nepovažuje za HEIF.
@@ -143,6 +149,10 @@ _FTYP_MAX_SIZE = 1024
 
 class GpsStripError(ValueError):
     """Soubor nelze spolehlivě zbavit GPS metadat, nebo jej nelze rozebrat."""
+
+
+class GpsStripBudgetError(GpsStripError):
+    """Rozbor souboru vyčerpal souhrnný rozpočet práce nebo počet boxů; soubor nemusí být poškozený."""
 
 
 def _merge_intervals(intervals) -> tuple:
@@ -234,20 +244,27 @@ class _Context:
         self.gps_ifds = []
 
     def xmp_has_gps_at(self, buf, begin: int, end: int) -> bool:
-        """Zjistí, zda XMP v rozsahu nese text GPS; každý odlišný rozsah se prohledá jednou a má rozpočet bajtů.
+        """Zjistí, zda XMP v rozsahu nese text GPS; každý odlišný rozsah se prohledá jednou a má rozpočet.
+
+        Odlišný rozsah stojí pevný počet jednotek práce a jeho bajty se počítají do rozpočtu prohledaných bajtů.
+        Dlouhý rozsah se prohledává po oknech s překrytím, takže se nikdy nekopíruje celý.
 
         :param buf: Bajty souboru.
         :param begin: Začátek XMP.
         :param end: Konec XMP.
         :return: ``True``, pokud rozsah text GPS obsahuje.
-        :raises GpsStripError: Pokud souhrn prohledaných bajtů překročí rozpočet.
+        :raises GpsStripError: Pokud souhrn prohledaných bajtů nebo práce překročí rozpočet.
         """
         key = (begin, end)
         if key not in self.xmp_cache:
+            self.charge(_XMP_RANGE_WORK)
             self.xmp_scanned += end - begin
             if self.xmp_scanned > _MAX_XMP_SCAN_BYTES:
                 raise GpsStripError("XMP je dohromady příliš velké")
-            self.xmp_cache[key] = _xmp_has_gps(buf[begin:end])
+            self.xmp_cache[key] = any(
+                _xmp_has_gps(buf[start : min(end, start + _XMP_SCAN_WINDOW + _XMP_SCAN_OVERLAP)])
+                for start in range(begin, max(end, begin + 1), _XMP_SCAN_WINDOW)
+            )
         return self.xmp_cache[key]
 
     def charge(self, units: int = 1) -> None:
@@ -258,7 +275,7 @@ class _Context:
         """
         self.work += units
         if self.work > _MAX_WORK:
-            raise GpsStripError("Soubor vyžaduje příliš mnoho práce k rozboru")
+            raise GpsStripBudgetError("Soubor vyžaduje příliš mnoho práce k rozboru")
 
 
 class _Tiff:
@@ -587,6 +604,9 @@ class _Tiff:
                 thumb_length = self._inline_value(entry, type_id)
             self._claim_value(entry, type_id, n, value)
             if any(tag in pair for pair in _IMAGE_DATA_TAG_PAIRS):
+                if tag in image_tags:
+                    # Druhý záznam by přepsal první a jeho rozsah by se neuznal za data obrazu.
+                    raise GpsStripError("Opakovaný tag pruhů nebo dlaždic")
                 image_tags[tag] = (entry, type_id, n, value)
         self._claim_image_data(image_tags)
         next_at = base + 2 + 12 * count
@@ -1096,7 +1116,7 @@ def _trailer_may_carry_gps(buf, begin: int, ctx: _Context) -> bool:
 
     Dekodéry data za IEND ignorují, ale jiné nástroje je čtou. Pokud se zbytek nedá rozebrat po chuncích
     a obsahuje EXIF nebo text GPS, nelze o souboru prohlásit, že GPS neobsahuje. Prohledání se započítává do
-    rozpočtu práce a prohledaných bajtů XMP a zbytek se nekopíruje.
+    rozpočtu práce a prohledaných bajtů XMP; zbytek se kopíruje jen po oknech omezené velikosti.
 
     :param buf: Bajty souboru.
     :param begin: Začátek bajtů za posledním rozebraným chunkem.
@@ -1136,6 +1156,9 @@ def _process_png(buf, ctx: _Context) -> None:
         if chunk_type == b"eXIf":
             _Tiff(buf, data_start, data_end, ctx).process()
         elif chunk_type in _PNG_TEXT_CHUNKS and not _is_ignorable_png_text(buf, chunk_type, data_start, data_end):
+            if length > _MAX_PNG_TEXT_BYTES + _PNG_KEY_PROBE + 8:
+                # Čtený chunk delší než limit (i komprimovaný, deflate data nezmenšuje o víc než hlavičku) se nekopíruje.
+                raise GpsStripError("Textový chunk PNG je příliš velký")
             key, text = _png_text(chunk_type, bytes(buf[data_start:data_end]), ctx)
             if key == b"XML:com.adobe.xmp":
                 neutralize = _xmp_has_gps(text)
@@ -1173,7 +1196,7 @@ def iter_boxes(buf, start: int, end: int, ctx: "_Context | None" = None):
     while pos + 8 <= end:
         count += 1
         if count > _MAX_BOXES:
-            raise GpsStripError("Příliš mnoho boxů HEIF")
+            raise GpsStripBudgetError("Příliš mnoho boxů HEIF")
         if ctx is not None:
             ctx.charge(1)
         size, box_type = struct.unpack(">I4s", bytes(buf[pos : pos + 8]))

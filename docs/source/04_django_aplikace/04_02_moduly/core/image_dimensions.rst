@@ -43,6 +43,8 @@ Funkce
 
    :param data: Bajty souboru.
    :return: Dvojice ``(šířka, výška)``, nebo ``None``.
+   :raises GpsStripBudgetError: Pokud se vyčerpal rozpočet práce dřív, než se prokázalo překročení limitu strany.
+       Strukturální chyba (vadný box) rozměry nevrací: výsledkem je ``None`` stejně jako u poškozené hlavičky.
 
 .. py:function:: image_dimensions(data)
 
@@ -51,6 +53,7 @@ Funkce
    :param data: Obsah souboru (``bytes``, ``bytearray`` nebo ``memoryview``).
    :return: Dvojice ``(šířka, výška)`` v pixelech; ``None``, pokud formát není rozpoznán nebo hlavičku
        nelze přečíst (poškozený soubor, jiný typ souboru).
+   :raises GpsStripBudgetError: Pokud se u HEIF vyčerpal rozpočet práce, aniž by se rozměr dal určit.
 
 .. py:function:: exceeds_max_side(data, limit)
 
@@ -58,7 +61,8 @@ Funkce
 
    :param data: Obsah souboru.
    :param limit: Nejdelší povolená strana v pixelech.
-   :return: ``True`` jen při prokázaném překročení; u nerozpoznaného rozměru ``False``.
+   :return: ``True`` při prokázaném překročení a také tehdy, když hlavičku HEIF nelze v rozpočtu práce přečíst
+       (obrovský počet boxů); u jinak nerozpoznaného rozměru ``False``.
 
 .. py:function:: _jpeg_scan_count(data, limit)
 

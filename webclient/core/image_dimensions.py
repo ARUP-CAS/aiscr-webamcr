@@ -11,7 +11,15 @@ from core.gps_strip import _JPEG_MARKER_RE as _JPEG_MARKER_AFTER_FF
 from core.gps_strip import _JPEG_SOI as _JPEG_SIGNATURE
 from core.gps_strip import _MAX_SUB_IFDS as _MAX_TIFF_SUB_IFDS
 from core.gps_strip import _MAX_TOTAL_ENTRIES as _MAX_TIFF_TOTAL_ENTRIES
-from core.gps_strip import _PNG_SIGNATURE, MAX_IFDS, TAG_SUB_IFDS, GpsStripError, iter_boxes, new_budget
+from core.gps_strip import (
+    _PNG_SIGNATURE,
+    MAX_IFDS,
+    TAG_SUB_IFDS,
+    GpsStripBudgetError,
+    GpsStripError,
+    iter_boxes,
+    new_budget,
+)
 from PIL import Image, JpegImagePlugin
 
 #: Nejdelší povolená strana obrázku v pixelech u fotografií PAS (pravidlo pro uživatele).
@@ -132,6 +140,8 @@ def _heif_size(data):
 
     :param data: Bajty souboru.
     :return: Dvojice ``(šířka, výška)``, nebo ``None``.
+    :raises GpsStripBudgetError: Pokud se vyčerpal rozpočet práce dřív, než se prokázalo překročení limitu strany.
+        Strukturální chyba (vadný box) rozměry nevrací: výsledkem je ``None`` stejně jako u poškozené hlavičky.
     """
     sizes = []
     budget = new_budget()  # jeden rozpočet práce pro všechny úrovně vnoření
@@ -148,9 +158,10 @@ def _heif_size(data):
                     for leaf_type, leaf_begin, leaf_end in iter_boxes(data, prop_begin, prop_end, budget):
                         if leaf_type == b"ispe" and leaf_end - leaf_begin >= 12:
                             sizes.append(struct.unpack(">II", bytes(data[leaf_begin + 4 : leaf_begin + 12])))
-    except GpsStripError:
+    except GpsStripBudgetError:
         # Vyčerpaný rozpočet nesmí smazat už přečtený rozměr: ``ispe`` před ním může limit prokazatelně překračovat.
-        if not sizes:
+        # Pokud limit překračuje, je výsledek jasný; jinak se hlavička nedočetla a volající ji musí odmítnout.
+        if not any(max(size) > PAS_MAX_IMAGE_SIDE_PX for size in sizes):
             raise
     width = max((w for w, _ in sizes), default=0)
     height = max((h for _, h in sizes), default=0)
@@ -163,6 +174,7 @@ def image_dimensions(data):
     :param data: Obsah souboru (``bytes``, ``bytearray`` nebo ``memoryview``).
     :return: Dvojice ``(šířka, výška)`` v pixelech; ``None``, pokud formát není rozpoznán nebo hlavičku
         nelze přečíst (poškozený soubor, jiný typ souboru).
+    :raises GpsStripBudgetError: Pokud se u HEIF vyčerpal rozpočet práce, aniž by se rozměr dal určit.
     """
     try:
         head = bytes(data[:12])
@@ -174,6 +186,8 @@ def image_dimensions(data):
             return _tiff_size(data)
         if head[4:8] == b"ftyp":
             return _heif_size(data)
+    except GpsStripBudgetError:
+        raise
     except (struct.error, IndexError, GpsStripError):
         return None
     return None
@@ -184,9 +198,13 @@ def exceeds_max_side(data, limit=PAS_MAX_IMAGE_SIDE_PX):
 
     :param data: Obsah souboru.
     :param limit: Nejdelší povolená strana v pixelech.
-    :return: ``True`` jen při prokázaném překročení; u nerozpoznaného rozměru ``False``.
+    :return: ``True`` při prokázaném překročení a také tehdy, když hlavičku HEIF nelze v rozpočtu práce přečíst
+        (obrovský počet boxů); u jinak nerozpoznaného rozměru ``False``.
     """
-    size = image_dimensions(data)
+    try:
+        size = image_dimensions(data)
+    except GpsStripBudgetError:
+        return True
     return size is not None and max(size) > limit
 
 
