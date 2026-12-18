@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Dict, Iterable, Optional
 
 from django.contrib.gis.gdal import DataSource
+from heslar.ruian_sync.kotva_shp import PrvekShp
 from heslar.ruian_sync.provider import (
     RuianChangeEvent,
     RuianFullState,
@@ -63,6 +64,16 @@ _SHP_LAYERS = {
     "kraj": "VUSC_P",
     "okres": "OKRESY_P",
     "katastr": "KATUZE_P",
+}
+
+#: Názvy vrstev, které plný sync a ověření kotvy čtou – pro hlášky operátorovi.
+NAZVY_VRSTEV = tuple(_SHP_LAYERS.values())
+
+#: Atribut s kódem nadřazeného prvku v jednotlivých vrstvách – jediné místo,
+#: odkud ho čtou ``_load_okresy``, ``_load_katastry`` i ``prvky_shp``. Kraj nadřazený prvek nemá.
+_POLE_NADRAZENEHO = {
+    "okres": "VUSC_KOD",
+    "katastr": "OKRES_KOD",
 }
 
 #: Přípony souborů jedné SHP vrstvy, které se z archivu rozbalují.
@@ -396,7 +407,7 @@ class ShpUzszSource(RuianSource):
         for feat in self._iter_shp_features("okres"):
             kod = self._safe_int(feat.get("KOD"))
             nazev = (feat.get("NAZEV") or "").strip()
-            kraj_kod = self._safe_int(feat.get("VUSC_KOD"))
+            kraj_kod = self._safe_int(feat.get(_POLE_NADRAZENEHO["okres"]))
             if kod is None or not nazev:
                 continue
             hranice_wkt = self._geom_to_multipolygon_wkt(feat.geom)
@@ -437,7 +448,7 @@ class ShpUzszSource(RuianSource):
         for feat in self._iter_shp_features("katastr"):
             kod = self._safe_int(feat.get("KOD"))
             nazev = (feat.get("NAZEV") or "").strip()
-            okres_kod = self._safe_int(feat.get("OKRES_KOD"))
+            okres_kod = self._safe_int(feat.get(_POLE_NADRAZENEHO["katastr"]))
             if kod is None or not nazev:
                 continue
             hranice_wkt = self._geom_to_multipolygon_wkt(feat.geom)
@@ -461,6 +472,54 @@ class ShpUzszSource(RuianSource):
                 extra={"count": fallback_count},
             )
         return out
+
+    def prvky_shp(self, level: str, kody: Iterable[int]) -> Dict[int, PrvekShp]:
+        """
+        Vrátí stav vybraných prvků jedné úrovně ze SHP.
+
+        Slouží k ověření kotvy podle obsahu SHP
+        (:func:`heslar.ruian_sync.kotva_shp.urci_kotvu`), které potřebuje jen
+        prvky změněné v několika denních souborech. Vrstva se při prvním
+        volání pro úroveň projde jednou a zapamatuje se index ``kód → FID``
+        s názvem a nadřazeným kódem; geometrie se pak čte a převádí jen
+        u hledaných kódů. Index uvolní :meth:`uvolni_prvky_shp`. Nepotřebuje
+        ÚZSZ.
+
+        :param level: ``"kraj"`` / ``"okres"`` / ``"katastr"``.
+        :param kody: Kódy hledaných prvků.
+        :return: Kód → :class:`~heslar.ruian_sync.kotva_shp.PrvekShp`. Prvek,
+            který ve vrstvě je, ale jeho geometrii převést nejde, má
+            ``hranice_wkt=None``; kód, který ve vrstvě není, ve výsledku chybí.
+        """
+        indexy = self.__dict__.setdefault("_indexy_prvku", {})
+        if level not in indexy:
+            ds = DataSource(str(self._resolve_shp_layer(_SHP_LAYERS[level])))
+            pole_nadrazeneho = _POLE_NADRAZENEHO.get(level)
+            index = {}
+            for feat in ds[0]:
+                kod = self._safe_int(feat.get("KOD"))
+                if kod is None:
+                    continue
+                nadrazeny = self._safe_int(feat.get(pole_nadrazeneho)) if pole_nadrazeneho else None
+                index[kod] = (feat.fid, (feat.get("NAZEV") or "").strip(), nadrazeny)
+            indexy[level] = (ds, index)
+        ds, index = indexy[level]
+        vrstva = ds[0]
+        out: Dict[int, PrvekShp] = {}
+        for kod in kody:
+            if kod not in index:
+                continue
+            fid, nazev, nadrazeny = index[kod]
+            out[kod] = PrvekShp(
+                nazev=nazev,
+                nadrazeny_kod=nadrazeny,
+                hranice_wkt=self._geom_to_multipolygon_wkt(vrstva[fid].geom),
+            )
+        return out
+
+    def uvolni_prvky_shp(self) -> None:
+        """Zahodí indexy a otevřené vrstvy, které si vytvořil :meth:`prvky_shp`."""
+        self.__dict__.pop("_indexy_prvku", None)
 
     # ------------------------------------------------------------------
     # SHP – iterace
