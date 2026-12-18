@@ -2766,6 +2766,40 @@ class KotvaPodleObsahuShpTests(SimpleTestCase):
                 shp[1] = _ctverec_wkt(0, 0, 11)
                 self.assertEqual(self._urci(dny, shp, posledni_den=d(2026, 10, 10)).kotva, d(2026, 10, 6))
 
+    def test_zanik_prvku_v_shp_neprebije_drivejsi_zmenu(self):
+        """
+        Zánik katastru, který v SHP pořád je, nepřebije jeho dřívější změnu.
+
+        Denní sync katastr bez hranice ruší jen při dostatečném pokrytí sousedy
+        a zrušení blokované odkazy neprovede; když katastr ponechá, platí jeho
+        dřívější hranice. Kdyby zánik z 10. 10. dřívější změnu z 6. 10.
+        vyřadil, stal by se 6. 10. kotvou a jeho hranice by se ztratila.
+        Když katastr v SHP chybí, zrušení proběhlo a dřívější změna je přebitá.
+        """
+        d = datetime.date
+        for pozdejsi in (
+            _udalost_hranice(1, None),
+            RuianChangeEvent(level=LEVEL_KATASTR, event_type=EVENT_DELETE, kod=1),
+        ):
+            with self.subTest(pozdejsi=pozdejsi.event_type):
+                dny = {
+                    d(2026, 10, 10): [pozdejsi],
+                    d(2026, 10, 6): [
+                        _udalost_hranice(1, _ctverec_wkt(0, 0, 11)),
+                        _udalost_hranice(2, _ctverec_wkt(100, 0, 10)),
+                    ],
+                    d(2026, 10, 2): [_udalost_hranice(3, _ctverec_wkt(200, 0, 10))],
+                }
+                shp = {k: _ctverec_wkt(100 * (k - 1), 0, 10) for k in (1, 2, 3)}
+
+                urceni = self._urci(dny, shp, posledni_den=d(2026, 10, 10))
+                self.assertEqual(urceni.kotva, d(2026, 10, 2))
+                self.assertEqual(urceni.dny[4].chybi, [(LEVEL_KATASTR, 1)])
+
+                # Katastr v SHP není: zrušení proběhlo, 6. 10. dokládá katastr 2.
+                del shp[1]
+                self.assertEqual(self._urci(dny, shp, posledni_den=d(2026, 10, 10)).kotva, d(2026, 10, 6))
+
     def test_odmitnuta_hranice_blokuje_den(self):
         """Odmítnutou hranici ověřit nejde – denní sync ponechá starou, SHP může mít novou."""
         den = datetime.date(2026, 11, 4)

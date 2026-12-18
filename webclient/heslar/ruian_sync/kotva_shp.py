@@ -22,8 +22,9 @@ Postup (:func:`urci_kotvu`) prohlédne **celé okno** dní od posledního zpět:
 
 * u každého dne se posuzují jen prvky, které se v pozdějších dnech už
   neměnily – jejich stav v SHP určuje nejpozdější změna, ne tahle. Pozdější
-  změna, kterou denní sync nepoužije (odmítnutá nebo nečitelná hranice),
-  dřívější nepřebije (:func:`_sync_ji_pouzije`);
+  změna, kterou denní sync jistě nepoužije (odmítnutá nebo nečitelná
+  hranice, zánik prvku, který v SHP pořád je), dřívější nepřebije
+  (:func:`_sync_ji_pouzije`);
 * každá změna se posoudí (:func:`_posud_zmenu`) jako **obsažená**,
   **chybějící** nebo **neprůkazná**. Nová hranice katastru je obsažená, když
   SHP má shodnou hranici (:func:`hranice_se_shoduji`), název i okres.
@@ -296,16 +297,21 @@ def _posledni_zmeny(udalosti: Iterable[RuianChangeEvent]) -> Dict[Tuple[str, int
     return zmeny
 
 
-def _sync_ji_pouzije(zmena: _Zmena) -> bool:
+def _sync_ji_pouzije(zmena: _Zmena, v_shp: bool) -> bool:
     """
-    Zda denní sync změnu použije, a přebije tak dřívější změny téhož prvku.
+    Zda denní sync změnu jistě použije, a přebije tak dřívější změny téhož prvku.
 
     :param zmena: Změna ze změnového souboru.
+    :param v_shp: Zda prvek v SHP je.
     :return: ``False`` pro neověřitelnou změnu (odmítnutá hranice katastru)
         a pro hranici, kterou GEOS nepřečte – denní sync u obou ponechá
-        dosavadní hranici (``syncer._upsert_katastr``); jinak ``True``.
+        dosavadní hranici (``syncer._upsert_katastr``). ``False`` i pro zánik
+        prvku, který v SHP pořád je: denní sync katastr bez hranice ruší jen
+        při dostatečném pokrytí sousedy a zrušení blokované odkazy neprovede
+        (``syncer._vyhodnot_katastry_bez_hranice``, ``syncer._delete_katastr``),
+        takže stav prvku může určovat dřívější změna. Jinak ``True``.
     """
-    if zmena.druh == _NEOVERITELNA:
+    if zmena.druh == _NEOVERITELNA or (zmena.druh == _ZANIK and v_shp):
         return False
     if zmena.druh == _HRANICE:
         try:
@@ -376,10 +382,6 @@ def urci_kotvu(
             continue
         zmeny = _posledni_zmeny(udalosti)
         posuzovane = {klic: z for klic, z in zmeny.items() if klic not in zmenene_pozdeji}
-        # Dřívější změnu prvku přebije jen pozdější změna, kterou denní sync
-        # opravdu použije. Odmítnutou nebo pro GEOS nečitelnou hranici ponechá
-        # denní sync starou – rozhoduje pak dřívější změna a musí se posoudit.
-        zmenene_pozdeji.update(klic for klic, z in zmeny.items() if _sync_ji_pouzije(z))
         vysledek = VysledekDne(den=den)
         for level in _UROVNE:
             kody = sorted(kod for (lvl, kod) in posuzovane if lvl == level)
@@ -387,6 +389,10 @@ def urci_kotvu(
                 continue
             shp = prvky_shp(level, kody)
             for kod in kody:
+                # Dřívější změnu prvku přebije jen pozdější změna, kterou denní
+                # sync jistě použije – jinak rozhoduje dřívější a musí se posoudit.
+                if _sync_ji_pouzije(posuzovane[(level, kod)], kod in shp):
+                    zmenene_pozdeji.add((level, kod))
                 posudek = _posud_zmenu(posuzovane[(level, kod)], shp.get(kod))
                 if posudek == _OBSAZENA:
                     vysledek.obsazeno += 1
