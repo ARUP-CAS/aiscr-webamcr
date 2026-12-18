@@ -1392,15 +1392,18 @@ class ZaznamSNactenymTvurcem:
     ``ident_cely``) předává záznamu.
     """
 
-    def __init__(self, zaznam, tvurce):
+    def __init__(self, zaznam, tvurce, organizace_tvurce=True):
         """
         Vytvoří obal.
 
         :param zaznam: Záznam, podle kterého se oprávnění vyhodnocuje (výsledek ``get_permission_object()``).
         :param tvurce: Uživatel, který záznam založil (s načtenou organizací), nebo ``None``.
+        :param organizace_tvurce: ``True``, pokud je organizací záznamu organizace tvůrce (dokumenty); jinak se
+            ``get_create_org()`` předá záznamu (samostatný nález vrací organizaci projektu a předanou organizaci).
         """
         self._zaznam = zaznam
         self._tvurce = tvurce
+        self._organizace_tvurce = organizace_tvurce
 
     def __getattr__(self, name):
         """
@@ -1430,10 +1433,13 @@ class ZaznamSNactenymTvurcem:
 
     def get_create_org(self):
         """
-        Vrátí organizaci uživatele, který záznam založil.
+        Vrátí organizace, podle kterých se posuzuje vlastnictví záznamu.
 
-        :return: N-tice s organizací tvůrce, nebo prázdná n-tice, pokud není znám.
+        :return: N-tice s organizací tvůrce (dokument), nebo organizace podle záznamu (samostatný nález);
+            prázdná n-tice, pokud tvůrce není znám.
         """
+        if not self._organizace_tvurce:
+            return self._zaznam.get_create_org()
         return (self._tvurce.organizace,) if self._tvurce else ()
 
 
@@ -1492,7 +1498,9 @@ def velky_nahled_pristupny_v_kontextu(kontext, typ_vazby, user, record):
         return False
     objekt = record.get_permission_object()
     if kontext["tvurci"] is not None:
-        objekt = ZaznamSNactenymTvurcem(objekt, kontext["tvurci"].get(record.historie_id))
+        objekt = ZaznamSNactenymTvurcem(
+            objekt, kontext["tvurci"].get(record.historie_id), organizace_tvurce=typ_vazby != "pas"
+        )
     return check_nahled_permissions(
         typ_vazby,
         True,
@@ -1502,6 +1510,26 @@ def velky_nahled_pristupny_v_kontextu(kontext, typ_vazby, user, record):
         pravidla=kontext["pravidla"],
         perm_skips=kontext["skips"],
     )
+
+
+def oznac_velky_nahled(user, dokumenty):
+    """
+    Označí dokumenty atributem ``velky_nahled_pristupny`` podle oprávnění uživatele k velkému náhledu.
+
+    Podklady se načtou hromadně zvlášť pro běžné dokumenty a modely 3D, takže počet dotazů nezávisí na
+    počtu dokumentů. Atribut používá šablona řádku tabulky dokumentů.
+
+    :param user: Uživatel, pro kterého se oprávnění vyhodnocují.
+    :param dokumenty: Dokumenty (iterovatelné, projdou se jednou).
+    :return: Seznam označených dokumentů ve stejném pořadí.
+    """
+    dokumenty = list(dokumenty)
+    for typ_vazby in ("dokument", "model3d"):
+        skupina = [d for d in dokumenty if d.je_model_3d == (typ_vazby == "model3d")]
+        kontext = nahled_kontext(typ_vazby, user, skupina)
+        for dokument in skupina:
+            dokument.velky_nahled_pristupny = velky_nahled_pristupny_v_kontextu(kontext, typ_vazby, user, dokument)
+    return dokumenty
 
 
 def velky_nahled_pristupny(table, typ_vazby, record):

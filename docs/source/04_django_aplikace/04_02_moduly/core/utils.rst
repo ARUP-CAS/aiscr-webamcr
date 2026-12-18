@@ -77,6 +77,8 @@ Třídy
 
       :param zaznam: Záznam, podle kterého se oprávnění vyhodnocuje (výsledek ``get_permission_object()``).
       :param tvurce: Uživatel, který záznam založil (s načtenou organizací), nebo ``None``.
+      :param organizace_tvurce: ``True``, pokud je organizací záznamu organizace tvůrce (dokumenty); jinak se
+          ``get_create_org()`` předá záznamu (samostatný nález vrací organizaci projektu a předanou organizaci).
 
    .. py:method:: __getattr__()
 
@@ -99,9 +101,10 @@ Třídy
 
    .. py:method:: get_create_org()
 
-      Vrátí organizaci uživatele, který záznam založil.
+      Vrátí organizace, podle kterých se posuzuje vlastnictví záznamu.
 
-      :return: N-tice s organizací tvůrce, nebo prázdná n-tice, pokud není znám.
+      :return: N-tice s organizací tvůrce (dokument), nebo organizace podle záznamu (samostatný nález);
+          prázdná n-tice, pokud tvůrce není znám.
 
 
 .. py:class:: SearchTable
@@ -642,6 +645,17 @@ Funkce
    :param user: Uživatel, pro kterého se oprávnění vyhodnocuje.
    :param record: Záznam (má ``ident_cely``, ``historie_id`` a ``get_permission_object()``).
    :return: ``True``, pokud uživatel smí velký náhled zobrazit.
+
+.. py:function:: oznac_velky_nahled(user, dokumenty)
+
+   Označí dokumenty atributem ``velky_nahled_pristupny`` podle oprávnění uživatele k velkému náhledu.
+
+   Podklady se načtou hromadně zvlášť pro běžné dokumenty a modely 3D, takže počet dotazů nezávisí na
+   počtu dokumentů. Atribut používá šablona řádku tabulky dokumentů.
+
+   :param user: Uživatel, pro kterého se oprávnění vyhodnocují.
+   :param dokumenty: Dokumenty (iterovatelné, projdou se jednou).
+   :return: Seznam označených dokumentů ve stejném pořadí.
 
 .. py:function:: velky_nahled_pristupny(table, typ_vazby, record)
 

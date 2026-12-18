@@ -927,6 +927,7 @@ class SamostatnyNalezListView(SearchListView, PasPermissionFilterMixin):
             qs.select_related(
                 "nalezce",
                 "predano_organizace",
+                "projekt__organizace",
                 "katastr",
                 "katastr__okres__kraj",
                 "soubory",
@@ -1772,7 +1773,15 @@ class ProjektPasTableView(LoginRequiredMixin, View):
         """
         projekt = Projekt.objects.get(ident_cely=ident_cely)
         qs = (
-            projekt.samostatne_nalezy.select_related("obdobi", "druh_nalezu", "specifikace", "nalezce", "katastr")
+            projekt.samostatne_nalezy.select_related(
+                "obdobi",
+                "druh_nalezu",
+                "specifikace",
+                "nalezce",
+                "katastr",
+                "projekt__organizace",
+                "predano_organizace",
+            )
             .all()
             .order_by("ident_cely")
         )

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from core.models import NAHLED_MALY_ROUTE, NAHLED_VELKY_ROUTE, check_nahled_permissions
-from core.utils import ZaznamSNactenymTvurcem, render_nahled_html, velky_nahled_pristupny
+from core.utils import ZaznamSNactenymTvurcem, oznac_velky_nahled, render_nahled_html, velky_nahled_pristupny
 from django.test import SimpleTestCase
 
 
@@ -147,6 +147,20 @@ class VelkyNahledPristupnyTest(SimpleTestCase):
         self.assertFalse(velky_nahled_pristupny(tabulka, "dokument", _zaznam(1)))
 
 
+class OznacVelkyNahledTest(SimpleTestCase):
+    """Ověřuje hromadné označení dokumentů atributem ``velky_nahled_pristupny``."""
+
+    def test_oznaci_dokumenty_a_modely_3d_zvlast(self):
+        """Dokumenty a modely 3D se vyhodnocují každé podle své trasy; podklady se načtou jednou pro skupinu."""
+        dokument, model = _zaznam(1), _zaznam(2)
+        dokument.je_model_3d, model.je_model_3d = False, True
+        with mock.patch("core.models.Permissions.objects.filter", return_value=[_pravidlo_bez_omezeni()]) as flt:
+            vysledek = oznac_velky_nahled(_user(), [dokument, model])
+        self.assertEqual(vysledek, [dokument, model])
+        self.assertTrue(dokument.velky_nahled_pristupny and model.velky_nahled_pristupny)
+        self.assertEqual(flt.call_count, 2)
+
+
 class ZaznamSNactenymTvurcemTest(SimpleTestCase):
     """Ověřuje obal záznamu, který vrací tvůrce a přístupnost bez dotazů."""
 
@@ -156,6 +170,13 @@ class ZaznamSNactenymTvurcemTest(SimpleTestCase):
         obal = ZaznamSNactenymTvurcem(_zaznam(1), tvurce)
         self.assertEqual(obal.get_create_user(), (tvurce,))
         self.assertEqual(obal.get_create_org(), (tvurce.organizace,))
+
+    def test_organizace_samostatneho_nalezu(self):
+        """U samostatného nálezu se organizace berou ze záznamu (projekt, předaná organizace), ne od tvůrce."""
+        zaznam = _zaznam(1)
+        zaznam.get_create_org.return_value = ("organizace projektu",)
+        obal = ZaznamSNactenymTvurcem(zaznam, mock.Mock(), organizace_tvurce=False)
+        self.assertEqual(obal.get_create_org(), ("organizace projektu",))
 
     def test_neznamy_tvurce(self):
         """Bez známého tvůrce jsou n-tice prázdné, stejně jako u záznamu bez historie."""

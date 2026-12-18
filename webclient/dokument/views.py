@@ -56,7 +56,7 @@ from core.models import Permissions as p
 from core.models import Soubor, check_nahled_permissions, check_permissions, soubor_nazev_razeni_klic
 from core.repository_connector import FedoraError, FedoraRepositoryConnector, FedoraTransaction
 from core.translation import format_message
-from core.utils import TwoQueryPaginator, get_3d_from_envelope, hodnota_pro_log
+from core.utils import TwoQueryPaginator, get_3d_from_envelope, hodnota_pro_log, oznac_velky_nahled
 from core.views import PermissionFilterMixin, SearchListView, check_stav_changed
 from dal import autocomplete
 from django.conf import settings
@@ -2950,7 +2950,8 @@ def get_dokument_table_row(request):
 
         :return: Vrací výsledek volání ``HttpResponse()``.
     """
-    context = {"d": Dokument.objects.get(id=request.GET.get("id", "")), "prefix": "modaldoc", "user": request.user}
+    dokument = oznac_velky_nahled(request.user, [Dokument.objects.get(id=request.GET.get("id", ""))])[0]
+    context = {"d": dokument, "prefix": "modaldoc", "user": request.user}
     return HttpResponse(render_to_string("dokument/dokument_table_row.html", context))
 
 
@@ -2979,6 +2980,7 @@ def get_dokument_table_row_vratit(request):
     form = VratitFormDokument(
         initial={"old_stav": dokument.stav, "ident_cely": dokument.ident_cely}, prefix=f"form-{index}"
     )
+    dokument = oznac_velky_nahled(request.user, [dokument])[0]
     context = {
         "vratit": True,
         "d": dokument,
@@ -3267,7 +3269,7 @@ class DokumentyAzTableView(LoginRequiredMixin, View):
             zaznam = get_object_or_404(Projekt, ident_cely=ident_cely)
             dokument_odpojit = check_permissions(p.actionChoices.projekt_dok_odpojit, request.user, zaznam.ident_cely)
         context = {
-            "dokumenty": qs,
+            "dokumenty": oznac_velky_nahled(request.user, qs),
             "show": {"dokument_odpojit": dokument_odpojit},
             "zaznam": zaznam,
             "type": typ_vazby,

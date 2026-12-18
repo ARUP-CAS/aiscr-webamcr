@@ -6,7 +6,6 @@ Testy nepotřebují databázi; dokument je nahrazen jednoduchým objektem.
 """
 
 from types import SimpleNamespace
-from unittest import mock
 
 from core.models import Soubor
 from django.template.loader import render_to_string
@@ -29,10 +28,9 @@ class DokumentTableRowTest(SimpleTestCase):
     """Ověřuje ``typ_vazby`` v odkazech náhledu a odkaz na detail podle typu dokumentu."""
 
     def _render(self, je_model_3d, velky_pristupny=True):
-        with mock.patch("core.models.check_nahled_permissions", return_value=velky_pristupny):
-            return render_to_string(
-                "dokument/dokument_table_row.html", {"d": _dokument(je_model_3d), "prefix": "x", "user": object()}
-            )
+        dokument = _dokument(je_model_3d)
+        dokument.velky_nahled_pristupny = velky_pristupny
+        return render_to_string("dokument/dokument_table_row.html", {"d": dokument, "prefix": "x", "user": object()})
 
     def test_bezny_dokument(self):
         """Běžný dokument má náhledy s ``dokument`` a odkaz na běžný detail."""

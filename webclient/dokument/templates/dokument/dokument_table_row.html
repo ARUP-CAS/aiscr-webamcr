@@ -4,8 +4,7 @@
 <tr id="{{prefix}}{{d.id}}">
   <td>
   {% if d.thumbnail_image %}
-      {% nahled_velky_pristupny user typ_vazby d.ident_cely as velky_pristupny %}
-      {% if velky_pristupny %}
+      {% if d.velky_nahled_pristupny %}
       <img src="{% soubor_nahled_url d.thumbnail_image_file typ_vazby d.ident_cely %}" class="image-nahled" data-bs-toggle="modal" data-bs-target="#soubor-modal" data-fullsrc="{% url 'core:download_thumbnail_large' typ_vazby d.ident_cely d.thumbnail_image %}" loading="lazy" style="opacity:0" onload="this.style.opacity=100">
       {% else %}
       <span class="app-nahled-wrap" title="{% trans 'core.nahled.nepristupny.tooltip' %}">
