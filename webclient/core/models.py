@@ -9,11 +9,13 @@ from enum import Enum
 from typing import Optional, Union
 
 import magic
-import piexif
 import py7zr
 import rarfile
 from core.constants import ROLE_ARCHEOLOG_ID, ROLE_ARCHIVAR_ID, ROLE_BADATEL_ID
 from core.distribution_names import IMPLICIT_DISTRIBUTION_NAMES, ORIGINAL_DISTRIBUTION_NAME
+from core.exceptions import GpsDataRemovalError, PasImageTooLargeError
+from core.gps_strip import GpsStripError, remove_gps_lossless
+from core.image_dimensions import PAS_MAX_IMAGE_SIDE_PX, exceeds_max_side
 from django.conf import settings
 from django.contrib.auth.models import Group
 from django.core.cache import cache
@@ -720,78 +722,52 @@ class Soubor(ExportModelOperationsMixin("soubor"), models.Model):
     @classmethod
     def remove_gps_data(cls, bytes_io: io.BytesIO) -> io.BytesIO:
         """
-        Odstraní GPS metadata z fotografie uložené v paměti.
+        Odstraní GPS metadata z fotografie uložené v paměti beze ztráty obrazových dat.
 
-        Funkce načte EXIF data z obrázku, odstraní GPS informace a pokusí se
-        znovu uložit EXIF. Pokud narazí na nevalidní nebo nekompatibilní EXIF
-        tagy (např. UserComment, MakerNote apod.), automaticky je odstraní,
-        aby bylo možné obrázek úspěšně uložit.
+        Úprava probíhá přímo v bajtech souboru (:func:`core.gps_strip.remove_gps_lossless`), obraz se
+        nedekóduje ani nepřekóduje, takže pixely, komprese, barevný profil i ostatní metadata zůstanou
+        stejná a délka souboru se nezmění. Podporuje JPEG, PNG, TIFF a HEIF/HEIC/AVIF.
 
-        V případě jakékoli chyby vrací původní vstupní soubor beze změny.
+        Soubor bez GPS se vrací beze změny (stejný objekt). Soubor, který nelze spolehlivě rozebrat
+        nebo u něhož nelze prokázat, že GPS neobsahuje, se nikdy nevrací; místo toho se vyvolá výjimka.
 
         :param bytes_io: Obsah souboru připravený ke kontrole antivirem.
-        :return: Vrací výsledek operace odstranění.
+        :return: Stejný objekt, pokud GPS nenese, jinak nový ``BytesIO`` s upraveným obsahem.
+        :raises GpsDataRemovalError: Pokud soubor nelze rozebrat nebo po úpravě GPS obsahuje.
         """
+        data = bytes_io.getvalue()
         try:
-            img = Image.open(bytes_io)
-            exif_data = img.info.get("exif")
-            if exif_data:
-                exif_dict = piexif.load(exif_data)
-            else:
-                bytes_io.seek(0)
-                return bytes_io
-        except Exception as err:
-            logger.error("core.models.Soubor.remove_gps_data.cannot_open_file", extra={"error": err})
-            bytes_io.seek(0)
-            return bytes_io
-        # Odstranění GPS dat, pokud existují
-        if "GPS" in exif_dict and exif_dict["GPS"] != {}:
-            del exif_dict["GPS"]
-        else:
+            result, changed = remove_gps_lossless(data)
+        except GpsStripError as err:
+            logger.error("core.models.Soubor.remove_gps_data.failed", extra={"error": err})
+            raise GpsDataRemovalError(str(err)) from err
+        if not changed:
             logger.debug("core.models.Soubor.remove_gps_data.no_GPS_data")
             bytes_io.seek(0)
             return bytes_io
-        if 41729 in exif_dict["Exif"] and isinstance(exif_dict["Exif"][41729], int):
-            exif_dict["Exif"][41729] = str(exif_dict["Exif"][41729]).encode("utf-8")
-        MAX_FIX_ATTEMPTS = 10
-        for attempt in range(MAX_FIX_ATTEMPTS):
-            try:
-                new_exif_bytes = piexif.dump(exif_dict)
-                break
-            except ValueError as err:
-                msg = str(err)
-                # hledáme "37890 in Exif IFD"
-                match = re.search(r"(\d+)\s+in\s+(\w+)\s+IFD", msg)
-                if not match:
-                    logger.error(
-                        "core.models.Soubor.remove_gps_data.unhandled_exif_error",
-                        extra={"error": msg},
-                    )
-                    bytes_io.seek(0)
-                    return bytes_io
-                tag = int(match.group(1))
-                ifd = match.group(2)
-                logger.info(
-                    "core.models.Soubor.remove_gps_data.removing_broken_exif_tag",
-                    extra={"tag": tag, "ifd": ifd},
-                )
-                # odstranění problémového tagu
-                exif_dict.get(ifd, {}).pop(tag, None)
-        else:
-            # nepodařilo se opravit ani po několika pokusech
-            logger.error("core.models.Soubor.remove_gps_data.exif_cleanup_failed")
-            bytes_io.seek(0)
-            return bytes_io
-        try:
-            output_io = io.BytesIO()
-            img.save(output_io, format=img.format, exif=new_exif_bytes)
-            output_io.seek(0)
-            logger.debug("core.models.Soubor.remove_gps_data.GPS_data_removed")
-            return output_io
-        except Exception as err:
-            logger.error("core.models.Soubor.remove_gps_data.cannot_save_file", extra={"error": err})
-            bytes_io.seek(0)
-            return bytes_io
+        logger.debug("core.models.Soubor.remove_gps_data.GPS_data_removed")
+        return io.BytesIO(result)
+
+    @classmethod
+    def process_pas_photo(cls, bytes_io: io.BytesIO) -> io.BytesIO:
+        """
+        Zkontroluje a upraví fotografii PAS před archivací: odmítne příliš velký obraz a odstraní GPS.
+
+        Obraz se nedekóduje; rozměr se čte z hlavičky souboru a GPS se odstraňuje bezeztrátově
+        (:meth:`remove_gps_data`).
+
+        :param bytes_io: Obsah fotografie.
+        :return: Obsah bez GPS (stejný objekt, pokud GPS nenesl).
+        :raises PasImageTooLargeError: Pokud má některá strana obrázku více než ``PAS_MAX_IMAGE_SIDE_PX`` pixelů.
+        :raises GpsDataRemovalError: Pokud soubor nelze bezpečně zbavit GPS.
+        """
+        bytes_io.seek(0)
+        # ``getvalue()`` u ``BytesIO`` vytvořeného z ``bytes`` obsah nekopíruje; ``getbuffer()`` by ho „odsdílelo“.
+        too_large = exceeds_max_side(bytes_io.getvalue())
+        if too_large:
+            logger.info("core.models.Soubor.process_pas_photo.too_large", extra={"limit": PAS_MAX_IMAGE_SIDE_PX})
+            raise PasImageTooLargeError(f"Maximální povolená strana obrázku je {PAS_MAX_IMAGE_SIDE_PX} px")
+        return cls.remove_gps_data(bytes_io)
 
     # Povolené MIME typy podle typu uploadu — odpovídá whitelistu v `static/js/dz.js`.
     PAS_ACCEPTED_MIMES = frozenset(

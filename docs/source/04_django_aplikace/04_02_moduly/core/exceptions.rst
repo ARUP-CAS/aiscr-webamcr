@@ -141,3 +141,21 @@ Třídy
 
       :param message: Textová zpráva popisující důvod výjimky.
 
+
+.. py:class:: PasImageRejectedError
+
+   Fotografii PAS nelze přijmout; nesmí se archivovat.
+
+   Potomci určují klíč zprávy pro uživatele (``message_id``), klíč stavové zprávy importu dat
+   (``import_status_id``) a HTTP status odpovědi (``http_status``).
+
+
+.. py:class:: GpsDataRemovalError
+
+   Fotografii nelze bezpečně zbavit GPS metadat a nesmí se archivovat.
+
+
+.. py:class:: PasImageTooLargeError
+
+   Fotografie PAS má některou stranu delší než povolený limit (:data:`core.image_dimensions.PAS_MAX_IMAGE_SIDE_PX`).
+

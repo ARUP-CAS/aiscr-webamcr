@@ -19,11 +19,12 @@ from core.distribution_names import (
     is_reserved_distribution_name,
     normalize_distribution_name,
 )
+from core.image_dimensions import open_for_thumbnail
 from core.log_middleware import LogMiddleware
 from core.utils import get_mime_type
 from django.conf import settings
 from pdf2image import convert_from_bytes
-from PIL import Image, ImageOps
+from PIL import ImageOps
 from requests.adapters import HTTPAdapter
 from requests.auth import HTTPBasicAuth
 from xml_generator.generator import DocumentGenerator
@@ -416,7 +417,10 @@ class FedoraRepositoryConnector:
             self.user = LogMiddleware.get_user_id()
         logger.debug(
             "core_repository_connector.__init__.end",
-            extra={"transaction": self.transaction_uid, "ident_cely": record.ident_cely},
+            extra={
+                "transaction": self.transaction_uid,
+                "ident_cely": record.ident_cely,
+            },
         )
 
     @property
@@ -570,12 +574,18 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
             return f"{base_url}/record/{ident_cely}"
         elif request_type in (FedoraRequestType.CREATE_LINK,):
             return f"{base_url}/model/{self._get_model_name()}/member"
-        elif request_type in (FedoraRequestType.GET_LINK, FedoraRequestType.DELETE_LINK_CONTAINER):
+        elif request_type in (
+            FedoraRequestType.GET_LINK,
+            FedoraRequestType.DELETE_LINK_CONTAINER,
+        ):
             return (
                 f"{base_url}/model/{self._get_model_name()}/member/"
                 f"{ident_cely if ident_cely else self.record.ident_cely}"
             )
-        elif request_type in (FedoraRequestType.UPDATE_METADATA, FedoraRequestType.GET_METADATA):
+        elif request_type in (
+            FedoraRequestType.UPDATE_METADATA,
+            FedoraRequestType.GET_METADATA,
+        ):
             return f"{base_url}/record/{self.record.ident_cely}/metadata"
         elif request_type == FedoraRequestType.METADATA_UPDATE_RDF_DATA:
             return f"{base_url}/record/{self.record.ident_cely}/metadata/fcr:metadata"
@@ -588,7 +598,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         elif request_type == FedoraRequestType.GET_BINARY_FILE_CONTENT_HISTORIE:
             ident_cely = ident_cely if ident_cely else self.record.ident_cely
             return f"{base_url}/record/{ident_cely}/file/{uuid}/orig/fcr:versions"
-        elif request_type in (FedoraRequestType.GET_BINARY_FILE_CONTAINER, FedoraRequestType.CREATE_BINARY_FILE):
+        elif request_type in (
+            FedoraRequestType.GET_BINARY_FILE_CONTAINER,
+            FedoraRequestType.CREATE_BINARY_FILE,
+        ):
             return f"{base_url}/record/{self.record.ident_cely}/file"
         elif request_type in (
             FedoraRequestType.CREATE_BINARY_FILE_CONTENT,
@@ -599,7 +612,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         ):
             ident_cely = ident_cely if ident_cely else self.record.ident_cely
             return f"{base_url}/record/{ident_cely}/file/{uuid}"
-        elif request_type in (FedoraRequestType.GET_BINARY_FILE_CONTENT, FedoraRequestType.UPDATE_BINARY_FILE_CONTENT):
+        elif request_type in (
+            FedoraRequestType.GET_BINARY_FILE_CONTENT,
+            FedoraRequestType.UPDATE_BINARY_FILE_CONTENT,
+        ):
             ident_cely = ident_cely if ident_cely else self.record.ident_cely
             return f"{base_url}/record/{ident_cely}/file/{uuid}/orig"
         elif request_type == FedoraRequestType.FILE_CONTENT_UPDATE_RDF_DATA:
@@ -662,7 +678,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
                 return f"{base_url}/record/{ident_cely}"
             else:
                 return f"{base_url}/record/{self.record.ident_cely}"
-        elif request_type in (FedoraRequestType.GET_DELETED_LINK, FedoraRequestType.CONNECT_DELETED_RECORD_3):
+        elif request_type in (
+            FedoraRequestType.GET_DELETED_LINK,
+            FedoraRequestType.CONNECT_DELETED_RECORD_3,
+        ):
             if ident_cely:
                 return f"{base_url}/model/deleted/member/{ident_cely}"
             else:
@@ -672,7 +691,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
                 return f"{base_url}/model/deleted/member/{ident_cely}/fcr:tombstone"
             else:
                 return f"{base_url}/model/deleted/member/{self.record.ident_cely}/fcr:tombstone"
-        logger.error("core_repository_connector._get_request_url.not_implemented", extra={"request_type": request_type})
+        logger.error(
+            "core_repository_connector._get_request_url.not_implemented",
+            extra={"request_type": request_type},
+        )
 
     def _get_binary_file_container_url(self, uuid, ident_cely=None):
         """
@@ -686,7 +708,11 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         :param ident_cely: Identifikátor záznamu, pod kterým soubor leží; bez zadání ``self.record.ident_cely``.
         :return: Absolutní URL kontejneru binárního souboru.
         """
-        return self._get_request_url(FedoraRequestType.CREATE_BINARY_FILE_CONTENT, uuid=uuid, ident_cely=ident_cely)
+        return self._get_request_url(
+            FedoraRequestType.CREATE_BINARY_FILE_CONTENT,
+            uuid=uuid,
+            ident_cely=ident_cely,
+        )
 
     def _create_binary_file_resource(self) -> tuple[str, str]:
         """
@@ -738,7 +764,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
 
             :return: Vrací ``True`` nebo ``False`` podle vyhodnocení podmínek.
         """
-        result = self._send_request(f"{self.get_base_url()}/record/{ident_cely}", FedoraRequestType.GET_CONTAINER)
+        result = self._send_request(
+            f"{self.get_base_url()}/record/{ident_cely}",
+            FedoraRequestType.GET_CONTAINER,
+        )
         regex = re.compile(r"dcterms:type *\"deleted\" *;")
         return hasattr(result, "text") and regex.search(result.text)
 
@@ -757,7 +786,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
             :raises FedoraNoResponseError: Pokud Fedora na některý z dotazů neodpoví (výpadek spojení,
                 vypršení timeoutu).
         """
-        logger.debug("core_repository_connector.check_container_is_deleted.start", extra={"ident_cely": ident_cely})
+        logger.debug(
+            "core_repository_connector.check_container_is_deleted.start",
+            extra={"ident_cely": ident_cely},
+        )
 
         def send_request(url, request_type):
             """
@@ -776,17 +808,23 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
             except requests.exceptions.RequestException as exc:
                 logger.error(
                     "core_repository_connector.check_container_is_deleted.request_failed",
-                    extra={"request_url": url, "request_type": request_type, "error": exc},
+                    extra={
+                        "request_url": url,
+                        "request_type": request_type,
+                        "error": exc,
+                    },
                 )
                 raise FedoraNoResponseError(url, str(exc), None, fedora_transaction=fedora_transaction) from exc
             return response
 
         result = send_request(f"{cls.get_base_url()}/record/{ident_cely}", FedoraRequestType.GET_CONTAINER)
         result_2 = send_request(
-            f"{cls.get_base_url()}/model/deleted/member/{ident_cely}", FedoraRequestType.GET_DELETED_LINK
+            f"{cls.get_base_url()}/model/deleted/member/{ident_cely}",
+            FedoraRequestType.GET_DELETED_LINK,
         )
         result_3 = send_request(
-            f"{cls.get_base_url()}/model/{model_name}/member/{ident_cely}", FedoraRequestType.GET_LINK
+            f"{cls.get_base_url()}/model/{model_name}/member/{ident_cely}",
+            FedoraRequestType.GET_LINK,
         )
 
         result_4 = send_request(f"{cls.get_base_url()}/record/{ident_cely}", FedoraRequestType.GET_CONTAINER)
@@ -863,17 +901,28 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
             # Krátký read timeout záměrně: jde jen o doplňující dotaz po chybě a jeho selhání
             # se vyhodnotí jako „zdroj existuje“, takže na něj nemá smysl čekat výchozích 300 s.
             response = self._get_session(request_type).get(
-                url, auth=self._get_auth(request_type), verify=False, timeout=(settings.FEDORA_CONNECT_TIMEOUT, 10)
+                url,
+                auth=self._get_auth(request_type),
+                verify=False,
+                timeout=(settings.FEDORA_CONNECT_TIMEOUT, 10),
             )
         except requests.exceptions.RequestException as exc:
             logger.warning(
                 "core_repository_connector._is_resource_gone.request_failed",
-                extra={"request_url": url, "transaction": self.transaction_uid, "error": exc},
+                extra={
+                    "request_url": url,
+                    "transaction": self.transaction_uid,
+                    "error": exc,
+                },
             )
             return False
         logger.debug(
             "core_repository_connector._is_resource_gone.response",
-            extra={"request_url": url, "status_code": response.status_code, "transaction": self.transaction_uid},
+            extra={
+                "request_url": url,
+                "status_code": response.status_code,
+                "transaction": self.transaction_uid,
+            },
         )
         return response.status_code in (404, 410)
 
@@ -897,7 +946,11 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
                 nebo Fedora neodpoví v rámci timeoutu (``FEDORA_READ_TIMEOUT``, mimo transakci
                 u GET ``FEDORA_GET_READ_TIMEOUT``, u obsahu souborů ``FEDORA_CONTENT_READ_TIMEOUT``).
         """
-        extra = {"info": url, "request_type": request_type, "transaction": self.transaction_uid}
+        extra = {
+            "info": url,
+            "request_type": request_type,
+            "transaction": self.transaction_uid,
+        }
         if isinstance(data, str) and len(data) < 1000:
             extra["data"] = data
         logger.debug("core_repository_connector._send_request.start", extra=extra)
@@ -962,20 +1015,41 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
                     FedoraRequestType.CREATE_CONTAINER,
                     FedoraRequestType.CREATE_BINARY_FILE_CONTAINER,
                 ):
-                    response = session.post(url, headers=headers, data=data, auth=auth, verify=False, timeout=timeout)
+                    response = session.post(
+                        url,
+                        headers=headers,
+                        data=data,
+                        auth=auth,
+                        verify=False,
+                        timeout=timeout,
+                    )
                 elif request_type in (
                     FedoraRequestType.CREATE_METADATA,
                     FedoraRequestType.RECORD_DELETION_ADD_MARK,
                     FedoraRequestType.CHANGE_IDENT_CONNECT_RECORDS_4,
                     FedoraRequestType.CREATE_LINK,
                 ):
-                    response = session.post(url, headers=headers, data=data, auth=auth, verify=False, timeout=timeout)
+                    response = session.post(
+                        url,
+                        headers=headers,
+                        data=data,
+                        auth=auth,
+                        verify=False,
+                        timeout=timeout,
+                    )
                 elif request_type in (
                     FedoraRequestType.CREATE_BINARY_FILE_CONTENT,
                     FedoraRequestType.CREATE_BINARY_FILE_THUMB,
                     FedoraRequestType.CREATE_BINARY_FILE_THUMB_LARGE,
                 ):
-                    response = session.post(url, headers=headers, data=data, auth=auth, verify=False, timeout=timeout)
+                    response = session.post(
+                        url,
+                        headers=headers,
+                        data=data,
+                        auth=auth,
+                        verify=False,
+                        timeout=timeout,
+                    )
                 elif request_type in (
                     FedoraRequestType.UPDATE_METADATA,
                     FedoraRequestType.UPDATE_BINARY_FILE_CONTENT,
@@ -987,9 +1061,23 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
                     FedoraRequestType.CREATE_DISTRIBUTION_CONTAINER,
                     FedoraRequestType.CREATE_DISTRIBUTION_CONTENT,
                 ):
-                    response = session.put(url, headers=headers, data=data, auth=auth, verify=False, timeout=timeout)
+                    response = session.put(
+                        url,
+                        headers=headers,
+                        data=data,
+                        auth=auth,
+                        verify=False,
+                        timeout=timeout,
+                    )
                 elif request_type == FedoraRequestType.CREATE_BINARY_FILE:
-                    response = session.post(url, headers=headers, auth=auth, data=data, verify=False, timeout=timeout)
+                    response = session.post(
+                        url,
+                        headers=headers,
+                        auth=auth,
+                        data=data,
+                        verify=False,
+                        timeout=timeout,
+                    )
                 elif request_type in (
                     FedoraRequestType.DELETE_CONTAINER,
                     FedoraRequestType.DELETE_TOMBSTONE,
@@ -1016,10 +1104,20 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
                     FedoraRequestType.BINARY_FILE_CHILD_UPDATE_RDF_DATA,
                     FedoraRequestType.DISTRIBUTION_CONTENT_UPDATE_RDF_DATA,
                 ):
-                    response = session.patch(url, auth=auth, headers=headers, data=data, verify=False, timeout=timeout)
+                    response = session.patch(
+                        url,
+                        auth=auth,
+                        headers=headers,
+                        data=data,
+                        verify=False,
+                        timeout=timeout,
+                    )
             # ``ReadTimeout`` není potomkem ``ConnectionError``; bez něj by vypršení timeoutu obešlo
             # ``FedoraNoResponseError`` a rollback v ``handle_fedora_error`` (#4454).
-            except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as exc:
+            except (
+                requests.exceptions.ConnectionError,
+                requests.exceptions.Timeout,
+            ) as exc:
                 logger.error(
                     "core_repository_connector._send_request.connection_error",
                     extra={
@@ -1081,21 +1179,40 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
                     fedora_transaction.rollback_transaction()
                 if response.status_code == 409:
                     logger.info(
-                        "core_repository_connector._send_request.response.another_transaction_error", extra=extra
+                        "core_repository_connector._send_request.response.another_transaction_error",
+                        extra=extra,
                     )
                     raise FedoraUpdatedByAnotherTransactionError(
-                        url, response.text, response.status_code, response.headers, self.transaction
+                        url,
+                        response.text,
+                        response.status_code,
+                        response.headers,
+                        self.transaction,
                     )
                 elif request_type in _BINARY_FILE_DELETE_REQUEST_TYPES and self._is_resource_gone(url):
                     logger.info(
-                        "core_repository_connector._send_request.response.binary_file_already_deleted", extra=extra
+                        "core_repository_connector._send_request.response.binary_file_already_deleted",
+                        extra=extra,
                     )
                     raise FedoraBinaryFileAlreadyDeletedError(
-                        url, response.text, response.status_code, response.headers, self.transaction
+                        url,
+                        response.text,
+                        response.status_code,
+                        response.headers,
+                        self.transaction,
                     )
                 else:
-                    logger.error("core_repository_connector._send_request.response.error", extra=extra)
-                    raise FedoraError(url, response.text, response.status_code, response.headers, self.transaction)
+                    logger.error(
+                        "core_repository_connector._send_request.response.error",
+                        extra=extra,
+                    )
+                    raise FedoraError(
+                        url,
+                        response.text,
+                        response.status_code,
+                        response.headers,
+                        self.transaction,
+                    )
         elif request_type in (
             FedoraRequestType.GET_BINARY_FILE_CONTENT_THUMB,
             FedoraRequestType.GET_BINARY_FILE_CONTENT_THUMB_LARGE,
@@ -1126,7 +1243,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         """
         logger.debug(
             "core_repository_connector._create_container.start",
-            extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+            extra={
+                "ident_cely": self.record.ident_cely,
+                "transaction": self.transaction_uid,
+            },
         )
         url = self._get_request_url(FedoraRequestType.CREATE_CONTAINER)
         headers = {
@@ -1139,7 +1259,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         self.create_link()
         logger.debug(
             "core_repository_connector._create_container.end",
-            extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+            extra={
+                "ident_cely": self.record.ident_cely,
+                "transaction": self.transaction_uid,
+            },
         )
 
     def create_link(self, ident_cely_proxy=None):
@@ -1150,7 +1273,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         """
         logger.debug(
             "core_repository_connector._create_link.start",
-            extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+            extra={
+                "ident_cely": self.record.ident_cely,
+                "transaction": self.transaction_uid,
+            },
         )
         url = self._get_request_url(FedoraRequestType.CREATE_LINK)
         headers = {"Slug": self.record.ident_cely, "Content-Type": "text/turtle"}
@@ -1164,7 +1290,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         self._send_request(url, FedoraRequestType.CREATE_LINK, headers=headers, data=data)
         logger.debug(
             "core_repository_connector._create_link.end",
-            extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+            extra={
+                "ident_cely": self.record.ident_cely,
+                "transaction": self.transaction_uid,
+            },
         )
 
     def container_exists(self):
@@ -1175,19 +1304,28 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         """
         logger.debug(
             "core_repository_connector._container_exists.start",
-            extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+            extra={
+                "ident_cely": self.record.ident_cely,
+                "transaction": self.transaction_uid,
+            },
         )
         url = self._get_request_url(FedoraRequestType.GET_CONTAINER)
         result = self._send_request(url, FedoraRequestType.GET_CONTAINER)
         if result is None or result.status_code == 404:
             logger.debug(
                 "core_repository_connector._container_exists.false",
-                extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+                extra={
+                    "ident_cely": self.record.ident_cely,
+                    "transaction": self.transaction_uid,
+                },
             )
             return False
         logger.debug(
             "core_repository_connector._container_exists.true",
-            extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+            extra={
+                "ident_cely": self.record.ident_cely,
+                "transaction": self.transaction_uid,
+            },
         )
         return True
 
@@ -1199,7 +1337,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         """
         logger.debug(
             "core_repository_connector._connect_deleted_container.start",
-            extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+            extra={
+                "ident_cely": self.record.ident_cely,
+                "transaction": self.transaction_uid,
+            },
         )
         url = self._get_request_url(FedoraRequestType.CONNECT_DELETED_RECORD_1)
         headers = {
@@ -1220,7 +1361,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
 
         logger.debug(
             "core_repository_connector._connect_deleted_container.end",
-            extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+            extra={
+                "ident_cely": self.record.ident_cely,
+                "transaction": self.transaction_uid,
+            },
         )
 
     def link_exists(self):
@@ -1252,7 +1396,9 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         """
         url = self._get_request_url(FedoraRequestType.GET_BINARY_FILE_CONTAINER)
         result = self._send_request(
-            url, FedoraRequestType.GET_BINARY_FILE_CONTAINER, headers={"Accept": "application/n-triples"}
+            url,
+            FedoraRequestType.GET_BINARY_FILE_CONTAINER,
+            headers={"Accept": "application/n-triples"},
         )
         if result is not None and result.status_code in (404, 410):
             return
@@ -1267,7 +1413,11 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
             uuid = child_url.rstrip("/").rsplit("/", 1)[-1]
             logger.info(
                 "core_repository_connector._delete_stale_files",
-                extra={"ident_cely": self.record.ident_cely, "uuid": uuid, "transaction": self.transaction_uid},
+                extra={
+                    "ident_cely": self.record.ident_cely,
+                    "uuid": uuid,
+                    "transaction": self.transaction_uid,
+                },
             )
             url = self._get_request_url(FedoraRequestType.DELETE_BINARY_FILE_COMPLETELY, uuid=uuid)
             self._send_request(url, FedoraRequestType.DELETE_BINARY_FILE_COMPLETELY)
@@ -1280,7 +1430,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         """
         logger.debug(
             "core_repository_connector._check_container.start",
-            extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+            extra={
+                "ident_cely": self.record.ident_cely,
+                "transaction": self.transaction_uid,
+            },
         )
         url = self._get_request_url(FedoraRequestType.GET_CONTAINER)
         result = self._send_request(url, FedoraRequestType.GET_CONTAINER)
@@ -1288,7 +1441,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         if hasattr(result, "text") and regex.search(result.text):
             logger.debug(
                 "core_repository_connector._check_container.connect_delete",
-                extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+                extra={
+                    "ident_cely": self.record.ident_cely,
+                    "transaction": self.transaction_uid,
+                },
             )
             self._connect_deleted_container()
             self._delete_stale_files()
@@ -1296,14 +1452,20 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         elif result.status_code == 404:
             logger.debug(
                 "core_repository_connector._check_container.create",
-                extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+                extra={
+                    "ident_cely": self.record.ident_cely,
+                    "transaction": self.transaction_uid,
+                },
             )
             self._create_container()
         if not self.link_exists():
             self.create_link()
         logger.debug(
             "core_repository_connector._check_container.end",
-            extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+            extra={
+                "ident_cely": self.record.ident_cely,
+                "transaction": self.transaction_uid,
+            },
         )
 
     def _create_binary_file_container(self):
@@ -1314,7 +1476,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         """
         logger.debug(
             "core_repository_connector._create_binary_file_container.start",
-            extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+            extra={
+                "ident_cely": self.record.ident_cely,
+                "transaction": self.transaction_uid,
+            },
         )
         url = self._get_request_url(FedoraRequestType.CREATE_BINARY_FILE_CONTAINER)
         headers = {
@@ -1322,10 +1487,18 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
             "Content-Type": "text/turtle",
         }
         rdf = f"@prefix dcterms: <http://purl.org/dc/terms/> . <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/record/{self.user}> ."
-        self._send_request(url, FedoraRequestType.CREATE_BINARY_FILE_CONTAINER, headers=headers, data=rdf)
+        self._send_request(
+            url,
+            FedoraRequestType.CREATE_BINARY_FILE_CONTAINER,
+            headers=headers,
+            data=rdf,
+        )
         logger.debug(
             "core_repository_connector._create_binary_file_container.end",
-            extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+            extra={
+                "ident_cely": self.record.ident_cely,
+                "transaction": self.transaction_uid,
+            },
         )
 
     def _check_binary_file_container(self):
@@ -1336,7 +1509,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         """
         logger.debug(
             "core_repository_connector._check_binary_file_container.start",
-            extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+            extra={
+                "ident_cely": self.record.ident_cely,
+                "transaction": self.transaction_uid,
+            },
         )
         if not self.skip_container_check:
             self._check_container()
@@ -1346,7 +1522,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
             self._create_binary_file_container()
         logger.debug(
             "core_repository_connector._check_binary_file_container.end",
-            extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+            extra={
+                "ident_cely": self.record.ident_cely,
+                "transaction": self.transaction_uid,
+            },
         )
 
     def _generate_metadata(self):
@@ -1357,14 +1536,20 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         """
         logger.debug(
             "core_repository_connector._generate_metadata.start",
-            extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+            extra={
+                "ident_cely": self.record.ident_cely,
+                "transaction": self.transaction_uid,
+            },
         )
         document_generator = DocumentGenerator(self.record)
         document = document_generator.generate_document()
         hash512 = hashlib.sha512(document).hexdigest()
         logger.debug(
             "core_repository_connector._generate_metadata.end",
-            extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+            extra={
+                "ident_cely": self.record.ident_cely,
+                "transaction": self.transaction_uid,
+            },
         )
         return document, hash512
 
@@ -1377,14 +1562,20 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         """
         logger.debug(
             "core_repository_connector.get_metadata.start",
-            extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+            extra={
+                "ident_cely": self.record.ident_cely,
+                "transaction": self.transaction_uid,
+            },
         )
         self.save_metadata(update)
         url = self._get_request_url(FedoraRequestType.GET_METADATA)
         response = self._send_request(url, FedoraRequestType.GET_METADATA)
         logger.debug(
             "core_repository_connector.get_metadata.end",
-            extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+            extra={
+                "ident_cely": self.record.ident_cely,
+                "transaction": self.transaction_uid,
+            },
         )
         return response.content
 
@@ -1431,7 +1622,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
                         except ValueError:
                             logger.error(
                                 "core_repository_connector.parse_historie.datetime_error",
-                                extra={"ident_cely": self.record.ident_cely, "data": ts},
+                                extra={
+                                    "ident_cely": self.record.ident_cely,
+                                    "data": ts,
+                                },
                             )
 
         return result
@@ -1443,7 +1637,11 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         :return: Vrací proměnná ``result``.
         """
         url = self._get_request_url(FedoraRequestType.GET_METADATA_HISTORIE)
-        response = self._send_request(url, FedoraRequestType.GET_METADATA_HISTORIE, headers={"Accept": "text/turtle"})
+        response = self._send_request(
+            url,
+            FedoraRequestType.GET_METADATA_HISTORIE,
+            headers={"Accept": "text/turtle"},
+        )
         result = self.parse_historie(response.text)
         url = self._get_request_url(FedoraRequestType.GET_METADATA_VERSION)
         for item in result:
@@ -1460,7 +1658,9 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         """
         url = self._get_request_url(FedoraRequestType.GET_BINARY_FILE_CONTENT_HISTORIE, uuid=uuid)
         response = self._send_request(
-            url, FedoraRequestType.GET_BINARY_FILE_CONTENT_HISTORIE, headers={"Accept": "text/turtle"}
+            url,
+            FedoraRequestType.GET_BINARY_FILE_CONTENT_HISTORIE,
+            headers={"Accept": "text/turtle"},
         )
         result = self.parse_historie(response.text)
         url = self._get_request_url(FedoraRequestType.GET_BINARY_FILE_METADATA_VERSION, uuid=uuid)
@@ -1478,7 +1678,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         """
         logger.debug(
             "core_repository_connector.save_metadata.start",
-            extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+            extra={
+                "ident_cely": self.record.ident_cely,
+                "transaction": self.transaction_uid,
+            },
         )
         if not self.skip_container_check:
             self._check_container()
@@ -1514,11 +1717,19 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
             metadata_changed = result.content != document
             if metadata_changed:
                 url = self._get_request_url(FedoraRequestType.UPDATE_METADATA)
-                self._send_request(url, FedoraRequestType.UPDATE_METADATA, headers=headers, data=document)
+                self._send_request(
+                    url,
+                    FedoraRequestType.UPDATE_METADATA,
+                    headers=headers,
+                    data=document,
+                )
                 self._update_creator(FedoraRequestType.METADATA_UPDATE_RDF_DATA)
         logger.debug(
             "core_repository_connector.save_metadata.end",
-            extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+            extra={
+                "ident_cely": self.record.ident_cely,
+                "transaction": self.transaction_uid,
+            },
         )
 
     def save_binary_file(
@@ -1535,7 +1746,11 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         """
         logger.debug(
             "core_repository_connector.save_binary_file.start",
-            extra={"file": file_name, "ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+            extra={
+                "file": file_name,
+                "ident_cely": self.record.ident_cely,
+                "transaction": self.transaction_uid,
+            },
         )
         self._check_binary_file_container()
         uuid, container_url = self._create_binary_file_resource()
@@ -1549,13 +1764,22 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
             "Slug": "orig",
         }
         url = self._get_request_url(FedoraRequestType.CREATE_BINARY_FILE_CONTENT, uuid=uuid)
-        self._send_request(url, FedoraRequestType.CREATE_BINARY_FILE_CONTENT, headers=headers, data=data)
+        self._send_request(
+            url,
+            FedoraRequestType.CREATE_BINARY_FILE_CONTENT,
+            headers=headers,
+            data=data,
+        )
         self._update_creator(FedoraRequestType.FILE_CONTENT_UPDATE_RDF_DATA, uuid)
         if save_thumbs:
             rep_bin_file.thumb_writes = self.save_thumbs(file_name, file, uuid)
         logger.debug(
             "core_repository_connector.save_binary_file.end",
-            extra={"uuid": uuid, "ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+            extra={
+                "uuid": uuid,
+                "ident_cely": self.record.ident_cely,
+                "transaction": self.transaction_uid,
+            },
         )
         return rep_bin_file
 
@@ -1570,22 +1794,32 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
 
             :return: Vrací hodnotu podle větve zpracování, typicky: proměnná ``thumbnail``, výsledek volání ``__generate_thumb_from_icon()``.
         """
-        logger.debug("core_repository_connector.__generate_thumb.start", extra={"file": file_name, "large": large})
+        logger.debug(
+            "core_repository_connector.__generate_thumb.start",
+            extra={"file": file_name, "large": large},
+        )
 
         def resize_image(image: BytesIO, large_inner=False):
             """
             Změní velikost obrázku na zadaný rozměr a vrátí jako PNG v BytesIO.
 
+            Obrázek se nejdřív zmenší a teprve pak otočí podle EXIF orientace. ``Image.thumbnail`` umí JPEG
+            dekódovat rovnou ve zmenšeném měřítku (``Image.draft``) jen u dosud nenačteného obrázku, kdežto
+            ``ImageOps.exif_transpose`` jej načte v plném rozlišení. Výsledné rozměry se pořadím nemění,
+            protože cílový rámeček je čtvercový.
+
             :param image: Vstupní obrázek v binární podobě k převzorkování.
             :param large_inner: Příznak pro výběr max. rozměru (False: maximální hrana malého náhledu
                 ``THUMB_MAX_PX``, True: maximální hrana velkého náhledu ``THUMB_LARGE_MAX_PX``).
             :return: Změněný obrázek jako PNG v BytesIO bufferu.
+            :raises Image.DecompressionBombError: Pokud obrázek překročí limit pixelů (viz ``open_for_thumbnail``);
+                ``__generate_thumb_from_icon`` pak použije ikonu typu.
             """
-            image = Image.open(image)
-            image = ImageOps.exif_transpose(image)
+            image = open_for_thumbnail(image)
             hrana = THUMB_LARGE_MAX_PX if large_inner else THUMB_MAX_PX
             max_size = (hrana, hrana)
             image.thumbnail(max_size)
+            image = ImageOps.exif_transpose(image)
             output_buffer = BytesIO()
             image.save(output_buffer, format="PNG")
             output_buffer.seek(0)
@@ -1608,7 +1842,8 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
                 try:
                     thumbnail = resize_image(file_content, large)
                     logger.debug(
-                        "core_repository_connector.__generate_thumb.end", extra={"file": file_name, "large": large}
+                        "core_repository_connector.__generate_thumb.end",
+                        extra={"file": file_name, "large": large},
                     )
                     return thumbnail
                 except Exception as err:
@@ -1629,7 +1864,11 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
                 if thumb_icon is None:
                     logger.warning(
                         "core_repository_connector.__generate_thumb_from_icon.no_icon",
-                        extra={"file": file_name, "mime_type": mime_type, "large": large},
+                        extra={
+                            "file": file_name,
+                            "mime_type": mime_type,
+                            "large": large,
+                        },
                     )
                     return None
                 return resize_image(thumb_icon, large)
@@ -1642,7 +1881,8 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
                 image_bytes_io.seek(0)
                 thumbnail = resize_image(image_bytes_io, large)
                 logger.debug(
-                    "core_repository_connector.__generate_thumb.end", extra={"file": file_name, "large": large}
+                    "core_repository_connector.__generate_thumb.end",
+                    extra={"file": file_name, "large": large},
                 )
                 return thumbnail
             except Exception as err:
@@ -1654,7 +1894,15 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         else:
             return __generate_thumb_from_icon(file_name, file_content, large)
 
-    def save_thumbs(self, file_name, file, uuid, update=False, ident_cely_old=None, source_thumbs=None) -> list:
+    def save_thumbs(
+        self,
+        file_name,
+        file,
+        uuid,
+        update=False,
+        ident_cely_old=None,
+        source_thumbs=None,
+    ) -> list:
         """
         Uloží thumbs. v aplikaci.
 
@@ -1721,38 +1969,64 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
             if large:
                 if update and existing_large_thumb is not None:
                     url = self._get_request_url(
-                        FedoraRequestType.UPDATE_BINARY_FILE_CONTENT_THUMB_LARGE, uuid=uuid, ident_cely=ident_cely
+                        FedoraRequestType.UPDATE_BINARY_FILE_CONTENT_THUMB_LARGE,
+                        uuid=uuid,
+                        ident_cely=ident_cely,
                     )
                 else:
                     url = self._get_request_url(
-                        FedoraRequestType.CREATE_BINARY_FILE_THUMB_LARGE, uuid=uuid, ident_cely=ident_cely
+                        FedoraRequestType.CREATE_BINARY_FILE_THUMB_LARGE,
+                        uuid=uuid,
+                        ident_cely=ident_cely,
                     )
             else:
                 if update and existing_small_thumb is not None:
                     url = self._get_request_url(
-                        FedoraRequestType.UPDATE_BINARY_FILE_CONTENT_THUMB, uuid=uuid, ident_cely=ident_cely
+                        FedoraRequestType.UPDATE_BINARY_FILE_CONTENT_THUMB,
+                        uuid=uuid,
+                        ident_cely=ident_cely,
                     )
                 else:
                     url = self._get_request_url(
-                        FedoraRequestType.CREATE_BINARY_FILE_THUMB, uuid=uuid, ident_cely=ident_cely
+                        FedoraRequestType.CREATE_BINARY_FILE_THUMB,
+                        uuid=uuid,
+                        ident_cely=ident_cely,
                     )
             if large:
                 if update and existing_large_thumb is not None:
                     self._send_request(
-                        url, FedoraRequestType.UPDATE_BINARY_FILE_CONTENT_THUMB_LARGE, headers=headers, data=data
+                        url,
+                        FedoraRequestType.UPDATE_BINARY_FILE_CONTENT_THUMB_LARGE,
+                        headers=headers,
+                        data=data,
                     )
                 else:
                     self._send_request(
-                        url, FedoraRequestType.CREATE_BINARY_FILE_THUMB_LARGE, headers=headers, data=data
+                        url,
+                        FedoraRequestType.CREATE_BINARY_FILE_THUMB_LARGE,
+                        headers=headers,
+                        data=data,
                     )
-                self._update_creator(FedoraRequestType.THUMB_LARGE_CONTENT_UPDATE_RDF_DATA, uuid, ident_cely)
+                self._update_creator(
+                    FedoraRequestType.THUMB_LARGE_CONTENT_UPDATE_RDF_DATA,
+                    uuid,
+                    ident_cely,
+                )
             else:
                 if update and existing_small_thumb is not None:
                     self._send_request(
-                        url, FedoraRequestType.UPDATE_BINARY_FILE_CONTENT_THUMB, headers=headers, data=data
+                        url,
+                        FedoraRequestType.UPDATE_BINARY_FILE_CONTENT_THUMB,
+                        headers=headers,
+                        data=data,
                     )
                 else:
-                    self._send_request(url, FedoraRequestType.CREATE_BINARY_FILE_THUMB, headers=headers, data=data)
+                    self._send_request(
+                        url,
+                        FedoraRequestType.CREATE_BINARY_FILE_THUMB,
+                        headers=headers,
+                        data=data,
+                    )
                 self._update_creator(FedoraRequestType.THUMB_CONTENT_UPDATE_RDF_DATA, uuid, ident_cely)
             thumb_writes.append(
                 (
@@ -1848,7 +2122,12 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
                 "Slug": "orig",
             }
             url = self._get_request_url(FedoraRequestType.CREATE_BINARY_FILE_CONTENT, uuid=uuid)
-            self._send_request(url, FedoraRequestType.CREATE_BINARY_FILE_CONTENT, headers=headers, data=data)
+            self._send_request(
+                url,
+                FedoraRequestType.CREATE_BINARY_FILE_CONTENT,
+                headers=headers,
+                data=data,
+            )
             self._update_creator(FedoraRequestType.FILE_CONTENT_UPDATE_RDF_DATA, uuid)
             thumb_writes = self.save_thumbs(soubor.nazev, data, soubor.repository_uuid, source_thumbs=source_thumbs)
             # Thumbnails copied from the old location are a move and keep their history;
@@ -1859,17 +2138,27 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
                 # File names follow the same ident substitution as soubor.nazev in record_ident_change.
                 if filename and ident_cely_old:
                     filename = filename.replace(
-                        ident_cely_old.replace("-", ""), self.record.ident_cely.replace("-", "")
+                        ident_cely_old.replace("-", ""),
+                        self.record.ident_cely.replace("-", ""),
                     )
                 self._save_file_child(uuid, path, filename, child_content_type, child_content)
             logger.debug(
                 "core_repository_connector.migrate_binary_file.end",
-                extra={"uuid": uuid, "ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+                extra={
+                    "uuid": uuid,
+                    "ident_cely": self.record.ident_cely,
+                    "transaction": self.transaction_uid,
+                },
             )
             return rep_bin_file
 
     def get_binary_file(
-        self, uuid, ident_cely_old=None, thumb_small=False, thumb_large=False, timestamp=None
+        self,
+        uuid,
+        ident_cely_old=None,
+        thumb_small=False,
+        thumb_large=False,
+        timestamp=None,
     ) -> RepositoryBinaryFile | None:
         """
         Vrací binary file.
@@ -1893,21 +2182,31 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         )
         if thumb_small:
             url = self._get_request_url(
-                FedoraRequestType.GET_BINARY_FILE_CONTENT_THUMB, uuid=uuid, ident_cely=ident_cely_old
+                FedoraRequestType.GET_BINARY_FILE_CONTENT_THUMB,
+                uuid=uuid,
+                ident_cely=ident_cely_old,
             )
         elif thumb_large:
             url = self._get_request_url(
-                FedoraRequestType.GET_BINARY_FILE_CONTENT_THUMB_LARGE, uuid=uuid, ident_cely=ident_cely_old
+                FedoraRequestType.GET_BINARY_FILE_CONTENT_THUMB_LARGE,
+                uuid=uuid,
+                ident_cely=ident_cely_old,
             )
         else:
-            url = self._get_request_url(FedoraRequestType.GET_BINARY_FILE_CONTENT, uuid=uuid, ident_cely=ident_cely_old)
+            url = self._get_request_url(
+                FedoraRequestType.GET_BINARY_FILE_CONTENT,
+                uuid=uuid,
+                ident_cely=ident_cely_old,
+            )
         if thumb_small:
             response = self._send_request(url, FedoraRequestType.GET_BINARY_FILE_CONTENT_THUMB)
         elif thumb_large:
             response = self._send_request(url, FedoraRequestType.GET_BINARY_FILE_CONTENT_THUMB_LARGE)
         elif timestamp:
             url = self._get_request_url(
-                FedoraRequestType.GET_BINARY_FILE_CONTENT_HISTORIE, uuid=uuid, ident_cely=ident_cely_old
+                FedoraRequestType.GET_BINARY_FILE_CONTENT_HISTORIE,
+                uuid=uuid,
+                ident_cely=ident_cely_old,
             )
             response = self._send_request(f"{url}/{timestamp}", FedoraRequestType.GET_BINARY_FILE_CONTENT_HISTORIE)
         else:
@@ -1934,7 +2233,12 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
             return None
 
     def update_binary_file(
-        self, file_name, content_type, file: io.BytesIO, uuid: str, save_thumbs: bool = True
+        self,
+        file_name,
+        content_type,
+        file: io.BytesIO,
+        uuid: str,
+        save_thumbs: bool = True,
     ) -> RepositoryBinaryFile:
         """
         Aktualizuje binary file.
@@ -1964,12 +2268,21 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
             "Content-Disposition": f'attachment; filename="{file_name}"',
             "Digest": f"sha-512={file_sha_512}",
         }
-        self._send_request(url, FedoraRequestType.UPDATE_BINARY_FILE_CONTENT, headers=headers, data=data)
+        self._send_request(
+            url,
+            FedoraRequestType.UPDATE_BINARY_FILE_CONTENT,
+            headers=headers,
+            data=data,
+        )
         if save_thumbs:
             rep_bin_file.thumb_writes = self.save_thumbs(file_name, file, uuid, True)
         logger.debug(
             "core_repository_connector.update_binary_file.end",
-            extra={"uuid": uuid, "ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+            extra={
+                "uuid": uuid,
+                "ident_cely": self.record.ident_cely,
+                "transaction": self.transaction_uid,
+            },
         )
         return rep_bin_file
 
@@ -2020,7 +2333,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         for segment in path.split("/")[:-1]:
             current = f"{prefix}/{segment}" if prefix else segment
             url = self._get_request_url(
-                FedoraRequestType.GET_DISTRIBUTION_CONTAINER, uuid=uuid, ident_cely=ident_cely, path=current
+                FedoraRequestType.GET_DISTRIBUTION_CONTAINER,
+                uuid=uuid,
+                ident_cely=ident_cely,
+                path=current,
             )
             response = self._send_request(url, FedoraRequestType.GET_DISTRIBUTION_CONTAINER)
             if response is None or response.status_code in (404, 410):
@@ -2039,11 +2355,18 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
                     f"<info:fedora/{settings.FEDORA_SERVER_NAME}/record/{self.user}> ."
                 )
                 self._send_request(
-                    container_url, FedoraRequestType.CREATE_DISTRIBUTION_CONTAINER, headers=headers, data=rdf
+                    container_url,
+                    FedoraRequestType.CREATE_DISTRIBUTION_CONTAINER,
+                    headers=headers,
+                    data=rdf,
                 )
                 logger.debug(
                     "core_repository_connector._ensure_child_containers.created",
-                    extra={"uuid": uuid, "file": current, "transaction": self.transaction_uid},
+                    extra={
+                        "uuid": uuid,
+                        "file": current,
+                        "transaction": self.transaction_uid,
+                    },
                 )
             prefix = current
 
@@ -2103,21 +2426,49 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         self._ensure_child_containers(uuid, path, ident_cely)
         data, headers = self._file_child_write_payload(file, file_name, content_type, overwrite_tombstone=True)
         url = self._get_request_url(
-            FedoraRequestType.CREATE_DISTRIBUTION_CONTENT, uuid=uuid, ident_cely=ident_cely, path=path
+            FedoraRequestType.CREATE_DISTRIBUTION_CONTENT,
+            uuid=uuid,
+            ident_cely=ident_cely,
+            path=path,
         )
-        self._send_request(url, FedoraRequestType.CREATE_DISTRIBUTION_CONTENT, headers=headers, data=data)
-        self._update_creator(FedoraRequestType.DISTRIBUTION_CONTENT_UPDATE_RDF_DATA, uuid, ident_cely, path=path)
+        self._send_request(
+            url,
+            FedoraRequestType.CREATE_DISTRIBUTION_CONTENT,
+            headers=headers,
+            data=data,
+        )
+        self._update_creator(
+            FedoraRequestType.DISTRIBUTION_CONTENT_UPDATE_RDF_DATA,
+            uuid,
+            ident_cely,
+            path=path,
+        )
         content_url = self._get_request_url(
-            FedoraRequestType.GET_DISTRIBUTION_CONTENT, uuid=uuid, ident_cely=ident_cely, path=path
+            FedoraRequestType.GET_DISTRIBUTION_CONTENT,
+            uuid=uuid,
+            ident_cely=ident_cely,
+            path=path,
         )
         logger.debug(
             "core_repository_connector._save_file_child.end",
-            extra={"uuid": uuid, "value": path, "file": file_name, "transaction": self.transaction_uid},
+            extra={
+                "uuid": uuid,
+                "value": path,
+                "file": file_name,
+                "transaction": self.transaction_uid,
+            },
         )
         return RepositoryBinaryFile(content_url, file, file_name)
 
     def _update_file_child(
-        self, uuid, path, file_name, content_type, file: io.BytesIO, ident_cely=None, overwrite_tombstone=False
+        self,
+        uuid,
+        path,
+        file_name,
+        content_type,
+        file: io.BytesIO,
+        ident_cely=None,
+        overwrite_tombstone=False,
     ) -> RepositoryBinaryFile:
         """
         Přepíše obsah existujícího kontejneru distribuce nebo paradat.
@@ -2137,14 +2488,32 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         :return: Wrapper nad uloženým obsahem s URL kontejneru.
         """
         url = self._get_request_url(
-            FedoraRequestType.UPDATE_DISTRIBUTION_CONTENT, uuid=uuid, ident_cely=ident_cely, path=path
+            FedoraRequestType.UPDATE_DISTRIBUTION_CONTENT,
+            uuid=uuid,
+            ident_cely=ident_cely,
+            path=path,
         )
         data, headers = self._file_child_write_payload(file, file_name, content_type, overwrite_tombstone)
-        self._send_request(url, FedoraRequestType.UPDATE_DISTRIBUTION_CONTENT, headers=headers, data=data)
-        self._update_creator(FedoraRequestType.DISTRIBUTION_CONTENT_UPDATE_RDF_DATA, uuid, ident_cely, path=path)
+        self._send_request(
+            url,
+            FedoraRequestType.UPDATE_DISTRIBUTION_CONTENT,
+            headers=headers,
+            data=data,
+        )
+        self._update_creator(
+            FedoraRequestType.DISTRIBUTION_CONTENT_UPDATE_RDF_DATA,
+            uuid,
+            ident_cely,
+            path=path,
+        )
         logger.debug(
             "core_repository_connector._update_file_child.end",
-            extra={"uuid": uuid, "value": path, "file": file_name, "transaction": self.transaction_uid},
+            extra={
+                "uuid": uuid,
+                "value": path,
+                "file": file_name,
+                "transaction": self.transaction_uid,
+            },
         )
         return RepositoryBinaryFile(url, file, file_name)
 
@@ -2159,7 +2528,12 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         :param path: Relativní cesta pod kontejnerem souboru.
         :param ident_cely: Identifikátor záznamu; není-li zadán, použije se ident navázaného záznamu.
         """
-        url = self._get_request_url(FedoraRequestType.DELETE_DISTRIBUTION, uuid=uuid, ident_cely=ident_cely, path=path)
+        url = self._get_request_url(
+            FedoraRequestType.DELETE_DISTRIBUTION,
+            uuid=uuid,
+            ident_cely=ident_cely,
+            path=path,
+        )
         self._send_request(url, FedoraRequestType.DELETE_DISTRIBUTION)
         logger.debug(
             "core_repository_connector._delete_file_child.end",
@@ -2177,7 +2551,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
             nebo ``None``, pokud kontejner neexistuje.
         """
         url = self._get_request_url(
-            FedoraRequestType.GET_DISTRIBUTION_CONTENT, uuid=uuid, ident_cely=ident_cely, path=path
+            FedoraRequestType.GET_DISTRIBUTION_CONTENT,
+            uuid=uuid,
+            ident_cely=ident_cely,
+            path=path,
         )
         response = self._send_request(url, FedoraRequestType.GET_DISTRIBUTION_CONTENT)
         if response is None:
@@ -2215,7 +2592,13 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
             return filename
 
     def save_distribution(
-        self, uuid, distribution, file_name, content_type, file: io.BytesIO, ident_cely=None
+        self,
+        uuid,
+        distribution,
+        file_name,
+        content_type,
+        file: io.BytesIO,
+        ident_cely=None,
     ) -> RepositoryBinaryFile:
         """
         Uloží novou alternativní distribuci souboru do kontejneru ``file/{uuid}/{distribution}``.
@@ -2233,7 +2616,13 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         return self._save_file_child(uuid, distribution, file_name, content_type, file, ident_cely)
 
     def update_distribution(
-        self, uuid, distribution, file_name, content_type, file: io.BytesIO, ident_cely=None
+        self,
+        uuid,
+        distribution,
+        file_name,
+        content_type,
+        file: io.BytesIO,
+        ident_cely=None,
     ) -> RepositoryBinaryFile:
         """
         Přepíše obsah existující alternativní distribuce souboru.
@@ -2300,7 +2689,9 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
             se nesmí spolehnout na domnělou neexistenci.
         """
         return self._container_exists(
-            uuid, self._normalize_distribution_name(distribution, allow_orig=True), ident_cely
+            uuid,
+            self._normalize_distribution_name(distribution, allow_orig=True),
+            ident_cely,
         )
 
     def _container_exists(self, uuid, path, ident_cely=None) -> bool:
@@ -2318,7 +2709,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         :raises FedoraNoResponseError: Pokud repozitář neodpoví.
         """
         url = self._get_request_url(
-            FedoraRequestType.GET_DISTRIBUTION_METADATA, uuid=uuid, ident_cely=ident_cely, path=path
+            FedoraRequestType.GET_DISTRIBUTION_METADATA,
+            uuid=uuid,
+            ident_cely=ident_cely,
+            path=path,
         )
         response = self._send_request(url, FedoraRequestType.GET_DISTRIBUTION_METADATA)
         if response is None:
@@ -2351,10 +2745,15 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         """
         distribution = self._normalize_distribution_name(distribution, allow_orig=True)
         url = self._get_request_url(
-            FedoraRequestType.GET_DISTRIBUTION_HISTORIE, uuid=uuid, ident_cely=ident_cely, path=distribution
+            FedoraRequestType.GET_DISTRIBUTION_HISTORIE,
+            uuid=uuid,
+            ident_cely=ident_cely,
+            path=distribution,
         )
         response = self._send_request(
-            url, FedoraRequestType.GET_DISTRIBUTION_HISTORIE, headers={"Accept": "text/turtle"}
+            url,
+            FedoraRequestType.GET_DISTRIBUTION_HISTORIE,
+            headers={"Accept": "text/turtle"},
         )
         if response is None or str(response.status_code)[0] != "2":
             return []
@@ -2391,7 +2790,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         :raises FedoraNoResponseError: Pokud repozitář neodpoví.
         """
         url = self._get_request_url(
-            FedoraRequestType.GET_DISTRIBUTION_CONTAINER, uuid=uuid, ident_cely=ident_cely, path=self.PARADATA_CONTAINER
+            FedoraRequestType.GET_DISTRIBUTION_CONTAINER,
+            uuid=uuid,
+            ident_cely=ident_cely,
+            path=self.PARADATA_CONTAINER,
         )
         response = self._send_request(url, FedoraRequestType.GET_DISTRIBUTION_CONTAINER)
         if response is None:
@@ -2455,7 +2857,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
             if self._container_exists(uuid, ancestor, ident_cely):
                 return ancestor
         url = self._get_request_url(
-            FedoraRequestType.GET_DISTRIBUTION_CONTAINER, uuid=uuid, ident_cely=ident_cely, path=path
+            FedoraRequestType.GET_DISTRIBUTION_CONTAINER,
+            uuid=uuid,
+            ident_cely=ident_cely,
+            path=path,
         )
         response = self._send_request(url, FedoraRequestType.GET_DISTRIBUTION_CONTAINER)
         if response is None:
@@ -2479,7 +2884,13 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         return f"{self.PARADATA_CONTAINER}/{distribution}"
 
     def save_paradata(
-        self, uuid, distribution, file_name, content_type, file: io.BytesIO, ident_cely=None
+        self,
+        uuid,
+        distribution,
+        file_name,
+        content_type,
+        file: io.BytesIO,
+        ident_cely=None,
     ) -> RepositoryBinaryFile:
         """
         Uloží paradata distribuce do kontejneru ``file/{uuid}/paradata/{distribution}``.
@@ -2494,11 +2905,22 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         :raises FedoraValidationError: Pokud je název distribuce vyhrazený nebo neplatný.
         """
         return self._save_file_child(
-            uuid, self._get_paradata_path(distribution), file_name, content_type, file, ident_cely
+            uuid,
+            self._get_paradata_path(distribution),
+            file_name,
+            content_type,
+            file,
+            ident_cely,
         )
 
     def update_paradata(
-        self, uuid, distribution, file_name, content_type, file: io.BytesIO, ident_cely=None
+        self,
+        uuid,
+        distribution,
+        file_name,
+        content_type,
+        file: io.BytesIO,
+        ident_cely=None,
     ) -> RepositoryBinaryFile:
         """
         Přepíše obsah existujících paradat distribuce.
@@ -2573,7 +2995,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         if not uuid:
             logger.warning(
                 "core_repository_connector.update_file_name.no_uuid",
-                extra={"pk": getattr(soubor, "pk", None), "ident_cely": self.record.ident_cely},
+                extra={
+                    "pk": getattr(soubor, "pk", None),
+                    "ident_cely": self.record.ident_cely,
+                },
             )
             # Bez UUID nelze soubor ve Fedoře najít – vyhodíme výjimku, aby se DB transakce
             # rollbackla a nedošlo k rozejití DB a Fedory (falešný úspěch).
@@ -2602,7 +3027,11 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
             # nesmíme potvrdit úspěch, jinak by DB obsahovala nový název, ale Fedora starý.
             logger.warning(
                 "core_repository_connector.update_file_name.nothing_renamed",
-                extra={"uuid": uuid, "ident_cely": self.record.ident_cely, "old": old_base},
+                extra={
+                    "uuid": uuid,
+                    "ident_cely": self.record.ident_cely,
+                    "old": old_base,
+                },
             )
             raise FedoraError(
                 container_url,
@@ -2612,7 +3041,11 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
             )
         logger.debug(
             "core_repository_connector.update_file_name.end",
-            extra={"uuid": uuid, "ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+            extra={
+                "uuid": uuid,
+                "ident_cely": self.record.ident_cely,
+                "transaction": self.transaction_uid,
+            },
         )
 
     # Maximální hloubka rekurze při průchodu potomky souboru (ochrana proti zacyklení).
@@ -2647,17 +3080,22 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
                 fedora_transaction=self.transaction,
             )
         container_response = self._send_request(
-            container_url, FedoraRequestType.GET_BINARY_FILE_CHILDREN, headers={"Accept": "application/n-triples"}
+            container_url,
+            FedoraRequestType.GET_BINARY_FILE_CHILDREN,
+            headers={"Accept": "application/n-triples"},
         )
         if container_response is None or str(container_response.status_code)[0] != "2":
             logger.warning(
                 "core_repository_connector.update_file_name.container_unavailable",
-                extra={"request_url": container_url, "ident_cely": self.record.ident_cely},
+                extra={
+                    "request_url": container_url,
+                    "ident_cely": self.record.ident_cely,
+                },
             )
             raise FedoraError(
                 container_url,
                 "core_repository_connector.update_file_name.container_unavailable",
-                container_response.status_code if container_response is not None else None,
+                (container_response.status_code if container_response is not None else None),
                 fedora_transaction=self.transaction,
             )
         renamed_count = 0
@@ -2698,7 +3136,9 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
                 fedora_transaction=self.transaction,
             )
         response = self._send_request(
-            container_url, FedoraRequestType.GET_BINARY_FILE_CHILDREN, headers={"Accept": "application/n-triples"}
+            container_url,
+            FedoraRequestType.GET_BINARY_FILE_CHILDREN,
+            headers={"Accept": "application/n-triples"},
         )
         if response is None or str(response.status_code)[0] != "2":
             raise FedoraError(
@@ -2715,7 +3155,9 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
                 continue
             metadata_url = f"{child_url}/fcr:metadata"
             metadata = self._send_request(
-                metadata_url, FedoraRequestType.GET_BINARY_FILE_CHILD_RDF, headers={"Accept": "application/n-triples"}
+                metadata_url,
+                FedoraRequestType.GET_BINARY_FILE_CHILD_RDF,
+                headers={"Accept": "application/n-triples"},
             )
             if metadata is not None and metadata.status_code == 404:
                 children += self._collect_file_children(uuid, ident_cely, child_url, depth + 1)
@@ -2737,7 +3179,12 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
                     fedora_transaction=self.transaction,
                 )
             children.append(
-                (path, filenames[0] if filenames else path, rep_bin_file.content_type, rep_bin_file.content)
+                (
+                    path,
+                    filenames[0] if filenames else path,
+                    rep_bin_file.content_type,
+                    rep_bin_file.content,
+                )
             )
         return children
 
@@ -2764,7 +3211,9 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         """
         metadata_url = f"{child_url}/fcr:metadata"
         metadata_response = self._send_request(
-            metadata_url, FedoraRequestType.GET_BINARY_FILE_CHILD_RDF, headers={"Accept": "application/n-triples"}
+            metadata_url,
+            FedoraRequestType.GET_BINARY_FILE_CHILD_RDF,
+            headers={"Accept": "application/n-triples"},
         )
         if metadata_response is None:
             raise FedoraError(
@@ -2779,7 +3228,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         if str(metadata_response.status_code)[0] != "2":
             logger.warning(
                 "core_repository_connector._rename_child_filename.metadata_unavailable",
-                extra={"request_url": child_url, "status_code": metadata_response.status_code},
+                extra={
+                    "request_url": child_url,
+                    "status_code": metadata_response.status_code,
+                },
             )
             raise FedoraError(
                 metadata_url,
@@ -2833,7 +3285,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
             self._send_request(url, FedoraRequestType.DELETE_BINARY_FILE, headers=headers, data=data)
             logger.debug(
                 "core_repository_connector.delete_binary_file.end",
-                extra={"uuid": soubor.repository_uuid, "ident_cely": self.record.ident_cely},
+                extra={
+                    "uuid": soubor.repository_uuid,
+                    "ident_cely": self.record.ident_cely,
+                },
             )
         else:
             logger.debug(
@@ -2853,7 +3308,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         """
         logger.debug(
             "core_repository_connector.delete_binary_file_completely.start",
-            extra={"uuid": soubor.repository_uuid, "ident_cely": self.record.ident_cely},
+            extra={
+                "uuid": soubor.repository_uuid,
+                "ident_cely": self.record.ident_cely,
+            },
         )
         from core.models import Soubor
 
@@ -2880,7 +3338,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
             self._delete_link()
         logger.debug(
             "core_repository_connector.delete_container.start",
-            extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+            extra={
+                "ident_cely": self.record.ident_cely,
+                "transaction": self.transaction_uid,
+            },
         )
         url = self._get_request_url(FedoraRequestType.DELETE_CONTAINER)
         self._send_request(url, FedoraRequestType.DELETE_CONTAINER)
@@ -2889,7 +3350,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
             self._send_request(url, FedoraRequestType.DELETE_TOMBSTONE)
         logger.debug(
             "core_repository_connector.delete_container.end",
-            extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+            extra={
+                "ident_cely": self.record.ident_cely,
+                "transaction": self.transaction_uid,
+            },
         )
 
     def _delete_link(self, ident_cely=None):
@@ -2901,7 +3365,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         """
         logger.debug(
             "core_repository_connector.delete_link.start",
-            extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+            extra={
+                "ident_cely": self.record.ident_cely,
+                "transaction": self.transaction_uid,
+            },
         )
         url = self._get_request_url(FedoraRequestType.DELETE_LINK_CONTAINER, ident_cely=ident_cely)
         self._send_request(url, FedoraRequestType.DELETE_LINK_CONTAINER)
@@ -2909,7 +3376,10 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         self._send_request(url, FedoraRequestType.DELETE_LINK_TOMBSTONE)
         logger.debug(
             "core_repository_connector.delete_link.end",
-            extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+            extra={
+                "ident_cely": self.record.ident_cely,
+                "transaction": self.transaction_uid,
+            },
         )
 
     def record_deletion(self):
@@ -2924,26 +3394,40 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         """
         logger.debug(
             "core_repository_connector.record_deletion.start",
-            extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+            extra={
+                "ident_cely": self.record.ident_cely,
+                "transaction": self.transaction_uid,
+            },
         )
         url = self._get_request_url(FedoraRequestType.GET_DELETED_LINK, ident_cely=self.record.ident_cely)
         result = self._send_request(url, FedoraRequestType.GET_DELETED_LINK)
         if result is not None and result.status_code != 404:
             logger.debug(
                 "core_repository_connector.record_deletion.already_exists",
-                extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+                extra={
+                    "ident_cely": self.record.ident_cely,
+                    "transaction": self.transaction_uid,
+                },
             )
         else:
             logger.debug(
                 "core_repository_connector.record_deletion.adding_link",
-                extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+                extra={
+                    "ident_cely": self.record.ident_cely,
+                    "transaction": self.transaction_uid,
+                },
             )
             headers = {"Content-Type": "application/sparql-update"}
             data = """PREFIX dcterms: <http://purl.org/dc/terms/>
 DELETE WHERE { <> dcterms:type ?restored .};
 INSERT DATA { <> dcterms:type "deleted" .};"""
             url = self._get_request_url(FedoraRequestType.RECORD_DELETION_MOVE_MEMBERS)
-            self._send_request(url, FedoraRequestType.RECORD_DELETION_MOVE_MEMBERS, headers=headers, data=data)
+            self._send_request(
+                url,
+                FedoraRequestType.RECORD_DELETION_MOVE_MEMBERS,
+                headers=headers,
+                data=data,
+            )
             headers = {"Slug": self.record.ident_cely, "Content-Type": "text/turtle"}
             if self.override_tombstone:
                 headers["Overwrite-Tombstone"] = "true"
@@ -2954,10 +3438,18 @@ INSERT DATA { <> dcterms:type "deleted" .};"""
                 f"dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/record/{self.user}> ."
             )
             url = self._get_request_url(FedoraRequestType.RECORD_DELETION_ADD_MARK)
-            self._send_request(url, FedoraRequestType.RECORD_DELETION_ADD_MARK, headers=headers, data=data)
+            self._send_request(
+                url,
+                FedoraRequestType.RECORD_DELETION_ADD_MARK,
+                headers=headers,
+                data=data,
+            )
         logger.debug(
             "core_repository_connector.record_deletion.end",
-            extra={"ident_cely": self.record.ident_cely, "transaction": self.transaction_uid},
+            extra={
+                "ident_cely": self.record.ident_cely,
+                "transaction": self.transaction_uid,
+            },
         )
 
     def add_replaces_triple(self, ident_cely_old, ident_cely_new=None):
@@ -2974,7 +3466,12 @@ INSERT DATA { <> dcterms:type "deleted" .};"""
         )
         headers = {"Content-Type": "application/sparql-update"}
         url = self._get_request_url(FedoraRequestType.CHANGE_IDENT_CONNECT_RECORDS_2, ident_cely=ident_cely_new)
-        self._send_request(url, FedoraRequestType.CHANGE_IDENT_CONNECT_RECORDS_2, headers=headers, data=data)
+        self._send_request(
+            url,
+            FedoraRequestType.CHANGE_IDENT_CONNECT_RECORDS_2,
+            headers=headers,
+            data=data,
+        )
 
     def record_ident_change(self, ident_cely_old, delete_container=True):
         """
@@ -2995,7 +3492,10 @@ INSERT DATA { <> dcterms:type "deleted" .};"""
         if ident_cely_old is None or self.record.ident_cely == ident_cely_old:
             logger.error(
                 "core_repository_connector.record_ident_change.no_ident_cely_old",
-                extra={"ident_cely": self.record.ident_cely, "ident_cely_old": ident_cely_old},
+                extra={
+                    "ident_cely": self.record.ident_cely,
+                    "ident_cely_old": ident_cely_old,
+                },
             )
             raise IdentChangeFedoraError()
         headers = {"Slug": ident_cely_old, "Content-Type": "text/turtle"}
@@ -3006,15 +3506,26 @@ INSERT DATA { <> dcterms:type "deleted" .};"""
             f"dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/record/{self.user}> ."
         )
         url = self._get_request_url(FedoraRequestType.CHANGE_IDENT_CONNECT_RECORDS_4)
-        self._send_request(url, FedoraRequestType.CHANGE_IDENT_CONNECT_RECORDS_4, headers=headers, data=data)
+        self._send_request(
+            url,
+            FedoraRequestType.CHANGE_IDENT_CONNECT_RECORDS_4,
+            headers=headers,
+            data=data,
+        )
 
         if delete_container:
-            url = self._get_request_url(FedoraRequestType.CHANGE_IDENT_CONNECT_RECORDS_5, ident_cely=ident_cely_old)
+            url = self._get_request_url(
+                FedoraRequestType.CHANGE_IDENT_CONNECT_RECORDS_5,
+                ident_cely=ident_cely_old,
+            )
             self._send_request(url, FedoraRequestType.CHANGE_IDENT_CONNECT_RECORDS_5)
 
             self._delete_link(ident_cely_old)
         else:
-            url = self._get_request_url(FedoraRequestType.CHANGE_IDENT_CONNECT_RECORDS_6, ident_cely=ident_cely_old)
+            url = self._get_request_url(
+                FedoraRequestType.CHANGE_IDENT_CONNECT_RECORDS_6,
+                ident_cely=ident_cely_old,
+            )
             headers = {
                 "Content-Type": "application/sparql-update",
             }
@@ -3024,7 +3535,12 @@ INSERT DATA { <> dcterms:type "deleted" .};"""
                 "DELETE WHERE {<> <http://purl.org/dc/terms/type> 'restored'};"
                 "INSERT DATA {<> <http://purl.org/dc/terms/type> 'deleted'}"
             )
-            self._send_request(url, FedoraRequestType.CHANGE_IDENT_CONNECT_RECORDS_6, headers=headers, data=data)
+            self._send_request(
+                url,
+                FedoraRequestType.CHANGE_IDENT_CONNECT_RECORDS_6,
+                headers=headers,
+                data=data,
+            )
         logger.debug(
             "core_repository_connector.record_ident_change.end",
             extra={
@@ -3047,11 +3563,15 @@ INSERT DATA { <> dcterms:type "deleted" .};"""
 
                 item: Soubor
                 item.nazev = item.nazev.replace(
-                    ident_cely_old.replace("-", ""), self.record.ident_cely.replace("-", "")
+                    ident_cely_old.replace("-", ""),
+                    self.record.ident_cely.replace("-", ""),
                 )
                 item.save()
                 self.migrate_binary_file(
-                    item, include_content=True, check_if_exists=False, ident_cely_old=ident_cely_old
+                    item,
+                    include_content=True,
+                    check_if_exists=False,
+                    ident_cely_old=ident_cely_old,
                 )
 
 
@@ -3112,6 +3632,32 @@ class FedoraTransactionResult(Enum):
 
     COMMITED = 1
     ABORTED = 2
+
+
+def rollback_fedora_transaction_safely(transaction, log=None) -> None:
+    """
+    Zruší aktivní Fedora transakci a případné selhání rollbacku jen zaloguje.
+
+    Obslužné větve odmítnutí fotografie (HTTP 413/422, zastavení importu) nesmějí kvůli selhání rollbacku
+    vrátit jinou odpověď ani přerušit zpracování dalších souborů.
+
+    Je to jediné místo, které toto chování vlastní; volající na něj jen delegují (a mohou předat svůj ``logger``,
+    aby se varování zapsalo pod jejich jménem).
+
+    :param transaction: Transakce ke zrušení; ``None`` a neaktivní transakce se ignorují.
+    :param log: Logger, kterému se selhání rollbacku zapíše (výchozí je logger tohoto modulu).
+    """
+    if transaction is None:
+        return
+    # Základní a dry-run transakce nemají ``status`` (a obálky či atrapy ho mívají jiného typu) a rollback je u nich
+    # prázdná operace, proto za neaktivní platí jen výslovně uvedená hodnota ``FedoraTransactionStatus`` jiná než ACTIVE.
+    status = getattr(transaction, "status", FedoraTransactionStatus.ACTIVE)
+    if isinstance(status, FedoraTransactionStatus) and status != FedoraTransactionStatus.ACTIVE:
+        return
+    try:
+        transaction.rollback_transaction()
+    except Exception as err:  # noqa: BLE001
+        (log or logger).warning("core_repository_connector.rollback_failed", extra={"error": str(err)})
 
 
 class FedoraTransactionStatus(Enum):
@@ -3216,7 +3762,10 @@ class FedoraTransaction(BaseFedoraTransaction):
             self.__create_transaction()
         else:
             self.uid = uid
-            logger.debug("core_repository_connector.FedoraTransaction.__init__", extra={"transaction": self.uid})
+            logger.debug(
+                "core_repository_connector.FedoraTransaction.__init__",
+                extra={"transaction": self.uid},
+            )
         self.request = request
         self.suppress_message = suppress_message
         self.__status = FedoraTransactionStatus.ACTIVE
@@ -3274,9 +3823,17 @@ class FedoraTransaction(BaseFedoraTransaction):
             redis_connection = r.get_connection()
             redis_connection.hset(self._transaction_redis_key, "status", str(result.value))
             if self.success_message:
-                redis_connection.hset(self._transaction_redis_key, "success_message", str(self.success_message))
+                redis_connection.hset(
+                    self._transaction_redis_key,
+                    "success_message",
+                    str(self.success_message),
+                )
             if self.error_message:
-                redis_connection.hset(self._transaction_redis_key, "error_message", str(self.error_message))
+                redis_connection.hset(
+                    self._transaction_redis_key,
+                    "error_message",
+                    str(self.error_message),
+                )
 
     def _send_transaction_request(self, operation=FedoraTransactionOperation.COMMIT):
         """
@@ -3290,7 +3847,8 @@ class FedoraTransaction(BaseFedoraTransaction):
                 nebo pokud Fedora na požadavek neodpoví (výpadek spojení, vypršení timeoutu).
         """
         logger.debug(
-            "core_repository_connector.FedoraTransaction.commit_transaction.start", extra={"transaction": self.uid}
+            "core_repository_connector.FedoraTransaction.commit_transaction.start",
+            extra={"transaction": self.uid},
         )
         url = (
             f"{settings.FEDORA_PROTOCOL}://{settings.FEDORA_SERVER_HOSTNAME}:{settings.FEDORA_PORT_NUMBER}"
@@ -3301,7 +3859,12 @@ class FedoraTransaction(BaseFedoraTransaction):
         try:
             if operation == FedoraTransactionOperation.COMMIT:
                 # Commit přesouvá obsah transakce do OCFL včetně nahraných souborů, proto timeout jako u obsahu.
-                response = session.put(url, auth=auth, verify=False, timeout=_get_fedora_timeout(content=True))
+                response = session.put(
+                    url,
+                    auth=auth,
+                    verify=False,
+                    timeout=_get_fedora_timeout(content=True),
+                )
             elif operation == FedoraTransactionOperation.ROLLBACK:
                 response = session.delete(url, auth=auth, verify=False, timeout=_get_fedora_timeout())
             else:
@@ -3360,21 +3923,27 @@ class FedoraTransaction(BaseFedoraTransaction):
                 fedora_transaction=self,
             )
         logger.debug(
-            "core_repository_connector.FedoraTransaction.commit_transaction.end", extra={"transaction": self.uid}
+            "core_repository_connector.FedoraTransaction.commit_transaction.end",
+            extra={"transaction": self.uid},
         )
 
     def rollback_transaction(self):
         """Provede rollback transakce ve Fedora repozitáři, pokud transakce ještě nebyla zrušena."""
         logger.debug(
-            "core_repository_connector.FedoraTransaction.rollback_transaction.start", extra={"transaction": self.uid}
+            "core_repository_connector.FedoraTransaction.rollback_transaction.start",
+            extra={"transaction": self.uid},
         )
         # A committed transaction no longer exists in Fedora, so rolling it back would just
         # raise a fresh commit-failed error over an unrelated one already being handled.
-        if self.__status not in (FedoraTransactionStatus.ABORTED, FedoraTransactionStatus.COMMITTED):
+        if self.__status not in (
+            FedoraTransactionStatus.ABORTED,
+            FedoraTransactionStatus.COMMITTED,
+        ):
             self._send_transaction_request(FedoraTransactionOperation.ROLLBACK)
             self.__status = FedoraTransactionStatus.ABORTED
         logger.debug(
-            "core_repository_connector.FedoraTransaction.rollback_transaction.end", extra={"transaction": self.uid}
+            "core_repository_connector.FedoraTransaction.rollback_transaction.end",
+            extra={"transaction": self.uid},
         )
 
     def mark_transaction_as_closed(self):
@@ -3428,7 +3997,10 @@ class FedoraTransaction(BaseFedoraTransaction):
         auth = HTTPBasicAuth(settings.FEDORA_USER, settings.FEDORA_USER_PASSWORD)
         try:
             response = _get_fedora_session().post(url, auth=auth, verify=False, timeout=_get_fedora_timeout())
-        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as exc:
+        except (
+            requests.exceptions.ConnectionError,
+            requests.exceptions.Timeout,
+        ) as exc:
             logger.error(
                 "core_repository_connector.FedoraTransaction.__create_transaction.connection_error",
                 extra={"request_url": url, "error": exc},
@@ -3445,7 +4017,8 @@ class FedoraTransaction(BaseFedoraTransaction):
         if match:
             self.uid = match.group()
             logger.debug(
-                "core_repository_connector.FedoraTransaction.__create_transaction", extra={"transaction": self.uid}
+                "core_repository_connector.FedoraTransaction.__create_transaction",
+                extra={"transaction": self.uid},
             )
         else:
             logger.error(

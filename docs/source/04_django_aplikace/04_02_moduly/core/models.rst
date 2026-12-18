@@ -229,17 +229,30 @@ Třídy
 
    .. py:method:: remove_gps_data()
 
-      Odstraní GPS metadata z fotografie uložené v paměti.
+      Odstraní GPS metadata z fotografie uložené v paměti beze ztráty obrazových dat.
 
-      Funkce načte EXIF data z obrázku, odstraní GPS informace a pokusí se
-      znovu uložit EXIF. Pokud narazí na nevalidní nebo nekompatibilní EXIF
-      tagy (např. UserComment, MakerNote apod.), automaticky je odstraní,
-      aby bylo možné obrázek úspěšně uložit.
+      Úprava probíhá přímo v bajtech souboru (:func:`core.gps_strip.remove_gps_lossless`), obraz se
+      nedekóduje ani nepřekóduje, takže pixely, komprese, barevný profil i ostatní metadata zůstanou
+      stejná a délka souboru se nezmění. Podporuje JPEG, PNG, TIFF a HEIF/HEIC/AVIF.
 
-      V případě jakékoli chyby vrací původní vstupní soubor beze změny.
+      Soubor bez GPS se vrací beze změny (stejný objekt). Soubor, který nelze spolehlivě rozebrat
+      nebo u něhož nelze prokázat, že GPS neobsahuje, se nikdy nevrací; místo toho se vyvolá výjimka.
 
       :param bytes_io: Obsah souboru připravený ke kontrole antivirem.
-      :return: Vrací výsledek operace odstranění.
+      :return: Stejný objekt, pokud GPS nenese, jinak nový ``BytesIO`` s upraveným obsahem.
+      :raises GpsDataRemovalError: Pokud soubor nelze rozebrat nebo po úpravě GPS obsahuje.
+
+   .. py:method:: process_pas_photo()
+
+      Zkontroluje a upraví fotografii PAS před archivací: odmítne příliš velký obraz a odstraní GPS.
+
+      Obraz se nedekóduje; rozměr se čte z hlavičky souboru a GPS se odstraňuje bezeztrátově
+      (:meth:`remove_gps_data`).
+
+      :param bytes_io: Obsah fotografie.
+      :return: Obsah bez GPS (stejný objekt, pokud GPS nenesl).
+      :raises PasImageTooLargeError: Pokud má některá strana obrázku více než ``PAS_MAX_IMAGE_SIDE_PX`` pixelů.
+      :raises GpsDataRemovalError: Pokud soubor nelze bezpečně zbavit GPS.
 
    .. py:method:: check_mime_for_url()
 
