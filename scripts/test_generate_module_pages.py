@@ -268,6 +268,19 @@ class StalePageTests(unittest.TestCase):
         self.assertFalse(generator.process_module("aplikace", "explicit"))
         self.assertEqual(self.remaining("out/aplikace"), [])
 
+    def test_subpackage_pages_are_kept_and_listed(self):
+        """Stránka modulu podbalíčku z ``DOCUMENTED_PACKAGES`` zůstane a index ji uvede."""
+        self.write("webclient/aplikace/models.py")
+        self.write("webclient/aplikace/balik/__init__.py")
+        self.write("webclient/aplikace/balik/uloha.py")
+        self.use_module_dirs()
+        self.enterContext(patch.object(generator, "DOCUMENTED_PACKAGES", {"aplikace": ("balik",)}))
+
+        generator.process_module("aplikace", "explicit")
+
+        self.assertEqual(self.remaining("out/aplikace"), ["balik.uloha.rst", "index.rst", "models.rst"])
+        self.assertEqual(self.toctree("out/aplikace"), ["models", "balik.uloha"])
+
     def test_module_run_drops_a_module_without_pages_from_the_top_level_index(self):
         """Běh pro jeden modul, kterému nezbyla žádná stránka, ho vyřadí i z nadřazeného indexu."""
         self.write("webclient/aplikace/models.py")
