@@ -462,6 +462,8 @@ Třídy
       :param permission_object: Už načtený objekt, podle kterého se oprávnění vyhodnocuje (výsledek
           ``get_permission_object()`` záznamu). Je-li zadán, nehledá se záznam znovu podle ``ident``;
           to šetří dotazy při vyhodnocení pro mnoho řádků seznamu.
+      :param perm_skips: Už načtené hodnoty ``ident_list`` z ``PermissionsSkip`` uživatele; bez nich se
+          načtou dotazem při každém vyhodnocení.
       :return: ``True`` pokud má uživatel oprávnění, ``False`` jinak.
 
    .. py:method:: check_base()
@@ -569,7 +571,7 @@ Funkce
    :return: Seznam pravidel (``Permissions``); prázdný, pokud pro trasu žádné pravidlo neexistuje, nebo
        ``None`` pro neznámý typ vazby či nepřihlášeného uživatele (náhled je zakázán).
 
-.. py:function:: check_nahled_permissions(typ_vazby, velky, user, ident, permission_object, pravidla)
+.. py:function:: check_nahled_permissions(typ_vazby, velky, user, ident, permission_object, pravidla, perm_skips)
 
    Ověří oprávnění k malému nebo velkému náhledu souboru podle trasy, ne jen podle názvu akce.
 
@@ -585,4 +587,6 @@ Funkce
    :param ident: Identifikátor záznamu, ke kterému soubor patří.
    :param permission_object: Už načtený objekt záznamu (``get_permission_object()``); ušetří dotaz na záznam.
    :param pravidla: Pravidla z ``nahled_pravidla``; bez nich se načtou (jeden dotaz).
+   :param perm_skips: Už načtené hodnoty ``ident_list`` z ``PermissionsSkip`` uživatele (viz
+       ``check_concrete_permission``).
    :return: ``True``, pokud uživatel smí daný náhled zobrazit.

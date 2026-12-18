@@ -47,14 +47,20 @@ from core.message_constants import (
     ZAZNAM_USPESNE_VYTVOREN,
 )
 from core.models import Permissions as p
-from core.models import Soubor, check_nahled_permissions, check_permissions, nahled_pravidla, soubor_nazev_razeni_klic
+from core.models import Soubor, check_nahled_permissions, check_permissions, soubor_nazev_razeni_klic
 from core.repository_connector import (
     FedoraError,
     FedoraRepositoryConnector,
     FedoraTransaction,
 )
 from core.translation import format_message
-from core.utils import TwoQueryPaginator, get_cadastre_from_point, hodnota_pro_log
+from core.utils import (
+    TwoQueryPaginator,
+    get_cadastre_from_point,
+    hodnota_pro_log,
+    nahled_kontext,
+    velky_nahled_pristupny_v_kontextu,
+)
 from core.views import PermissionFilterMixin, SearchListView, check_stav_changed
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -1775,10 +1781,8 @@ class ProjektPasTableView(LoginRequiredMixin, View):
         perm_object.typ_zmeny_lookup = ZAPSANI_SN
         qs = perm_object.check_filter_permission(qs, p.actionChoices.projekt_pas_zobrazit)
         nalezy = list(qs)
-        pravidla = nahled_pravidla("pas", True, request.user)
+        kontext = nahled_kontext("pas", request.user, nalezy)
         for nalez in nalezy:
-            nalez.velky_nahled_pristupny = pravidla is not None and check_nahled_permissions(
-                "pas", True, request.user, nalez.ident_cely, permission_object=nalez, pravidla=pravidla
-            )
+            nalez.velky_nahled_pristupny = velky_nahled_pristupny_v_kontextu(kontext, "pas", request.user, nalez)
         context = {"samostatne_nalezy": nalezy}
         return HttpResponse(render_to_string("pas/samostatne_nalezy_table.html", context))

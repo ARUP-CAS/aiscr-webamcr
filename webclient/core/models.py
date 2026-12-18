@@ -1684,7 +1684,9 @@ class Permissions(models.Model):
         verbose_name = _("core.model.permissions.modelTitle.label")
         verbose_name_plural = _("core.model.permissions.modelTitles.label")
 
-    def check_concrete_permission(self, user, ident=None, typ=None, skip_status=False, permission_object=None):
+    def check_concrete_permission(
+        self, user, ident=None, typ=None, skip_status=False, permission_object=None, perm_skips=None
+    ):
         """
         Ověří, zda má uživatel konkrétní oprávnění na daný záznam a typ.
 
@@ -1696,8 +1698,11 @@ class Permissions(models.Model):
         :param permission_object: Už načtený objekt, podle kterého se oprávnění vyhodnocuje (výsledek
             ``get_permission_object()`` záznamu). Je-li zadán, nehledá se záznam znovu podle ``ident``;
             to šetří dotazy při vyhodnocení pro mnoho řádků seznamu.
+        :param perm_skips: Už načtené hodnoty ``ident_list`` z ``PermissionsSkip`` uživatele; bez nich se
+            načtou dotazem při každém vyhodnocení.
         :return: ``True`` pokud má uživatel oprávnění, ``False`` jinak.
         """
+        self.perm_skips = perm_skips
         self.typ = typ
         self.object = None
         self.logged_in_user = user
@@ -1825,7 +1830,11 @@ class Permissions(models.Model):
             self.get_permission_object()
             if self.permission_object == "error":
                 return True
-        perm_skips = list(PermissionsSkip.objects.filter(user=self.logged_in_user).values_list("ident_list", flat=True))
+        perm_skips = getattr(self, "perm_skips", None)
+        if perm_skips is None:
+            perm_skips = list(
+                PermissionsSkip.objects.filter(user=self.logged_in_user).values_list("ident_list", flat=True)
+            )
         if len(perm_skips) > 0:
             try:
                 id = self.permission_object.ident_cely
@@ -1952,7 +1961,9 @@ def nahled_pravidla(typ_vazby, velky, user):
     )
 
 
-def check_nahled_permissions(typ_vazby, velky, user, ident=None, permission_object=None, pravidla=None):
+def check_nahled_permissions(
+    typ_vazby, velky, user, ident=None, permission_object=None, pravidla=None, perm_skips=None
+):
     """
     Ověří oprávnění k malému nebo velkému náhledu souboru podle trasy, ne jen podle názvu akce.
 
@@ -1968,6 +1979,8 @@ def check_nahled_permissions(typ_vazby, velky, user, ident=None, permission_obje
     :param ident: Identifikátor záznamu, ke kterému soubor patří.
     :param permission_object: Už načtený objekt záznamu (``get_permission_object()``); ušetří dotaz na záznam.
     :param pravidla: Pravidla z ``nahled_pravidla``; bez nich se načtou (jeden dotaz).
+    :param perm_skips: Už načtené hodnoty ``ident_list`` z ``PermissionsSkip`` uživatele (viz
+        ``check_concrete_permission``).
     :return: ``True``, pokud uživatel smí daný náhled zobrazit.
     """
     if pravidla is None:
@@ -1978,7 +1991,10 @@ def check_nahled_permissions(typ_vazby, velky, user, ident=None, permission_obje
         return True
     if any(p.base and not (p.status or p.ownership or p.accessibility) for p in pravidla):
         return True
-    return any(p.check_concrete_permission(user, ident, permission_object=permission_object) for p in pravidla)
+    return any(
+        p.check_concrete_permission(user, ident, permission_object=permission_object, perm_skips=perm_skips)
+        for p in pravidla
+    )
 
 
 class PermissionsSkip(models.Model):

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from core.models import NAHLED_MALY_ROUTE, NAHLED_VELKY_ROUTE, check_nahled_permissions
-from core.utils import render_nahled_html, velky_nahled_pristupny
+from core.utils import ZaznamSNactenymTvurcem, render_nahled_html, velky_nahled_pristupny
 from django.test import SimpleTestCase
 
 
@@ -90,22 +90,84 @@ class CheckNahledPermissionsTest(SimpleTestCase):
         self.assertIs(pravidla[0].check_concrete_permission.call_args.kwargs["permission_object"], objekt)
 
 
-class VelkyNahledPristupnyTest(SimpleTestCase):
-    """Ověřuje, že ``velky_nahled_pristupny`` načítá pravidla jednou na tabulku, ne pro každý řádek."""
+def _tabulka(user, zaznamy):
+    """Vytvoří náhradní tabulku se stránkou řádků."""
+    return SimpleNamespace(
+        request=SimpleNamespace(user=user),
+        page=SimpleNamespace(object_list=[SimpleNamespace(record=z) for z in zaznamy]),
+    )
 
-    def test_pravidla_se_nactou_jednou(self):
-        """Pro více řádků téže tabulky proběhne jediný dotaz na matici oprávnění."""
-        tabulka = SimpleNamespace(request=SimpleNamespace(user=_user()))
-        zaznamy = [mock.Mock(ident_cely=f"X-{i}") for i in range(3)]
-        with mock.patch("core.models.Permissions.objects.filter", return_value=_pravidla(True)) as flt:
+
+def _zaznam(i):
+    """Vytvoří náhradní záznam řádku seznamu."""
+    objekt = mock.Mock(ident_cely=f"X-{i}", historie_id=100 + i, pristupnost_id=863)
+    objekt.get_permission_object.return_value = objekt
+    return objekt
+
+
+class VelkyNahledPristupnyTest(SimpleTestCase):
+    """Ověřuje, že ``velky_nahled_pristupny`` načítá podklady hromadně, ne pro každý řádek zvlášť."""
+
+    def test_podklady_se_nactou_jednou(self):
+        """Pro více řádků jedné tabulky proběhne jeden dotaz na matici, tvůrce i ``PermissionsSkip``."""
+        tvurce = mock.Mock()
+        historie = [mock.Mock(vazba_id=100 + i, uzivatel=tvurce) for i in range(3)]
+        zaznamy = [_zaznam(i) for i in range(3)]
+        tabulka = _tabulka(_user(), zaznamy)
+        with (
+            mock.patch("core.models.Permissions.objects.filter", return_value=_pravidla(True)) as pravidla,
+            mock.patch("core.models.PermissionsSkip.objects.filter") as skips,
+            mock.patch("historie.models.Historie.objects.filter") as hist,
+        ):
+            skips.return_value.values_list.return_value = []
+            hist.return_value.select_related.return_value.order_by.return_value = historie
             vysledky = [velky_nahled_pristupny(tabulka, "dokument", z) for z in zaznamy]
         self.assertEqual(vysledky, [True, True, True])
-        self.assertEqual(flt.call_count, 1)
+        self.assertEqual(pravidla.call_count, 1)
+        self.assertEqual(skips.call_count, 1)
+        self.assertEqual(hist.call_count, 1)
+
+    def test_pravidlo_bez_omezeni_nenacita_dalsi_podklady(self):
+        """Když pravidlo nemá podmínky, nečtou se tvůrci ani ``PermissionsSkip``."""
+        zaznamy = [_zaznam(i) for i in range(3)]
+        tabulka = _tabulka(_user(), zaznamy)
+        with (
+            mock.patch("core.models.Permissions.objects.filter", return_value=[_pravidlo_bez_omezeni()]),
+            mock.patch("core.models.PermissionsSkip.objects.filter") as skips,
+            mock.patch("historie.models.Historie.objects.filter") as hist,
+        ):
+            vysledky = [velky_nahled_pristupny(tabulka, "dokument", z) for z in zaznamy]
+        self.assertEqual(vysledky, [True, True, True])
+        skips.assert_not_called()
+        hist.assert_not_called()
 
     def test_bez_pozadavku_je_zakazano(self):
         """Bez požadavku (např. export) není velký náhled přístupný."""
         tabulka = SimpleNamespace(request=None)
-        self.assertFalse(velky_nahled_pristupny(tabulka, "dokument", mock.Mock(ident_cely="X-1")))
+        self.assertFalse(velky_nahled_pristupny(tabulka, "dokument", _zaznam(1)))
+
+
+class ZaznamSNactenymTvurcemTest(SimpleTestCase):
+    """Ověřuje obal záznamu, který vrací tvůrce a přístupnost bez dotazů."""
+
+    def test_tvurce_a_organizace(self):
+        """Tvůrce i jeho organizace se berou z načtených hodnot."""
+        tvurce = mock.Mock()
+        obal = ZaznamSNactenymTvurcem(_zaznam(1), tvurce)
+        self.assertEqual(obal.get_create_user(), (tvurce,))
+        self.assertEqual(obal.get_create_org(), (tvurce.organizace,))
+
+    def test_neznamy_tvurce(self):
+        """Bez známého tvůrce jsou n-tice prázdné, stejně jako u záznamu bez historie."""
+        obal = ZaznamSNactenymTvurcem(_zaznam(1), None)
+        self.assertEqual(obal.get_create_user(), ())
+        self.assertEqual(obal.get_create_org(), ())
+
+    def test_pristupnost_a_ostatni_atributy(self):
+        """Přístupnost je dostupná jako ``pk`` bez dotazu, ostatní atributy se předávají záznamu."""
+        obal = ZaznamSNactenymTvurcem(_zaznam(1), None)
+        self.assertEqual(obal.pristupnost.pk, 863)
+        self.assertEqual(obal.ident_cely, "X-1")
 
 
 class RenderNahledHtmlTest(SimpleTestCase):

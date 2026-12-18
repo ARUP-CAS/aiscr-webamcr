@@ -536,6 +536,9 @@ class DokumentListView(SearchListView):
                 "extra_data__odkaz",
                 # FK id pro prefetch_related("let") – jinak je deferováno a způsobí N+1
                 "let",
+                # Tvůrce záznamu se pro kontrolu velkého náhledu hledá podle historie; deferovaný sloupec by
+                # způsobil dotaz na každý řádek.
+                "historie",
             )
         )
         return self.check_filter_permission(qs)
