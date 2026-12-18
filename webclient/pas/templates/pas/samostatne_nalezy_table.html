@@ -6,10 +6,18 @@
             <tr>
               <td>
                 {% if nalez.nahled_soubor %}
+                  {% if nalez.velky_nahled_pristupny %}
                   <img src="{% soubor_nahled_url nalez.nahled_soubor 'pas' nalez.ident_cely %}" 
                   class="image-nahled" data-bs-toggle="modal" data-bs-target="#soubor-modal" 
                   data-fullsrc="{% url 'core:download_thumbnail_large' 'pas' nalez.ident_cely nalez.nahled_soubor.pk %}" 
                   style="opacity:0" onload="this.style.opacity=100" loading="lazy">
+                  {% else %}
+                  <span class="app-nahled-wrap" title="{% trans 'core.nahled.nepristupny.tooltip' %}">
+                    <img src="{% soubor_nahled_url nalez.nahled_soubor 'pas' nalez.ident_cely %}"
+                    class="image-nahled image-nahled-blokovan" style="opacity:0" onload="this.style.opacity=100" loading="lazy">
+                    <span class="material-icons app-nahled-block" aria-hidden="true">block</span>
+                  </span>
+                  {% endif %}
                 {% endif %}
               </td>
               <td class="app-ident-cely">

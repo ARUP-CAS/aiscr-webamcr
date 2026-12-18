@@ -27,8 +27,10 @@ def _dokument(je_model_3d):
 class DokumentTableRowTest(SimpleTestCase):
     """Ověřuje ``typ_vazby`` v odkazech náhledu a odkaz na detail podle typu dokumentu."""
 
-    def _render(self, je_model_3d):
-        return render_to_string("dokument/dokument_table_row.html", {"d": _dokument(je_model_3d), "prefix": "x"})
+    def _render(self, je_model_3d, velky_pristupny=True):
+        dokument = _dokument(je_model_3d)
+        dokument.velky_nahled_pristupny = velky_pristupny
+        return render_to_string("dokument/dokument_table_row.html", {"d": dokument, "prefix": "x", "user": object()})
 
     def test_bezny_dokument(self):
         """Běžný dokument má náhledy s ``dokument`` a odkaz na běžný detail."""
@@ -43,3 +45,12 @@ class DokumentTableRowTest(SimpleTestCase):
         self.assertIn("/soubor/stahnout-nahled/model3d/C-3D-000000001/7?v=abcdef01", html)
         self.assertIn("/soubor/stahnout-nahled-velky/model3d/C-3D-000000001/7", html)
         self.assertIn("/dokument/model/detail/C-3D-000000001", html)
+
+    def test_nepristupny_velky_nahled(self):
+        """Nepřístupný velký náhled se nedá otevřít: bez modalu a velkého URL, s ikonou zákazu a tooltipem."""
+        html = self._render(False, velky_pristupny=False)
+        self.assertIn("/soubor/stahnout-nahled/dokument/C-TX-000000001/7", html)
+        self.assertNotIn("stahnout-nahled-velky", html)
+        self.assertNotIn("data-bs-toggle", html)
+        self.assertIn("app-nahled-block", html)
+        self.assertIn('class="app-nahled-wrap" title="', html)

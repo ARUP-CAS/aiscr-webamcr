@@ -61,6 +61,52 @@ Třídy
       :return: Stránka paginátoru s objekty pro dané číslo stránky.
 
 
+.. py:class:: ZaznamSNactenymTvurcem
+
+   Obal záznamu pro vyhodnocení oprávnění, který má tvůrce záznamu a přístupnost už načtené.
+
+   Metody ``Permissions`` si jinak tvůrce, jeho organizaci i přístupnost dohledávají dotazy pro každý záznam.
+   Obal je vrací z hodnot načtených hromadně pro celou stránku seznamu a ostatní atributy (``stav``,
+   ``ident_cely``) předává záznamu.
+
+   **Metody:**
+
+   .. py:method:: __init__()
+
+      Vytvoří obal.
+
+      :param zaznam: Záznam, podle kterého se oprávnění vyhodnocuje (výsledek ``get_permission_object()``).
+      :param tvurce: Uživatel, který záznam založil (s načtenou organizací), nebo ``None``.
+      :param organizace_tvurce: ``True``, pokud je organizací záznamu organizace tvůrce (dokumenty); jinak se
+          ``get_create_org()`` předá záznamu (samostatný nález vrací organizaci projektu a předanou organizaci).
+
+   .. py:method:: __getattr__()
+
+      Předá ostatní atributy záznamu.
+
+      :param name: Název atributu.
+      :return: Hodnota atributu záznamu.
+
+   .. py:method:: pristupnost()
+
+      Vrátí přístupnost záznamu bez dotazu; k vyhodnocení oprávnění stačí její ``pk``.
+
+      :return: Objekt s atributem ``pk`` (ID přístupnosti).
+
+   .. py:method:: get_create_user()
+
+      Vrátí uživatele, který záznam založil.
+
+      :return: N-tice s tvůrcem, nebo prázdná n-tice, pokud není znám.
+
+   .. py:method:: get_create_org()
+
+      Vrátí organizace, podle kterých se posuzuje vlastnictví záznamu.
+
+      :return: N-tice s organizací tvůrce (dokument), nebo organizace podle záznamu (samostatný nález);
+          prázdná n-tice, pokud tvůrce není znám.
+
+
 .. py:class:: SearchTable
 
    Základní setup pro tabulky používané v aplikaci.
@@ -564,6 +610,64 @@ Funkce
    :param message: Parametr ``message`` předává se do volání ``str()``, ``getattr()``, vstupuje do návratové hodnoty.
 
    :return: Vrací výsledek volání ``str()``.
+
+.. py:function:: render_nahled_html(thumbnail_url, thumbnail_large_url, velky_pristupny)
+
+   Vykreslí HTML malého náhledu souboru v tabulce.
+
+   Pokud je velký náhled uživateli nepřístupný, náhled se nedá otevřít v modalu; zobrazí se přes něj ikona
+   zákazu a tooltip s informací, že je náhled nepřístupný.
+
+   :param thumbnail_url: URL malého náhledu.
+   :param thumbnail_large_url: URL velkého náhledu otevíraného v modalu.
+   :param velky_pristupny: ``True``, pokud uživatel smí zobrazit velký náhled.
+   :return: HTML řetězec s náhledem.
+
+.. py:function:: nahled_kontext(typ_vazby, user, zaznamy)
+
+   Načte hromadně podklady pro vyhodnocení velkého náhledu všech záznamů jednoho seznamu.
+
+   Pravidla matice se načtou vždy. Tvůrci záznamů a seznam ``PermissionsSkip`` se načtou jen tehdy, když
+   pravidla obsahují podmínku, kterou nelze vyhodnotit bez nich; jinak vyhodnocení nepotřebuje další dotazy.
+
+   :param typ_vazby: Typ vazby souboru (``dokument``, ``model3d`` nebo ``pas``).
+   :param user: Uživatel, pro kterého se oprávnění vyhodnocují.
+   :param zaznamy: Záznamy seznamu (iterovatelné, projdou se jednou); ``historie_id`` určuje tvůrce.
+   :return: Slovník s klíči ``pravidla``, ``tvurci`` (ID historie → tvůrce, nebo ``None``) a ``skips``;
+       ``None``, pokud je náhled zakázán (neznámý typ vazby, nepřihlášený uživatel).
+
+.. py:function:: velky_nahled_pristupny_v_kontextu(kontext, typ_vazby, user, record)
+
+   Vyhodnotí velký náhled jednoho záznamu z podkladů načtených ``nahled_kontext``, bez dalších dotazů.
+
+   :param kontext: Výsledek ``nahled_kontext`` (``None`` znamená zakázáno).
+   :param typ_vazby: Typ vazby souboru (``dokument``, ``model3d`` nebo ``pas``).
+   :param user: Uživatel, pro kterého se oprávnění vyhodnocuje.
+   :param record: Záznam (má ``ident_cely``, ``historie_id`` a ``get_permission_object()``).
+   :return: ``True``, pokud uživatel smí velký náhled zobrazit.
+
+.. py:function:: oznac_velky_nahled(user, dokumenty)
+
+   Označí dokumenty atributem ``velky_nahled_pristupny`` podle oprávnění uživatele k velkému náhledu.
+
+   Podklady se načtou hromadně zvlášť pro běžné dokumenty a modely 3D, takže počet dotazů nezávisí na
+   počtu dokumentů. Atribut používá šablona řádku tabulky dokumentů.
+
+   :param user: Uživatel, pro kterého se oprávnění vyhodnocují.
+   :param dokumenty: Dokumenty (iterovatelné, projdou se jednou).
+   :return: Seznam označených dokumentů ve stejném pořadí.
+
+.. py:function:: velky_nahled_pristupny(table, typ_vazby, record)
+
+   Zjistí, zda smí uživatel tabulky zobrazit velký náhled záznamu v řádku seznamu.
+
+   Podklady se načtou hromadně pro všechny řádky aktuální stránky při prvním řádku a uloží se na instanci
+   tabulky, takže počet dotazů nezávisí na počtu řádků.
+
+   :param table: Tabulka; uživatel se bere z ``table.request`` (nastavuje ho ``RequestConfig``).
+   :param typ_vazby: Typ vazby souboru (``dokument``, ``model3d`` nebo ``pas``).
+   :param record: Záznam v řádku tabulky (má ``ident_cely``, ``historie_id`` a ``get_permission_object()``).
+   :return: ``True``, pokud je velký náhled přístupný; bez požadavku (např. při exportu) ``False``.
 
 .. py:function:: find_pos_with_backup(lang, project_apps, django_apps, third_party_apps)
 
