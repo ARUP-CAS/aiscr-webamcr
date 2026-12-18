@@ -577,6 +577,18 @@ Funkce
    :param velky_pristupny: ``True``, pokud uživatel smí zobrazit velký náhled.
    :return: HTML řetězec s náhledem.
 
+.. py:function:: velky_nahled_pristupny(table, typ_vazby, record)
+
+   Zjistí, zda smí uživatel tabulky zobrazit velký náhled záznamu v řádku seznamu.
+
+   Pravidla matice oprávnění se načtou jednou na tabulku (uloží se na její instanci) a pro řádek se použije
+   už načtený záznam, takže vyhodnocení řádku nepřidává dotaz na pravidla ani na záznam.
+
+   :param table: Tabulka; uživatel se bere z ``table.request`` (nastavuje ho ``RequestConfig``).
+   :param typ_vazby: Typ vazby souboru (``dokument``, ``model3d`` nebo ``pas``).
+   :param record: Záznam v řádku tabulky (má ``ident_cely`` a ``get_permission_object()``).
+   :return: ``True``, pokud je velký náhled přístupný; bez požadavku (např. při exportu) ``False``.
+
 .. py:function:: find_pos_with_backup(lang, project_apps, django_apps, third_party_apps)
 
    scans a couple possible repositories of gettext catalogs for the given

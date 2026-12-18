@@ -459,6 +459,9 @@ Třídy
       :param typ: Typ objektu, pro který se kontroluje oprávnění (např. projekt, lokalita).
       :param skip_status: Pokud ``True``, přeskočí stavovou podmínku oprávnění a vyhodnotí pouze
           základ, vlastnictví a přístupnost.
+      :param permission_object: Už načtený objekt, podle kterého se oprávnění vyhodnocuje (výsledek
+          ``get_permission_object()`` záznamu). Je-li zadán, nehledá se záznam znovu podle ``ident``;
+          to šetří dotazy při vyhodnocení pro mnoho řádků seznamu.
       :return: ``True`` pokud má uživatel oprávnění, ``False`` jinak.
 
    .. py:method:: check_base()
@@ -553,17 +556,33 @@ Funkce
 
    :return: Vrací ``True`` nebo ``False`` podle vyhodnocení podmínek.
 
-.. py:function:: check_nahled_permissions(typ_vazby, velky, user, ident)
+.. py:function:: nahled_pravidla(typ_vazby, velky, user)
+
+   Načte pravidla matice oprávnění pro malý nebo velký náhled daného typu vazby a role uživatele.
+
+   Výsledek lze předat do ``check_nahled_permissions`` a použít pro více záznamů (řádky seznamu), takže se
+   matice čte jednou, a ne pro každý řádek.
+
+   :param typ_vazby: Typ vazby souboru (``dokument``, ``model3d``, ``pas`` nebo ``projekt``).
+   :param velky: ``True`` pro velký náhled, ``False`` pro malý.
+   :param user: Uživatel, pro jehož roli se pravidla načítají.
+   :return: Seznam pravidel (``Permissions``); prázdný, pokud pro trasu žádné pravidlo neexistuje, nebo
+       ``None`` pro neznámý typ vazby či nepřihlášeného uživatele (náhled je zakázán).
+
+.. py:function:: check_nahled_permissions(typ_vazby, velky, user, ident, permission_object, pravidla)
 
    Ověří oprávnění k malému nebo velkému náhledu souboru podle trasy, ne jen podle názvu akce.
 
    Malý a velký náhled sdílejí název akce (např. ``soubor_nahled_dokument``), ale mají různé řádky matice
    oprávnění: velký náhled je omezený přístupností, malý ne. ``check_permissions`` by řádky smísil, proto se
    zde filtruje i podle trasy. Řádek bez omezení se při importu matice nevytváří, takže chybějící pravidlo
-   pro trasu znamená povoleno (stejně jako v ``PermissionMiddleware``).
+   pro trasu znamená povoleno (stejně jako v ``PermissionMiddleware``). Pravidlo bez stavové, vlastnické
+   a přístupnostní podmínky povoluje bez dalších dotazů.
 
    :param typ_vazby: Typ vazby souboru (``dokument``, ``model3d``, ``pas`` nebo ``projekt``).
    :param velky: ``True`` pro velký náhled, ``False`` pro malý.
    :param user: Uživatel, pro kterého se oprávnění vyhodnocuje.
    :param ident: Identifikátor záznamu, ke kterému soubor patří.
+   :param permission_object: Už načtený objekt záznamu (``get_permission_object()``); ušetří dotaz na záznam.
+   :param pravidla: Pravidla z ``nahled_pravidla``; bez nich se načtou (jeden dotaz).
    :return: ``True``, pokud uživatel smí daný náhled zobrazit.

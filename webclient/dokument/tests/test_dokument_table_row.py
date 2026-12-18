@@ -55,4 +55,4 @@ class DokumentTableRowTest(SimpleTestCase):
         self.assertNotIn("stahnout-nahled-velky", html)
         self.assertNotIn("data-bs-toggle", html)
         self.assertIn("app-nahled-block", html)
-        self.assertIn("core.nahled.nepristupny.tooltip", html)
+        self.assertIn('class="app-nahled-wrap" title="', html)

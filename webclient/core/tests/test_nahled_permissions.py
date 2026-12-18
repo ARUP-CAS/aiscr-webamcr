@@ -5,10 +5,11 @@ Malý a velký náhled sdílejí název akce, ale mají různé řádky matice o
 dotaz na ``Permissions`` je nahrazen mockem.
 """
 
+from types import SimpleNamespace
 from unittest import mock
 
 from core.models import NAHLED_MALY_ROUTE, NAHLED_VELKY_ROUTE, check_nahled_permissions
-from core.utils import render_nahled_html
+from core.utils import render_nahled_html, velky_nahled_pristupny
 from django.test import SimpleTestCase
 
 
@@ -18,12 +19,13 @@ def _user(authenticated=True):
 
 
 def _pravidla(*vysledky):
-    """Vytvoří náhradní množinu pravidel, jejichž ``check_concrete_permission`` vrací dané výsledky."""
-    pravidla = [mock.Mock(check_concrete_permission=mock.Mock(return_value=v)) for v in vysledky]
-    qs = mock.MagicMock()
-    qs.exists.return_value = bool(pravidla)
-    qs.__iter__.return_value = iter(pravidla)
-    return qs
+    """Vytvoří náhradní pravidla s podmínkou (bez zkratky), jejichž ``check_concrete_permission`` vrací dané výsledky."""
+    return [mock.Mock(base=True, status="D1", check_concrete_permission=mock.Mock(return_value=v)) for v in vysledky]
+
+
+def _pravidlo_bez_omezeni():
+    """Vytvoří pravidlo bez stavové, vlastnické a přístupnostní podmínky."""
+    return mock.Mock(base=True, status=None, ownership=None, accessibility=None, check_concrete_permission=mock.Mock())
 
 
 class CheckNahledPermissionsTest(SimpleTestCase):
@@ -65,6 +67,45 @@ class CheckNahledPermissionsTest(SimpleTestCase):
         """Nepřihlášený uživatel nemá přístup."""
         vysledek, _flt = self._check(False, _pravidla(), user=_user(authenticated=False))
         self.assertFalse(vysledek)
+
+    def test_pravidlo_bez_omezeni_povoluje_bez_vyhodnoceni(self):
+        """Pravidlo bez podmínek povolí hned, takže se nevyhodnocuje (a nenačítá záznam)."""
+        pravidlo = _pravidlo_bez_omezeni()
+        vysledek, _flt = self._check(True, [pravidlo])
+        self.assertTrue(vysledek)
+        pravidlo.check_concrete_permission.assert_not_called()
+
+    def test_predana_pravidla_nenacitaji_db(self):
+        """Předaná pravidla se použijí a matice se znovu nečte."""
+        with mock.patch("core.models.Permissions.objects.filter") as flt:
+            vysledek = check_nahled_permissions("dokument", True, _user(), "X-1", pravidla=_pravidla(True))
+        self.assertTrue(vysledek)
+        flt.assert_not_called()
+
+    def test_predany_objekt_se_pouzije(self):
+        """Už načtený objekt záznamu se předá pravidlu, aby se záznam nehledal znovu."""
+        pravidla = _pravidla(True)
+        objekt = mock.Mock()
+        check_nahled_permissions("dokument", True, _user(), "X-1", permission_object=objekt, pravidla=pravidla)
+        self.assertIs(pravidla[0].check_concrete_permission.call_args.kwargs["permission_object"], objekt)
+
+
+class VelkyNahledPristupnyTest(SimpleTestCase):
+    """Ověřuje, že ``velky_nahled_pristupny`` načítá pravidla jednou na tabulku, ne pro každý řádek."""
+
+    def test_pravidla_se_nactou_jednou(self):
+        """Pro více řádků téže tabulky proběhne jediný dotaz na matici oprávnění."""
+        tabulka = SimpleNamespace(request=SimpleNamespace(user=_user()))
+        zaznamy = [mock.Mock(ident_cely=f"X-{i}") for i in range(3)]
+        with mock.patch("core.models.Permissions.objects.filter", return_value=_pravidla(True)) as flt:
+            vysledky = [velky_nahled_pristupny(tabulka, "dokument", z) for z in zaznamy]
+        self.assertEqual(vysledky, [True, True, True])
+        self.assertEqual(flt.call_count, 1)
+
+    def test_bez_pozadavku_je_zakazano(self):
+        """Bez požadavku (např. export) není velký náhled přístupný."""
+        tabulka = SimpleNamespace(request=None)
+        self.assertFalse(velky_nahled_pristupny(tabulka, "dokument", mock.Mock(ident_cely="X-1")))
 
 
 class RenderNahledHtmlTest(SimpleTestCase):

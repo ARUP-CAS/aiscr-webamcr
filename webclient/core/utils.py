@@ -1382,6 +1382,32 @@ def render_nahled_html(thumbnail_url, thumbnail_large_url, velky_pristupny):
     )
 
 
+def velky_nahled_pristupny(table, typ_vazby, record):
+    """
+    Zjistí, zda smí uživatel tabulky zobrazit velký náhled záznamu v řádku seznamu.
+
+    Pravidla matice oprávnění se načtou jednou na tabulku (uloží se na její instanci) a pro řádek se použije
+    už načtený záznam, takže vyhodnocení řádku nepřidává dotaz na pravidla ani na záznam.
+
+    :param table: Tabulka; uživatel se bere z ``table.request`` (nastavuje ho ``RequestConfig``).
+    :param typ_vazby: Typ vazby souboru (``dokument``, ``model3d`` nebo ``pas``).
+    :param record: Záznam v řádku tabulky (má ``ident_cely`` a ``get_permission_object()``).
+    :return: ``True``, pokud je velký náhled přístupný; bez požadavku (např. při exportu) ``False``.
+    """
+    from core.models import check_nahled_permissions, nahled_pravidla
+
+    user = getattr(getattr(table, "request", None), "user", None)
+    cache = table.__dict__.setdefault("_nahled_pravidla", {})
+    if typ_vazby not in cache:
+        cache[typ_vazby] = nahled_pravidla(typ_vazby, True, user)
+    pravidla = cache[typ_vazby]
+    if pravidla is None:
+        return False
+    return check_nahled_permissions(
+        typ_vazby, True, user, record.ident_cely, permission_object=record.get_permission_object(), pravidla=pravidla
+    )
+
+
 class SearchTable(ColumnShiftTableBootstrap4):
     """
     Základní setup pro tabulky používané v aplikaci.

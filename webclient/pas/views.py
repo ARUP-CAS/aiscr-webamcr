@@ -47,7 +47,7 @@ from core.message_constants import (
     ZAZNAM_USPESNE_VYTVOREN,
 )
 from core.models import Permissions as p
-from core.models import Soubor, check_nahled_permissions, check_permissions, soubor_nazev_razeni_klic
+from core.models import Soubor, check_nahled_permissions, check_permissions, nahled_pravidla, soubor_nazev_razeni_klic
 from core.repository_connector import (
     FedoraError,
     FedoraRepositoryConnector,
@@ -1774,5 +1774,11 @@ class ProjektPasTableView(LoginRequiredMixin, View):
         perm_object.request = request
         perm_object.typ_zmeny_lookup = ZAPSANI_SN
         qs = perm_object.check_filter_permission(qs, p.actionChoices.projekt_pas_zobrazit)
-        context = {"samostatne_nalezy": qs}
+        nalezy = list(qs)
+        pravidla = nahled_pravidla("pas", True, request.user)
+        for nalez in nalezy:
+            nalez.velky_nahled_pristupny = pravidla is not None and check_nahled_permissions(
+                "pas", True, request.user, nalez.ident_cely, permission_object=nalez, pravidla=pravidla
+            )
+        context = {"samostatne_nalezy": nalezy}
         return HttpResponse(render_to_string("pas/samostatne_nalezy_table.html", context))
