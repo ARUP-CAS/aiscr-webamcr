@@ -22,9 +22,11 @@ Postup (:func:`urci_kotvu`) prohlédne **celé okno** dní od posledního zpět:
 
 * u každého dne se posuzují jen prvky, které se v pozdějších dnech už
   neměnily – jejich stav v SHP určuje nejpozdější změna, ne tahle. Pozdější
-  změna, kterou denní sync jistě nepoužije (odmítnutá nebo nečitelná
-  hranice, zánik prvku, který v SHP pořád je), dřívější nepřebije
-  (:func:`_sync_ji_pouzije`);
+  změna, u které není jisté, že ji denní sync použije, dřívější nepřebije
+  (:func:`_sync_ji_pouzije`): odmítnutou nebo nečitelnou hranici nepoužije
+  nikdy, zánik prvku, který v SHP pořád je, jen někdy (katastr bez hranice
+  zruší jen při dostatečném pokrytí sousedy, smazání jen tehdy, když mu
+  nebrání odkazy);
 * každá změna se posoudí (:func:`_posud_zmenu`) jako **obsažená**,
   **chybějící** nebo **neprůkazná**. Nová hranice katastru je obsažená, když
   SHP má shodnou hranici (:func:`hranice_se_shoduji`), název i okres.
@@ -306,10 +308,12 @@ def _sync_ji_pouzije(zmena: _Zmena, v_shp: bool) -> bool:
     :return: ``False`` pro neověřitelnou změnu (odmítnutá hranice katastru)
         a pro hranici, kterou GEOS nepřečte – denní sync u obou ponechá
         dosavadní hranici (``syncer._upsert_katastr``). ``False`` i pro zánik
-        prvku, který v SHP pořád je: denní sync katastr bez hranice ruší jen
-        při dostatečném pokrytí sousedy a zrušení blokované odkazy neprovede
-        (``syncer._vyhodnot_katastry_bez_hranice``, ``syncer._delete_katastr``),
-        takže stav prvku může určovat dřívější změna. Jinak ``True``.
+        prvku, který v SHP pořád je, protože jeho výsledek předem jistý není:
+        katastr bez hranice ruší denní sync jen při dostatečném pokrytí
+        sousedy (``syncer._vyhodnot_katastry_bez_hranice``) a smazání provede,
+        pokud mu nebrání odkazy (``syncer._delete_katastr``). Kde zánik
+        proběhne, je posouzení dřívější změny jen opatrnější – kotva vyjde
+        nanejvýš dřív. Jinak ``True``.
     """
     if zmena.druh == _NEOVERITELNA or (zmena.druh == _ZANIK and v_shp):
         return False
