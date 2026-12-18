@@ -339,7 +339,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - MIT; MIT License
      - https://foss.heptapod.net/openpyxl/et_xmlfile
    * - filelock
-     - 4.6.1
+     - 4.6.2
      - MIT
      - https://github.com/tox-dev/filelock
    * - freezegun
@@ -451,7 +451,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - BSD-3-Clause
      - https://github.com/pypa/pip-tools/
    * - platformdirs
-     - 4.15.1
+     - 4.16.0
      - MIT
      - https://github.com/tox-dev/platformdirs
    * - polib
@@ -699,7 +699,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - BSD; BSD License
      - https://github.com/celery/vine
    * - virtualenv
-     - 21.18.1
+     - 21.19.0
      - MIT
      - https://github.com/pypa/virtualenv
    * - wcwidth
