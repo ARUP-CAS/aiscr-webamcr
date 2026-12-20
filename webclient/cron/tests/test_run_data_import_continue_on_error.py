@@ -1,7 +1,7 @@
 """Testy ``cron.tasks.run_data_import`` s pokračováním po chybě (``import_stop_when_error`` = ``0``)."""
 
 import json
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from cron.tests import test_run_data_import_samostatny_nalez as samostatny_nalez_tests
 from cron.tests._run_data_import_mapper_base import JOB_ID, RunDataImportMapperTestBase
@@ -88,7 +88,9 @@ class RunDataImportContinueOnErrorTest(RunDataImportMapperTestBase):
         failing_ident = payloads[0]["ident_cely"]
 
         def save_metadata_failing_for_first(record, *args, **kwargs):
-            if getattr(record, "ident_cely", None) == failing_ident:
+            # Datová fáze volá ``save_metadata`` nad skutečným záznamem a chyba by shodila řádek už tam. Cíle Fedora
+            # fáze načítá ``get_record_from_ident``, který testovací základ nahrazuje ``MagicMock``.
+            if isinstance(record, MagicMock) and record.ident_cely == failing_ident:
                 raise RuntimeError("Simulované selhání Fedory.")
 
         fake_redis, _ = self.run_import_records(

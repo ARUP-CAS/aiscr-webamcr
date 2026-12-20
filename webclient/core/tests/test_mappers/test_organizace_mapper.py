@@ -13,6 +13,7 @@ from core.import_data_mappers import (
 from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
+from django.utils import translation
 from django.utils.translation import gettext_lazy as _
 from heslar.forms import OrganizaceAdminForm
 from heslar.hesla import HESLAR_LICENCE, HESLAR_ORGANIZACE_TYP, HESLAR_PRISTUPNOST
@@ -158,6 +159,7 @@ class OrganizaceMapperInsertValidTest(TestCase):
         self.assertIsInstance(result["typ_organizace"], Heslar)
         self.assertEqual(result["typ_organizace"].ident_cely, HESLAR_ORGTYP_IDENT)
 
+    @translation.override(None)
     def test_map_typ_organizace_wrong_heslar_message_uses_verbose_name(self):
         """ImportDataLimitChoicesError pro typ_organizace vypíše verbose_name pole místo ID hesláře."""
         wrong_heslar_nazev = HeslarNazev.objects.create(nazev="Jiný heslář")
@@ -435,13 +437,12 @@ class OrganizaceMapperCheckRequiredFieldsTest(TestCase):
         with self.assertRaises(ImportDataError):
             mapper.check_required_fields(INSERT)
 
-    def test_required_field_empty_string_raises_error(self):
-        """check_required_fields() vyvolá ImportDataError, pokud je povinné pole nazev prázdný řetězec."""
+    def test_required_field_empty_string_is_not_missing(self):
+        """check_required_fields() nepovažuje prázdný řetězec v poli nazev za chybějící hodnotu; prázdné buňky CSV jsou ``None``."""
         row = VALID_ROW.copy()
         row["nazev"] = ""
         mapper = OrganizaceMapper(row)
-        with self.assertRaises(ImportDataError):
-            mapper.check_required_fields(INSERT)
+        mapper.check_required_fields(INSERT)
 
     def test_required_field_nan_string_raises_error(self):
         """check_required_fields() vyvolá ImportDataError, pokud je povinné pole nazev_zkraceny prázdná hodnota ``NaN``."""

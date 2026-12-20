@@ -283,13 +283,12 @@ class OsobaMapperCheckRequiredFieldsTest(TestCase):
         with self.assertRaises(ImportDataError):
             mapper.check_required_fields(INSERT)
 
-    def test_required_field_empty_string_raises_error(self):
-        """check_required_fields() vyvolá ImportDataError, pokud je povinné pole prijmeni prázdný řetězec."""
+    def test_required_field_empty_string_is_not_missing(self):
+        """check_required_fields() nepovažuje prázdný řetězec v poli prijmeni za chybějící hodnotu; prázdné buňky CSV jsou ``None``."""
         row = VALID_ROW.copy()
         row["prijmeni"] = ""
         mapper = OsobaMapper(row)
-        with self.assertRaises(ImportDataError):
-            mapper.check_required_fields(INSERT)
+        mapper.check_required_fields(INSERT)
 
     def test_required_field_nan_string_raises_error(self):
         """check_required_fields() vyvolá ImportDataError, pokud je povinné pole vypis_cely prázdná hodnota ``NaN``."""
