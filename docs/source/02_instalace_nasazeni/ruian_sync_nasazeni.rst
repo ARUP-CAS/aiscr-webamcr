@@ -121,7 +121,10 @@ neprůkaznou:
 Den je **důkazem**, když má aspoň jednu obsaženou a žádnou chybějící změnu.
 Kotvou je poslední důkazní den **před nejstarším dnem s chybějící změnou**.
 Den bez změnového souboru, bez posuzované změny nebo jen se změnami, které
-se v pozdějších dnech změnily znovu, důkazem není. Proto se prohlíží celé
+se v pozdějších dnech změnily znovu, důkazem není. Pozdější zánik ani
+odmítnutá hranice dřívější změnu nepřebijí – denní sync je nemusí použít
+a nepřítomnost prvku v SHP může znamenat i to, že vznikl až po stavu SHP.
+Proto se prohlíží celé
 okno: změna, která porovnávaný stav nezměnila (např. jen definiční bod),
 sedí i na starší SHP, takže pozdější důkazní den sám nestačí. Dny po kotvě
 denní sync po plném syncu zopakuje, což je neškodné. Když v okně žádný

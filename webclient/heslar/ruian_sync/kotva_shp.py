@@ -24,9 +24,11 @@ Postup (:func:`urci_kotvu`) prohlédne **celé okno** dní od posledního zpět:
   neměnily – jejich stav v SHP určuje nejpozdější změna, ne tahle. Pozdější
   změna, u které není jisté, že ji denní sync použije, dřívější nepřebije
   (:func:`_sync_ji_pouzije`): odmítnutou nebo nečitelnou hranici nepoužije
-  nikdy, zánik prvku, který v SHP pořád je, jen někdy (katastr bez hranice
-  zruší jen při dostatečném pokrytí sousedy, smazání jen tehdy, když mu
-  nebrání odkazy);
+  nikdy, zánik jen někdy (katastr bez hranice zruší jen při dostatečném
+  pokrytí sousedy, smazání jen tehdy, když mu nebrání odkazy). Zánik proto
+  dřívější změnu nepřebije nikdy – ani u prvku, který v SHP chybí: chybí
+  v něm i prvek, který vznikl až po stavu SHP, a jeho vznik musí zůstat
+  posouzený jako chybějící;
 * každá změna se posoudí (:func:`_posud_zmenu`) jako **obsažená**,
   **chybějící** nebo **neprůkazná**. Nová hranice katastru je obsažená, když
   SHP má shodnou hranici (:func:`hranice_se_shoduji`), název i okres.
@@ -299,23 +301,24 @@ def _posledni_zmeny(udalosti: Iterable[RuianChangeEvent]) -> Dict[Tuple[str, int
     return zmeny
 
 
-def _sync_ji_pouzije(zmena: _Zmena, v_shp: bool) -> bool:
+def _sync_ji_pouzije(zmena: _Zmena) -> bool:
     """
     Zda denní sync změnu jistě použije, a přebije tak dřívější změny téhož prvku.
 
     :param zmena: Změna ze změnového souboru.
-    :param v_shp: Zda prvek v SHP je.
     :return: ``False`` pro neověřitelnou změnu (odmítnutá hranice katastru)
         a pro hranici, kterou GEOS nepřečte – denní sync u obou ponechá
-        dosavadní hranici (``syncer._upsert_katastr``). ``False`` i pro zánik
-        prvku, který v SHP pořád je, protože jeho výsledek předem jistý není:
-        katastr bez hranice ruší denní sync jen při dostatečném pokrytí
-        sousedy (``syncer._vyhodnot_katastry_bez_hranice``) a smazání provede,
-        pokud mu nebrání odkazy (``syncer._delete_katastr``). Kde zánik
-        proběhne, je posouzení dřívější změny jen opatrnější – kotva vyjde
-        nanejvýš dřív. Jinak ``True``.
+        dosavadní hranici (``syncer._upsert_katastr``). ``False`` i pro
+        každý zánik, protože jeho výsledek předem jistý není: katastr bez
+        hranice ruší denní sync jen při dostatečném pokrytí sousedy
+        (``syncer._vyhodnot_katastry_bez_hranice``) a smazání provede, pokud
+        mu nebrání odkazy (``syncer._delete_katastr``). Nepřítomnost prvku
+        v SHP to nerozhodne – může jít i o prvek, který vznikl až po stavu
+        SHP a pak zanikl; kdyby zánik přebil jeho vznik, kotva by vznik
+        přeskočila. Kde zánik proběhl, je posouzení dřívější změny jen
+        opatrnější – kotva vyjde nanejvýš dřív. Jinak ``True``.
     """
-    if zmena.druh == _NEOVERITELNA or (zmena.druh == _ZANIK and v_shp):
+    if zmena.druh in (_NEOVERITELNA, _ZANIK):
         return False
     if zmena.druh == _HRANICE:
         try:
@@ -395,7 +398,7 @@ def urci_kotvu(
             for kod in kody:
                 # Dřívější změnu prvku přebije jen pozdější změna, kterou denní
                 # sync jistě použije – jinak rozhoduje dřívější a musí se posoudit.
-                if _sync_ji_pouzije(posuzovane[(level, kod)], kod in shp):
+                if _sync_ji_pouzije(posuzovane[(level, kod)]):
                     zmenene_pozdeji.add((level, kod))
                 posudek = _posud_zmenu(posuzovane[(level, kod)], shp.get(kod))
                 if posudek == _OBSAZENA:
