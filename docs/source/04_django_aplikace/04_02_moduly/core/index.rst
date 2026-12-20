@@ -20,6 +20,12 @@ Dokumentace modulu core.
    constants
    context_processors
    coordTransform
+   db_copy.access
+   db_copy.config
+   db_copy.drift
+   db_copy.jobs
+   db_copy.messages
+   db_copy.pipeline
    decorators
    distribution_names
    exceptions

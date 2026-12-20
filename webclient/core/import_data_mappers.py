@@ -1215,24 +1215,29 @@ class DateRangeImportField(BaseImportField):
 
     def _process_value(self, value) -> DateRange | None:
         """
-               Provádí operaci process value.
+        Převede řetězec ve formátu ``[YYYY-MM-DD, YYYY-MM-DD)`` na ``DateRange``.
 
-               Převede řetězec na DateRange ve formátu "[YYYY-MM-DD, YYYY-MM-DD)".
-               Pokud hodnota neodpovídá očekávanému formátu, vyvolá ImportDataError.
+        Obě meze musí být existující data a dolní mez musí být menší než horní mez.
+        Shodné meze jsou odmítnuty, protože rozsah ``[d, d)`` uloží Postgres jako prázdný
+        rozsah a formulář projektu takovou hodnotu nedokáže reprezentovat.
 
-               :param value: Parametr ``value`` předává se do volání ``str()``, ``isinstance()``, pracuje se s atributy ``strip``, ovlivňuje větvení podmínek.
-        :return: Výstup funkce odpovídající implementované logice.
-
-            :raises ImportDataError: Vyvolá se v konkrétních chybových větvích této funkce.
+        :param value: Buňka importu ve tvaru ``[YYYY-MM-DD, YYYY-MM-DD)`` nebo ``None``/``nan``
+            pro prázdnou hodnotu.
+        :return: Hodnota ``DateRange`` nebo ``None`` pro prázdnou hodnotu.
+        :raises ImportDataError: Vyvolá se, pokud hodnota neodpovídá formátu, některá z mezí
+            není platné datum nebo dolní mez není menší než horní mez.
         """
 
         if is_empty_import_value(value):
             return None
-        if isinstance(value, str):
-            if self.pattern.fullmatch(value):
-                start, end = value.strip("[)").split(",")
+        if isinstance(value, str) and self.pattern.fullmatch(value):
+            start, end = value.strip("[)").split(",")
+            try:
                 start = datetime.datetime.strptime(start.strip(), "%Y-%m-%d").date()
                 end = datetime.datetime.strptime(end.strip(), "%Y-%m-%d").date()
+            except ValueError:
+                start = end = None
+            if start is not None and end is not None and start < end:
                 return DateRange(start, end)
         raise ImportDataError(_("core_admin.DateRangeImportField.message.invalid_date_range_value") + ": " + str(value))
 
@@ -2001,6 +2006,22 @@ class ImportModelMapper(ABC):
                 )
             return self._get_filter_kwargs_primary_key()
 
+    @classmethod
+    def expected_column_set(cls, include_primary_key=False) -> set:
+        """
+        Vrátí množinu sloupců CSV, které import třídy očekává při INSERT.
+
+        Jsou to klíče ``get_mapping`` sjednocené se sloupci primárního klíče. Stejnou množinu používá
+        ``_check_column_structure`` i kontrola souladu exportních dotazů kopie DB s importem
+        (``core.db_copy.drift``, ověřená testem ``core.tests.test_db_copy_drift``).
+
+        :param include_primary_key: Předává se do ``get_mapping``; výsledek na něm nezávisí, protože
+            sloupce primárního klíče jsou v množině vždy.
+        :return: Množina názvů sloupců.
+        """
+        primary_keys = set((cls.primary_key,) if isinstance(cls.primary_key, str) else cls.primary_key)
+        return set(cls.get_mapping(include_primary_key).keys()) | primary_keys
+
     def _check_column_structure(self, performed_action, include_primary_key=False):
         """
         Ověří column structure.
@@ -2013,7 +2034,7 @@ class ImportModelMapper(ABC):
         """
         primary_keys = set((self.primary_key,) if isinstance(self.primary_key, str) else self.primary_key)
         mapping_column_set = set(self.value_dict.keys())
-        value_dict_column_set = set(self.get_mapping(include_primary_key).keys()) | primary_keys
+        value_dict_column_set = self.expected_column_set(include_primary_key)
         missing_columns = set()
         excess_columns = set()
 
@@ -5470,15 +5491,19 @@ class UserRelationMapperMixin:
     user_relation_accessor = None
     relation_error_label = None
 
-    def get_mapping(self, include_primary_key=False):
+    @classmethod
+    def get_mapping(cls, include_primary_key=False):
         """Vrátí mapování uživatele a související hodnoty relace.
+
+        Je to metoda třídy jako u ostatních mapperů, aby ji mohl volat i
+        ``ImportModelMapper.expected_column_set``; čte jen atributy třídy.
 
         :param include_primary_key: Zachovaný parametr jednotného rozhraní mapperů, mapování relace neovlivňuje.
         :return: Slovník importních polí pro uživatele a cílovou relaci.
         """
         return {
             "uzivatel": LookupImportField(User),
-            self.relation_field: LookupImportField(self.relation_model, self.relation_lookup_field),
+            cls.relation_field: LookupImportField(cls.relation_model, cls.relation_lookup_field),
         }
 
     def _get_filter_kwargs_primary_key(self) -> dict:

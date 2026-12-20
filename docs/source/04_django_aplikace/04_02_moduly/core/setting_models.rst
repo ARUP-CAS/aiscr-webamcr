@@ -20,7 +20,8 @@ Třídy
 
       Pro skupinu ``pas_api`` deleguje validaci na helper v aplikaci PAS, aby se stejná
       pravidla používala v administraci i za běhu API. Nastavení importu ověřuje
-      ``core.import_settings.validate_import_setting``.
+      ``core.import_settings.validate_import_setting``. Pro skupinu ``db_copy`` ověří nastavení
+      kopie DB a odmítne hodnotu obsahující heslo.
 
       :raises ValidationError: Pokud hodnota nastavení neodpovídá očekávanému formátu.
 
