@@ -3158,6 +3158,11 @@ msgstr ""
 "Chyba integrity databáze při zpracování záznamu {record} v modelu {model} "
 "(operace: {action})."
 
+msgid "core_admin.ImportDataDuplicateInBatchError.message"
+msgstr ""
+"Záznam {record} v modelu {model} už zpracovává dřívější řádek této dávky "
+"(operace: {action})."
+
 #: core/import_data_mappers.py:285
 msgid "core_admin.SouborImportIntegrityError.message"
 msgstr ""

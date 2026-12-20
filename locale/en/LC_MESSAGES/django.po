@@ -3155,6 +3155,11 @@ msgstr ""
 "Database integrity error while processing record {record} in model {model} "
 "(operation: {action})."
 
+msgid "core_admin.ImportDataDuplicateInBatchError.message"
+msgstr ""
+"Record {record} in model {model} is already processed by an earlier row of "
+"this batch (operation: {action})."
+
 #: core/import_data_mappers.py:285
 msgid "core_admin.SouborImportIntegrityError.message"
 msgstr ""
