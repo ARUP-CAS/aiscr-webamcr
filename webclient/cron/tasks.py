@@ -4207,6 +4207,11 @@ def run_data_import(job_id, user_id, lock_token):
                             report_file_phase_error(outcome.error, outcome.traceback)
                             return
                         ident_cely = owner_group["ident_cely"]
+                        # A failed report write must not drop the owner's remaining results, which are already
+                        # committed and nobody else would record (the owner's future is no longer in the
+                        # ``running`` set of ``run_parallel``, so ``on_abandoned`` cannot recover them). The
+                        # first error is raised after all of them are processed.
+                        report_write_error = None
                         for result in outcome.value:
                             record_id = result["record_id"]
                             filename = result["filename"]
@@ -4216,7 +4221,10 @@ def run_data_import(job_id, user_id, lock_token):
                             else:
                                 files_done += 1
                             if result["status"] == "skipped":
-                                skip_file(ident_cely, filename, result["reason_tr"])
+                                try:
+                                    skip_file(ident_cely, filename, result["reason_tr"])
+                                except Exception as err:
+                                    report_write_error = report_write_error or err
                                 if record_id is not None:
                                     record_reasons = skipped_file_reasons.setdefault(record_id, [])
                                     if result["reason_tr"] not in record_reasons:
@@ -4237,20 +4245,25 @@ def run_data_import(job_id, user_id, lock_token):
                                     )
                                     if record_id is not None:
                                         related_entry["record_ids"].add(record_id)
-                                redis_connector.rpush(
-                                    job_key("import_data_files"),
-                                    json.dumps(
-                                        {
-                                            "ident_cely": ident_cely,
-                                            "file_name": filename,
-                                            "size_mb": round(result["size_mb"], 3),
-                                            "additional_info_tr": translation_value(
-                                                "cron.tasks.run_data_import.file_mime_type",
-                                                message=result["mimetype"],
-                                            ),
-                                        }
-                                    ),
-                                )
+                                try:
+                                    redis_connector.rpush(
+                                        job_key("import_data_files"),
+                                        json.dumps(
+                                            {
+                                                "ident_cely": ident_cely,
+                                                "file_name": filename,
+                                                "size_mb": round(result["size_mb"], 3),
+                                                "additional_info_tr": translation_value(
+                                                    "cron.tasks.run_data_import.file_mime_type",
+                                                    message=result["mimetype"],
+                                                ),
+                                            }
+                                        ),
+                                    )
+                                except Exception as err:
+                                    report_write_error = report_write_error or err
+                        if report_write_error is not None:
+                            raise report_write_error
                         # A failed stop check has no file name; a stopping import (error with "stop after error",
                         # lost lock) keeps its error status message instead of a progress message over it.
                         if (

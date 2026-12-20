@@ -5,6 +5,7 @@ synchronním: úlohy projdou paralelní větví ``run_parallel``, ale běží v 
 nepotvrzené testovací transakce.
 """
 
+import json
 from unittest.mock import patch
 
 from core.connectors import RedisConnector
@@ -201,6 +202,38 @@ class RunDataImportParallelFilesTest(RunDataImportMapperTestBase):
         self.assertEqual(self.uploaded_files(fake_redis), ["a1.txt"])
         self.assertEqual(int(fake_redis.get(f"import_data_files_progress_{JOB_ID}")), 1)
         self.assertNotIn("importing_file", fake_redis.get(f"import_data_status_message_tr_{JOB_ID}").decode("utf-8"))
+
+    def test_failed_report_write_keeps_remaining_results_of_the_same_owner(self):
+        """
+        Selhání zápisu jednoho souboru do reportu nezahodí zbylé výsledky téhož vlastníka.
+
+        Výsledky vlastníka už nikdo jiný nezaznamená (jeho úloha není mezi ``running`` v ``run_parallel``),
+        takže druhý soubor musí dostat výsledek historie i řádek v reportu, i když zápis prvního selhal.
+        Import přesto skončí chybou zápisu do Redisu.
+        """
+        files_key = f"import_data_files_{JOB_ID}"
+        failed_report_writes = []
+        original_rpush = FakeRedis.rpush
+
+        def rpush_or_fail_first_report_write(fake_redis, key, value):
+            if key == files_key and not failed_report_writes:
+                failed_report_writes.append(True)
+                raise ConnectionError("redis unavailable")
+            return original_rpush(fake_redis, key, value)
+
+        fake_redis = self.run_parallel_soubor_import(
+            [
+                {"vazba": self.dokument.ident_cely, "nazev": "a1.txt"},
+                {"vazba": self.dokument.ident_cely, "nazev": "a2.txt"},
+            ],
+            extra_patches=[patch.object(FakeRedis, "rpush", rpush_or_fail_first_report_write)],
+        )
+
+        self.assertEqual(failed_report_writes, [True])
+        self.assert_import_failed(fake_redis)
+        self.assertEqual(self.uploaded_files(fake_redis), ["a2.txt"])
+        history_results = json.loads(fake_redis.get(f"import_data_history_record_result_tr_{JOB_ID}"))
+        self.assertEqual(len(history_results), 2, history_results)
 
     def test_upload_finished_after_consumer_error_stays_in_report(self):
         """
