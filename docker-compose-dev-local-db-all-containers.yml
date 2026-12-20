@@ -1,4 +1,4 @@
-﻿# -----------------------------
+# -----------------------------
 # DISCLAIMER : this file is for local dev. Cannot solve all local dev needs so it might be needed to slightly modify it, if current setup doesn't support desired scenario/setup.
 # Nominal case for this file is that this docker-compose-dev-local-db.yml is triggered via
 # ./scripts/dev_local.sh, use "./scripts/dev_deploy.sh -h" for help how to use this script
@@ -196,7 +196,7 @@ services:
 
   selenium:
     image: 
-      selenium/standalone-chromium:156.0@sha256:63b48b7cfab51ae3604bd11f83d62146961f707bebbce4f98ac542e0be29b645
+      selenium/standalone-chromium:156.0@sha256:d0e779c70b1a656007100111274aebef9e40075a24bb6c138de2025de092e1b3
     ports:
       - 4444:4444
       - 5900:5900
