@@ -105,7 +105,9 @@ a inventář GitHub Actions
 (``docs/generate_module_docs.py --dependency-docs-only``, v režimech ``docs``
 a ``refresh`` přes ``docs/licenses/convert_to_rst.py``). Drift, který v nich zanechal dřívější
 merge, například PR Dependabotu, tak skončí v opravném PR a check sám neshodí.
-Chybu generátoru znovu ohlásí hook ``generate-module-docs``.
+Chybu generátoru znovu ohlásí hook ``generate-module-docs``. Když krok dokumentace
+selže, hooky se i tak spustí kvůli diagnostice, ale změny se nepublikují a check
+selže.
 
 Ruční vstup ``mode`` nabízí ``checks`` (kontroly), ``docs`` (kontroly a
 dokumentace bez upgradu; výchozí) a ``refresh`` (kontroly, obnova pinů a
@@ -149,13 +151,14 @@ Selhání publikace je uvedeno samostatně.
        M --> C["Checkout zdrojového SHA; kompilace, upgrade jen v refresh"]
        C --> I["Instalace závislostí a regresní testy"]
        I --> D["Dokumentace závislostí v docs a refresh"]
-       D --> H["Hooky; zachování jejich návratového kódu"]
-       H --> S["Stage a společný snapshot změn"]
+       D -- "vždy, i po selhání" --> H["Hooky; zachování jejich návratového kódu"]
+       H -- "dokumentace OK" --> S["Stage a společný snapshot změn"]
+       H -- "selhání dokumentace" --> E["Report selhání s diagnostikou hooků; bez publikace; check selže"]
        S --> F{"Změnily se soubory?"}
        F -- "ano" --> P["Vytvořit nebo aktualizovat jediné opravné PR"]
        F -- "ne" --> R["Společné reporty a výsledný check"]
        P --> R
-       C -- "selhání" --> E["Report selhání; bez publikace; check selže"]
+       C -- "selhání" --> E
        I -- "selhání" --> E
        D -- "selhání" --> E
 

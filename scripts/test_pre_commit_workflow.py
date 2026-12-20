@@ -222,6 +222,15 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(STEPS["capture"]["env"]["FIX_DESTINATION"], "${{ github.head_ref || github.ref_name }}")
         self.assertEqual(STEPS["publish"]["env"]["BASE"], "${{ github.head_ref || github.ref_name }}")
 
+    def test_hooks_still_run_after_dependency_documentation_failure(self):
+        """Selhání kroku dokumentace nesmí připravit report o diagnostiku hooků."""
+        condition = STEPS["hooks"]["if"]
+        self.assertIn("!cancelled()", condition)
+        self.assertNotIn("always()", condition)
+        self.assertNotIn("docs.outcome", condition)
+        for step in ("checkout", "python", "compile", "install", "tests"):
+            self.assertIn(f"steps.{step}.outcome == 'success'", condition)
+
     def test_hook_log_tail_reaches_capture_and_keeps_last_eighty_lines(self):
         """Skutečný hook shell předá posledních osmdesát řádků i původní kód selhání."""
         self.assertEqual(STEPS["capture"]["env"]["LOG_TAIL"], "${{ steps.hooks.outputs.log_tail }}")
