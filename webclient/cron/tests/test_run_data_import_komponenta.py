@@ -1,5 +1,6 @@
 """Jednotkové testy pro ``cron.tasks.run_data_import`` — mapper ``KomponentaMapper``."""
 
+import json
 from unittest.mock import patch
 
 from core.forms import ImportDataAdminForm
@@ -44,7 +45,7 @@ class RunDataImportKomponentaTest(RunDataImportMapperTestBase):
 
     def test_update_moving_komponenta_refreshes_old_and_new_owner(self):
         """UPDATE se změnou vazby zapíše původního i nového vlastníka komponenty do Fedory i historie (F35)."""
-        fake_redis, save_metadata_calls = self.run_import(
+        fake_redis, _ = self.run_import(
             FILE_KEY,
             {"ident_cely": self.komponenta.ident_cely, "vazba": self.dokument_cast.ident_cely},
             ImportDataAdminForm.PERFORMED_ACTION_UPDATE,
@@ -53,8 +54,12 @@ class RunDataImportKomponentaTest(RunDataImportMapperTestBase):
         self.assert_import_success(fake_redis)
         self.komponenta.refresh_from_db()
         self.assertEqual(self.komponenta.komponenta_vazby, self.dokument_cast.komponenty)
-        updated_idents = {getattr(record, "ident_cely", None) for record in save_metadata_calls}
+        # Cíle zadané identifikátorem načítá Fedora fáze přes ``get_record_from_ident`` (v testu ``MagicMock``),
+        # takže jejich zápis neprojde ``save_metadata_calls``; ověřuje se proto seznam Fedora cílů v reportu.
+        targets = json.loads(fake_redis.get(f"import_fedora_target_results_tr_{JOB_ID}"))
+        updated_idents = {target["ident_cely"] for target in targets}
         self.assertTrue({self.az.ident_cely, self.dokument.ident_cely} <= updated_idents, updated_idents)
+        self.assertEqual({target["result"] for target in targets}, {"cron.tasks.run_data_import.fedora_target_success"})
         for owner in (self.az, self.dokument):
             owner.refresh_from_db()
             self.assertTrue(Historie.objects.filter(vazba=owner.historie).exists(), owner.ident_cely)

@@ -158,7 +158,9 @@ class ProcessProjectInFedoraTransactionTest(SimpleTestCase):
         """Jiná chyba DB při zamykání (např. ztráta spojení) se nezamění za držený zámek a zaloguje se jako chyba."""
         self._lock_error("08006")
 
-        with self.assertLogs(tasks.logger, level="WARNING") as logs:
+        # Bez nahrazeného spojení by ``connection.is_usable()`` vracelo ``False``, když v procesu ještě žádné spojení není.
+        with patch.object(tasks, "connection") as connection, self.assertLogs(tasks.logger, level="WARNING") as logs:
+            connection.is_usable.return_value = True
             self.assertFalse(self._run())
 
         self.assertFalse(any("locked_skipped" in line for line in logs.output))

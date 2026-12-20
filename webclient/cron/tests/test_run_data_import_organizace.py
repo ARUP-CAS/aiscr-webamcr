@@ -289,12 +289,12 @@ class RunDataImportOrganizaceTest(TestCase):
             "save_metadata mělo být zavoláno i při UPDATE.",
         )
 
-    def test_update_with_padded_blank_parent_clears_existing_relationship(self):
-        """Import UPDATE převede obalený prázdný sentinel na odstranění vazby soucast."""
+    def test_update_with_empty_parent_clears_existing_relationship(self):
+        """Import UPDATE s prázdnou hodnotou (``None`` z čtení CSV) odstraní vazbu soucast."""
         organization = self._create_existing_organizace()
         Organizace.objects.filter(pk=organization.pk).update(soucast=self.user_organizace)
         payload = self._build_insert_payload(ORG_IDENT, ORG_NAZEV_ZKRACENY)
-        payload["soucast"] = "  nOnE  "
+        payload["soucast"] = None
         fake_redis = self._build_multi_record_redis([payload])
         fake_redis.set(f"import_performed_action_{JOB_ID}", ImportDataAdminForm.PERFORMED_ACTION_UPDATE)
 

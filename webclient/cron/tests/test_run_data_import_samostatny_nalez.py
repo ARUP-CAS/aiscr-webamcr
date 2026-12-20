@@ -302,8 +302,9 @@ class RunDataImportSamostatnyNalezTest(RunDataImportMapperTestBase):
         )
 
         self.assert_import_success(fake_redis)
-        # Durable plan and the terminal snapshot; the three targets finish well within the flush interval.
-        self.assertEqual(len(target_result_writes), 2)
+        # Reset at the start of the run, the durable plan and the terminal snapshot; the targets finish well within
+        # the flush interval, so none is written per target.
+        self.assertEqual(len(target_result_writes), 3)
 
     def test_fedora_plan_report_failure_prevents_first_fedora_mutation(self):
         """Selhání durabilního snapshotu úplného plánu ukončí fázi před první Fedora transakcí."""
