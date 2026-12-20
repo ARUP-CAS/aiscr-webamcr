@@ -4053,16 +4053,12 @@ def run_data_import(job_id, user_id, lock_token):
                                     filename, mimetype, bio, soubor.repository_uuid, save_thumbs=True
                                 )
 
-                            # Commit Fedora before touching the DB: a failed commit here leaves nothing
-                            # to roll back (no DB write happened yet), while committing first and saving
-                            # second means a later DB failure only leaves an orphaned Fedora binary that
-                            # no DB row points to — harmless and acceptable, unlike a DB row pointing at
-                            # content Fedora never actually committed. Not deleting it back out avoids a
-                            # second fallible operation on top of the one that already failed.
-                            upload_transaction.mark_transaction_as_closed()
-
-                            # The DB writes run as one unit: if any of them fails, the INSERTed row rolls back
-                            # with its history, so only the orphaned Fedora binary described above remains.
+                            # The DB writes run as one unit and the Fedora transaction is committed as the last
+                            # step inside it. A failure of any DB write rolls back the still-open Fedora
+                            # transaction, so an UPDATE keeps its old binary together with its old checksum and
+                            # an INSERT leaves no orphaned binary. A failed Fedora commit raises inside the block
+                            # and rolls the DB back, so no row points at content Fedora never committed. Only a
+                            # failure of the DB commit itself, after the Fedora commit, can leave them apart.
                             with transaction.atomic():
                                 soubor.mimetype = mimetype
                                 soubor.size_mb = rep_bin_file.size_mb
@@ -4100,6 +4096,7 @@ def run_data_import(job_id, user_id, lock_token):
                                 soubor.save()
                                 navazany = soubor.vazba.navazany_objekt
                                 related_metadata.append((navazany.__class__, navazany.pk, navazany.ident_cely))
+                                upload_transaction.mark_transaction_as_closed()
                         except Exception:
                             if upload_transaction is not None:
                                 upload_transaction.rollback_transaction()

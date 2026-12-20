@@ -349,6 +349,33 @@ class RunDataImportSouborTest(RunDataImportMapperTestBase):
                 self.assert_related_record_metadata_updated(save_metadata_calls, related_history_record)
                 self.assert_no_related_history_record_created(related_history_record, file_name)
 
+    def test_update_database_failure_rolls_back_fedora_upload_and_keeps_old_row(self):
+        """Selhání zápisu do databáze po nahrání při UPDATE vrátí zpět i Fedora transakci.
+
+        Fedora transakce se potvrzuje až jako poslední krok databázového bloku, takže selhání jeho dřívějšího
+        kroku nechá ve Fedoře původní binární obsah a řádek ``Soubor`` si ponechá původní kontrolní součet."""
+        existing = self._create_existing_soubor(nazev="reuploaded.txt")
+        existing.refresh_from_db()
+        old_values = (existing.sha_512, existing.size_mb, existing.path)
+        history_count = Historie.objects.filter(vazba=existing.historie).count()
+
+        fake_redis, _ = self._run_soubor_import(
+            [{"id": f"soub-{existing.id}", "vazba": self.dokument.ident_cely, "nazev": "reuploaded.txt"}],
+            performed_action=ImportDataAdminForm.PERFORMED_ACTION_UPDATE,
+            extra_patches=[
+                patch("core.models.Soubor.zaznamenej_distribuce", side_effect=RuntimeError("DB selhala")),
+            ],
+        )
+
+        self.assert_import_failed(fake_redis)
+        existing.refresh_from_db()
+        self.assertEqual((existing.sha_512, existing.size_mb, existing.path), old_values)
+        self.assertEqual(Historie.objects.filter(vazba=existing.historie).count(), history_count)
+        upload_transactions = [tx for tx in self.fedora_metadata_transactions if tx.rollback_transaction.called]
+        self.assertTrue(upload_transactions, "Fedora transakce nahrání musí být vrácena zpět.")
+        for upload_transaction in upload_transactions:
+            upload_transaction.mark_transaction_as_closed.assert_not_called()
+
     def test_update_re_uploads_binary_content_for_existing_soubor(self):
         """UPDATE pro Soubor je re-upload binárního obsahu se shodným ``nazev`` + ``vazba``.
 
