@@ -3211,6 +3211,19 @@ Funkce
    :param value: Název souboru z importu.
    :return: ``True``, pokud je název bezpečný, jinak ``False``.
 
+.. py:function:: parse_prefixed_primary_key(value, prefix)
+
+   Převede text ``<prefix>-<číslo>`` (např. ``hdtm-769``) na číslo klíče; mezery kolem textu se ignorují.
+
+   Jediné místo, kde se čte tvar prefixovaného primárního klíče: používá ho importní pole
+   ``PrefixedPrimaryKeyImportField`` i validační parsery ``ImportModelMapper``, takže stejná buňka dopadne
+   ve všech stejně.
+
+   :param value: Text primárního klíče z importního souboru.
+   :param prefix: Prefix klíče mapperu, např. ``hdtm``.
+   :return: Číselná část klíče.
+   :raises ImportDataIncorrectPrimaryKeyFormatError: Pokud text neodpovídá tvaru ``<prefix>-<číslo>``.
+
 .. py:function:: _refresh_snapshots(parent, field_names)
 
    Přepočítá snapshoty nadřazeného záznamu po změně jeho vazeb a uloží jen tato pole.

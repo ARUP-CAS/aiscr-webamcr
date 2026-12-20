@@ -939,6 +939,25 @@ class PositiveIntegerImportField(IntegerImportField):
         return value
 
 
+def parse_prefixed_primary_key(value: str, prefix: str) -> int:
+    """
+    Převede text ``<prefix>-<číslo>`` (např. ``hdtm-769``) na číslo klíče; mezery kolem textu se ignorují.
+
+    Jediné místo, kde se čte tvar prefixovaného primárního klíče: používá ho importní pole
+    ``PrefixedPrimaryKeyImportField`` i validační parsery ``ImportModelMapper``, takže stejná buňka dopadne
+    ve všech stejně.
+
+    :param value: Text primárního klíče z importního souboru.
+    :param prefix: Prefix klíče mapperu, např. ``hdtm``.
+    :return: Číselná část klíče.
+    :raises ImportDataIncorrectPrimaryKeyFormatError: Pokud text neodpovídá tvaru ``<prefix>-<číslo>``.
+    """
+    match = re.fullmatch(rf"{re.escape(prefix)}-(\d+)", value.strip())
+    if not match:
+        raise ImportDataIncorrectPrimaryKeyFormatError(value)
+    return int(match.group(1))
+
+
 class PrefixedPrimaryKeyImportField(IntegerImportField):
     """
     Importní pole pro číselný primární klíč ve tvaru ``<prefix>-<číslo>`` (např. ``hdtm-769``).
@@ -967,10 +986,7 @@ class PrefixedPrimaryKeyImportField(IntegerImportField):
         if isinstance(value, bytes):
             value = value.decode("utf-8")
         if isinstance(value, str):
-            match = re.fullmatch(rf"{re.escape(self.prefix)}-(\d+)", value.strip())
-            if not match:
-                raise ImportDataIncorrectPrimaryKeyFormatError(value)
-            return int(match.group(1))
+            return parse_prefixed_primary_key(value, self.prefix)
         return super()._process_value(value)
 
 
@@ -1827,11 +1843,7 @@ class ImportModelMapper(ABC):
             :raises ImportDataIncorrectPrimaryKeyFormatError: Vyvolá se při splnění podmínky ``match``.
         """
         if isinstance(value, str) and cls.primary_key_prefix:
-            match = re.match(f"{cls.primary_key_prefix}-(.*)", value)
-            if match:
-                return int(match.group(1))
-            else:
-                raise ImportDataIncorrectPrimaryKeyFormatError(value)
+            return parse_prefixed_primary_key(value, cls.primary_key_prefix)
         return value
 
     @staticmethod
@@ -1846,10 +1858,7 @@ class ImportModelMapper(ABC):
             :raises ImportDataIncorrectPrimaryKeyFormatError: Vyvolá se, pokud ``value`` neodpovídá formátu ``{prefix}-<číslo>``.
         """
         if isinstance(value, str) and prefix:
-            match = re.match(f"{prefix}-(.*)", value)
-            if not match:
-                raise ImportDataIncorrectPrimaryKeyFormatError(value)
-            return int(match.group(1))
+            return parse_prefixed_primary_key(value, prefix)
         return value
 
     @classmethod
