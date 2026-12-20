@@ -69,6 +69,8 @@ _JPEG_EXIF_PREFIX = b"Exif\x00\x00"
 _TRAILING_XMP_SIGNATURE = b"http://ns.adobe.com/xap/1.0/"
 #: Signatura rozšířeného XMP; za koncem JPEG znemožňuje prohlásit soubor za čistý i bez souvislého textu GPS.
 _TRAILING_XMP_EXTENSION_SIGNATURE = b"http://ns.adobe.com/xmp/extension/"
+#: Začátky paketu XMP uloženého v profilu APP1 textového chunku PNG (se jmenným prostorem JPEG APP1 i bez něj).
+_RAW_PROFILE_XMP_PREFIXES = (_TRAILING_XMP_SIGNATURE, b"<?xpacket", b"<x:xmpmeta")
 _JPEG_XMP_PREFIXES = (b"http://ns.adobe.com/xap/1.0/\x00",)
 #: Rozšířené XMP (extended XMP) se skládá z více segmentů APP1; text GPS může ležet na hranici dvou z nich, a proto
 #: se segmenty se stejným GUID skládají a kontrolují jako celek (viz :func:`_finish_extended_xmp`).
@@ -232,6 +234,8 @@ class _Context:
         self.inflated = 0
         #: Souhrn „práce“ mimo záznamy IFD (boxy HEIF, položky a extenty ``iloc``).
         self.work = 0
+        #: Poslední výskyty signatur metadat podle horní meze: ``{konec: (nejnižší začátek, {signatura: pozice})}``.
+        self.signature_cache = {}
         #: Výsledky kontroly XMP podle rozsahu ``(začátek, konec)`` a souhrn prohledaných bajtů.
         self.xmp_cache = {}
         self.xmp_scanned = 0
@@ -599,8 +603,13 @@ class _Tiff:
                     raise GpsStripError("Příliš mnoho záznamů IFD")
                 queue.extend(struct.unpack(e + "%dI" % n, bytes(buf[begin:finish])))
             elif tag == TAG_THUMB_OFFSET:
+                if thumb_offset is not None:
+                    # Druhý pár by přepsal první a jeho miniatura by se neprohledala.
+                    raise GpsStripError("Opakovaný tag miniatury")
                 thumb_offset = self._inline_value(entry, type_id)
             elif tag == TAG_THUMB_LENGTH:
+                if thumb_length is not None:
+                    raise GpsStripError("Opakovaný tag miniatury")
                 thumb_length = self._inline_value(entry, type_id)
             self._claim_value(entry, type_id, n, value)
             if any(tag in pair for pair in _IMAGE_DATA_TAG_PAIRS):
@@ -767,7 +776,8 @@ def _scan_jpeg(buf, start: int, end: int, ctx: _Context) -> int:
     :param end: Horní mez prohledávání.
     :param ctx: Stav průchodu.
     :return: Pozice těsně za EOI, nebo ``end`` u souboru bez EOI.
-    :raises GpsStripError: Pokud je struktura segmentů porušená nebo za posledním segmentem zůstal EXIF či XMP s GPS.
+    :raises GpsStripError: Pokud je struktura segmentů porušená nebo za posledním segmentem zůstal EXIF, XMP s GPS
+        či předpona rozšířeného XMP (``xmp/extension``, ta stačí sama, protože text GPS může ležet na hranici segmentů).
     """
     if bytes(buf[start : start + 2]) != b"\xff\xd8":
         raise GpsStripError("Chybí JPEG SOI")
@@ -885,6 +895,38 @@ def _finish_extended_xmp(buf, ctx: _Context) -> None:
                     buf[seg_start:end] = bytes(end - seg_start)
 
 
+def _last_signature_positions(buf, start: int, end: int, ctx: _Context) -> dict:
+    """Vrátí pozice posledních výskytů signatur metadat v rozsahu; rozsah se prochází jednou na horní mez.
+
+    Signatura leží v ``[začátek, konec)`` právě tehdy, když její poslední výskyt v ``[nejnižší začátek, konec)``
+    začíná na nebo za ``začátek``. Opakované dotazy na kratší zbytek (odmítnutí kandidáti na další JPEG) proto nestojí
+    další průchod celým zbytkem souboru. Průchod se započítává do rozpočtu práce (jednotka na
+    ``_SCAN_BYTES_PER_UNIT`` bajtů a signaturu) a při dotazu s nižším začátkem než dosud se provede znovu.
+
+    :param buf: Bajty souboru.
+    :param start: Začátek rozsahu dotazu.
+    :param end: Horní mez rozsahu.
+    :param ctx: Stav průchodu (rozpočet práce a mezipaměť).
+    :return: Slovník ``{signatura: pozice posledního výskytu}``; ``-1`` znamená, že se v rozsahu nevyskytuje.
+        Texty GPS se do něj doplní až po nálezu základního XMP.
+    :raises GpsStripError: Pokud je rozpočet práce vyčerpán.
+    """
+    cached = ctx.signature_cache.get(end)
+    if cached is not None and cached[0] <= start:
+        return cached[1]
+    positions = {}
+    ctx.signature_cache[end] = (start, positions)
+    pass_cost = 1 + (end - start) // _SCAN_BYTES_PER_UNIT
+    for signature in (_JPEG_EXIF_PREFIX, _TRAILING_XMP_EXTENSION_SIGNATURE, _TRAILING_XMP_SIGNATURE):
+        ctx.charge(pass_cost)
+        positions[signature] = buf.rfind(signature, start, end)
+    if positions[_TRAILING_XMP_SIGNATURE] != -1:
+        for needle in _GPS_NEEDLES:
+            ctx.charge(pass_cost)
+            positions[needle] = buf.rfind(needle, start, end)
+    return positions
+
+
 def _has_metadata_signature(buf, start: int, end: int, ctx: _Context) -> bool:
     """Zjistí, zda rozsah může nést metadata s GPS, která by zůstala neprohlédnutá.
 
@@ -893,8 +935,8 @@ def _has_metadata_signature(buf, start: int, end: int, ctx: _Context) -> bool:
     řetězec. Základní XMP se bere jen tehdy, když se v rozsahu vyskytuje i text GPS; samotný jmenný prostor XMP bez GPS
     neškodí (nese ho každý paket XMP).
 
-    Prohledání rozsahu se započítává do rozpočtu práce (jedna jednotka na ``_SCAN_BYTES_PER_UNIT`` bajtů), aby opakované
-    prohledávání dlouhého zbytku souboru nešlo zneužít k dlouhému výpočtu.
+    Rozsah se prohledává pro každou horní mez jen jednou (:func:`_last_signature_positions`), takže opakované dotazy
+    na jeho kratší zbytek nestojí další průchod; každý dotaz stojí jednu jednotku práce.
 
     :param buf: Bajty souboru.
     :param start: Začátek rozsahu.
@@ -905,13 +947,13 @@ def _has_metadata_signature(buf, start: int, end: int, ctx: _Context) -> bool:
     """
     if start >= end:
         return False
-    ctx.charge(1 + (end - start) // _SCAN_BYTES_PER_UNIT)
-    if buf.find(_JPEG_EXIF_PREFIX, start, end) != -1:
+    ctx.charge(1)
+    positions = _last_signature_positions(buf, start, end, ctx)
+    if positions[_JPEG_EXIF_PREFIX] >= start or positions[_TRAILING_XMP_EXTENSION_SIGNATURE] >= start:
         return True
-    if buf.find(_TRAILING_XMP_EXTENSION_SIGNATURE, start, end) != -1:
-        return True
-    has_xmp = buf.find(_TRAILING_XMP_SIGNATURE, start, end) != -1
-    return has_xmp and any(buf.find(needle, start, end) != -1 for needle in _GPS_NEEDLES)
+    if positions[_TRAILING_XMP_SIGNATURE] < start:
+        return False
+    return any(positions[needle] >= start for needle in _GPS_NEEDLES)
 
 
 def _scan_jpeg_run(buf, start: int, end: int, ctx: _Context) -> None:
@@ -1081,7 +1123,8 @@ def _raw_profile_has_gps(text: bytes, key: bytes, ctx: "_Context | None" = None)
         if ctx.inflated > _MAX_PNG_INFLATED_TOTAL:
             raise GpsStripError("Textové chunky PNG jsou dohromady příliš velké")
     kind = key.lower()
-    if b"xmp" in kind:
+    if b"xmp" in kind or (b"app1" in kind and blob.startswith(_RAW_PROFILE_XMP_PREFIXES)):
+        # Profil APP1 smí nést i paket XMP (ImageMagick ukládá APP1 JPEG beze změny); nesmí se číst jako TIFF.
         if ctx is not None:
             ctx.xmp_scanned += len(blob)
             if ctx.xmp_scanned > _MAX_XMP_SCAN_BYTES:
@@ -1339,6 +1382,9 @@ def _heif_items(buf, meta_start: int, meta_end: int, ctx: _Context) -> dict:
             raise GpsStripError("Nepodporované umístění EXIF/XMP v HEIF")
         if absolute < low or absolute + found[0][1] > high:
             raise GpsStripError("EXIF/XMP v HEIF leží mimo svůj box nebo soubor")
+        if item_id in items:
+            # Druhý záznam téže položky by přepsal první a jeho EXIF/XMP by se neprohledal.
+            raise GpsStripError("Opakovaná položka EXIF/XMP v boxu iloc")
         items[item_id] = (kinds[item_id], absolute, absolute + found[0][1])
     targets = sorted((b, e) for _kind, b, e in items.values())
     other_starts, other_ends = _merge_intervals(others)

@@ -6,7 +6,7 @@ import os
 import tempfile
 from unittest import mock
 
-from core.exceptions import GpsDataRemovalError, PasImageTooLargeError
+from core.exceptions import GpsDataRemovalError, PasImageRejectedError, PasImageTooLargeError
 from core.management.commands.utils.file_storage import (
     save_single_file_from_storage_impl,
 )
@@ -143,8 +143,10 @@ class RestoreFromStoragePasPhotoTests(SimpleTestCase):
 
         :param related_record: Navázaný objekt záznamu ``Soubor``.
         :param process: Náhrada ``Soubor.process_pas_photo``, nebo ``None`` pro výchozí atrapu.
-        :return: Trojice ``(process_pas_photo, spojení s Fedorou, transakce)``.
+        :return: Čtveřice ``(process_pas_photo, spojení s Fedorou, transakce, zpracovaný obsah)``; výjimka
+            ``PasImageRejectedError``, kterou obnova předala volajícímu, zůstane v ``self.raised``.
         """
+        self.raised = None
         with tempfile.TemporaryDirectory() as directory:
             with open(os.path.join(directory, "5.jpg"), "wb") as file:
                 file.write(b"original-bytes")
@@ -163,7 +165,10 @@ class RestoreFromStoragePasPhotoTests(SimpleTestCase):
                     side_effect=process or (lambda _data: processed),
                 ) as pas,
             ):
-                save_single_file_from_storage_impl(record, directory)
+                try:
+                    save_single_file_from_storage_impl(record, directory)
+                except PasImageRejectedError as err:
+                    self.raised = err
         return (
             pas,
             connector_class.return_value,
@@ -187,6 +192,7 @@ class RestoreFromStoragePasPhotoTests(SimpleTestCase):
                     raise error
 
                 pas, connector, transaction, _processed = self._restore(mock.Mock(spec=SamostatnyNalez), reject)
+                self.assertIs(self.raised, error)  # příkaz se o odmítnutí dozví, neoznámí úspěšnou obnovu
                 connector.save_binary_file.assert_not_called()
                 transaction.mark_transaction_as_closed.assert_not_called()
                 transaction.rollback_transaction.assert_called_once()

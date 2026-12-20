@@ -157,5 +157,5 @@ Třídy
 
 .. py:class:: PasImageTooLargeError
 
-   Fotografie PAS má některou stranu delší než povolený limit (:data:`core.image_dimensions.PAS_MAX_IMAGE_SIDE_PX`).
+   Fotografie PAS má některou stranu delší než povolený limit (``PAS_MAX_IMAGE_SIDE_PX`` v ``core.image_dimensions``).
 

@@ -18,6 +18,7 @@ from core.gps_strip import (
     GpsStripBudgetError,
     GpsStripError,
     _Context,
+    _has_metadata_signature,
     _intervals_overlap,
     _merge_intervals,
     iter_boxes,
@@ -406,12 +407,13 @@ def box(box_type, payload):
     return struct.pack(">I", 8 + len(payload)) + box_type + payload
 
 
-def build_heif(with_gps=True, xmp=None, exif=None):
+def build_heif(with_gps=True, xmp=None, exif=None, duplicate_exif=None):
     """Složí minimální HEIF s položkou Exif (a volitelně XMP) uloženou v ``mdat``.
 
     :param with_gps: Zda EXIF nese GPS.
     :param xmp: Obsah XMP, nebo ``None``.
     :param exif: Hotový TIFF blok EXIF, který nahradí výchozí (``with_gps`` se pak ignoruje).
+    :param duplicate_exif: TIFF blok, který se do ``iloc`` zapíše podruhé pod stejným ``item_id`` jako Exif.
     :return: Dvojice ``(bajty souboru, fiktivní obrazová data)``.
     """
     image = bytes(range(200))
@@ -429,10 +431,14 @@ def build_heif(with_gps=True, xmp=None, exif=None):
     iinf = box(b"iinf", struct.pack(">BBBBH", 0, 0, 0, 0, len(items)) + infes)
     ftyp = box(b"ftyp", b"heic\x00\x00\x00\x00mif1heic")
 
+    stored = list(items)
+    if duplicate_exif is not None:
+        stored.append((1, b"Exif", struct.pack(">I", 0) + duplicate_exif, b""))
+
     def iloc(base):
-        body = struct.pack(">BBBBBBH", 1, 0, 0, 0, 0x44, 0x00, len(items))
+        body = struct.pack(">BBBBBBH", 1, 0, 0, 0, 0x44, 0x00, len(stored))
         position = base
-        for item_id, _type, data, _ctype in items:
+        for item_id, _type, data, _ctype in stored:
             body += struct.pack(">HHHHII", item_id, 0, 0, 1, position, len(data))
             position += len(data)
         return box(b"iloc", body)
@@ -440,7 +446,7 @@ def build_heif(with_gps=True, xmp=None, exif=None):
     meta_size = 8 + 4 + len(iinf) + len(iloc(0))
     data_start = len(ftyp) + meta_size + 8
     meta = box(b"meta", b"\x00\x00\x00\x00" + iinf + iloc(data_start))
-    payload = b"".join(data for _i, _t, data, _c in items) + image
+    payload = b"".join(data for _i, _t, data, _c in stored) + image
     return ftyp + meta + box(b"mdat", payload), image
 
 
@@ -1859,3 +1865,109 @@ class ReviewRound9Tests(SimpleTestCase):
             ctx.xmp_has_gps_at(buf, 0, 1)  # stejný rozsah se bere z cache a nic nestojí
             with self.assertRaises(GpsStripError):
                 ctx.xmp_has_gps_at(buf, 10, 11)
+
+
+def naive_metadata_signature(buf, start, end):
+    """Referenční (pomalá) podoba kontroly signatur metadat: samostatné hledání v každém rozsahu.
+
+    :param buf: Bajty souboru.
+    :param start: Začátek rozsahu.
+    :param end: Konec rozsahu.
+    :return: Zda rozsah nese Exif, rozšířené XMP nebo základní XMP s textem GPS.
+    """
+    if start >= end:
+        return False
+    if buf.find(b"Exif\x00\x00", start, end) != -1 or buf.find(b"http://ns.adobe.com/xmp/extension/", start, end) != -1:
+        return True
+    if buf.find(b"http://ns.adobe.com/xap/1.0/", start, end) == -1:
+        return False
+    return any(buf.find(n, start, end) != -1 for n in (b"GPS", "GPS".encode("utf-16-le"), "GPS".encode("utf-16-be")))
+
+
+class TrailingSignatureScanTests(SimpleTestCase):
+    """Kontrola signatur metadat za JPEG: stejný výsledek jako samostatné hledání, ale s omezenou prací."""
+
+    def test_signature_check_matches_naive_search_for_many_ranges(self):
+        """Mezipaměť posledních výskytů dává pro každý začátek stejnou odpověď jako hledání v daném rozsahu."""
+        exif, ext, xmp = b"Exif\x00\x00", b"http://ns.adobe.com/xmp/extension/", b"http://ns.adobe.com/xap/1.0/"
+        gps16 = "GPS".encode("utf-16-le")
+        layouts = (
+            [(10, exif)],
+            [(10, ext)],
+            [(10, xmp)],
+            [(10, xmp), (60, b"GPS")],
+            [(60, b"GPS"), (90, xmp)],
+            [(10, xmp), (70, gps16)],
+            [(10, xmp), (30, b"GPS"), (200, exif)],
+            [],
+        )
+        for layout in layouts:
+            buf = bytearray(b"-" * 256)
+            for offset, text in layout:
+                buf[offset : offset + len(text)] = text
+            buf = bytes(buf)
+            for end in (len(buf), 120, 40):
+                ctx = _Context(edit=False)
+                # Začátky ve vzestupném i sestupném pořadí: při nižším začátku než dosud se průchod zopakuje.
+                for start in list(range(0, end, 7)) + list(range(end, -1, -11)):
+                    with self.subTest(layout=layout, end=end, start=start):
+                        self.assertEqual(
+                            _has_metadata_signature(buf, start, end, ctx), naive_metadata_signature(buf, start, end)
+                        )
+
+    def test_many_rejected_trailing_candidates_scan_the_tail_only_once(self):
+        """Práce za konec JPEG nenaroste s počtem odmítnutých kandidátů, protože se zbytek prochází jen jednou."""
+        # Kandidát se zkrácenou délkou segmentu selže hned, takže další kandidát začíná těsně za ním.
+        candidate = b"\xff\xd8\xff\xe1\x00\x00" + bytes(1018)
+        data = plain_jpeg() + candidate * 60 + b"http://ns.adobe.com/xap/1.0/"
+        with mock.patch("core.gps_strip._SCAN_BYTES_PER_UNIT", 1024):
+            with mock.patch("core.gps_strip._MAX_WORK", 1500):
+                self.assertEqual(remove_gps_lossless(data), (data, False))
+            with mock.patch("core.gps_strip._MAX_WORK", 100):
+                with self.assertRaises(GpsStripBudgetError):
+                    remove_gps_lossless(data)
+
+
+class ReviewRound10Tests(SimpleTestCase):
+    """Regrese nálezů F9, F10 a F13: duplicitní miniatury a položky iloc, XMP v profilu APP1 textu PNG."""
+
+    def test_duplicate_thumbnail_tags_are_rejected(self):
+        """Druhý pár tagů miniatury by přepsal první, a miniatura s GPS by se tak neprohledala; soubor se odmítne."""
+        jpeg = plain_jpeg((16, 16))
+        for name, entries in {
+            "dva páry": [(0x0201, 4, 1, 100), (0x0202, 4, 1, 10), (0x0201, 4, 1, 120), (0x0202, 4, 1, 10)],
+            "dvě délky": [(0x0201, 4, 1, 100), (0x0202, 4, 1, 10), (0x0202, 4, 1, 20)],
+            "dva offsety": [(0x0201, 4, 1, 100), (0x0201, 4, 1, 120), (0x0202, 4, 1, 10)],
+        }.items():
+            with self.subTest(name=name):
+                data = tiff_blob([ifd_bytes(entries)], extra=bytes(60) + jpeg + jpeg)
+                with self.assertRaises(GpsStripError):
+                    remove_gps_lossless(data)
+
+    def test_duplicate_heif_exif_item_is_rejected_in_either_order(self):
+        """Dva záznamy ``iloc`` pro jednu položku Exif se odmítnou, ať je GPS v prvním, nebo ve druhém."""
+        gps, clean = build_exif_block("<", True), build_exif_block("<", False)
+        for first, second in ((gps, clean), (clean, gps)):
+            with self.subTest(gps_first=first is gps):
+                data, _image = build_heif(exif=first, duplicate_exif=second)
+                with self.assertRaises(GpsStripError):
+                    remove_gps_lossless(data)
+        data, _image = build_heif(with_gps=True)  # jediný záznam se čistí jako dřív
+        self.assertTrue(remove_gps_lossless(data)[1])
+
+    def test_png_raw_profile_app1_with_xmp_is_read_as_xmp(self):
+        """Profil APP1 s paketem XMP se nečte jako TIFF: bez GPS projde beze změny, s GPS se vyčistí."""
+        clean = b"<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF/></x:xmpmeta>"
+        with_gps = b"<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:Description exif:GPSLatitude='50'/></x:xmpmeta>"
+        for prefix in (b"", b"http://ns.adobe.com/xap/1.0/\x00", b"<?xpacket begin='x'?>"):
+            for payload, has_gps in ((clean, False), (with_gps, True)):
+                with self.subTest(prefix=prefix, gps=has_gps):
+                    blob = prefix + payload
+                    profile = b"\nAPP1\n%8d\n" % len(blob) + blob.hex().encode()
+                    data = png_with_chunks(png_chunk(b"tEXt", b"Raw profile type APP1\x00" + profile))
+                    result, changed = remove_gps_lossless(data)
+                    self.assertEqual(changed, has_gps)
+                    if has_gps:
+                        self.assertNotIn(b"GPSLatitude".hex().encode(), result)
+                    else:
+                        self.assertEqual(result, data)

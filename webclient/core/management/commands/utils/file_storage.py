@@ -31,7 +31,8 @@ def save_single_file_from_storage_impl(
 
     Fotografie k samostatnému nálezu (MIME typy z ``Soubor.PAS_ACCEPTED_MIMES``) projdou stejným zpracováním jako při
     nahrání (:meth:`core.models.Soubor.process_pas_photo`): odstraní se z nich GPS a odmítne se příliš velký obraz.
-    Takový soubor se neuloží, transakce se zruší a důvod se zapíše do logu (varování ``pas_image_rejected``).
+    Takový soubor se neuloží, transakce se zruší, důvod se zapíše do logu (varování ``pas_image_rejected``) a výjimka
+    :class:`core.exceptions.PasImageRejectedError` se předá volajícímu, aby příkaz neoznámil úspěšnou obnovu.
 
     Příklad:
         >>> save_single_file_from_storage_impl(123, "/tmp/files", save_thumbs=True)
@@ -43,6 +44,7 @@ def save_single_file_from_storage_impl(
     :param disable_antivirus: Určuje, zda přeskočit antivirovou kontrolu.
     :return: None
     :raises core.models.Soubor.DoesNotExist: Pokud záznam s daným PK neexistuje.
+    :raises core.exceptions.PasImageRejectedError: Pokud fotografii PAS nelze bezpečně zbavit GPS nebo je příliš velká.
     """
     from core.repository_connector import (
         FedoraRepositoryConnector,
@@ -133,7 +135,7 @@ def save_single_file_from_storage_impl(
                 },
             )
             rollback_fedora_transaction_safely(fedora_transaction)
-            return
+            raise
     if record.repository_uuid:
         rep_bin_file = conn.update_binary_file(record.nazev, mimetype, soubor_data, record.repository_uuid, save_thumbs)
     else:

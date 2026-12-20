@@ -331,7 +331,8 @@ Funkce
    :param end: Horní mez prohledávání.
    :param ctx: Stav průchodu.
    :return: Pozice těsně za EOI, nebo ``end`` u souboru bez EOI.
-   :raises GpsStripError: Pokud je struktura segmentů porušená nebo za posledním segmentem zůstal EXIF či XMP s GPS.
+   :raises GpsStripError: Pokud je struktura segmentů porušená nebo za posledním segmentem zůstal EXIF, XMP s GPS
+       či předpona rozšířeného XMP (``xmp/extension``, ta stačí sama, protože text GPS může ležet na hranici segmentů).
 
 .. py:function:: _process_app1(buf, marker_pos, payload, payload_end, ctx)
 
@@ -372,6 +373,23 @@ Funkce
    :param ctx: Stav průchodu; po úpravě (``ctx.edit``) se segmenty s GPS přetypují na APP15 a vynulují.
    :raises GpsStripError: Pokud je rozšířené XMP neúplné nebo nesouvislé, nebo se nevejde do rozpočtu.
 
+.. py:function:: _last_signature_positions(buf, start, end, ctx)
+
+   Vrátí pozice posledních výskytů signatur metadat v rozsahu; rozsah se prochází jednou na horní mez.
+
+   Signatura leží v ``[začátek, konec)`` právě tehdy, když její poslední výskyt v ``[nejnižší začátek, konec)``
+   začíná na nebo za ``začátek``. Opakované dotazy na kratší zbytek (odmítnutí kandidáti na další JPEG) proto nestojí
+   další průchod celým zbytkem souboru. Průchod se započítává do rozpočtu práce (jednotka na
+   ``_SCAN_BYTES_PER_UNIT`` bajtů a signaturu) a při dotazu s nižším začátkem než dosud se provede znovu.
+
+   :param buf: Bajty souboru.
+   :param start: Začátek rozsahu dotazu.
+   :param end: Horní mez rozsahu.
+   :param ctx: Stav průchodu (rozpočet práce a mezipaměť).
+   :return: Slovník ``{signatura: pozice posledního výskytu}``; ``-1`` znamená, že se v rozsahu nevyskytuje.
+       Texty GPS se do něj doplní až po nálezu základního XMP.
+   :raises GpsStripError: Pokud je rozpočet práce vyčerpán.
+
 .. py:function:: _has_metadata_signature(buf, start, end, ctx)
 
    Zjistí, zda rozsah může nést metadata s GPS, která by zůstala neprohlédnutá.
@@ -381,8 +399,8 @@ Funkce
    řetězec. Základní XMP se bere jen tehdy, když se v rozsahu vyskytuje i text GPS; samotný jmenný prostor XMP bez GPS
    neškodí (nese ho každý paket XMP).
 
-   Prohledání rozsahu se započítává do rozpočtu práce (jedna jednotka na ``_SCAN_BYTES_PER_UNIT`` bajtů), aby opakované
-   prohledávání dlouhého zbytku souboru nešlo zneužít k dlouhému výpočtu.
+   Rozsah se prohledává pro každou horní mez jen jednou (:func:`_last_signature_positions`), takže opakované dotazy
+   na jeho kratší zbytek nestojí další průchod; každý dotaz stojí jednu jednotku práce.
 
    :param buf: Bajty souboru.
    :param start: Začátek rozsahu.

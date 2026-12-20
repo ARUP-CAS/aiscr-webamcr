@@ -73,8 +73,9 @@ Oba příkazy mají volitelné přepínače ``--save-thumbs`` (vygenerovat náhl
 
   Fotografie PAS (soubory samostatných nálezů) procházejí při obnově stejným zpracováním jako při nahrání: odstraní se
   z nich GPS a kontroluje se rozměr (viz :ref:`fotografie-pas-gps`). Fotografii, kterou nelze bezpečně zpracovat nebo
-  která překračuje limit rozměru, příkaz neuloží; důvod je ve varování ``pas_image_rejected`` v logu a záznam zůstane
-  beze změny.
+  která překračuje limit rozměru, příkaz neuloží a záznam zůstane beze změny. ``save_single_file_from_storage`` skončí
+  chybou, ``save_files_from_storage`` vypíše chybový řádek s číslem záznamu a pokračuje dalším souborem; důvod je
+  i ve varování ``pas_image_rejected`` v logu.
 
 
 .. _fotografie-pas-gps:

@@ -159,7 +159,7 @@ class GpsDataRemovalError(PasImageRejectedError):
 
 
 class PasImageTooLargeError(PasImageRejectedError):
-    """Fotografie PAS má některou stranu delší než povolený limit (:data:`core.image_dimensions.PAS_MAX_IMAGE_SIDE_PX`)."""
+    """Fotografie PAS má některou stranu delší než povolený limit (``PAS_MAX_IMAGE_SIDE_PX`` v ``core.image_dimensions``)."""
 
     message_id = gettext_noop("core.views.post_upload.pas_image_too_large")
     import_status_id = "cron.tasks.run_data_import.failed_pas_image_too_large"
