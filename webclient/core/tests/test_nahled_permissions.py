@@ -5,12 +5,15 @@ Malý a velký náhled sdílejí název akce, ale mají různé řádky matice o
 dotaz na ``Permissions`` je nahrazen mockem.
 """
 
+import csv
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from core.models import NAHLED_MALY_ROUTE, NAHLED_VELKY_ROUTE, check_nahled_permissions
+from core.models import NAHLED_ACTIONS, NAHLED_MALY_ROUTE, NAHLED_VELKY_ROUTE, Permissions, check_nahled_permissions
 from core.utils import ZaznamSNactenymTvurcem, oznac_velky_nahled, render_nahled_html, velky_nahled_pristupny
 from django.test import SimpleTestCase
+from django.urls import get_resolver
 
 
 def _user(authenticated=True):
@@ -208,3 +211,41 @@ class RenderNahledHtmlTest(SimpleTestCase):
         self.assertNotIn("/velky", html)
         self.assertNotIn("data-bs-toggle", html)
         self.assertIn("app-nahled-block", html)
+
+
+def _trasy(patterns, prefix=""):
+    """Rekurzivně vrátí všechny trasy URL konfigurace jako řetězce (stejný tvar jako ``resolver.route``)."""
+    for pattern in patterns:
+        route = prefix + str(pattern.pattern)
+        if hasattr(pattern, "url_patterns"):
+            yield from _trasy(pattern.url_patterns, route)
+        else:
+            yield route
+
+
+class NahledKonstantyTest(SimpleTestCase):
+    """
+    Hlídá, aby konstanty tras a akcí náhledů odpovídaly URL konfiguraci, výčtu akcí a matici oprávnění.
+
+    Při přejmenování trasy či akce by ``nahled_pravidla`` vrátilo prázdný seznam a seznamy s detaily by náhled
+    tiše povolily, zatímco endpoint chrání ``PermissionMiddleware`` podle skutečné trasy.
+    """
+
+    def test_trasy_existuji_v_url_konfiguraci(self):
+        """Obě trasy náhledů jsou v URL konfiguraci."""
+        trasy = set(_trasy(get_resolver().url_patterns))
+        self.assertIn(NAHLED_MALY_ROUTE, trasy)
+        self.assertIn(NAHLED_VELKY_ROUTE, trasy)
+
+    def test_akce_existuji_ve_vyctu(self):
+        """Každá akce náhledu je v ``Permissions.actionChoices``."""
+        self.assertTrue(set(NAHLED_ACTIONS.values()) <= set(Permissions.actionChoices.values))
+
+    def test_matice_ma_radky_pro_kazdou_trasu_a_akci(self):
+        """Matice oprávnění (CSV) obsahuje řádek pro každou kombinaci trasy a akce náhledu."""
+        cesta = Path(__file__).resolve().parent.parent / "resources" / "uzivatelska_prava.csv"
+        with open(cesta, encoding="utf-8", newline="") as soubor:
+            radky = {(r["URL"], r["action"]) for r in csv.DictReader(soubor)}
+        for trasa in (NAHLED_MALY_ROUTE, NAHLED_VELKY_ROUTE):
+            for akce in NAHLED_ACTIONS.values():
+                self.assertIn((trasa, akce), radky)

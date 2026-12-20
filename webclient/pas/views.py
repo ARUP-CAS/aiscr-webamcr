@@ -943,6 +943,9 @@ class SamostatnyNalezListView(SearchListView, PasPermissionFilterMixin):
             .defer(
                 "geom",
                 "geom_sjtsk",
+                # projekt se načítá kvůli organizaci (kontrola náhledu), geometrie projektu seznam nepotřebuje
+                "projekt__geom",
+                "projekt__geom_sjtsk",
                 # nalezce (Osoba.__str__ = vypis_cely)
                 "nalezce__jmeno",
                 "nalezce__prijmeni",

@@ -4,14 +4,9 @@
 <tr id="{{prefix}}{{d.id}}">
   <td>
   {% if d.thumbnail_image %}
-      {% if d.velky_nahled_pristupny %}
-      <img src="{% soubor_nahled_url d.thumbnail_image_file typ_vazby d.ident_cely %}" class="image-nahled" data-bs-toggle="modal" data-bs-target="#soubor-modal" data-fullsrc="{% url 'core:download_thumbnail_large' typ_vazby d.ident_cely d.thumbnail_image %}" loading="lazy" style="opacity:0" onload="this.style.opacity=100">
-      {% else %}
-      <span class="app-nahled-wrap" title="{% trans 'core.nahled.nepristupny.tooltip' %}">
-        <img src="{% soubor_nahled_url d.thumbnail_image_file typ_vazby d.ident_cely %}" class="image-nahled image-nahled-blokovan" loading="lazy" style="opacity:0" onload="this.style.opacity=100">
-        <span class="material-icons app-nahled-block" aria-hidden="true">block</span>
-      </span>
-      {% endif %}
+      {% soubor_nahled_url d.thumbnail_image_file typ_vazby d.ident_cely as nahled_src %}
+      {% url 'core:download_thumbnail_large' typ_vazby d.ident_cely d.thumbnail_image as nahled_fullsrc %}
+      {% include "core/nahled_obrazek.html" with nahled_src=nahled_src nahled_fullsrc=nahled_fullsrc nahled_velky=d.velky_nahled_pristupny %}
     {% endif %}
   </td>
     <td class="app-ident-cely">

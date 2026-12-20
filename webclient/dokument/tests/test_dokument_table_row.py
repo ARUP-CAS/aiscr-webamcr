@@ -30,7 +30,7 @@ class DokumentTableRowTest(SimpleTestCase):
     def _render(self, je_model_3d, velky_pristupny=True):
         dokument = _dokument(je_model_3d)
         dokument.velky_nahled_pristupny = velky_pristupny
-        return render_to_string("dokument/dokument_table_row.html", {"d": dokument, "prefix": "x", "user": object()})
+        return render_to_string("dokument/dokument_table_row.html", {"d": dokument, "prefix": "x"})
 
     def test_bezny_dokument(self):
         """Běžný dokument má náhledy s ``dokument`` a odkaz na běžný detail."""

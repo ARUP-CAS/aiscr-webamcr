@@ -32,9 +32,11 @@ from django.core.cache import caches
 from django.core.paginator import Paginator
 from django.db import OperationalError, connection, connections
 from django.db.models import QuerySet
+from django.template.loader import render_to_string
 from django.utils import timezone
 from django.utils.functional import cached_property
 from django.utils.html import format_html
+from django.utils.safestring import mark_safe
 from django.utils.translation import gettext as _
 from django_tables2.rows import BoundRows
 from django_tables2_column_shifter.tables import ColumnShiftTableBootstrap4
@@ -1357,7 +1359,7 @@ class TwoQueryPaginator(Paginator):
 
 def render_nahled_html(thumbnail_url, thumbnail_large_url, velky_pristupny):
     """
-    Vykreslí HTML malého náhledu souboru v tabulce.
+    Vykreslí HTML malého náhledu souboru v tabulce (šablona ``core/nahled_obrazek.html``, společná se šablonami).
 
     Pokud je velký náhled uživateli nepřístupný, náhled se nedá otevřít v modalu; zobrazí se přes něj ikona
     zákazu a tooltip s informací, že je náhled nepřístupný.
@@ -1367,19 +1369,11 @@ def render_nahled_html(thumbnail_url, thumbnail_large_url, velky_pristupny):
     :param velky_pristupny: ``True``, pokud uživatel smí zobrazit velký náhled.
     :return: HTML řetězec s náhledem.
     """
-    if velky_pristupny:
-        return format_html(
-            '<img src="{}" class="image-nahled" data-bs-toggle="modal" data-bs-target="#soubor-modal" '
-            'loading="lazy" data-fullsrc="{}" style="opacity:0" onload="this.style.opacity=100">',
-            thumbnail_url,
-            thumbnail_large_url,
-        )
-    return format_html(
-        '<span class="app-nahled-wrap" title="{}"><img src="{}" class="image-nahled image-nahled-blokovan" '
-        'loading="lazy" style="opacity:0" onload="this.style.opacity=100">'
-        '<span class="material-icons app-nahled-block" aria-hidden="true">block</span></span>',
-        _("core.nahled.nepristupny.tooltip"),
-        thumbnail_url,
+    return mark_safe(
+        render_to_string(
+            "core/nahled_obrazek.html",
+            {"nahled_src": thumbnail_url, "nahled_fullsrc": thumbnail_large_url, "nahled_velky": velky_pristupny},
+        ).strip()
     )
 
 
@@ -1526,6 +1520,8 @@ def oznac_velky_nahled(user, dokumenty):
     dokumenty = list(dokumenty)
     for typ_vazby in ("dokument", "model3d"):
         skupina = [d for d in dokumenty if d.je_model_3d == (typ_vazby == "model3d")]
+        if not skupina:
+            continue
         kontext = nahled_kontext(typ_vazby, user, skupina)
         for dokument in skupina:
             dokument.velky_nahled_pristupny = velky_nahled_pristupny_v_kontextu(kontext, typ_vazby, user, dokument)

@@ -613,7 +613,7 @@ Funkce
 
 .. py:function:: render_nahled_html(thumbnail_url, thumbnail_large_url, velky_pristupny)
 
-   Vykreslí HTML malého náhledu souboru v tabulce.
+   Vykreslí HTML malého náhledu souboru v tabulce (šablona ``core/nahled_obrazek.html``, společná se šablonami).
 
    Pokud je velký náhled uživateli nepřístupný, náhled se nedá otevřít v modalu; zobrazí se přes něj ikona
    zákazu a tooltip s informací, že je náhled nepřístupný.

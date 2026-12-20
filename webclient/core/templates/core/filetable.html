@@ -27,19 +27,9 @@
     <tr>
       <td>
         {% if show.soubor_nahled %}
-          {% if show.soubor_nahled_velky %}
-          <img id="soubor-nahled-{{ soubor.id }}" src="{% soubor_nahled_url soubor vazba_trida ident %}"
-               class="image-nahled" data-bs-toggle="modal" data-bs-target="#soubor-modal" loading="lazy"
-               data-fullsrc="{% url 'core:download_thumbnail_large' vazba_trida ident soubor.id %}"
-               style="opacity:0" onload="this.style.opacity=100">
-          {% else %}
-          <span class="app-nahled-wrap" title="{% trans 'core.nahled.nepristupny.tooltip' %}">
-            <img id="soubor-nahled-{{ soubor.id }}" src="{% soubor_nahled_url soubor vazba_trida ident %}"
-                 class="image-nahled image-nahled-blokovan" loading="lazy"
-                 style="opacity:0" onload="this.style.opacity=100">
-            <span class="material-icons app-nahled-block" aria-hidden="true">block</span>
-          </span>
-          {% endif %}
+          {% soubor_nahled_url soubor vazba_trida ident as nahled_src %}
+          {% url 'core:download_thumbnail_large' vazba_trida ident soubor.id as nahled_fullsrc %}
+          {% include "core/nahled_obrazek.html" with nahled_src=nahled_src nahled_fullsrc=nahled_fullsrc nahled_velky=show.soubor_nahled_velky nahled_id=soubor.id %}
         {% endif %}  
       </td>
       <td>

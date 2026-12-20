@@ -2929,7 +2929,7 @@ def pripojit(request, ident_zaznam, proj_ident_cely, typ):
                 .exclude(casti__archeologicky_zaznam__ident_cely=ident_zaznam)
                 .distinct()
             )
-            context["dokumenty"] = proj_dok_list
+            context["dokumenty"] = oznac_velky_nahled(request.user, proj_dok_list)
             context["pripojit"] = True
             return render(request, "core/transakce_table_modal.html", context)
         else:
@@ -2951,7 +2951,7 @@ def get_dokument_table_row(request):
         :return: Vrací výsledek volání ``HttpResponse()``.
     """
     dokument = oznac_velky_nahled(request.user, [Dokument.objects.get(id=request.GET.get("id", ""))])[0]
-    context = {"d": dokument, "prefix": "modaldoc", "user": request.user}
+    context = {"d": dokument, "prefix": "modaldoc"}
     return HttpResponse(render_to_string("dokument/dokument_table_row.html", context))
 
 
@@ -2986,7 +2986,6 @@ def get_dokument_table_row_vratit(request):
         "d": dokument,
         "form": form,
         "prefix": "modaldoc",
-        "user": request.user,
     }
     return HttpResponse(render_to_string("dokument/dokument_table_row.html", context))
 
@@ -3274,7 +3273,6 @@ class DokumentyAzTableView(LoginRequiredMixin, View):
             "zaznam": zaznam,
             "type": typ_vazby,
             "prefix": "doc",
-            "user": request.user,
         }
         logger.debug(context)
         return HttpResponse(render_to_string("dokument/dokument_table_only.html", context))
