@@ -36,14 +36,14 @@ The number of concurrent tasks in the Fedora metadata phase SHALL come from the 
 - **WHEN** the phase runs
 - **THEN** targets are written one after another, as before this change
 
-### Requirement: Record link in its own transaction
-In the import's Fedora metadata phase, a target's `/model/{model}/member` link, if missing, SHALL be created in a separate transaction committed after the target's own transaction. No transaction of the phase SHALL write both the record container and the link. Link creation elsewhere SHALL stay unchanged.
+### Requirement: Record link in the record's transaction
+In the import's Fedora metadata phase, a target's `/model/{model}/member` link, if missing, SHALL be created in the same transaction as the target's container and metadata, as in every other save. The record transaction SHALL be committed once, after all its writes.
 
 #### Scenario: New record
 - **GIVEN** an INSERT import target with no Fedora container
 - **WHEN** the target is written
-- **THEN** the first transaction creates the container and metadata and commits
-- **AND** a second transaction creates the link and commits
+- **THEN** one transaction creates the container, the link and the metadata
+- **AND** that transaction is committed once
 
 #### Scenario: Existing record with its link
 - **GIVEN** an UPDATE import target whose container and link exist
@@ -53,22 +53,17 @@ In the import's Fedora metadata phase, a target's `/model/{model}/member` link, 
 #### Scenario: Restored record without a link
 - **GIVEN** a target whose Fedora container is marked deleted and whose link is missing
 - **WHEN** the target is written
-- **THEN** the restore and metadata are committed in the first transaction
-- **AND** the link is created in a second transaction
+- **THEN** the restore, the metadata and the link are written and committed in one transaction
 
 #### Scenario: Parallel INSERTs do not deadlock
 - **GIVEN** an INSERT import with many new records of the same model and 20 workers
 - **WHEN** the phase runs
 - **THEN** no target fails with a Fedora containment deadlock
 
-#### Scenario: Link transaction fails
-- **WHEN** a target's record transaction commits and its link transaction then fails
-- **THEN** the link transaction is rolled back and the target is reported as failed
+#### Scenario: Link creation fails
+- **WHEN** creating a target's link fails
+- **THEN** the target's transaction is rolled back and the target is reported as failed
 - **AND** the import handles it as any other target failure
-
-#### Scenario: Web saves are unaffected
-- **WHEN** a record is saved outside the import's metadata phase
-- **THEN** a missing link is created in the same transaction as before
 
 ### Requirement: Failure handling in the parallel phase
 When a target fails and "stop after error" is set, the import SHALL start no further targets, let running targets finish and record their results, report every unstarted target as unattempted, and fail the import with the first failure's error (F43). Without "stop after error", a target failure SHALL NOT stop the phase: the remaining targets SHALL be written and reported, and the import SHALL finish with errors. In both cases the failed target's open transaction SHALL be rolled back as today.

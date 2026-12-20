@@ -2611,43 +2611,36 @@ def run_data_import(job_id, user_id, lock_token):
                 return "{}:{}".format(model_label, item_pk)
             return str(item)
 
-        def save_metadata_with_deferred_link(record, transaction_user=None):
+        def save_record_metadata(record, transaction_user=None):
             """
-            Zapíše metadata záznamu do Fedory s odloženým založením linku.
+            Zapíše metadata záznamu do Fedory v jediné transakci.
 
-            Kontejner a metadata se zapíšou v transakci záznamu. Chybějící link v ``/model/{model}/member`` se
-            založí až v samostatné transakci po jejím commitu, aby žádná transakce nezapisovala do dvou sdílených
-            rodičů zároveň; souběžné transakce by se jinak mohly navzájem zamknout (FCREPO-4109). Při chybě
-            provede rollback právě otevřené transakce; selhání rollbacku jen zaloguje, aby nepřekrylo původní chybu.
+            Kontejner, metadata i chybějící link v ``/model/{model}/member`` se zapíšou v transakci záznamu a
+            potvrdí se společně. Při chybě provede rollback této transakce; selhání rollbacku jen zaloguje,
+            aby nepřekrylo původní chybu.
 
             :param record: Záznam, jehož metadata se zapisují.
             :param transaction_user: Uživatel, pod kterým transakce běží, nebo ``None``.
             :return: Potvrzená transakce záznamu.
             :raises FedoraTargetWriteError: Pokud zápis selže; nese původní chybu, záznam a selhanou transakci.
             """
-            current_transaction = None
+            record_transaction = None
             try:
-                record.defer_fedora_link = True
                 record_transaction = FedoraTransaction(transaction_user=transaction_user)
-                current_transaction = record_transaction
                 record.active_transaction = record_transaction
                 record.save_metadata(record_transaction)
                 record_transaction.mark_transaction_as_closed()
-                if record.fedora_link_missing is True:
-                    current_transaction = FedoraTransaction(transaction_user=transaction_user)
-                    FedoraRepositoryConnector(record, current_transaction).create_link()
-                    current_transaction.mark_transaction_as_closed()
                 return record_transaction
             except Exception as err:
-                if current_transaction is not None:
+                if record_transaction is not None:
                     try:
-                        current_transaction.rollback_transaction()
+                        record_transaction.rollback_transaction()
                     except Exception as rollback_err:
                         logger.error(
                             "cron.tasks.run_data_import.fedora_rollback.error",
                             extra={"job_id": job_id, "error": rollback_err},
                         )
-                raise FedoraTargetWriteError(err, record, current_transaction) from err
+                raise FedoraTargetWriteError(err, record, record_transaction) from err
 
         def fedora_error_envelope(err):
             """Vrátí výsledek chyby Fedory pro report: surovou obálku ``fedora_error`` se zprávou výjimky.
@@ -3685,7 +3678,7 @@ def run_data_import(job_id, user_id, lock_token):
                 """
                 Zapíše metadata jednoho cíle do Fedory; běží ve vlákně ``run_parallel``.
 
-                Zápis s odloženým linkem provede ``save_metadata_with_deferred_link``.
+                Zápis provede ``save_record_metadata``.
 
                 :param item: Cíl Fedora fáze, dvojice ``(třída, pk)`` nebo ``ident_cely``.
                 :return: Dvojice ``(záznam, transakce záznamu)``.
@@ -3699,7 +3692,7 @@ def run_data_import(job_id, user_id, lock_token):
                         record = get_record_from_ident(item)
                 except Exception as err:
                     raise FedoraTargetWriteError(err, None, None) from err
-                return record, save_metadata_with_deferred_link(record, transaction_user)
+                return record, save_record_metadata(record, transaction_user)
 
             completed_targets = 0
             fedora_results_flush = RedisResultFlushThrottle(result_flush_seconds)
@@ -4308,8 +4301,7 @@ def run_data_import(job_id, user_id, lock_token):
                             """
                             Obnoví metadata záznamu dotčeného nahranými soubory; běží ve vlákně ``run_parallel``.
 
-                            Metadata zapíše přes ``save_metadata_with_deferred_link`` stejně jako Fedora
-                            fáze, tedy s chybějícím linkem založeným v samostatné transakci, a do historie
+                            Metadata zapíše přes ``save_record_metadata`` stejně jako Fedora fáze a do historie
                             záznamu přidá záznam o importu souborů. Selhaný zápis vrátí zpět a vyvolá původní chybu.
 
                             :param related_item: Dvojice ``((třída, pk), údaje záznamu)`` z
@@ -4319,7 +4311,7 @@ def run_data_import(job_id, user_id, lock_token):
                             obj_class, obj_pk = related_item[0]
                             obj = obj_class.objects.get(pk=obj_pk)
                             try:
-                                refresh_transaction = save_metadata_with_deferred_link(obj)
+                                refresh_transaction = save_record_metadata(obj)
                             except FedoraTargetWriteError as write_error:
                                 raise write_error.error from None
                             related_history_vazba = obj.history_vazba if isinstance(obj, User) else obj.historie

@@ -9,7 +9,7 @@ odesílání, sběr výsledků, zastavení), jen se vykonají v hlavním vlákn�
 
 import json
 from concurrent.futures import Future
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from cron.tests import test_run_data_import_samostatny_nalez as samostatny_nalez_tests
 from cron.tests._run_data_import_mapper_base import JOB_ID, RunDataImportMapperTestBase
@@ -72,7 +72,7 @@ def synchronous_run_parallel_patches():
 
 @override_settings(FEDORA_IMPORT_WORKERS=2)
 class RunDataImportParallelFedoraTest(RunDataImportMapperTestBase):
-    """Paralelní Fedora fáze zachová výsledky cílů, zastavení i samostatnou transakci linku."""
+    """Paralelní Fedora fáze zachová výsledky cílů, a zastavení."""
 
     _base_payload = samostatny_nalez_tests.RunDataImportSamostatnyNalezTest._base_payload
     _three_fedora_payloads = samostatny_nalez_tests.RunDataImportSamostatnyNalezTest._three_fedora_payloads
@@ -93,19 +93,6 @@ class RunDataImportParallelFedoraTest(RunDataImportMapperTestBase):
             FILE_KEY, self._three_fedora_payloads(), extra_patches=extra_patches, **kwargs
         )
         return fake_redis
-
-    @staticmethod
-    def save_metadata_without_link(record, fedora_transaction, *args, **kwargs):
-        """
-        Náhrada ``save_metadata``: v importní Fedora fázi (odložený link) ohlásí chybějící link.
-
-        :param record: Ukládaný záznam.
-        :param fedora_transaction: Fedora transakce záznamu.
-        :param args: Další poziční argumenty ``save_metadata`` (nepoužívají se).
-        :param kwargs: Další pojmenované argumenty ``save_metadata`` (nepoužívají se).
-        """
-        if record.defer_fedora_link is True:
-            record.fedora_link_missing = True
 
     @staticmethod
     def target_results(fake_redis):
@@ -152,22 +139,6 @@ class RunDataImportParallelFedoraTest(RunDataImportMapperTestBase):
         self.assertEqual(sum(result in COMPLETED for result in results), 2, results)
         self.assertEqual(results.count(UNATTEMPTED), 2, results)
 
-    def test_missing_link_is_created_in_separate_transaction(self):
-        """Chybějící link se založí ve vlastní transakci po commitu transakce záznamu."""
-        connector_mock = MagicMock()
-
-        fake_redis = self.run_parallel_import(
-            save_metadata_side_effect=self.save_metadata_without_link,
-            extra_patches=[patch("cron.tasks.FedoraRepositoryConnector", connector_mock)],
-        )
-
-        self.assert_import_success(fake_redis)
-        self.assertEqual(connector_mock.return_value.create_link.call_count, 4)
-        link_transactions = [call.args[1] for call in connector_mock.call_args_list]
-        self.assertEqual(len(self.fedora_metadata_transactions), 8)
-        for link_transaction in link_transactions:
-            link_transaction.mark_transaction_as_closed.assert_called_once_with()
-
     def test_shared_code_table_cache_keeps_metadata_and_saves_queries(self):
         """Metadata ve sdílené cache jsou shodná a druhý dokument už heslář z DB nečte."""
         first = self._create_existing_nalez("C-202399001-N99998")
@@ -181,23 +152,3 @@ class RunDataImportParallelFedoraTest(RunDataImportMapperTestBase):
 
         self.assertEqual(cached, expected)
         self.assertFalse([query for query in queries.captured_queries if 'FROM "heslar"' in query["sql"]])
-
-    def test_failed_link_transaction_fails_its_target(self):
-        """Selhání transakce linku označí cíl jako chybný a vrátí transakci linku zpět."""
-        closed_count = 0
-
-        def fail_first_link_close():
-            nonlocal closed_count
-            closed_count += 1
-            if closed_count == 2:
-                raise RuntimeError("Simulované selhání transakce linku.")
-
-        fake_redis = self.run_parallel_import(
-            save_metadata_side_effect=self.save_metadata_without_link,
-            close_fedora_transaction_side_effect=fail_first_link_close,
-            extra_patches=[patch("cron.tasks.FedoraRepositoryConnector")],
-        )
-
-        self.assert_import_failed(fake_redis)
-        self.assertEqual(self.target_results(fake_redis).count(ERROR), 1)
-        self.fedora_metadata_transactions[1].rollback_transaction.assert_called_once_with()

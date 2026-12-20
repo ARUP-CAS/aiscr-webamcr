@@ -286,8 +286,6 @@ Třídy
 
       Vytvoří kontejner záznamu v ``/record`` a s ním i link v ``/model/{model}/member``.
 
-      Při ``defer_link`` se link nezakládá; jeho chybění pak zjistí a poznačí ``_check_container``.
-
    .. py:method:: create_link()
 
       Vytvoří link. v aplikaci.
@@ -331,8 +329,7 @@ Třídy
 
       Ověří kontejner záznamu: chybějící založí, smazaný obnoví a doplní chybějící link.
 
-      Při ``defer_link`` se chybějící link nezakládá, jen se nastaví ``record.fedora_link_missing``;
-      volající ho pak založí v samostatné transakci.
+      Link se zakládá ve stejné transakci jako zbytek zápisu záznamu.
 
    .. py:method:: _create_binary_file_container()
 

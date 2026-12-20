@@ -10,14 +10,14 @@ This change affects **application behavior** only. It doesn't touch governance, 
 
 - **Parallel Fedora metadata phase:** the metadata update of each import target runs on a bounded pool of worker threads, one target per task, instead of in a serial loop.
 - **Configurable worker count:** a new setting, `FEDORA_IMPORT_WORKERS`, defaults to 20 in every environment and to 10 in `dev`. A value of 1 gives today's serial behavior.
-- **Link of a record in its own transaction:** during the import's Fedora metadata phase, a missing `/model/{model}/member` link is created in a second transaction, right after the record's own transaction commits. No transaction then writes to two shared Fedora parents, which removes the deadlock (FCREPO-4109) that parallel INSERTs would otherwise hit.
+- **Link of a record in the record's transaction:** a missing `/model/{model}/member` link is created in the same Fedora transaction as the record's container and metadata, as in every other save. The import doesn't work around the Fedora 7.0.0 containment deadlock (FCREPO-4109), because that release isn't deployed.
 - **Shared code-table cache:** rows of shared code tables (heslář, RÚIAN, users, persons, organizations) are cached across documents while the phase generates XML. `generate_metadata_fast` measured about 32–46 % fewer SQL queries with this cache.
 - **Unchanged:**
   - the data phase, the file phase, the owner metadata regeneration after files, and the distribution phase;
   - stopping on the first error when "stop after error" is set (F43), continuing after errors otherwise, user stop, and import-lock handling;
   - the content of the user-visible import results;
   - rollback of a failed transaction;
-  - link creation everywhere outside the import's metadata phase.
+  - link creation, which stays in the record's transaction everywhere.
 - **Out of scope:** retrying failed Fedora requests, `Location`-header checks for Slug collisions, connection-pool and DNS changes, and parallel file uploads.
 
 ## Capabilities
