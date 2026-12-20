@@ -2320,13 +2320,15 @@ class ImportModelMapper(ABC):
             field.name for field in checked_fields
         }
         check_exclude = constraint_exclude | unsaved_relations | {record._meta.pk.name}
-        for check in (record.validate_constraints, record.validate_unique):
+        checks = (
+            (record.validate_constraints, ImportModelMapper._constraints_conflict_only_with_released_values),
+            (record.validate_unique, ImportModelMapper._conflicts_only_with_released_values),
+        )
+        for check, conflicts_only_with_released_values in checks:
             try:
                 check(exclude=check_exclude)
             except ValidationError as err:
-                if check == record.validate_unique and ImportModelMapper._conflicts_only_with_released_values(
-                    record, check_exclude, batch_written_keys
-                ):
+                if conflicts_only_with_released_values(record, check_exclude, batch_written_keys):
                     continue
                 for field_name, messages in err.message_dict.items():
                     errors.setdefault(field_name, []).extend(messages)
@@ -2358,12 +2360,38 @@ class ImportModelMapper(ABC):
                 batch_written_keys[(label, field_names, record.pk)] = values
 
     @staticmethod
+    def _held_only_by_released_values(record, model_class, field_names: tuple, batch_written_keys: dict) -> bool:
+        """
+        Zjistí, zda unikátní hodnotu záznamu v DB nedrží nikdo, koho dřívější řádek dávky nezměnil na jinou hodnotu.
+
+        Držitel hodnoty se nepočítá, pokud ``batch_written_keys`` ukazuje, že ho dřívější řádek změnil na jinou
+        hodnotu. Sám validovaný záznam se mezi držiteli nehledá.
+
+        :param record: Validovaná instance modelu.
+        :param model_class: Model, ve kterém platí unikátnost (u zděděných polí rodič ``record``).
+        :param field_names: Názvy polí unikátní kontroly.
+        :param batch_written_keys: Poslední unikátní hodnoty existujících záznamů změněných dřívějšími řádky dávky.
+        :return: ``True``, pokud hodnotu v DB drží jen záznamy uvolněné dřívějšími řádky nebo nikdo, jinak ``False``.
+        """
+        attnames = [record._meta.get_field(name).attname for name in field_names]
+        values = tuple(getattr(record, attname) for attname in attnames)
+        if any(value is None for value in values):
+            return True
+        holders = model_class._default_manager.filter(**dict(zip(attnames, values)))
+        if record.pk is not None:
+            holders = holders.exclude(pk=record.pk)
+        label = model_class._meta.label
+        for holder_pk in holders.values_list("pk", flat=True):
+            if batch_written_keys.get((label, field_names, holder_pk), values) == values:
+                return False
+        return True
+
+    @staticmethod
     def _conflicts_only_with_released_values(record, exclude: set, batch_written_keys: dict) -> bool:
         """
         Zjistí, zda unikátní hodnoty záznamu v DB drží jen záznamy, které dřívější řádek dávky změnil na jinou hodnotu.
 
-        Volá se jen po chybě ``validate_unique``. Prochází stejné kontroly jako ``validate_unique``; držitel hodnoty
-        se nepočítá, pokud ``batch_written_keys`` ukazuje, že ho dřívější řádek změnil na jinou hodnotu. Kontroly
+        Volá se jen po chybě ``validate_unique``. Prochází stejné kontroly jako ``validate_unique``; kontroly
         ``unique_for_date`` neumí posoudit, proto u nich vrací ``False``.
 
         :param record: Validovaná instance modelu.
@@ -2374,18 +2402,41 @@ class ImportModelMapper(ABC):
         unique_checks, date_checks = record._get_unique_checks(exclude=exclude)
         if date_checks:
             return False
-        for model_class, field_names in unique_checks:
-            attnames = [record._meta.get_field(name).attname for name in field_names]
-            values = tuple(getattr(record, attname) for attname in attnames)
-            if any(value is None for value in values):
-                continue
-            holders = model_class._default_manager.filter(**dict(zip(attnames, values)))
-            if record.pk is not None:
-                holders = holders.exclude(pk=record.pk)
-            label = model_class._meta.label
-            for holder_pk in holders.values_list("pk", flat=True):
-                if batch_written_keys.get((label, field_names, holder_pk), values) == values:
-                    return False
+        return all(
+            ImportModelMapper._held_only_by_released_values(record, model_class, field_names, batch_written_keys)
+            for model_class, field_names in unique_checks
+        )
+
+    @staticmethod
+    def _constraints_conflict_only_with_released_values(record, exclude: set, batch_written_keys: dict) -> bool:
+        """
+        Zjistí, zda všechny porušené constrainty záznamu jsou unikátní a drží je jen uvolněné hodnoty.
+
+        Volá se jen po chybě ``validate_constraints``, která hlásí i check a podmíněné či výrazové constrainty.
+        Proto se constrainty ověří jednotlivě a vynechá se jen ``UniqueConstraint`` nad poli bez podmínky; každé
+        jiné porušení (včetně ``CheckConstraint``) znamená ``False``.
+
+        :param record: Validovaná instance modelu.
+        :param exclude: Pole vyloučená z kontrol, stejná jako u ``validate_constraints``.
+        :param batch_written_keys: Poslední unikátní hodnoty existujících záznamů změněných dřívějšími řádky dávky.
+        :return: ``True``, pokud každý porušený constraint je unikátní a jeho kolizi uvolnil dřívější řádek dávky.
+        """
+        using = router.db_for_write(record.__class__, instance=record)
+        for model_class, constraints in record.get_constraints():
+            for constraint in constraints:
+                try:
+                    constraint.validate(model_class, record, exclude=exclude, using=using)
+                except ValidationError:
+                    if not (
+                        isinstance(constraint, models.UniqueConstraint)
+                        and constraint.fields
+                        and constraint.condition is None
+                        and not constraint.expressions
+                        and ImportModelMapper._held_only_by_released_values(
+                            record, model_class, tuple(constraint.fields), batch_written_keys
+                        )
+                    ):
+                        return False
         return True
 
     @staticmethod

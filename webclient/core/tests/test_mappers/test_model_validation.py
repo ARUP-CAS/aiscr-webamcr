@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from arch_z.models import Akce
 from core.forms import ImportDataAdminForm
 from core.import_data_mappers import (
@@ -8,11 +10,12 @@ from core.import_data_mappers import (
     UzivatelOpravneniMapper,
 )
 from cron.tests._run_data_import_mapper_base import RunDataImportMapperTestBase
+from django.db import models
 from dokument.models import Dokument, DokumentExtraData
 from historie.models import Historie
 from komponenta.models import KomponentaVazby
 from projekt.models import Projekt
-from uzivatel.models import Organizace, User
+from uzivatel.models import Organizace, Osoba, User
 
 UPDATE = ImportDataAdminForm.PERFORMED_ACTION_UPDATE
 DELETE = ImportDataAdminForm.PERFORMED_ACTION_DELETE
@@ -105,6 +108,73 @@ class ValidateRecordFieldsTest(RunDataImportMapperTestBase):
             ImportModelMapper._validate_record_fields(
                 User(email=released_email, ident_cely="U-VAL-004"), {"email"}, batch_unique_keys, batch_written_keys
             )
+
+    def _rename_osoba(self, pk, jmeno, prijmeni, batch_unique_keys, batch_written_keys):
+        """
+        Zvaliduje řádek dávky, který změní jméno a příjmení existující osoby (``UniqueConstraint`` ``jmeno, prijmeni``).
+
+        :param pk: Primární klíč měněné osoby.
+        :param jmeno: Nové jméno.
+        :param prijmeni: Nové příjmení.
+        :param batch_unique_keys: Klíče unikátních hodnot dávky.
+        :param batch_written_keys: Poslední unikátní hodnoty existujících záznamů změněných dávkou.
+        """
+        osoba = Osoba.objects.get(pk=pk)
+        osoba.jmeno, osoba.prijmeni = jmeno, prijmeni
+        ImportModelMapper._validate_record_fields(osoba, {"jmeno", "prijmeni"}, batch_unique_keys, batch_written_keys)
+
+    def _create_other_osoba(self):
+        """
+        Vytvoří druhou osobu, která může převzít jméno první.
+
+        :return: Nová osoba.
+        """
+        osoba = Osoba(
+            ident_cely="OS-991002", jmeno="Jina", prijmeni="Osoba", vypis="Osoba J.", vypis_cely="Osoba, Jina"
+        )
+        osoba.suppress_signal = True
+        osoba.save()
+        return osoba
+
+    def test_unique_constraint_released_by_earlier_row_passes(self):
+        """Dvojici jméno a příjmení (``UniqueConstraint``), kterou dřívější řádek uvolnil, může převzít jiná osoba."""
+        other = self._create_other_osoba()
+        batch_unique_keys, batch_written_keys = {}, {}
+        self._rename_osoba(self.osoba.pk, "Presunuta", "Osoba", batch_unique_keys, batch_written_keys)
+        self._rename_osoba(other.pk, self.osoba.jmeno, self.osoba.prijmeni, batch_unique_keys, batch_written_keys)
+
+    def test_unique_constraint_not_released_is_rejected(self):
+        """Dvojice jméno a příjmení, kterou drží jiná osoba a žádný řádek ji neuvolnil, se odmítne."""
+        other = self._create_other_osoba()
+        with self.assertRaises(ImportDataError):
+            self._rename_osoba(other.pk, self.osoba.jmeno, self.osoba.prijmeni, {}, {})
+
+    def test_unique_constraint_moved_back_by_earlier_row_is_rejected(self):
+        """Dvojice, kterou držitel v dávce změnil a pak vrátil, zůstává obsazená."""
+        other = self._create_other_osoba()
+        batch_unique_keys, batch_written_keys = {}, {}
+        self._rename_osoba(self.osoba.pk, "Docasna", "Osoba", batch_unique_keys, batch_written_keys)
+        self._rename_osoba(self.osoba.pk, self.osoba.jmeno, self.osoba.prijmeni, batch_unique_keys, batch_written_keys)
+        with self.assertRaises(ImportDataError):
+            self._rename_osoba(other.pk, self.osoba.jmeno, self.osoba.prijmeni, batch_unique_keys, batch_written_keys)
+
+    def test_check_constraint_is_not_exempted_by_released_values(self):
+        """Porušený check constraint se odmítne, i když řádek zároveň přebírá uvolněnou unikátní hodnotu."""
+        batch_unique_keys, batch_written_keys = {}, {}
+        released_email = self.user.email
+        self._move_user_email("presunuty@example.cz", batch_unique_keys, batch_written_keys)
+        self.other_user.email = released_email
+        with patch.object(
+            User,
+            "get_constraints",
+            lambda user: [
+                (User, [models.CheckConstraint(condition=models.Q(email__isnull=True), name="tmp_email_is_null")])
+            ],
+        ):
+            with self.assertRaises(ImportDataError):
+                ImportModelMapper._validate_record_fields(
+                    self.other_user, {"email"}, batch_unique_keys, batch_written_keys
+                )
 
     def test_choices_are_not_checked(self):
         """Kód mimo choices modelu projde, protože ho uložená data i aplikace používají (typ_zmeny IMP)."""

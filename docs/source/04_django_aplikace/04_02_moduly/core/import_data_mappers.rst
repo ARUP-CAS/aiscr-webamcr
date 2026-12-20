@@ -1215,18 +1215,43 @@ Třídy
           ve stejném pořadí.
       :raises ImportDataError: Vyvolá se, pokud záznam porušuje pravidlo modelu nebo opakuje unikátní hodnotu.
 
+   .. py:method:: _held_only_by_released_values()
+
+      Zjistí, zda unikátní hodnotu záznamu v DB nedrží nikdo, koho dřívější řádek dávky nezměnil na jinou hodnotu.
+
+      Držitel hodnoty se nepočítá, pokud ``batch_written_keys`` ukazuje, že ho dřívější řádek změnil na jinou
+      hodnotu. Sám validovaný záznam se mezi držiteli nehledá.
+
+      :param record: Validovaná instance modelu.
+      :param model_class: Model, ve kterém platí unikátnost (u zděděných polí rodič ``record``).
+      :param field_names: Názvy polí unikátní kontroly.
+      :param batch_written_keys: Poslední unikátní hodnoty existujících záznamů změněných dřívějšími řádky dávky.
+      :return: ``True``, pokud hodnotu v DB drží jen záznamy uvolněné dřívějšími řádky nebo nikdo, jinak ``False``.
+
    .. py:method:: _conflicts_only_with_released_values()
 
       Zjistí, zda unikátní hodnoty záznamu v DB drží jen záznamy, které dřívější řádek dávky změnil na jinou hodnotu.
 
-      Volá se jen po chybě ``validate_unique``. Prochází stejné kontroly jako ``validate_unique``; držitel hodnoty
-      se nepočítá, pokud ``batch_written_keys`` ukazuje, že ho dřívější řádek změnil na jinou hodnotu. Kontroly
+      Volá se jen po chybě ``validate_unique``. Prochází stejné kontroly jako ``validate_unique``; kontroly
       ``unique_for_date`` neumí posoudit, proto u nich vrací ``False``.
 
       :param record: Validovaná instance modelu.
       :param exclude: Pole vyloučená z kontrol, stejná jako u ``validate_unique``.
       :param batch_written_keys: Poslední unikátní hodnoty existujících záznamů změněných dřívějšími řádky dávky.
       :return: ``True``, pokud každou kolizi s DB uvolnil dřívější řádek dávky, jinak ``False``.
+
+   .. py:method:: _constraints_conflict_only_with_released_values()
+
+      Zjistí, zda všechny porušené constrainty záznamu jsou unikátní a drží je jen uvolněné hodnoty.
+
+      Volá se jen po chybě ``validate_constraints``, která hlásí i check a podmíněné či výrazové constrainty.
+      Proto se constrainty ověří jednotlivě a vynechá se jen ``UniqueConstraint`` nad poli bez podmínky; každé
+      jiné porušení (včetně ``CheckConstraint``) znamená ``False``.
+
+      :param record: Validovaná instance modelu.
+      :param exclude: Pole vyloučená z kontrol, stejná jako u ``validate_constraints``.
+      :param batch_written_keys: Poslední unikátní hodnoty existujících záznamů změněných dřívějšími řádky dávky.
+      :return: ``True``, pokud každý porušený constraint je unikátní a jeho kolizi uvolnil dřívější řádek dávky.
 
    .. py:method:: _validate_record_deletion()
 
