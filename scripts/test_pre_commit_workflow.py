@@ -410,6 +410,16 @@ class PermissionPolicyPlacementTests(unittest.TestCase):
         for package in ("libgdal-dev", "libgeos-dev", "libmagic1"):
             self.assertIn(package, installation)
 
+    def test_native_libraries_are_installed_identically_in_both_workflows(self):
+        """Oba běhy validace oprávnění instalují stejné nativní knihovny, aby se jejich prostředí nerozešla."""
+        name = "Install native libraries for permission validation"
+        policy = next(step for step in POLICY_JOB["steps"] if step["name"] == name)
+        pre_commit = STEPS["native_libraries"]
+        self.assertEqual(pre_commit["name"], name)
+        self.assertEqual(policy["run"].split(), pre_commit["run"].split())
+        for package in ("libgdal-dev", "libgeos-dev", "libmagic1"):
+            self.assertIn(package, policy["run"].split())
+
     def test_pre_commit_version_comes_from_the_compiled_development_requirements(self):
         """Workflow nainstaluje pre-commit ve verzi z ``requirements-dev.txt`` a ta musí být právě jedna."""
         self.assertTrue(any("webclient/requirements-dev.txt" in step.get("run", "") for step in POLICY_JOB["steps"]))

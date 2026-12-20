@@ -21,6 +21,7 @@ from core.permission_validation import (
     validate_permission_file,
     validate_permission_sheet,
 )
+from core.tests.permission_fixtures import policy_workbook
 from django.contrib import admin
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.http import HttpResponse
@@ -48,38 +49,8 @@ def _sheet(*rows):
 
 
 def _xlsx(row):
-    """Sestaví importní list se dvěma úrovněmi hlavičky."""
-    workbook = Workbook()
-    sheet = workbook.active
-    sheet.title = "URLs"
-    header = [
-        "app",
-        "URL",
-        "action",
-        "Základní",
-        None,
-        None,
-        None,
-        None,
-        "Stav",
-        None,
-        None,
-        None,
-        "Vlastnictví",
-        None,
-        None,
-        None,
-        "Přístupnost",
-        None,
-        None,
-        None,
-    ]
-    sheet.append(header)
-    sheet.append(["app", "URL", "action", "A", *list("BCDE") * 4])
-    sheet.append([row[column] for column in POLICY_COLUMNS])
-    output = io.BytesIO()
-    workbook.save(output)
-    return SimpleUploadedFile("policy.xlsx", output.getvalue())
+    """Sestaví importní list se dvěma úrovněmi hlavičky a jedním řádkem matice."""
+    return policy_workbook([[row[column] for column in POLICY_COLUMNS]])
 
 
 class PermissionSheetValidationTest(SimpleTestCase):

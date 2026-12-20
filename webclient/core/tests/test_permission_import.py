@@ -14,6 +14,7 @@ from core.constants import PERMISSIONS_ADMIN_MAX_DISPLAYED_ISSUES
 from core.models import Permissions, PermissionsSkip
 from core.permission_validation import POLICY_COLUMNS, PermissionPolicyError, PolicyIssue
 from core.services import PermissionService
+from core.tests.permission_fixtures import policy_workbook
 from django.contrib import messages
 from django.contrib.admin.sites import AdminSite
 from django.contrib.auth.models import Group
@@ -24,7 +25,6 @@ from django.core.management.base import CommandError
 from django.test import RequestFactory, SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils.translation import gettext
-from openpyxl import Workbook
 
 SOURCE = Path(__file__).resolve().parents[1] / "resources" / "uzivatelska_prava.csv"
 
@@ -68,41 +68,11 @@ def _snapshot():
 def _xlsx_source(frame=None, invalid_header=False):
     """Převede verzovanou CSV matici do importního listu XLSX."""
     frame = pd.read_csv(SOURCE) if frame is None else frame
-    workbook = Workbook()
-    sheet = workbook.active
-    sheet.title = "URLs"
-    sheet.append(
-        [
-            "app",
-            "URL",
-            "action",
-            "Základní",
-            None,
-            None,
-            None,
-            None,
-            "Stav",
-            None,
-            None,
-            None,
-            "Vlastnictví",
-            None,
-            None,
-            None,
-            "Přístupnost",
-            None,
-            None,
-            None,
-        ]
+    rows = (
+        [None if pd.isna(value) else value for value in values]
+        for values in frame.iloc[:, : len(POLICY_COLUMNS)].itertuples(index=False, name=None)
     )
-    if invalid_header:
-        sheet.cell(1, 4, "wrong-header")
-    sheet.append(["app", "URL", "action", "A", *list("BCDE") * 4])
-    for values in frame.iloc[:, : len(POLICY_COLUMNS)].itertuples(index=False, name=None):
-        sheet.append([None if pd.isna(value) else value for value in values])
-    result = io.BytesIO()
-    workbook.save(result)
-    return SimpleUploadedFile("permissions.xlsx", result.getvalue())
+    return policy_workbook(rows, name="permissions.xlsx", invalid_header=invalid_header)
 
 
 class PermissionImportTest(TestCase):

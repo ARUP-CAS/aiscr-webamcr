@@ -122,6 +122,10 @@ Třídy
 
       Job nemá rozhodovací krok, podmínku ani filtr cest, takže zachytí i PR automatizace.
 
+   .. py:method:: test_native_libraries_are_installed_identically_in_both_workflows()
+
+      Oba běhy validace oprávnění instalují stejné nativní knihovny, aby se jejich prostředí nerozešla.
+
    .. py:method:: test_pre_commit_version_comes_from_the_compiled_development_requirements()
 
       Workflow nainstaluje pre-commit ve verzi z ``requirements-dev.txt`` a ta musí být právě jedna.
