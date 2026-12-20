@@ -2412,6 +2412,10 @@ def run_data_import(job_id, user_id, lock_token):
         stopped = False
         fedora_update_targets_dict: dict = {}
         fedora_update_targets_record_ids_dict = defaultdict(set)
+        # Opačné indexy ``record_id`` -> klíče cílů, aby vrácení selhaného řádku nemuselo procházet všechny cíle.
+        # Mohou obsahovat klíče, které už z hlavních slovníků zmizely; ``discard_failed_row`` s tím počítá.
+        fedora_target_keys_by_record_id = defaultdict(set)
+        history_target_keys_by_record_id = defaultdict(set)
         # Fedora targets created by this import (INSERT); the report lists them as created, not updated.
         created_fedora_targets: set = set()
 
@@ -2493,14 +2497,20 @@ def run_data_import(job_id, user_id, lock_token):
                     rollback_fedora_delete_commit(entry)
             while pending_soubor_fedora_deletes and pending_soubor_fedora_deletes[-1]["record_id"] == failed_record_id:
                 pending_soubor_fedora_deletes.pop()
-            for deleted_key in list(deleted_records)[deleted_records_before:]:
-                del deleted_records[deleted_key]
-            for target_key, target_record_ids in list(fedora_update_targets_record_ids_dict.items()):
+            while len(deleted_records) > deleted_records_before:
+                deleted_records.popitem()
+            for target_key in fedora_target_keys_by_record_id.pop(failed_record_id, ()):
+                target_record_ids = fedora_update_targets_record_ids_dict.get(target_key)
+                if target_record_ids is None:
+                    continue
                 target_record_ids.discard(failed_record_id)
                 if not target_record_ids:
                     del fedora_update_targets_record_ids_dict[target_key]
                     fedora_update_targets_dict.pop(target_key, None)
-            for history_key, entry in list(updated_history_dict.items()):
+            for history_key in history_target_keys_by_record_id.pop(failed_record_id, ()):
+                entry = updated_history_dict.get(history_key)
+                if entry is None:
+                    continue
                 entry["record_ids"].discard(failed_record_id)
                 entry["own_record_ids"].discard(failed_record_id)
                 if not entry["record_ids"]:
@@ -2552,7 +2562,9 @@ def run_data_import(job_id, user_id, lock_token):
 
         def add_updated_history(mapper_class, history_target, record_id, own_record=False):
             if history_target:
-                entry = updated_history_dict[(history_target.__class__, history_target.pk)]
+                history_key = (history_target.__class__, history_target.pk)
+                entry = updated_history_dict[history_key]
+                history_target_keys_by_record_id[record_id].add(history_key)
                 entry["file_by_record_id"][record_id] = mapper_class.get_file_name_for_mapper(mapper_class)
                 entry["record_ids"].add(record_id)
                 if own_record:
@@ -2583,9 +2595,11 @@ def run_data_import(job_id, user_id, lock_token):
                         converted_key = record.ident_cely
                         fedora_update_targets_dict.setdefault(converted_key, None)
                         fedora_update_targets_record_ids_dict[converted_key].add(record_id)
+                        fedora_target_keys_by_record_id[record_id].add(converted_key)
                         continue
                 fedora_update_targets_dict.setdefault(item, None)
                 fedora_update_targets_record_ids_dict[item].add(record_id)
+                fedora_target_keys_by_record_id[record_id].add(item)
 
         def fedora_target_identity(item):
             """Return a stable, actionable identity without relying on a model instance repr."""
@@ -2647,6 +2661,24 @@ def run_data_import(job_id, user_id, lock_token):
                 message="{}: {}".format(_("cron.tasks.run_data_import.fedora_error"), err),
             )
 
+        # Pozice řádku v seznamech ``import_data_progress_ids`` / ``import_data_progress_details_tr``;
+        # drží se v paměti, aby přepis stavu řádku nemusel číst celý seznam z Redisu.
+        row_progress_positions: dict = {}
+        row_progress_count = 0
+
+        def push_row_progress_id(row_record_id):
+            """Přidá řádek do seznamu pořadí importu a zapamatuje si jeho pozici.
+
+            Volající zapisuje stav řádku do ``import_data_progress_details_tr`` hned za tímto voláním,
+            takže pozice v obou seznamech je stejná. Při opakovaném zápisu téhož řádku platí první pozice,
+            stejně jako u ``list.index``.
+
+            :param row_record_id: Pořadí řádku importu."""
+            nonlocal row_progress_count
+            redis_connector.rpush(job_key("import_data_progress_ids"), row_record_id)
+            row_progress_positions.setdefault(str(row_record_id), row_progress_count)
+            row_progress_count += 1
+
         def set_row_status(row_record_id, result):
             """Přepíše stav řádku importu podle výsledku binární fáze.
 
@@ -2656,9 +2688,9 @@ def run_data_import(job_id, user_id, lock_token):
             :param row_record_id: Pořadí řádku importu.
             :param result: Hodnota stavu řádku (ID zprávy nebo JSON obálka z ``translation_value``).
             """
-            progress_ids = redis_connector.lrange(job_key("import_data_progress_ids"), 0, -1)
-            index = progress_ids.index(str(row_record_id).encode("utf-8"))
-            redis_connector.lset(job_key("import_data_progress_details_tr"), index, result)
+            redis_connector.lset(
+                job_key("import_data_progress_details_tr"), row_progress_positions[str(row_record_id)], result
+            )
 
         def save_distribution_results():
             """Zapíše do Redisu celé výsledky historie a Fedory i cíle listu Fedora, které čte živý přehled i report.
@@ -3061,7 +3093,7 @@ def run_data_import(job_id, user_id, lock_token):
                                     # This transaction carries no Fedora work (the delete is deferred below),
                                     # but it is still queued so that nothing commits inside atomic().
                                     queue_fedora_delete_commit(record_id, fedora_transaction)
-                                    redis_connector.rpush(job_key("import_data_progress_ids"), record_id)
+                                    push_row_progress_id(record_id)
                                     redis_connector.rpush(
                                         job_key("import_data_progress_details_tr"), "cron.tasks.run_data_import.success"
                                     )
@@ -3071,7 +3103,7 @@ def run_data_import(job_id, user_id, lock_token):
                                 import_files_list += records
                                 import_files_record_ids.add(record_id)
                                 record: Soubor = records[0]
-                                redis_connector.rpush(job_key("import_data_progress_ids"), record_id)
+                                push_row_progress_id(record_id)
                                 redis_connector.rpush(
                                     job_key("import_data_progress_details_tr"), "cron.tasks.run_data_import.file"
                                 )
@@ -3086,7 +3118,7 @@ def run_data_import(job_id, user_id, lock_token):
                                 else:
                                     import_paradata_list += records
                                 import_files_record_ids.add(record_id)
-                                redis_connector.rpush(job_key("import_data_progress_ids"), record_id)
+                                push_row_progress_id(record_id)
                                 redis_connector.rpush(
                                     job_key("import_data_progress_details_tr"),
                                     (
@@ -3251,7 +3283,7 @@ def run_data_import(job_id, user_id, lock_token):
                             logger.info(
                                 "cron.tasks.run_data_import.success", extra={"index": record_id, "job_id": job_id}
                             )
-                            redis_connector.rpush(job_key("import_data_progress_ids"), record_id)
+                            push_row_progress_id(record_id)
                             redis_connector.rpush(
                                 job_key("import_data_progress_details_tr"), "cron.tasks.run_data_import.success"
                             )
@@ -3280,7 +3312,7 @@ def run_data_import(job_id, user_id, lock_token):
                         if stop_when_error:
                             transaction.set_rollback(True)
                             data_rolled_back = True
-                        redis_connector.rpush(job_key("import_data_progress_ids"), record_id)
+                        push_row_progress_id(record_id)
                         # Raw error envelope: the row-failure message is composed at raise time from
                         # a translated sentence + runtime data (err, serialized_record, action);
                         # rendered verbatim (carve-out, see translation_value docstring). The traceback
@@ -3465,7 +3497,7 @@ def run_data_import(job_id, user_id, lock_token):
             redis_connector.set(job_key("import_data_stop"), 1)
             logger.error("cron.tasks.run_data_import.database_error", extra={"error": err, "job_id": job_id})
             for record_id in range(record_count):
-                redis_connector.rpush(job_key("import_data_progress_ids"), record_id)
+                push_row_progress_id(record_id)
                 redis_connector.rpush(
                     job_key("import_data_progress_details_tr"),
                     translation_value(

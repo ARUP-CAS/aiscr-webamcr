@@ -70,7 +70,8 @@ class RunDataImportContinueOnErrorTest(RunDataImportMapperTestBase):
             {idents[0], idents[2]},
         )
         targets = json.loads(fake_redis.get(f"import_fedora_target_results_tr_{JOB_ID}"))
-        self.assertEqual({target["ident_cely"] for target in targets}, {idents[0], idents[2]})
+        # Nadřazený projekt sdílí všechny řádky, takže v cílech zůstane i po vrácení prostředního řádku.
+        self.assertEqual({target["ident_cely"] for target in targets}, {idents[0], idents[2], self.projekt.ident_cely})
         self.assert_finished_with_errors(fake_redis)
 
     def test_default_stops_and_rolls_back_whole_data_phase(self):
