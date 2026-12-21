@@ -567,6 +567,7 @@ class BaseSeleniumTestClass(DistribuceSeleniumMixin, LiveServerTestCase):
                         "fedora:lastModified": "xs:dateTime",
                         "premis:hasMessageDigest": "urn:sha",
                         "premis:hasSize": "xsd:long",
+                        "premis3:size": "xsd:nonNegativeInteger",
                     },
                 )
                 f.write(rdf)
@@ -675,6 +676,7 @@ class BaseSeleniumTestClass(DistribuceSeleniumMixin, LiveServerTestCase):
                     "fedora:lastModified": "xs:dateTime",
                     "premis:hasMessageDigest": "urn:sha",
                     "premis:hasSize": "xsd:long",
+                    "premis3:size": "xsd:nonNegativeInteger",
                 },
             )
         elif extension == "xml":
@@ -2377,9 +2379,13 @@ return new Date('2025-06-28T12:00:00Z');}};
                 new_obj = Literal("2020-01-01T00:00:00.000000Z", datatype=XSD.dateTime)
             elif typ == "xsd:long":
                 new_obj = Literal(0, datatype=XSD.long)
+            elif typ == "xsd:nonNegativeInteger":
+                new_obj = Literal(0, datatype=XSD.nonNegativeInteger)
             elif typ == "urn:sha":
                 fake_digest = "f" * 128
                 new_obj = URIRef(f"urn:sha-512:{fake_digest}")
+            else:
+                continue
 
             for s, p, o in list(graf.triples((None, pred_uri, None))):
                 graf.remove((s, p, o))
