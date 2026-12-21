@@ -100,36 +100,74 @@ Hodnota ``--valid-to``
 
 ``--valid-to`` se ukládá jako kotva ``RuianSyncRun.data_valid_to`` a cron od ní
 pokračuje následujícím dnem. Je to **poslední den, jehož změny SHP snapshot
-jistě obsahuje** – den před vygenerováním ``1.zip``.
+obsahuje**.
 
-U ``1.zip`` staženého přímo od ČÚZK se ``--valid-to`` **nezadává**: příkaz
-ho odvodí sám a vypíše (``kotva bude …``). Odvození věří časům souborů
-v archivu – **archiv přebalený nebo získaný odjinud** může nést pozdější časy,
-než odpovídá jeho obsahu, a kotva by pak přeskočila dny, které neobsahuje.
-``--valid-to`` proto zadejte ručně:
+Kotvu příkaz **určí sám podle obsahu SHP** a vypíše ji (``Podle obsahu SHP
+bude kotva …``) i s přehledem prohlédnutých dní. Stáhne denní změnové soubory
+za celé okno 21 dní od dne vygenerování ``1.zip`` zpět (každý po zpracování
+hned smaže) a každou změnu posoudí jako obsaženou, chybějící, nebo
+neprůkaznou:
 
-* u přebaleného archivu nebo archivu neznámého původu;
-* u rozbaleného adresáře (tam je povinné);
-* když chcete kotvu záměrně dřívější.
+* **katastr** s novou hranicí je obsažený, když SHP má shodnou hranici,
+  název i okres; odmítnutou hranici ověřit nejde a bere se jako chybějící;
+* **kraj a okres** se porovnávají jen názvem a nadřazeným krajem – neshoda
+  chybí, shoda je neprůkazná. Jejich hranice SHP kreslí jinak než VFR i pro
+  týž stav (rozdíly 0,01–3 m²); skládají se ale z hranic katastrů, jejichž
+  změny se ověřují;
+* **zánik** (i katastru bez hranice) chybí, když prvek v SHP pořád je; když
+  v SHP není, je neprůkazný – stejně by v SHP chyběl prvek, který vznikl až
+  po jeho stavu.
 
-``1.zip`` má stálou URL a nedatovaný název, datum vygenerování ale nesou časy
-souborů uvnitř archivu (např. ``1/OKRESY_P.shp`` 2026-11-10 20:27). ČÚZK
-archiv generuje večer, ale změny ze změnového souboru téhož dne v něm ještě
-nejsou (ověřeno na archivu z 12. 10. 2026: obsahoval změny z 1.–10. 10.,
-změny z ``20261012_ST_ZKSH`` ne), proto platí den předtím. Archiv vygenerovaný 13. 8. tedy připouští
-``--valid-to`` nejvýš 2026-08-12. ``YYYYMMDD_ST_UZSZ.xml.zip`` dodává jen
-definiční body a vychází řidčeji, takže je běžně starší než SHP – ÚZSZ
-z 31. 7. spolu s ``--valid-to`` 2026-08-12 je správná kombinace.
+Den je **důkazem**, když má aspoň jednu obsaženou a žádnou chybějící změnu.
+Kotvou je poslední důkazní den **před nejstarším dnem s chybějící změnou**.
+Den bez změnového souboru, bez posuzované změny nebo jen se změnami, které
+se v pozdějších dnech změnily znovu, důkazem není. Pozdější zánik ani
+odmítnutá hranice dřívější změnu nepřebijí – denní sync je nemusí použít
+a nepřítomnost prvku v SHP může znamenat i to, že vznikl až po stavu SHP.
+Proto se prohlíží celé
+okno: změna, která porovnávaný stav nezměnila (např. jen definiční bod),
+sedí i na starší SHP, takže pozdější důkazní den sám nestačí. Dny po kotvě
+denní sync po plném syncu zopakuje, což je neškodné. Když v okně žádný
+důkazní den před chybějící změnou není, příkaz skončí chybou, i když změnové
+soubory existují: stáhněte aktuální ``1.zip``. Kotva se určuje až pod
+zámkem synchronizace, takže souběžný denní sync nebo jiný plný sync příkaz
+odmítne dřív, než začne cokoli stahovat; zadané ``--valid-to`` se ještě
+předtím zkontroluje proti dnešku a retenci.
 
-Příkaz kontroluje:
+Z času vygenerování se stav dat určit nedá. ``1.zip`` má stálou URL
+a nedatovaný název, časy souborů uvnitř (např. ``1/OKRESY_P.shp`` 2026-11-10
+20:27) říkají jen, kdy ho ČÚZK vygeneroval. Porovnání se změnovými soubory
+ukázalo:
+
+* archivy vygenerované 10. 11. a 9. 12. 2026 obsahovaly změny až do dne
+  vygenerování včetně;
+* archiv vygenerovaný 12. 10. 2026 obsahoval změny jen do 2. 10. Kotva
+  11. 10. odvozená z času proto na testu přeskočila změny z 5.–10. 10.
+  a pokrytí katastrů se rozpadlo (díry, od 15. 10. ``TopologyException``).
+
+``--valid-to`` zadávat **není potřeba**. Zadaná hodnota se ověří proti kotvě
+podle obsahu: stejná nebo dřívější se použije (dřívější kotva jen způsobí
+opakování dní), pozdější příkaz **odmítne**. Totéž platí pro rozbalený
+adresář; tam ověření začíná od dnešního dne.
+
+Když ČÚZK není dostupné a změnové soubory nejde stáhnout, lze ověření obsahu
+vypnout přepínačem ``--bez-overeni-obsahu``. ``--valid-to`` je pak povinné
+a je **na odpovědnosti operátora** – pozdější kotva, než jaký stav SHP
+opravdu obsahuje, tiše přeskočí změny mezi nimi.
+
+``YYYYMMDD_ST_UZSZ.xml.zip`` dodává jen definiční body a vychází řidčeji,
+takže je běžně starší než SHP – ÚZSZ z 31. 7. spolu s kotvou 2026-08-12 je
+správná kombinace.
+
+Příkaz dále kontroluje:
 
 * ``--valid-to`` v budoucnosti **odmítne**;
-* ``--valid-to`` pozdější než den před vygenerováním ``1.zip`` **odmítne**.
-  U rozbaleného adresáře datum zjistit nejde (časy souborů určilo rozbalení),
-  příkaz u zadané hodnoty jen upozorní a bez ní skončí chybou;
+* ``--valid-to`` pozdější než den vygenerování ``1.zip`` **odmítne** (platí
+  i s ``--bez-overeni-obsahu``). U rozbaleného adresáře datum zjistit nejde,
+  tahle kontrola se tam neprovádí;
 * kotvu, po které by denní sync navazoval změnovým souborem starším než
-  retence ČÚZK (92 dnů), **odmítne** – zadanou ručně, odvozenou i u
-  rozbaleného adresáře. Takový soubor už na serveru není a kotva by se nikdy
+  retence ČÚZK (92 dnů), **odmítne** – zadanou ručně, určenou podle obsahu
+  i u rozbaleného adresáře. Takový soubor už na serveru není a kotva by se nikdy
   neposunula; hlídač stáří dat v cronu by to nezachytil, protože sleduje
   nejnovější kotvu;
 * ÚZSZ novější než ``--valid-to`` vypíše varování – definiční body by
@@ -139,10 +177,10 @@ Příkaz kontroluje:
 
 Proč na tom záleží: kotva pozdější, než jaký stav ``1.zip`` obsahuje,
 přeskočí denní změny za rozdílové dny a hlídač stáří dat se neozve. Na testu
-plný sync s ``1.zip`` vygenerovaným 12. 10. 2026 a kotvou 12. 10. vynechal
-změnový soubor z 12. 10.; Luhačovice zůstaly ve starém stavu, zatímco
-sousední Ludkovice a Biskupice dostaly novou hranici o dva dny později, a
-katastry se překrývaly. Dřívější datum je naopak neškodné – cron jen zopakuje dny,
+plný sync s ``1.zip`` vygenerovaným 12. 10. 2026 (obsahoval změny jen do
+2. 10.) a kotvou 11. 10. nikdy nepoužil změny z 5.–10. 10.; katastry
+změněné později dostaly novou hranici, jejich sousedé zůstali ve stavu ze SHP
+a pokrytí se rozpadlo. Dřívější datum je naopak neškodné – cron jen zopakuje dny,
 které už v datech jsou – ale **jen v rámci retence** změnových souborů ČÚZK
 (92 dnů). Dny starší cron už nestáhne a kotva se neposune; kotvu mimo
 retenci proto příkaz odmítne.

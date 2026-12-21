@@ -2542,7 +2542,9 @@ msgstr "Data porušují klíč {constraint} tabulky {table}."
 
 #: core/db_copy/messages.py
 msgid "core.db_copy.failure.insufficient_resources"
-msgstr "Na cílovém serveru došlo místo nebo jiné prostředky; uvolněte místo (např. smazáním snapshotu) a zkuste to znovu."
+msgstr ""
+"Na cílovém serveru došlo místo nebo jiné prostředky; uvolněte místo (např. "
+"smazáním snapshotu) a zkuste to znovu."
 
 #: core/db_copy/messages.py
 msgid "core.db_copy.failure.missing_reader_role"
@@ -2586,11 +2588,15 @@ msgstr "Schéma „{name}“ nezaložila kopie DB, a proto ho tady nelze smazat.
 
 #: core/db_copy/messages.py
 msgid "core.db_copy.failure.reader_access"
-msgstr "Přístup čtecí role {role} (členství a práva na schémata) se nepodařilo sladit; úloha skončila před čtením produkce."
+msgstr ""
+"Přístup čtecí role {role} (členství a práva na schémata) se nepodařilo "
+"sladit; úloha skončila před čtením produkce."
 
 #: core/db_copy/messages.py
 msgid "core.db_copy.failure.foreign_schema"
-msgstr "Schéma „{name}“ v databázi kopie nezaložila kopie DB; aplikace ho nepřejmenuje ani nesmaže."
+msgstr ""
+"Schéma „{name}“ v databázi kopie nezaložila kopie DB; aplikace ho "
+"nepřejmenuje ani nesmaže."
 
 #: core/db_copy/messages.py
 msgid "core.db_copy.warning.missing_account"
@@ -2598,19 +2604,28 @@ msgstr "Účet {account} na cílovém serveru neexistuje."
 
 #: core/db_copy/messages.py
 msgid "core.db_copy.warning.retired_cleanup"
-msgstr "Nahrazenou verzi kopie se nepodařilo smazat; smaže ji příští obnova nebo snapshot."
+msgstr ""
+"Nahrazenou verzi kopie se nepodařilo smazat; smaže ji příští obnova nebo "
+"snapshot."
 
 #: core/db_copy/messages.py
 msgid "core.db_copy.warning.schema_busy"
-msgstr "Schéma „{schema}“ právě někdo čte, a proto ho nešlo smazat; smaže ho některá další obnova nebo snapshot, případně ho IT admin smaže ručně."
+msgstr ""
+"Schéma „{schema}“ právě někdo čte, a proto ho nešlo smazat; smaže ho některá"
+" další obnova nebo snapshot, případně ho IT admin smaže ručně."
 
 #: core/db_copy/messages.py
 msgid "core.db_copy.failure.publish_busy"
-msgstr "Zveřejnění „{name}“ nedostalo včas zámek, který drží jiná transakce v databázi kopie; dosavadní verze zůstala beze změny. Zkuste to znovu později."
+msgstr ""
+"Zveřejnění „{name}“ nedostalo včas zámek, který drží jiná transakce v "
+"databázi kopie; dosavadní verze zůstala beze změny. Zkuste to znovu později."
 
 #: core/db_copy/messages.py
 msgid "core.db_copy.failure.reader_not_revoked"
-msgstr "Účty {accounts} mohou dál číst přes čtecí roli {role}, protože jim členství udělil jiný účet než zapisující a aplikace ho nemůže odebrat; členství musí odebrat IT admin. Úloha skončila před čtením produkce."
+msgstr ""
+"Účty {accounts} mohou dál číst přes čtecí roli {role}, protože jim členství "
+"udělil jiný účet než zapisující a aplikace ho nemůže odebrat; členství musí "
+"odebrat IT admin. Úloha skončila před čtením produkce."
 
 #: core/db_copy/messages.py
 msgid "core.templates.admin.db_copy.queued.refresh"
@@ -2634,11 +2649,18 @@ msgstr "Čitelná kopie databáze AMČR"
 
 #: templates/admin/db_copy/db_copy.html
 msgid "core.templates.admin.db_copy.description"
-msgstr "Samostatná databáze s daty AMČR ve tvaru CSV hromadného importu pro čtení přes PgAdmin nebo MS Access (ODBC). Průběžná kopie je ve schématu aktualni, pojmenované snapshoty ve vlastních schématech; čtecí účty se nastavují v Systémových nastaveních."
+msgstr ""
+"Samostatná databáze s daty AMČR ve tvaru CSV hromadného importu pro čtení "
+"přes PgAdmin nebo MS Access (ODBC). Průběžná kopie je ve schématu aktualni, "
+"pojmenované snapshoty ve vlastních schématech; čtecí účty se nastavují v "
+"Systémových nastaveních."
 
 #: templates/admin/db_copy/db_copy.html
 msgid "core.templates.admin.db_copy.not_configured"
-msgstr "Kopie DB není nastavená. Doplňte v Systémových nastaveních položku db_copy_settings ve skupině db_copy a heslo zapisujícího účtu do serverového secretu pod klíčem DB_COPY_PASS."
+msgstr ""
+"Kopie DB není nastavená. Doplňte v Systémových nastaveních položku "
+"db_copy_settings ve skupině db_copy a heslo zapisujícího účtu do serverového"
+" secretu pod klíčem DB_COPY_PASS."
 
 #: templates/admin/db_copy/db_copy.html
 msgid "core.templates.admin.db_copy.target"
@@ -2738,7 +2760,9 @@ msgstr "Vytvořit snapshot"
 
 #: templates/admin/db_copy/db_copy.html
 msgid "core.templates.admin.db_copy.snapshot_name_help"
-msgstr "Malá písmena bez diakritiky, číslice a podtržítko, nejvýše 40 znaků, začíná písmenem. Snapshoty se nemažou automaticky."
+msgstr ""
+"Malá písmena bez diakritiky, číslice a podtržítko, nejvýše 40 znaků, začíná "
+"písmenem. Snapshoty se nemažou automaticky."
 
 #: templates/admin/db_copy/db_copy.html
 msgid "core.templates.admin.db_copy.leftovers"
@@ -2758,7 +2782,10 @@ msgstr "Stav"
 
 #: templates/admin/db_copy/db_copy.html
 msgid "core.templates.admin.db_copy.leftovers_help"
-msgstr "Příští obnova nebo snapshot smaže každé z těchto schémat, které žádné jiné spojení nedrží. Schéma, které drží čtecí spojení, zůstane, dokud to spojení neukončí svou transakci; postup popisuje dokumentace kopie DB."
+msgstr ""
+"Příští obnova nebo snapshot smaže každé z těchto schémat, které žádné jiné "
+"spojení nedrží. Schéma, které drží čtecí spojení, zůstane, dokud to spojení "
+"neukončí svou transakci; postup popisuje dokumentace kopie DB."
 
 #: core/admin_sites.py
 msgid "core.templates.admin.db_copy.leftover.kind.staging"
@@ -4758,8 +4785,8 @@ msgstr ""
 #: core/message_constants.py:266
 msgid "core.message_constants.translationCatalogRevisionError.text"
 msgstr ""
-"Katalog se uložil. Zveřejnění změny pro běžící procesy selhalo. Po odstranění "
-"příčiny uložený katalog vyexportujte a znovu importujte."
+"Katalog se uložil. Zveřejnění změny pro běžící procesy selhalo. Po "
+"odstranění příčiny uložený katalog vyexportujte a znovu importujte."
 
 #: core/message_constants.py:269
 msgid "core.message_constants.applicationRestartError.text"
@@ -5922,14 +5949,6 @@ msgid "pas.templates.potvrdit_spolupraci.already_active"
 msgstr ""
 "Spolupráce mezi spolupracovníkem {spolupracovnik} a archeologem {vedouci} "
 "již byla potvrzena."
-
-#: core/tests/test_hodnota_pro_log.py:49
-msgid "Test"
-msgstr "Test"
-
-#: core/tests/test_translation_import_view.py:149
-msgid "key"
-msgstr "Importovaný"
 
 #: core/utils.py:111
 msgid "pian.posgtres.importovatPian.check.unsupportedEPSG"
@@ -9214,20 +9233,34 @@ msgstr ""
 #: heslar/management/commands/aktualizuj_ruian_shp.py:115
 msgid ""
 "heslar.management.commands.aktualizuj_ruian_shp.Command.add_arguments.shp_help"
-msgstr "Cesta k archivu ZIP se soubory SHP (polygony územních jednotek)."
+msgstr ""
+"Cesta k archivu ZIP se soubory SHP (polygony územních jednotek) nebo k "
+"rozbalenému adresáři s vrstvami VUSC_P, OKRESY_P a KATUZE_P."
 
 #: heslar/management/commands/aktualizuj_ruian_shp.py:121
 msgid ""
 "heslar.management.commands.aktualizuj_ruian_shp.Command.add_arguments.uzsz_help"
-msgstr "Cesta k archivu ZIP s VFR ST_UZSZ (definiční body)."
+msgstr ""
+"Cesta k archivu ZIP s VFR ST_UZSZ (definiční body) nebo k rozbalenému "
+"souboru XML."
 
 #: heslar/management/commands/aktualizuj_ruian_shp.py:127
 msgid ""
 "heslar.management.commands.aktualizuj_ruian_shp.Command.add_arguments.valid_to_help"
 msgstr ""
-"Datum platnosti dat ve formátu RRRR-MM-DD. Nepovinné: u archivu 1.zip od "
-"ČÚZK se odvodí jako den před datem vygenerování archivu; datum vygenerování "
-"a pozdější se odmítne."
+"Kotva ve formátu RRRR-MM-DD: poslední den, jehož změny SHP obsahuje. "
+"Nepovinná – bez zadání se určí podle obsahu SHP. Zadaná kotva se proti "
+"obsahu ověří: stejná nebo dřívější se použije, pozdější se odmítne. S --bez-"
+"overeni-obsahu je povinná a proti obsahu se neověřuje."
+
+#: heslar/management/commands/aktualizuj_ruian_shp.py:159
+msgid ""
+"heslar.management.commands.aktualizuj_ruian_shp.Command.add_arguments.bez_overeni_obsahu_help"
+msgstr ""
+"Neověřovat kotvu podle obsahu SHP – pro případ, kdy ČÚZK není dostupné a "
+"denní změnové soubory nejde stáhnout. Vyžaduje --valid-to, za jehož "
+"správnost pak odpovídá operátor: s pozdější kotvou, než jaký stav SHP "
+"opravdu obsahuje, denní sync tiše přeskočí změny mezi nimi."
 
 #: heslar/migrations/0014_ruian_geom_srid_5514.py:248
 #: heslar/migrations/0014_ruian_geom_srid_5514.py:265
@@ -15446,10 +15479,10 @@ msgstr "návrh"
 #, python-format
 msgid "%(more_count)s more"
 msgid_plural "%(more_count)s more"
-msgstr[0] "%(more_count)s dalších"
+msgstr[0] "%(more_count)s další"
 msgstr[1] "%(more_count)s další"
 msgstr[2] "%(more_count)s další"
-msgstr[3] "%(more_count)s další"
+msgstr[3] "%(more_count)s dalších"
 
 #: templates/rosetta/form.html:128
 msgid "Context hint"
@@ -15471,8 +15504,8 @@ msgstr "Zobrazuje:"
 #, python-format
 msgid "%(hits)s/%(message_number)s message"
 msgid_plural "%(hits)s/%(message_number)s messages"
-msgstr[0] "%(hits)s/%(message_number)s zpráv"
-msgstr[1] "%(hits)s/%(message_number)s zpráva"
+msgstr[0] "%(hits)s/%(message_number)s zpráva"
+msgstr[1] "%(hits)s/%(message_number)s zprávy"
 msgstr[2] "%(hits)s/%(message_number)s zprávy"
 msgstr[3] "%(hits)s/%(message_number)s zpráv"
 
