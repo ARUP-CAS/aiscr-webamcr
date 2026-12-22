@@ -86,7 +86,7 @@ The deployment is dated by behaviour only: inheritance is active, and the page f
 
 ### Known defects
 
-- `organization-hierarchy-ownership-D01` (Medium): `Historie.organizace_snapshot` is not refreshed when a user changes organisation, so conditions over the snapshot and over the user's current organisation name different owners for the same record; the issue requires them to agree. The implementation of #4450 keeps both sources (`webclient/pian/views.py`, `webclient/core/utils.py` against `Permissions.check_ownership`). On the test database 26 `AZ01` and 108 `PI01` rows differ, 132 of them from `Muzeum Rokycany` to `Muzeum Plzeň` (17 users are affected across all create types; `D01` 1,374 and `SN01` 1,014 rows matter only to list filters). A present effect on access is unlikely: the affected actions are public and the affected PIAN are confirmed. The effect was not reproduced through the UI.
+- `organization-hierarchy-ownership-D01` (Medium): `Historie.organizace_snapshot` is not refreshed when a user changes organisation, so conditions over the snapshot and over the user's current organisation name different owners for the same record; the issue requires them to agree. The implementation of #4450 keeps both sources (`webclient/pian/views.py`, `webclient/core/utils.py` against `Permissions.check_ownership`). On the test database 26 `AZ01` and 108 `PI01` rows differ, 132 of them from `Muzeum Rokycany` to `Muzeum Plzeň` (17 users are affected across all create types; `D01` 1,374 and `SN01` 1,014 rows matter only to list filters). A present effect on access is unlikely: the affected actions are public and the affected PIAN are confirmed. The effect was not reproduced through the UI. Tracked in [ARUP-CAS/aiscr-webamcr#4695](https://github.com/ARUP-CAS/aiscr-webamcr/issues/4695), a sub-issue of #4340.
 
 ### Corrections made during this run
 
@@ -96,7 +96,9 @@ The deployment is dated by behaviour only: inheritance is active, and the page f
 
 ### Pre-existing observations
 
-- `/mapa-pian-pas` omits unarchived finds owned through the project or `predano_organizace` when somebody from another organisation wrote them, although the list, the detail and the selection map show them. It happens to the directly owning organisation as well, so it is not an inheritance failure. The base mixin has been used in `get_pas_from_envelope` and `get_num_pass_from_envelope` since 2023; `PasPermissionFilterMixin` holds the matching condition.
+- `/mapa-pian-pas` selects unarchived finds by the organisation of the user who wrote them instead of by their owner (project organisation or `predano_organizace`). It happens to the directly owning organisation as well, so it is not an inheritance failure. The base mixin has been used in `get_pas_from_envelope` and `get_num_pass_from_envelope` since 2023; `PasPermissionFilterMixin` holds the matching condition. Tracked in [ARUP-CAS/aiscr-webamcr#4694](https://github.com/ARUP-CAS/aiscr-webamcr/issues/4694). The error goes both ways:
+  - **Owned finds are missing** although the list, the detail and the selection map show them: 0 of 3 shown for top, 0 of 3 for middle, 0 of 2 for bottom, and 24 of the first 25 listed finds missing for the ARÚB archeologist. By list counts, ARÚB owns 2,297 unarchived finds, of which about 461 were written inside its tree.
+  - **Finds of other owners are shown** with their location when a member of the user's tree wrote them. For the ARÚB archeologist 51 of 512 such finds are not on their list; all 16 sampled appeared on the record map while the detail answered 403 and the selection map omitted them.
 
 ## Verification log
 
