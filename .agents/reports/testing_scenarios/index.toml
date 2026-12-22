@@ -49,3 +49,13 @@ entities = ["organizace", "projekt", "archeologicky_zaznam", "samostatny_nalez",
 surfaces = ["search lists /<app>/vyber", "record details and actions", "/projekt/radek-tabulky-odkaz", "/pas/zapsat", "POST /mapa-list-data/<layer>", "POST /mapa-pian-pas", "POST /pian/mapa-connections/<pian>", "/admin/uzivatel/organizace/<pk>/change/", "organisation CSV import"]
 issues = ["ARUP-CAS/aiscr-webamcr#4340"]
 last_verified = "2026-12-22"
+
+[[scenario]]
+key = "pas-find-project-move"
+kind = "feature"
+title = "Moving a find to another project"
+features = ["moving a find between projects", "find identifier change and reuse", "IGSN reset after a move", "dcterms:replaces in Fedora"]
+entities = ["samostatny_nalez", "projekt", "uzivatel_spoluprace"]
+surfaces = ["GET|POST /pas/presunout/<ident>", "/pas/detail/<ident>", "/historie/pas/<ident>", "GET /id/<ident>", "OAI-PMH GetRecord", "Fedora record containers", "DataCite IGSN records"]
+issues = ["ARUP-CAS/aiscr-webamcr#3954"]
+last_verified = "2026-12-22"
