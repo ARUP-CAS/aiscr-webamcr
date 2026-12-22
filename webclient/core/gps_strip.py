@@ -1317,8 +1317,14 @@ def _heif_items(buf, meta_start: int, meta_end: int, ctx: _Context) -> dict:
                 if item_type == b"Exif":
                     kinds[item_id] = "exif"
                 elif item_type == b"mime":
-                    content_type = tail.split(b"\x00", 2)[1] if tail.count(b"\x00") >= 1 else b""
+                    # Za názvem položky následuje content_type a nepovinný content_encoding (řetězce ukončené nulou).
+                    fields = tail.split(b"\x00", 3)
+                    content_type = fields[1] if len(fields) > 1 else b""
+                    content_encoding = fields[2] if len(fields) > 2 else b""
                     if content_type.lower().startswith(b"application/rdf+xml"):
+                        if content_encoding:
+                            # Komprimované XMP (např. deflate) nelze prohledat ani upravit na místě.
+                            raise GpsStripError("XMP v HEIF je uložené s kódováním obsahu")
                         kinds[item_id] = "xmp"
         elif box_type == b"iloc":
             if iloc is not None:
@@ -1326,6 +1332,9 @@ def _heif_items(buf, meta_start: int, meta_end: int, ctx: _Context) -> dict:
                 raise GpsStripError("Opakovaný box iloc v HEIF")
             iloc = (begin, finish)
         elif box_type == b"idat":
+            if idat is not None:
+                # Druhý box by přepsal první a položky uložené v prvním by se neprohledaly.
+                raise GpsStripError("Opakovaný box idat v HEIF")
             idat = (begin, finish)
     if not kinds:
         return {}

@@ -412,7 +412,16 @@ def box(box_type, payload):
     return struct.pack(">I", 8 + len(payload)) + box_type + payload
 
 
-def build_heif(with_gps=True, xmp=None, exif=None, duplicate_exif=None, extra_infe=None, duplicate_iloc=False):
+def build_heif(
+    with_gps=True,
+    xmp=None,
+    exif=None,
+    duplicate_exif=None,
+    extra_infe=None,
+    duplicate_iloc=False,
+    xmp_encoding=b"",
+    idat_boxes=0,
+):
     """Složí minimální HEIF s položkou Exif (a volitelně XMP) uloženou v ``mdat``.
 
     :param with_gps: Zda EXIF nese GPS.
@@ -421,13 +430,16 @@ def build_heif(with_gps=True, xmp=None, exif=None, duplicate_exif=None, extra_in
     :param duplicate_exif: TIFF blok, který se do ``iloc`` zapíše podruhé pod stejným ``item_id`` jako Exif.
     :param extra_infe: Další deklarace ``(item_id, typ, content type)`` přidaná do ``iinf`` za ostatní.
     :param duplicate_iloc: Zda se box ``iloc`` v ``meta`` zopakuje.
+    :param xmp_encoding: Hodnota ``content_encoding`` položky XMP (prázdná znamená bez kódování).
+    :param idat_boxes: Počet prázdných boxů ``idat`` přidaných do ``meta``.
     :return: Dvojice ``(bajty souboru, fiktivní obrazová data)``.
     """
     image = bytes(range(200))
     exif = struct.pack(">I", 0) + (exif if exif is not None else build_exif_block("<", with_gps))
     items = [(1, b"Exif", exif, b"")]
     if xmp is not None:
-        items.append((2, b"mime", xmp, b"application/rdf+xml\x00"))
+        ctype = b"application/rdf+xml\x00" + (xmp_encoding + b"\x00" if xmp_encoding else b"")
+        items.append((2, b"mime", xmp, ctype))
     infes = b"".join(
         box(
             b"infe",
@@ -452,9 +464,10 @@ def build_heif(with_gps=True, xmp=None, exif=None, duplicate_exif=None, extra_in
         return box(b"iloc", body)
 
     copies = 2 if duplicate_iloc else 1
-    meta_size = 8 + 4 + len(iinf) + copies * len(iloc(0))
+    idats = box(b"idat", b"") * idat_boxes
+    meta_size = 8 + 4 + len(iinf) + copies * len(iloc(0)) + len(idats)
     data_start = len(ftyp) + meta_size + 8
-    meta = box(b"meta", b"\x00\x00\x00\x00" + iinf + iloc(data_start) * copies)
+    meta = box(b"meta", b"\x00\x00\x00\x00" + iinf + iloc(data_start) * copies + idats)
     payload = b"".join(data for _i, _t, data, _c in stored) + image
     return ftyp + meta + box(b"mdat", payload), image
 
@@ -2036,3 +2049,20 @@ class ReviewRound11Tests(SimpleTestCase):
         complete = heif_with_ipco(ispe_box(25000, 100))
         self.assertFalse(exceeds_max_side(complete, limit=30000))
         self.assertTrue(exceeds_max_side(complete, limit=20000))
+
+    def test_second_idat_box_is_rejected(self):
+        """Druhý box ``idat`` by přepsal první a EXIF uložený v prvním by se neprohledal; soubor se odmítne."""
+        data, _image = build_heif(with_gps=True, idat_boxes=2)
+        with self.assertRaises(GpsStripError):
+            remove_gps_lossless(data)
+        single, _image = build_heif(with_gps=True, idat_boxes=1)
+        self.assertTrue(remove_gps_lossless(single)[1])
+
+    def test_heif_xmp_with_content_encoding_is_rejected(self):
+        """XMP s kódováním obsahu (deflate) nelze prohledat na místě; bez kódování se zpracuje jako dřív."""
+        xmp = b"<x:xmpmeta><rdf:Description exif:GPSLatitude='50'/></x:xmpmeta>"
+        data, _image = build_heif(with_gps=False, xmp=zlib.compress(xmp), xmp_encoding=b"deflate")
+        with self.assertRaises(GpsStripError):
+            remove_gps_lossless(data)
+        plain, _image = build_heif(with_gps=False, xmp=xmp)
+        self.assertTrue(remove_gps_lossless(plain)[1])
