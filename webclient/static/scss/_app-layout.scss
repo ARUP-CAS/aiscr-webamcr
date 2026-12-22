@@ -12,6 +12,20 @@ body {
 
   overflow-x: hidden;
 
+  // Patička drží dole i na krátké stránce; pravidla v _app-sidebar.scss se nepřihlášeným nenačítají.
+  &.app-accounts,
+  &.app-oznameni {
+    &:not(.app-edit) #app-page-wrapper {
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+
+      > .container-fluid {
+        flex: 1 0 auto;
+      }
+    }
+  }
+
   &.app-accounts {
     &:not(.app-edit) {
 
@@ -29,11 +43,7 @@ body {
   &.app-oznameni {
     &:not(.app-edit) {
 
-      // Patička drží dole i na krátké stránce; pravidla v _app-sidebar.scss se nepřihlášeným nenačítají.
       #app-page-wrapper {
-        display: flex;
-        flex-direction: column;
-        min-height: 100vh;
         min-width: auto;
         margin-left: 0px;
 
@@ -42,7 +52,6 @@ body {
         }
 
         > .container-fluid {
-          flex: 1 0 auto;
           padding-bottom: $spacer-4;
         }
       }

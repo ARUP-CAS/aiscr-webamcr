@@ -144,13 +144,16 @@ change.
 an empty version omits the entry instead of rendering a placeholder, no new key
 is needed and both catalogues stay unchanged.
 
-### D7 — Oznámení pages keep the footer at the bottom of the window
+### D7 — Public pages keep the footer at the bottom of the window
 
 The rules that hold the logged-in footer at the bottom of a short page are in
-`_app-sidebar.scss`, which `base.html` loads only for logged-in users. The
-Oznámení layout in `_app-layout.scss` therefore gets its own: the page wrapper
-is a column at least as high as the window, and the content fills the free space
-and keeps a bottom margin above the footer.
+`_app-sidebar.scss`, which `base.html` does not load for anonymous visitors.
+The public layouts (`app-accounts`, `app-oznameni`) in `_app-layout.scss`
+therefore share their own: the page wrapper is a column at least as high as the
+window, and the content fills the free space. This replaces the
+`calc(100vh - 7rem)` minimum height of the registration, activation and
+password-reset content, which left no room for the footer in the window. On the
+login page the background area fills the free space too.
 
 Alternative: move the `_app-sidebar.scss` rules to a stylesheet every page
 loads. Rejected: they also make `#app-wrapper` the scrolling element, which

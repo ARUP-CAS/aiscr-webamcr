@@ -37,7 +37,7 @@ decision numbers or its task numbers.
 ## 7. Fixes from the test of v2.0.0-alpha.4
 
 - [x] 7.1 Pass `VERSION` through `sudo` to uWSGI in `scripts/entrypoint.sh` (design D4); verify a uWSGI process started this way as a member of the `sudo` group sees the value, and does not see it without the option.
-- [x] 7.2 Hold the footer at the bottom of the window on the Oznámení pages in `webclient/static/scss/_app-layout.scss` (design D7); verify in a browser at 2558×1069, 1280×2000 and 390×844 that steps 1 to 3 have free space above the footer and none below it.
+- [x] 7.2 Hold the footer at the bottom of the window on the public pages in `webclient/static/scss/_app-layout.scss` and `_app-login.scss` (design D7); verify in a browser at window sizes from 390×844 to 2560×1440 and 1280×2000 that the login, registration, password-reset and Oznámení pages have no free space below the footer, and that the footer is visible without scrolling where the content leaves room for it.
 
 ## Workflow follow-up
 
