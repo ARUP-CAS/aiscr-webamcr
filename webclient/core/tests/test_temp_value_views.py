@@ -1,4 +1,4 @@
-"""Testy autorizace pohledů pro dočasné hodnoty exportu v Redis (issue #4557)."""
+"""Testy autorizace a ochrany proti CSRF pohledů pro dočasné hodnoty exportu v Redis (issue #4557, #4608)."""
 
 import json
 from pathlib import Path
@@ -7,6 +7,8 @@ from unittest.mock import patch
 
 from core import views
 from core.tests.fake_redis import FakeRedis
+from django.conf import settings
+from django.middleware.csrf import CsrfViewMiddleware, get_token
 from django.test import RequestFactory, SimpleTestCase
 
 EMAIL = "uzivatel@example.cz"
@@ -33,8 +35,9 @@ class TempValueViewsAuthTest(SimpleTestCase):
         self.factory = RequestFactory()
 
     def _call(self, view_cls, temp_name, authenticated=True):
-        """Zavolá pohled s požadovaným uživatelem a vrátí odpověď."""
-        request = self.factory.get("/x", {"temp_name": temp_name})
+        """Zavolá pohled jeho povolenou metodou (čtení GET, změny POST) s požadovaným uživatelem a vrátí odpověď."""
+        method = self.factory.get if view_cls is views.ReadTempValueView else self.factory.post
+        request = method("/x", {"temp_name": temp_name})
         request.user = SimpleNamespace(is_authenticated=authenticated, email=EMAIL)
         return view_cls.as_view()(request)
 
@@ -108,6 +111,79 @@ class TempValueViewsAuthTest(SimpleTestCase):
                 self.assertEqual(views.ReadTempValueView.as_view()(request).status_code, 403)
 
 
+class TempValueViewsCsrfTest(SimpleTestCase):
+    """Pohledy měnící dočasné hodnoty exportu přijímají jen POST s platným CSRF tokenem (issue #4608)."""
+
+    VIEWS = (views.DeleteTempValueView, views.AbortDownloadUpdateTempValueView)
+
+    def setUp(self):
+        """Připraví falešný Redis s vlastní dočasnou hodnotou a továrnu požadavků."""
+        self.redis = FakeRedis(initial={VLASTNI: b"data"}, decode_responses=True)
+        patcher = patch.object(views.RedisConnector, "get_connection", return_value=self.redis)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.factory = RequestFactory()
+
+    def _prihlas(self, request):
+        """Doplní do požadavku přihlášeného uživatele a vrátí ho."""
+        request.user = SimpleNamespace(is_authenticated=True, email=EMAIL)
+        return request
+
+    def _projdi_csrf(self, view_cls, request):
+        """
+        Pošle požadavek přes kontrolu ``CsrfViewMiddleware`` stejně jako handler Djanga a vrátí odpověď.
+
+        Kontrola tokenu probíhá v ``process_view``, které volá handler, ne ``__call__`` middlewaru.
+        """
+        view = view_cls.as_view()
+        middleware = CsrfViewMiddleware(view)
+        middleware.process_request(request)
+        return middleware.process_view(request, view, (), {}) or view(request)
+
+    def _redis_beze_zmeny(self):
+        """Ověří, že dočasná hodnota zůstala a sentinel zrušení nevznikl."""
+        self.assertEqual(self.redis.get(VLASTNI), "data")
+        self.assertIsNone(self.redis.get(VLASTNI + "_stat"))
+
+    def test_get_vraci_405_a_redis_se_nezmeni(self):
+        """GET s platným jménem vlastní hodnoty je odmítnut stavem 405 a stav exportu se nezmění."""
+        for view_cls in self.VIEWS:
+            with self.subTest(view=view_cls.__name__):
+                request = self._prihlas(self.factory.get("/x", {"temp_name": VLASTNI}))
+                response = self._projdi_csrf(view_cls, request)
+                self.assertEqual(response.status_code, 405)
+                self.assertEqual(response["Allow"], "POST, OPTIONS")
+        self._redis_beze_zmeny()
+
+    def test_post_bez_csrf_tokenu_vraci_403(self):
+        """POST bez CSRF tokenu zastaví middleware a Redis zůstane beze změny."""
+        for view_cls in self.VIEWS:
+            with self.subTest(view=view_cls.__name__):
+                request = self._prihlas(self.factory.post("/x", {"temp_name": VLASTNI}))
+                response = self._projdi_csrf(view_cls, request)
+                self.assertEqual(response.status_code, 403)
+        self._redis_beze_zmeny()
+
+    def _post_s_tokenem(self, view_cls):
+        """Pošle POST s CSRF cookie a odpovídající hlavičkou ``X-CSRFToken`` jako export modal."""
+        token = get_token(self.factory.get("/x"))
+        request = self.factory.post("/x", {"temp_name": VLASTNI}, HTTP_X_CSRFTOKEN=token)
+        request.COOKIES[settings.CSRF_COOKIE_NAME] = token
+        return self._projdi_csrf(view_cls, self._prihlas(request))
+
+    def test_post_s_csrf_tokenem_zrusi_export(self):
+        """POST s platným tokenem zapíše sentinel zrušení ``-1``."""
+        response = self._post_s_tokenem(views.AbortDownloadUpdateTempValueView)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.redis.get(VLASTNI + "_stat"), "-1")
+
+    def test_post_s_csrf_tokenem_smaze_hodnotu(self):
+        """POST s platným tokenem smaže dočasnou hodnotu."""
+        response = self._post_s_tokenem(views.DeleteTempValueView)
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(self.redis.get(VLASTNI))
+
+
 class ExportTemplatesTest(SimpleTestCase):
     """Šablony musí klíč exportu sestavit tak, aby odpovídal serverové kontrole (zdrojová kontrola šablon)."""
 
@@ -118,10 +194,21 @@ class ExportTemplatesTest(SimpleTestCase):
         return self.WEBCLIENT.joinpath(*cesta).read_text(encoding="utf-8")
 
     def test_export_modal_kodovani_temp_name(self):
-        """Všechna tři volání ``fetch`` kódují ``temp_name`` přes ``encodeURIComponent``."""
+        """Čtení posílá ``temp_name`` v URL přes ``encodeURIComponent``, změny v těle POST (kóduje ``URLSearchParams``)."""
         zdroj = self._zdroj("core", "templates", "core", "export_modal.html")
-        self.assertEqual(zdroj.count("temp_name=${encodeURIComponent(redis_variable_name)}"), 3)
+        self.assertEqual(zdroj.count("temp_name=${encodeURIComponent(redis_variable_name)}"), 1)
+        self.assertIn("body: new URLSearchParams({temp_name: redis_variable_name})", zdroj)
         self.assertNotIn("temp_name=${redis_variable_name}", zdroj)
+
+    def test_export_modal_meni_hodnoty_pres_post_s_csrf(self):
+        """Smazání i zrušení exportu volá modal přes POST s hlavičkou ``X-CSRFToken`` a ``keepalive``."""
+        zdroj = self._zdroj("core", "templates", "core", "export_modal.html")
+        self.assertIn('method: "POST"', zdroj)
+        self.assertIn('"X-CSRFToken": "{{ csrf_token }}"', zdroj)
+        self.assertIn("keepalive: true", zdroj)
+        for url_name in ("delete_temp_value", "abort_download_update_temp_value"):
+            with self.subTest(url_name=url_name):
+                self.assertIn(f"postTempValue(\"{{% url 'core:{url_name}' %}}\", redis_variable_name)", zdroj)
 
     def test_search_list_klic_odpovida_serveru(self):
         """Klient escapuje e-mail pro JavaScript a nahrazuje všechny ``@``, stejně jako server."""

@@ -44,6 +44,14 @@
       const controller = new AbortController();
       const signal = controller.signal;
 
+      // Změny dočasných hodnot exportu jdou přes POST s CSRF tokenem; keepalive dokončí požadavek i při reloadu stránky.
+      const postTempValue = (url, redis_variable_name) => fetch(url, {
+          method: "POST",
+          headers: {"X-CSRFToken": "{{ csrf_token }}"},
+          body: new URLSearchParams({temp_name: redis_variable_name}),
+          keepalive: true,
+      });
+
       const manageExportDownload = (downloadUrl, redis_variable_name) => {
           
           document.addEventListener('downloadStart', () => {
@@ -54,7 +62,7 @@
           document.addEventListener('downloadComplete', () => {
               updateProgressBar(100,"");
               clearInterval(intervalId);
-              fetch(`{% url 'core:delete_temp_value' %}?temp_name=${encodeURIComponent(redis_variable_name)}`)
+              postTempValue("{% url 'core:delete_temp_value' %}", redis_variable_name)
                   .catch(error => console.error('Error in Check Value Function:', error));
               setTimeout(() => {
                   $('#export-progress-modal').modal('hide')
@@ -87,7 +95,7 @@
           }
           
           const updateRedisDownloadAbort = () => {
-              fetch(`{% url 'core:abort_download_update_temp_value' %}?temp_name=${encodeURIComponent(redis_variable_name)}`)
+              postTempValue("{% url 'core:abort_download_update_temp_value' %}", redis_variable_name)
                   .catch(error => console.error('Error in reset function:', error));
           }
 
