@@ -200,7 +200,7 @@ Rosetta (Translations)
 * Proces Celery ověřuje revizi před úlohou, jakmile od předchozí kontroly uplyne nastavený interval.
   Soubory katalogů ověřují webové workery i Celery až při pokusu o převzetí revize. Při prvním
   nasazení tohoto mechanismu aktualizujte také služby Celery. Aktualizace webu a proxy pomocí
-  ``prod_deploy.sh -u`` služby Celery nepokrývá (viz
+  ``prod_deploy.sh -u <tag>`` služby Celery nepokrývá (viz
   `ARUP-CAS/aiscr-webamcr#4541 <https://github.com/ARUP-CAS/aiscr-webamcr/issues/4541>`_).
   Při návratu ke starší verzi nasaďte společně web a služby Celery z cílové verze. Po návratu
   samotného webu mohou služby Celery dál používat dříve načtené překlady
