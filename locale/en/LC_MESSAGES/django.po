@@ -5746,6 +5746,10 @@ msgstr "PAS"
 msgid "core.templates.index.cardSamostatneNalezy.text"
 msgstr "Module for managing individual findings in the AMCR-PAS system."
 
+#: core/templates/core/nahled_obrazek.html:5
+msgid "core.nahled.nepristupny.tooltip"
+msgstr "You do not have sufficient permissions to open the large preview."
+
 #: core/templates/core/permission_import_form.html:18
 msgid "core.admin.templates.permissionImportForm.home"
 msgstr "Home"
