@@ -1777,6 +1777,18 @@ class Permissions(models.Model):
                     return False
         return True
 
+    @property
+    def je_bez_podminek(self):
+        """
+        Říká, zda je pravidlo bezpodmínečné (základní řádek bez omezení stavem, vlastnictvím a přístupností).
+
+        Stejnou podmínku (jako dotaz do databáze) používá ``PermissionService`` při mazání bezpodmínečných řádků
+        matice, takže se tato vlastnost musí měnit společně s ním.
+
+        :return: ``True``, pokud je ``base`` nastaveno a žádná z podmínek ``status``, ``ownership``, ``accessibility`` není vyplněna.
+        """
+        return bool(self.base and not (self.status or self.ownership or self.accessibility))
+
     def check_ownership(self, ownership):
         """
         Ověří ownership. v aplikaci.
@@ -1989,7 +2001,7 @@ def check_nahled_permissions(
             return False
     if not pravidla:
         return True
-    if any(p.base and not (p.status or p.ownership or p.accessibility) for p in pravidla):
+    if any(p.je_bez_podminek for p in pravidla):
         return True
     return any(
         p.check_concrete_permission(user, ident, permission_object=permission_object, perm_skips=perm_skips)

@@ -23,12 +23,22 @@ def _user(authenticated=True):
 
 def _pravidla(*vysledky):
     """Vytvoří náhradní pravidla s podmínkou (bez zkratky), jejichž ``check_concrete_permission`` vrací dané výsledky."""
-    return [mock.Mock(base=True, status="D1", check_concrete_permission=mock.Mock(return_value=v)) for v in vysledky]
+    return [
+        mock.Mock(base=True, status="D1", je_bez_podminek=False, check_concrete_permission=mock.Mock(return_value=v))
+        for v in vysledky
+    ]
 
 
 def _pravidlo_bez_omezeni():
     """Vytvoří pravidlo bez stavové, vlastnické a přístupnostní podmínky."""
-    return mock.Mock(base=True, status=None, ownership=None, accessibility=None, check_concrete_permission=mock.Mock())
+    return mock.Mock(
+        base=True,
+        status=None,
+        ownership=None,
+        accessibility=None,
+        je_bez_podminek=True,
+        check_concrete_permission=mock.Mock(),
+    )
 
 
 class CheckNahledPermissionsTest(SimpleTestCase):
@@ -221,6 +231,21 @@ def _trasy(patterns, prefix=""):
             yield from _trasy(pattern.url_patterns, route)
         else:
             yield route
+
+
+class JeBezPodminekTest(SimpleTestCase):
+    """Vlastnost ``Permissions.je_bez_podminek`` odpovídá bezpodmínečným řádkům matice."""
+
+    def test_pouze_zakladni_radek_bez_omezeni(self):
+        """Bezpodmínečný je jen základní řádek (``base``) bez vyplněných podmínek."""
+        self.assertTrue(Permissions(base=True).je_bez_podminek)
+        self.assertFalse(Permissions(base=False).je_bez_podminek)
+
+    def test_jakakoli_podminka_pravidlo_omezuje(self):
+        """Vyplněný stav, vlastnictví nebo přístupnost dělá z pravidla podmíněné."""
+        self.assertFalse(Permissions(base=True, status="D1").je_bez_podminek)
+        self.assertFalse(Permissions(base=True, ownership=Permissions.ownershipChoices.my).je_bez_podminek)
+        self.assertFalse(Permissions(base=True, accessibility="A").je_bez_podminek)
 
 
 class NahledKonstantyTest(SimpleTestCase):

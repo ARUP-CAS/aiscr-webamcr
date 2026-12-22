@@ -1782,9 +1782,10 @@ class ProjektPasTableView(LoginRequiredMixin, View):
                 "specifikace",
                 "nalezce",
                 "katastr",
-                "projekt__organizace",
                 "predano_organizace",
+                "soubory",
             )
+            .prefetch_related("soubory__soubory")
             .all()
             .order_by("ident_cely")
         )

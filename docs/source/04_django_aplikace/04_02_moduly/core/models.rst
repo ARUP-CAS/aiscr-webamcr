@@ -478,6 +478,15 @@ Třídy
 
       :return: Vrací ``True`` nebo ``False`` podle vyhodnocení podmínek.
 
+   .. py:method:: je_bez_podminek()
+
+      Říká, zda je pravidlo bezpodmínečné (základní řádek bez omezení stavem, vlastnictvím a přístupností).
+
+      Stejnou podmínku (jako dotaz do databáze) používá ``PermissionService`` při mazání bezpodmínečných řádků
+      matice, takže se tato vlastnost musí měnit společně s ním.
+
+      :return: ``True``, pokud je ``base`` nastaveno a žádná z podmínek ``status``, ``ownership``, ``accessibility`` není vyplněna.
+
    .. py:method:: check_ownership()
 
       Ověří ownership. v aplikaci.

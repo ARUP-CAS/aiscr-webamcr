@@ -2927,6 +2927,8 @@ def pripojit(request, ident_zaznam, proj_ident_cely, typ):
             proj_dok_list = (
                 Dokument.objects.filter(casti__archeologicky_zaznam__akce__projekt=projekt)
                 .exclude(casti__archeologicky_zaznam__ident_cely=ident_zaznam)
+                .select_related("soubory")
+                .prefetch_related("soubory__soubory")
                 .distinct()
             )
             context["dokumenty"] = oznac_velky_nahled(request.user, proj_dok_list)

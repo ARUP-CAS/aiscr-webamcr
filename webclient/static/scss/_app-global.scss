@@ -1029,32 +1029,6 @@ input.coordInput {
     opacity: 0.7;
   }
 
-  /* Nepřístupný velký náhled: nejde otevřít, přes malý náhled je ikona zákazu a tooltip. */
-  .app-nahled-wrap {
-    position: relative;
-    display: inline-block;
-    cursor: not-allowed;
-  }
-
-  .image-nahled-blokovan,
-  .image-nahled-blokovan:hover {
-    cursor: not-allowed;
-    opacity: 1;
-  }
-
-  .app-nahled-block {
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    padding: 2px;
-    border-radius: 50%;
-    background: rgba(0, 0, 0, 0.55);
-    color: #fff;
-    font-size: 28px;
-    pointer-events: none;
-  }
-
   /* The Modal (background) */
   .modal {
     /* Sit on top */
@@ -1111,6 +1085,33 @@ input.coordInput {
       width: 100%;
     }
   }
+}
+
+/* Nepřístupný velký náhled: nejde otevřít, přes malý náhled je ikona zákazu a tooltip.
+   Mimo .app-table-list-container, aby platilo i v tabulkách v modálních oknech. */
+.app-nahled-wrap {
+  position: relative;
+  display: inline-block;
+  cursor: not-allowed;
+}
+
+.image-nahled.image-nahled-blokovan,
+.image-nahled.image-nahled-blokovan:hover {
+  cursor: not-allowed;
+  opacity: 1;
+}
+
+.app-nahled-block {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 2px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 28px;
+  pointer-events: none;
 }
 
 .form-control {

@@ -35,7 +35,6 @@ from django.db.models import QuerySet
 from django.template.loader import render_to_string
 from django.utils import timezone
 from django.utils.functional import cached_property
-from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 from django.utils.translation import gettext as _
 from django_tables2.rows import BoundRows
@@ -1458,7 +1457,7 @@ def nahled_kontext(typ_vazby, user, zaznamy):
     if pravidla is None:
         return None
     kontext = {"pravidla": pravidla, "tvurci": None, "skips": None}
-    podminky = [p for p in pravidla if not (p.base and not (p.status or p.ownership or p.accessibility))]
+    podminky = [p for p in pravidla if not p.je_bez_podminek]
     if not podminky or len(podminky) < len(pravidla):
         return kontext
     kontext["skips"] = list(PermissionsSkip.objects.filter(user=user).values_list("ident_list", flat=True))
@@ -1567,32 +1566,6 @@ class SearchTable(ColumnShiftTableBootstrap4):
         """
         self.column_default_show = list(set(self.columns.columns.keys()) - set(self.columns_to_hide))
         return super(SearchTable, self).get_column_default_show()
-
-    def render_nahled(self, value, record):
-        """
-        Metoda pro správně zobrazení náhledu souboru.
-
-        :param value: Parametr ``value`` slouží jako vstup pro logiku funkce ``render_nahled``.
-        :param record: Parametr ``record`` pracuje se s atributy ``soubory``, ``ident_cely``, ovlivňuje větvení podmínek.
-
-            :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``format_html()``, str.
-        """
-        from core.models import prvni_soubor_dle_nazvu
-        from pas.models import SamostatnyNalez
-
-        record: SamostatnyNalez
-        soubor = prvni_soubor_dle_nazvu(record.soubory.soubory.all())
-        if soubor is not None:
-            from core.models import Soubor
-
-            soubor: Soubor
-            soubor_url = soubor.thumbnail_url("pas", record.ident_cely)
-            return format_html(
-                '<img src="{}" class="image-nahled" data-bs-toggle="modal" data-bs-target="#soubor-modal" '
-                'style="opacity:0" onload="this.style.opacity=100">',
-                soubor_url,
-            )
-        return ""
 
     def get_all_idents(self):
         """

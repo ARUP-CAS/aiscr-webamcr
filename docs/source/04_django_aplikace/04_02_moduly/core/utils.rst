@@ -121,15 +121,6 @@ Třídy
 
       :return: Vrací výsledek volání ``get_column_default_show()``.
 
-   .. py:method:: render_nahled()
-
-      Metoda pro správně zobrazení náhledu souboru.
-
-      :param value: Parametr ``value`` slouží jako vstup pro logiku funkce ``render_nahled``.
-      :param record: Parametr ``record`` pracuje se s atributy ``soubory``, ``ident_cely``, ovlivňuje větvení podmínek.
-
-      :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``format_html()``, str.
-
    .. py:method:: get_all_idents()
 
       Vrátí seznam identifikátorů záznamů tabulky.
