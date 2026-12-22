@@ -33,6 +33,21 @@ logger = logging.getLogger(__name__)
 class AmcrCustomAdminSite(admin.AdminSite):
     """Vlastní admin site AMČR s reorganizovanou strukturou menu a správou dat."""
 
+    def admin_view(self, view, cacheable=False):
+        """Zabalí pohled do kontroly přístupu administrace a označí ho atributem ``admin_site``.
+
+        Stejný atribut nastavuje Django na svých obálkách v ``AdminSite.get_urls``, ale ``admin_view`` ho nepřidává.
+        Čte ho ``core.permission_validation._is_guarded_admin_view``. Bez označení by kontrola matice oprávnění
+        požadovala řádek i pro takto chráněné pohledy, včetně akcí balíčku ``django-object-actions``.
+
+        :param view: Pohled, který má být chráněn administrací.
+        :param cacheable: Zda smí být odpověď ukládána do cache.
+        :return: Chráněný pohled s odkazem na tuto administraci.
+        """
+        protected_view = super().admin_view(view, cacheable)
+        protected_view.admin_site = self
+        return protected_view
+
     def get_app_list(self, request, app_label=None):
         """
         Reorganizuje seznam aplikací v admin rozhraní do požadované struktury menu.

@@ -383,7 +383,6 @@ class PermissionImportForm(forms.Form):
                     ".csv,"
                     "application/csv,"
                     "text/csv,"
-                    "application/vnd.ms-excel,"
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                 )
             }
