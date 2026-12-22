@@ -39,3 +39,13 @@ entities = ["dokument", "samostatny_nalez", "archeologicky_zaznam", "projekt", "
 surfaces = ["GET /soubor/stahnout-nahled/<typ>/<ident_cely>/<id>", "archive/return/delete/detach views", "POST /oznameni/dokumentace/<ident_cely>", "PAS API record lock", "cron delete_personal_data_canceled_projects", "Kibana amcr-*", "Fedora integration tests"]
 issues = ["ARUP-CAS/aiscr-webamcr#4453", "ARUP-CAS/aiscr-webamcr#4473", "ARUP-CAS/aiscr-webamcr#4454", "ARUP-CAS/aiscr-webamcr#4500", "ARUP-CAS/aiscr-webamcr#4219", "ARUP-CAS/aiscr-webamcr#4427", "ARUP-CAS/aiscr-webamcr#4529"]
 last_verified = "2026-12-20"
+
+[[scenario]]
+key = "organization-hierarchy-ownership"
+kind = "feature"
+title = "Ownership inheritance between organisations"
+features = ["ownership inheritance through organizace.soucast", "organisation hierarchy cycle protection", "organisation snapshot in history"]
+entities = ["organizace", "projekt", "archeologicky_zaznam", "samostatny_nalez", "dokument", "pian", "uzivatel_spoluprace"]
+surfaces = ["search lists /<app>/vyber", "record details and actions", "/projekt/radek-tabulky-odkaz", "/pas/zapsat", "POST /mapa-list-data/<layer>", "POST /mapa-pian-pas", "POST /pian/mapa-connections/<pian>", "/admin/uzivatel/organizace/<pk>/change/", "organisation CSV import"]
+issues = ["ARUP-CAS/aiscr-webamcr#4340"]
+last_verified = "2026-12-22"
