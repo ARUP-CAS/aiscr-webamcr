@@ -111,7 +111,10 @@ for lang_item in "${languages[@]}"; do
   cp "${default_locale_path}" "${code_locale}/django.po"
 
   echo "#makemessages ${lang_item}"
-  python3 manage.py makemessages -l "${lang_item}"
+  # Tests are not scanned: their gettext calls carry synthetic catalog data
+  # (e.g. npgettext("menu", "File", "Files", 2)) that would otherwise reach the
+  # runtime catalog and show up in Rosetta as fuzzy entries.
+  python3 manage.py makemessages -l "${lang_item}" --ignore=tests --ignore=tests.py
   msgfmt -o "${code_locale}/django.mo" "${code_locale}/django.po"
 
   if test -f "${volume_po}"; then
