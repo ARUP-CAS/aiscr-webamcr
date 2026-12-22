@@ -2571,7 +2571,9 @@ msgstr "The data violate key {constraint} of table {table}."
 
 #: core/db_copy/messages.py
 msgid "core.db_copy.failure.insufficient_resources"
-msgstr "The target server ran out of space or other resources; free some space (for example by deleting a snapshot) and try again."
+msgstr ""
+"The target server ran out of space or other resources; free some space (for "
+"example by deleting a snapshot) and try again."
 
 #: core/db_copy/messages.py
 msgid "core.db_copy.failure.missing_reader_role"
@@ -2611,15 +2613,21 @@ msgstr "Snapshot “{name}” does not exist."
 
 #: core/db_copy/messages.py
 msgid "core.db_copy.snapshot.not_owned"
-msgstr "Schema “{name}” was not created by the database copy and cannot be deleted here."
+msgstr ""
+"Schema “{name}” was not created by the database copy and cannot be deleted "
+"here."
 
 #: core/db_copy/messages.py
 msgid "core.db_copy.failure.reader_access"
-msgstr "Access of the reader role {role} (memberships and schema privileges) could not be synchronized; the job stopped before reading production."
+msgstr ""
+"Access of the reader role {role} (memberships and schema privileges) could "
+"not be synchronized; the job stopped before reading production."
 
 #: core/db_copy/messages.py
 msgid "core.db_copy.failure.foreign_schema"
-msgstr "Schema “{name}” in the copy database was not created by the database copy; the application does not rename or delete it."
+msgstr ""
+"Schema “{name}” in the copy database was not created by the database copy; "
+"the application does not rename or delete it."
 
 #: core/db_copy/messages.py
 msgid "core.db_copy.warning.missing_account"
@@ -2627,19 +2635,30 @@ msgstr "Account {account} does not exist on the target server."
 
 #: core/db_copy/messages.py
 msgid "core.db_copy.warning.retired_cleanup"
-msgstr "The replaced version of the copy could not be dropped; the next refresh or snapshot drops it."
+msgstr ""
+"The replaced version of the copy could not be dropped; the next refresh or "
+"snapshot drops it."
 
 #: core/db_copy/messages.py
 msgid "core.db_copy.warning.schema_busy"
-msgstr "Schema “{schema}” is being read and could not be dropped; a later refresh or snapshot drops it, or an IT administrator can drop it manually."
+msgstr ""
+"Schema “{schema}” is being read and could not be dropped; a later refresh or"
+" snapshot drops it, or an IT administrator can drop it manually."
 
 #: core/db_copy/messages.py
 msgid "core.db_copy.failure.publish_busy"
-msgstr "Publishing “{name}” did not obtain in time a lock held by another transaction in the copy database; the existing version was left unchanged. Try again later."
+msgstr ""
+"Publishing “{name}” did not obtain in time a lock held by another "
+"transaction in the copy database; the existing version was left unchanged. "
+"Try again later."
 
 #: core/db_copy/messages.py
 msgid "core.db_copy.failure.reader_not_revoked"
-msgstr "Accounts {accounts} can still read through the reader role {role} because their membership was granted by an account other than the writer, which the application cannot revoke; an IT administrator must remove it. The job stopped before reading production."
+msgstr ""
+"Accounts {accounts} can still read through the reader role {role} because "
+"their membership was granted by an account other than the writer, which the "
+"application cannot revoke; an IT administrator must remove it. The job "
+"stopped before reading production."
 
 #: core/db_copy/messages.py
 msgid "core.templates.admin.db_copy.queued.refresh"
@@ -2663,11 +2682,18 @@ msgstr "Readable copy of the AMČR database"
 
 #: templates/admin/db_copy/db_copy.html
 msgid "core.templates.admin.db_copy.description"
-msgstr "A separate database with AMČR data in the bulk-import CSV form, readable through PgAdmin or MS Access (ODBC). The rolling copy is in the schema aktualni, named snapshots in their own schemas; reader accounts are set in the system settings."
+msgstr ""
+"A separate database with AMČR data in the bulk-import CSV form, readable "
+"through PgAdmin or MS Access (ODBC). The rolling copy is in the schema "
+"aktualni, named snapshots in their own schemas; reader accounts are set in "
+"the system settings."
 
 #: templates/admin/db_copy/db_copy.html
 msgid "core.templates.admin.db_copy.not_configured"
-msgstr "The database copy is not configured. Add the db_copy_settings item of the db_copy group in the system settings and the writer password to the server secret under the key DB_COPY_PASS."
+msgstr ""
+"The database copy is not configured. Add the db_copy_settings item of the "
+"db_copy group in the system settings and the writer password to the server "
+"secret under the key DB_COPY_PASS."
 
 #: templates/admin/db_copy/db_copy.html
 msgid "core.templates.admin.db_copy.target"
@@ -2767,7 +2793,10 @@ msgstr "Create snapshot"
 
 #: templates/admin/db_copy/db_copy.html
 msgid "core.templates.admin.db_copy.snapshot_name_help"
-msgstr "Lowercase letters without diacritics, digits and underscores, at most 40 characters, starting with a letter. Snapshots are never deleted automatically."
+msgstr ""
+"Lowercase letters without diacritics, digits and underscores, at most 40 "
+"characters, starting with a letter. Snapshots are never deleted "
+"automatically."
 
 #: templates/admin/db_copy/db_copy.html
 msgid "core.templates.admin.db_copy.leftovers"
@@ -2787,7 +2816,10 @@ msgstr "Status"
 
 #: templates/admin/db_copy/db_copy.html
 msgid "core.templates.admin.db_copy.leftovers_help"
-msgstr "The next refresh or snapshot drops each of these schemas that no other session holds. A schema that a reader session holds stays until that session ends its transaction; the copy DB documentation describes what to do."
+msgstr ""
+"The next refresh or snapshot drops each of these schemas that no other "
+"session holds. A schema that a reader session holds stays until that session"
+" ends its transaction; the copy DB documentation describes what to do."
 
 #: core/admin_sites.py
 msgid "core.templates.admin.db_copy.leftover.kind.staging"
@@ -5966,14 +5998,6 @@ msgid "pas.templates.potvrdit_spolupraci.already_active"
 msgstr ""
 "Collaboration between collaborator {spolupracovnik} and archaeologist "
 "{vedouci} has already been confirmed."
-
-#: core/tests/test_hodnota_pro_log.py:49
-msgid "Test"
-msgstr "Test"
-
-#: core/tests/test_translation_import_view.py:149
-msgid "key"
-msgstr "Imported"
 
 #: core/utils.py:111
 msgid "pian.posgtres.importovatPian.check.unsupportedEPSG"
@@ -9266,20 +9290,36 @@ msgstr ""
 #: heslar/management/commands/aktualizuj_ruian_shp.py:115
 msgid ""
 "heslar.management.commands.aktualizuj_ruian_shp.Command.add_arguments.shp_help"
-msgstr "Path to the ZIP archive with SHP files (territorial unit polygons)."
+msgstr ""
+"Path to the ZIP archive with SHP files (territorial unit polygons) or to an "
+"unpacked directory with the VUSC_P, OKRESY_P and KATUZE_P layers."
 
 #: heslar/management/commands/aktualizuj_ruian_shp.py:121
 msgid ""
 "heslar.management.commands.aktualizuj_ruian_shp.Command.add_arguments.uzsz_help"
-msgstr "Path to the ZIP archive with VFR ST_UZSZ (definition points)."
+msgstr ""
+"Path to the ZIP archive with VFR ST_UZSZ (definition points) or to the "
+"unpacked XML file."
 
 #: heslar/management/commands/aktualizuj_ruian_shp.py:127
 msgid ""
 "heslar.management.commands.aktualizuj_ruian_shp.Command.add_arguments.valid_to_help"
 msgstr ""
-"Data validity date in YYYY-MM-DD format. Optional: for the 1.zip archive "
-"from ČÚZK it is derived as the day before the archive was generated; the "
-"generation date and later dates are rejected."
+"Anchor date in YYYY-MM-DD format: the last day whose changes the SHP data "
+"contain. Optional; if omitted, it is determined from the SHP content. A "
+"given date is checked against the content: the same or an earlier date is "
+"used, a later one is rejected. Required with --bez-overeni-obsahu, which "
+"skips the content check."
+
+#: heslar/management/commands/aktualizuj_ruian_shp.py:159
+msgid ""
+"heslar.management.commands.aktualizuj_ruian_shp.Command.add_arguments.bez_overeni_obsahu_help"
+msgstr ""
+"Do not verify the anchor against the SHP content, for when ČÚZK is "
+"unavailable and the daily change files cannot be downloaded. Requires "
+"--valid-to, which is then the operator's responsibility: with an anchor "
+"later than the state the SHP data actually contain, the daily sync silently "
+"skips the changes in between."
 
 #: heslar/migrations/0014_ruian_geom_srid_5514.py:248
 #: heslar/migrations/0014_ruian_geom_srid_5514.py:265
@@ -15554,8 +15594,6 @@ msgid "%(more_count)s more"
 msgid_plural "%(more_count)s more"
 msgstr[0] "%(more_count)s more"
 msgstr[1] "%(more_count)s more"
-msgstr[2] "%(more_count)s more"
-msgstr[3] "%(more_count)s more"
 
 #: templates/rosetta/form.html:128
 msgid "Context hint"
@@ -15577,10 +15615,8 @@ msgstr "Displaying:"
 #, python-format
 msgid "%(hits)s/%(message_number)s message"
 msgid_plural "%(hits)s/%(message_number)s messages"
-msgstr[0] "%(hits)s/%(message_number)s messages"
-msgstr[1] "%(hits)s/%(message_number)s message"
-msgstr[2] "%(hits)s/%(message_number)s messages"
-msgstr[3] "%(hits)s/%(message_number)s messages"
+msgstr[0] "%(hits)s/%(message_number)s message"
+msgstr[1] "%(hits)s/%(message_number)s messages"
 
 #: templates/search_list.html:21
 msgid "templates.searchList.zadostOSpolupraci"
