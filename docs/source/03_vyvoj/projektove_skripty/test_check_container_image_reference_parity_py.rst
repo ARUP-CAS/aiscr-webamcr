@@ -40,6 +40,35 @@ Funkce
 
    Drift vůči Dockerfile source of truth musí vrátit chybu.
 
+.. py:function:: _write_fcrepo_root(root, compose_tag, dockerfile_tag)
+
+   Založí dočasný kořen repozitáře s dev compose a ``fedora/Dockerfile``.
+
+   :param root: Adresář, do kterého se soubory zapíší.
+   :param compose_tag: Tag image ``fcrepo/fcrepo`` v dev compose.
+   :param dockerfile_tag: Tag image ``fcrepo/fcrepo`` ve ``FROM`` souboru ``fedora/Dockerfile``.
+   :return: Cesta k vytvořenému dev compose.
+
+.. py:function:: test_fcrepo_drift_against_fedora_dockerfile_is_reported(tmp_path)
+
+   Rozdílný tag fcrepo v dev compose a ``fedora/Dockerfile`` je chyba a soubor se nemění.
+
+   :param tmp_path: Dočasný adresář pytestu použitý jako kořen repozitáře.
+
+.. py:function:: test_fcrepo_matching_fedora_dockerfile_passes(tmp_path, fix)
+
+   Shodný tag fcrepo projde bez chyby a bez zápisu i v režimu ``--fix``.
+
+   :param tmp_path: Dočasný adresář pytestu použitý jako kořen repozitáře.
+   :param fix: Zda kontrola běží v opravném režimu.
+
+.. py:function:: test_fcrepo_fix_aligns_compose_to_fedora_dockerfile(tmp_path, compose_tag)
+
+   Režim ``--fix`` srovná compose na pin z Dockerfile, i když je tag v compose novější.
+
+   :param tmp_path: Dočasný adresář pytestu použitý jako kořen repozitáře.
+   :param compose_tag: Výchozí tag image ``fcrepo/fcrepo`` v dev compose.
+
 Zdrojový kód
 ------------
 

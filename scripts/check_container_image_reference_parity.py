@@ -47,7 +47,6 @@ COMPOSE_CONSUMERS = [
 COMPOSE_CROSS_FILE_WHITELIST: Dict[str, Set[str]] = {
     "docker-compose-dev-local-db-all-containers.yml": {
         "dpage/pgadmin4",
-        "fcrepo/fcrepo",
         "postgres",
     },
     "docker-compose-test.yml": {
@@ -61,6 +60,7 @@ COMPOSE_CROSS_FILE_WHITELIST: Dict[str, Set[str]] = {
 }
 
 COMPOSE_DOCKERFILE_SOURCES: Dict[str, str] = {
+    "fcrepo/fcrepo": "fedora/Dockerfile",
     "redis": "redis/Dockerfile",
 }
 
