@@ -29,12 +29,21 @@ body {
   &.app-oznameni {
     &:not(.app-edit) {
 
+      // Patička drží dole i na krátké stránce; pravidla v _app-sidebar.scss se nepřihlášeným nenačítají.
       #app-page-wrapper {
+        display: flex;
+        flex-direction: column;
+        min-height: 100vh;
         min-width: auto;
         margin-left: 0px;
 
         .container-fluid {
           max-width: $container-max-width-xl;
+        }
+
+        > .container-fluid {
+          flex: 1 0 auto;
+          padding-bottom: $spacer-4;
         }
       }
     }

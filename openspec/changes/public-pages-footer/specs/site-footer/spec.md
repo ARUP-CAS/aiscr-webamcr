@@ -40,6 +40,14 @@ after the page content and without covering any of it.
 - **WHEN** the visitor scrolls to the end of the page
 - **THEN** the footer follows the page content and covers none of it
 
+#### Scenario: Oznámení page shorter than the window
+
+- **GIVEN** an anonymous visitor on an Oznámení page whose content is shorter
+  than the browser window
+- **WHEN** the page renders
+- **THEN** the footer ends at the bottom edge of the window, with free space
+  between it and the page content
+
 ### Requirement: Logged-in pages show the site footer
 
 Every page of the logged-in layout SHALL show the site footer.

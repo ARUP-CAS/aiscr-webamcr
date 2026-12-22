@@ -34,6 +34,11 @@ decision numbers or its task numbers.
 - [x] 6.1 Run `npm run openspec:validate` after the last artifact edit; verify it passes.
 - [x] 6.2 Update the usage-log entry for this change in `.agents/reports/usage/`; verify it carries the required fields.
 
+## 7. Fixes from the test of v2.0.0-alpha.4
+
+- [x] 7.1 Pass `VERSION` through `sudo` to uWSGI in `scripts/entrypoint.sh` (design D4); verify a uWSGI process started this way as a member of the `sudo` group sees the value, and does not see it without the option.
+- [x] 7.2 Hold the footer at the bottom of the window on the Oznámení pages in `webclient/static/scss/_app-layout.scss` (design D7); verify in a browser at 2558×1069, 1280×2000 and 390×844 that steps 1 to 3 have free space above the footer and none below it.
+
 ## Workflow follow-up
 
 Not part of this change's task progress: these checks need a dev deployment, a Selenium run on DEV or a release.
