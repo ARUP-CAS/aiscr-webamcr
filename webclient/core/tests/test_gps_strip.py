@@ -15,11 +15,16 @@ from unittest import mock
 
 import numpy as np
 from core.gps_strip import (
+    _GPS_NEEDLES,
+    _JPEG_EXIF_PREFIX,
+    _TRAILING_XMP_EXTENSION_SIGNATURE,
+    _TRAILING_XMP_SIGNATURE,
     GpsStripBudgetError,
     GpsStripError,
     _Context,
     _has_metadata_signature,
     _intervals_overlap,
+    _last_signature_positions,
     _merge_intervals,
     iter_boxes,
     read_gps_position,
@@ -407,13 +412,15 @@ def box(box_type, payload):
     return struct.pack(">I", 8 + len(payload)) + box_type + payload
 
 
-def build_heif(with_gps=True, xmp=None, exif=None, duplicate_exif=None):
+def build_heif(with_gps=True, xmp=None, exif=None, duplicate_exif=None, extra_infe=None, duplicate_iloc=False):
     """Složí minimální HEIF s položkou Exif (a volitelně XMP) uloženou v ``mdat``.
 
     :param with_gps: Zda EXIF nese GPS.
     :param xmp: Obsah XMP, nebo ``None``.
     :param exif: Hotový TIFF blok EXIF, který nahradí výchozí (``with_gps`` se pak ignoruje).
     :param duplicate_exif: TIFF blok, který se do ``iloc`` zapíše podruhé pod stejným ``item_id`` jako Exif.
+    :param extra_infe: Další deklarace ``(item_id, typ, content type)`` přidaná do ``iinf`` za ostatní.
+    :param duplicate_iloc: Zda se box ``iloc`` v ``meta`` zopakuje.
     :return: Dvojice ``(bajty souboru, fiktivní obrazová data)``.
     """
     image = bytes(range(200))
@@ -426,9 +433,10 @@ def build_heif(with_gps=True, xmp=None, exif=None, duplicate_exif=None):
             b"infe",
             struct.pack(">BBBBHH", 2, 0, 0, 0, item_id, 0) + item_type + b"x\x00" + ctype,
         )
-        for item_id, item_type, _data, ctype in items
+        for item_id, item_type, ctype in [(i, t, c) for i, t, _d, c in items] + list(extra_infe or [])
     )
-    iinf = box(b"iinf", struct.pack(">BBBBH", 0, 0, 0, 0, len(items)) + infes)
+    declared = len(items) + len(extra_infe or [])
+    iinf = box(b"iinf", struct.pack(">BBBBH", 0, 0, 0, 0, declared) + infes)
     ftyp = box(b"ftyp", b"heic\x00\x00\x00\x00mif1heic")
 
     stored = list(items)
@@ -443,9 +451,10 @@ def build_heif(with_gps=True, xmp=None, exif=None, duplicate_exif=None):
             position += len(data)
         return box(b"iloc", body)
 
-    meta_size = 8 + 4 + len(iinf) + len(iloc(0))
+    copies = 2 if duplicate_iloc else 1
+    meta_size = 8 + 4 + len(iinf) + copies * len(iloc(0))
     data_start = len(ftyp) + meta_size + 8
-    meta = box(b"meta", b"\x00\x00\x00\x00" + iinf + iloc(data_start))
+    meta = box(b"meta", b"\x00\x00\x00\x00" + iinf + iloc(data_start) * copies)
     payload = b"".join(data for _i, _t, data, _c in stored) + image
     return ftyp + meta + box(b"mdat", payload), image
 
@@ -1877,11 +1886,11 @@ def naive_metadata_signature(buf, start, end):
     """
     if start >= end:
         return False
-    if buf.find(b"Exif\x00\x00", start, end) != -1 or buf.find(b"http://ns.adobe.com/xmp/extension/", start, end) != -1:
+    if any(buf.find(sig, start, end) != -1 for sig in (_JPEG_EXIF_PREFIX, _TRAILING_XMP_EXTENSION_SIGNATURE)):
         return True
-    if buf.find(b"http://ns.adobe.com/xap/1.0/", start, end) == -1:
+    if buf.find(_TRAILING_XMP_SIGNATURE, start, end) == -1:
         return False
-    return any(buf.find(n, start, end) != -1 for n in (b"GPS", "GPS".encode("utf-16-le"), "GPS".encode("utf-16-be")))
+    return any(buf.find(n, start, end) != -1 for n in _GPS_NEEDLES)
 
 
 class TrailingSignatureScanTests(SimpleTestCase):
@@ -1898,6 +1907,7 @@ class TrailingSignatureScanTests(SimpleTestCase):
             [(10, xmp), (60, b"GPS")],
             [(60, b"GPS"), (90, xmp)],
             [(10, xmp), (70, gps16)],
+            [(10, xmp), (70, "GPS".encode("utf-32-be"))],
             [(10, xmp), (30, b"GPS"), (200, exif)],
             [],
         )
@@ -1920,7 +1930,11 @@ class TrailingSignatureScanTests(SimpleTestCase):
         # Kandidát se zkrácenou délkou segmentu selže hned, takže další kandidát začíná těsně za ním.
         candidate = b"\xff\xd8\xff\xe1\x00\x00" + bytes(1018)
         data = plain_jpeg() + candidate * 60 + b"http://ns.adobe.com/xap/1.0/"
-        with mock.patch("core.gps_strip._SCAN_BYTES_PER_UNIT", 1024):
+        # Zmenšený zbytek (60 KiB) zastupuje dlouhý zbytek, proto se zmenší i práh ukládání do mezipaměti.
+        with (
+            mock.patch("core.gps_strip._SCAN_BYTES_PER_UNIT", 1024),
+            mock.patch("core.gps_strip._SIGNATURE_CACHE_MIN_SPAN", 1024),
+        ):
             with mock.patch("core.gps_strip._MAX_WORK", 1500):
                 self.assertEqual(remove_gps_lossless(data), (data, False))
             with mock.patch("core.gps_strip._MAX_WORK", 100):
@@ -1971,3 +1985,54 @@ class ReviewRound10Tests(SimpleTestCase):
                         self.assertNotIn(b"GPSLatitude".hex().encode(), result)
                     else:
                         self.assertEqual(result, data)
+
+
+class ReviewRound11Tests(SimpleTestCase):
+    """Regrese nálezů F14 a F21 až F23: limit HEIF, mezipaměť signatur, duplicitní ``infe`` a ``iloc``."""
+
+    def test_short_ranges_are_not_cached(self):
+        """Krátké rozsahy (např. drobné miniatury) se do mezipaměti signatur neukládají; dlouhé ano."""
+        buf = b"-" * (256 * 1024)
+        ctx = _Context(edit=False)
+        for end in range(10, 1000, 3):
+            _last_signature_positions(buf, end - 3, end, ctx)
+        self.assertEqual(ctx.signature_cache, {})
+        _last_signature_positions(buf, 0, len(buf), ctx)
+        self.assertEqual(list(ctx.signature_cache), [len(buf)])
+
+    def test_signature_cache_has_entry_cap(self):
+        """Počet záznamů mezipaměti je omezen i u dlouhých rozsahů s různým koncem."""
+        buf = b"-" * 64
+        ctx = _Context(edit=False)
+        with (
+            mock.patch("core.gps_strip._SIGNATURE_CACHE_MIN_SPAN", 1),
+            mock.patch("core.gps_strip._SIGNATURE_CACHE_MAX_ENTRIES", 5),
+        ):
+            for end in range(10, 60):
+                self.assertEqual(_has_metadata_signature(buf, 0, end, ctx), naive_metadata_signature(buf, 0, end))
+        self.assertEqual(len(ctx.signature_cache), 5)
+
+    def test_duplicate_heif_infe_is_rejected(self):
+        """Druhá deklarace téže položky (Exif, pak XMP) by GPS v EXIF schovala; soubor se odmítne."""
+        data, _image = build_heif(with_gps=True, extra_infe=[(1, b"mime", b"application/rdf+xml\x00")])
+        with self.assertRaises(GpsStripError):
+            remove_gps_lossless(data)
+
+    def test_second_iloc_box_is_rejected(self):
+        """Druhý box ``iloc`` v ``meta`` by přepsal první a jeho extenty by se neprohledaly; soubor se odmítne."""
+        data, _image = build_heif(with_gps=True, duplicate_iloc=True)
+        with self.assertRaises(GpsStripError):
+            remove_gps_lossless(data)
+        single, _image = build_heif(with_gps=True)
+        self.assertTrue(remove_gps_lossless(single)[1])
+
+    def test_heif_budget_exhaustion_fails_closed_for_custom_limit(self):
+        """Při vyčerpání rozpočtu se přečtený rozměr porovná s předaným limitem; jinak se soubor bere jako příliš velký."""
+        data = heif_with_ipco(ispe_box(25000, 100), *[box(b"free", b"")] * 10)
+        with mock.patch("core.gps_strip._MAX_BOXES", 4):
+            for limit in (10000, 20000, 30000, 100000):
+                with self.subTest(limit=limit):
+                    self.assertTrue(exceeds_max_side(data, limit=limit))
+        complete = heif_with_ipco(ispe_box(25000, 100))
+        self.assertFalse(exceeds_max_side(complete, limit=30000))
+        self.assertTrue(exceeds_max_side(complete, limit=20000))

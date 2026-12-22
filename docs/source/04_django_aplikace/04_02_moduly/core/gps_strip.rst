@@ -380,7 +380,9 @@ Funkce
    Signatura leží v ``[začátek, konec)`` právě tehdy, když její poslední výskyt v ``[nejnižší začátek, konec)``
    začíná na nebo za ``začátek``. Opakované dotazy na kratší zbytek (odmítnutí kandidáti na další JPEG) proto nestojí
    další průchod celým zbytkem souboru. Průchod se započítává do rozpočtu práce (jednotka na
-   ``_SCAN_BYTES_PER_UNIT`` bajtů a signaturu) a při dotazu s nižším začátkem než dosud se provede znovu.
+   ``_SCAN_BYTES_PER_UNIT`` bajtů a signaturu) a při dotazu s nižším začátkem než dosud se provede znovu. Ukládají se
+   jen rozsahy dlouhé aspoň ``_SIGNATURE_CACHE_MIN_SPAN`` a nejvýše ``_SIGNATURE_CACHE_MAX_ENTRIES`` záznamů, takže
+   mnoho drobných miniatur paměť nezvětší.
 
    :param buf: Bajty souboru.
    :param start: Začátek rozsahu dotazu.

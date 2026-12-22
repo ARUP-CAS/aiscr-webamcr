@@ -137,6 +137,11 @@ _PNG_TEXT_CHUNKS = (b"tEXt", b"zTXt", b"iTXt")
 _PNG_KEY_PROBE = 80
 #: Počet bajtů, jejichž prohledání se započítá jako jedna jednotka práce (``bytes.find`` přes zbytek souboru).
 _SCAN_BYTES_PER_UNIT = 16384
+#: Nejkratší rozsah, jehož pozice signatur se ukládají do mezipaměti; kratší rozsah se prohledá znovu levněji, než by
+#: stálo držet záznam pro každou z mnoha drobných miniatur.
+_SIGNATURE_CACHE_MIN_SPAN = 64 * 1024
+#: Nejvyšší počet záznamů mezipaměti signatur za průchod (pojistka; dlouhých rozsahů s různým koncem je v souboru málo).
+_SIGNATURE_CACHE_MAX_ENTRIES = 256
 #: Velikost okna, v němž se prohledává XMP; delší rozsah (např. zbytek za koncem PNG) se nekopíruje celý.
 _XMP_SCAN_WINDOW = 4 * 1024 * 1024
 #: Překrytí oken, aby text GPS na hranici nebyl přehlédnut (nejdelší jehla je v UTF-32 pod 32 bajtů).
@@ -901,7 +906,9 @@ def _last_signature_positions(buf, start: int, end: int, ctx: _Context) -> dict:
     Signatura leží v ``[začátek, konec)`` právě tehdy, když její poslední výskyt v ``[nejnižší začátek, konec)``
     začíná na nebo za ``začátek``. Opakované dotazy na kratší zbytek (odmítnutí kandidáti na další JPEG) proto nestojí
     další průchod celým zbytkem souboru. Průchod se započítává do rozpočtu práce (jednotka na
-    ``_SCAN_BYTES_PER_UNIT`` bajtů a signaturu) a při dotazu s nižším začátkem než dosud se provede znovu.
+    ``_SCAN_BYTES_PER_UNIT`` bajtů a signaturu) a při dotazu s nižším začátkem než dosud se provede znovu. Ukládají se
+    jen rozsahy dlouhé aspoň ``_SIGNATURE_CACHE_MIN_SPAN`` a nejvýše ``_SIGNATURE_CACHE_MAX_ENTRIES`` záznamů, takže
+    mnoho drobných miniatur paměť nezvětší.
 
     :param buf: Bajty souboru.
     :param start: Začátek rozsahu dotazu.
@@ -915,7 +922,10 @@ def _last_signature_positions(buf, start: int, end: int, ctx: _Context) -> dict:
     if cached is not None and cached[0] <= start:
         return cached[1]
     positions = {}
-    ctx.signature_cache[end] = (start, positions)
+    if end - start >= _SIGNATURE_CACHE_MIN_SPAN and (
+        end in ctx.signature_cache or len(ctx.signature_cache) < _SIGNATURE_CACHE_MAX_ENTRIES
+    ):
+        ctx.signature_cache[end] = (start, positions)
     pass_cost = 1 + (end - start) // _SCAN_BYTES_PER_UNIT
     for signature in (_JPEG_EXIF_PREFIX, _TRAILING_XMP_EXTENSION_SIGNATURE, _TRAILING_XMP_SIGNATURE):
         ctx.charge(pass_cost)
@@ -1283,6 +1293,7 @@ def _heif_items(buf, meta_start: int, meta_end: int, ctx: _Context) -> dict:
     """
     children = iter_boxes(buf, meta_start + 4, meta_end, ctx)  # box meta je „full box" (verze a příznaky)
     kinds = {}
+    declared = set()
     iloc = idat = None
     for box_type, begin, finish in children:
         if box_type == b"iinf":
@@ -1299,6 +1310,10 @@ def _heif_items(buf, meta_start: int, meta_end: int, ctx: _Context) -> dict:
                 item_id = _read_uint(buf, inner_begin + 4, id_size)
                 item_type = bytes(buf[inner_begin + 4 + id_size + 2 : inner_begin + 4 + id_size + 6])
                 tail = bytes(buf[inner_begin + 4 + id_size + 6 : inner_end])
+                if item_id in declared:
+                    # Druhá deklarace téže položky by přepsala její druh a EXIF by se prohledal jako XMP (nebo naopak).
+                    raise GpsStripError("Opakovaná položka infe v HEIF")
+                declared.add(item_id)
                 if item_type == b"Exif":
                     kinds[item_id] = "exif"
                 elif item_type == b"mime":
@@ -1306,6 +1321,9 @@ def _heif_items(buf, meta_start: int, meta_end: int, ctx: _Context) -> dict:
                     if content_type.lower().startswith(b"application/rdf+xml"):
                         kinds[item_id] = "xmp"
         elif box_type == b"iloc":
+            if iloc is not None:
+                # Druhý box by přepsal první a extenty z prvního by se neprohledaly.
+                raise GpsStripError("Opakovaný box iloc v HEIF")
             iloc = (begin, finish)
         elif box_type == b"idat":
             idat = (begin, finish)

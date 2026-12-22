@@ -37,25 +37,26 @@ Funkce
    :param data: Bajty souboru.
    :return: Dvojice ``(šířka, výška)`` s největší šířkou a největší výškou, nebo ``None``.
 
-.. py:function:: _heif_size(data)
+.. py:function:: _heif_size(data, limit)
 
    Vrátí největší rozměr z boxů ``ispe`` (rozměry obrazových položek HEIF).
 
    :param data: Bajty souboru.
+   :param limit: Nejdelší povolená strana; při vyčerpání rozpočtu se přečtený rozměr vrátí, jen pokud ji překračuje.
    :return: Dvojice ``(šířka, výška)``, nebo ``None``, pokud hlavička žádný ``ispe`` nenese.
-   :raises GpsStripBudgetError: Pokud se vyčerpal rozpočet práce dřív, než se prokázalo překročení
-       ``PAS_MAX_IMAGE_SIDE_PX``.
+   :raises GpsStripBudgetError: Pokud se vyčerpal rozpočet práce dřív, než se prokázalo překročení ``limit``.
    :raises GpsStripError: Pokud je struktura boxů porušená; rozměry se v tom případě nevracejí a
        :func:`image_dimensions` tuto chybu převede na ``None``.
 
-.. py:function:: image_dimensions(data)
+.. py:function:: image_dimensions(data, limit)
 
    Zjistí rozměr obrázku JPEG, PNG, TIFF nebo HEIF z hlavičky, aniž by se obraz dekódoval.
 
    :param data: Obsah souboru (``bytes``, ``bytearray`` nebo ``memoryview``).
+   :param limit: Limit strany, proti kterému se u HEIF posuzuje nedočtená hlavička (viz :func:`exceeds_max_side`).
    :return: Dvojice ``(šířka, výška)`` v pixelech; ``None``, pokud formát není rozpoznán nebo hlavičku
        nelze přečíst (poškozený soubor, jiný typ souboru).
-   :raises GpsStripBudgetError: Pokud se u HEIF vyčerpal rozpočet práce, aniž by se rozměr dal určit.
+   :raises GpsStripBudgetError: Pokud se u HEIF vyčerpal rozpočet práce dřív, než se prokázalo překročení ``limit``.
 
 .. py:function:: exceeds_max_side(data, limit)
 
@@ -64,9 +65,7 @@ Funkce
    :param data: Obsah souboru.
    :param limit: Nejdelší povolená strana v pixelech.
    :return: ``True`` při prokázaném překročení a také tehdy, když hlavičku HEIF nelze v rozpočtu práce přečíst
-       (obrovský počet boxů); u jinak nerozpoznaného rozměru ``False``. U HEIF s vyčerpaným rozpočtem se už přečtený
-       rozměr porovnává jen s ``PAS_MAX_IMAGE_SIDE_PX``, ne s vlastním ``limit``: bez překročení tohoto limitu
-       se hlavička bere jako nedočtená a výsledek je ``True``.
+       (obrovský počet boxů) a už přečtený rozměr ``limit`` nepřekračuje; u jinak nerozpoznaného rozměru ``False``.
 
 .. py:function:: _jpeg_scan_count(data, limit)
 

@@ -17,6 +17,8 @@ from core.repository_connector import (
 )
 from core.views import NewFileUploadView
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import RequestFactory, SimpleTestCase
 from django.utils.translation import gettext as _
 from pas.models import SamostatnyNalez
@@ -202,3 +204,59 @@ class RestoreFromStoragePasPhotoTests(SimpleTestCase):
         pas, connector, _transaction, _processed = self._restore(mock.Mock())
         pas.assert_not_called()
         connector.save_binary_file.assert_called_once()
+
+
+class RestoreCommandOutcomeTests(SimpleTestCase):
+    """Příkazy obnovy ze storage nehlásí úspěch, pokud se některý soubor neobnovil (například odmítnutá fotografie PAS)."""
+
+    def test_single_file_command_fails_on_rejected_pas_photo(self):
+        """``save_single_file_from_storage`` převede odmítnutí fotografie na ``CommandError`` a úspěch nevypíše."""
+        out = io.StringIO()
+        with mock.patch(
+            "core.management.commands.save_single_file_from_storage.save_single_file_from_storage_impl",
+            side_effect=GpsDataRemovalError("x"),
+        ):
+            with self.assertRaises(CommandError):
+                call_command("save_single_file_from_storage", "5", "/storage", stdout=out)
+        self.assertNotIn(_("core.management.commands.save_single_file_from_storage.finished_success"), out.getvalue())
+
+    def _run_batch(self, failing_pks):
+        """Spustí dávkovou obnovu nad atrapami záznamů 1 až 3; obnova vybraných záznamů selže odmítnutím.
+
+        :param failing_pks: Primární klíče, u nichž obnova vyvolá ``PasImageTooLargeError``.
+        :return: Dvojice ``(výstup příkazu, atrapa obnovy jednoho souboru)``.
+        """
+        items = [mock.Mock(pk=pk) for pk in (1, 2, 3)]
+        queryset = mock.MagicMock()
+        queryset.count.return_value = len(items)
+        queryset.__iter__.return_value = iter(items)
+        manager = mock.Mock()
+        manager.filter.return_value.order_by.return_value = queryset
+
+        def restore(item, *_args):
+            if item.pk in failing_pks:
+                raise PasImageTooLargeError("x")
+
+        out = io.StringIO()
+        with (
+            mock.patch.object(Soubor, "objects", manager),
+            mock.patch(
+                "core.management.commands.save_files_from_storage.save_single_file_from_storage_impl",
+                side_effect=restore,
+            ) as impl,
+        ):
+            call_command("save_files_from_storage", "/storage", "--pks", "1", "2", "3", stdout=out)
+        return out.getvalue(), impl
+
+    def test_batch_command_continues_and_fails_with_rejected_pks(self):
+        """Dávka zpracuje i soubory za odmítnutým, ale skončí ``CommandError`` se seznamem neobnovených záznamů."""
+        with self.assertRaises(CommandError) as raised:
+            self._run_batch({2})
+        self.assertIn("2", str(raised.exception))
+        self.assertIn("(1/3)", str(raised.exception))
+
+    def test_batch_command_reports_success_when_all_files_are_restored(self):
+        """Bez chyby dávka zpracuje všechny soubory a skončí hlášením o úspěchu."""
+        output, impl = self._run_batch(set())
+        self.assertEqual(impl.call_count, 3)
+        self.assertIn(_("core.management.commands.save_files_from_storage.finished"), output)

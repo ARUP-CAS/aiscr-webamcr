@@ -80,7 +80,9 @@ class Command(BaseCommand):
 
         :param args: Poziční argumenty příkazu (nepoužívá se).
         :param options: Pojmenované argumenty (storage_path, pks, range, save_thumbs, disable_antivirus).
-        :raises CommandError: Pokud je zadán zároveň pks i range, nebo pokud není zadán ani jeden.
+        :raises CommandError: Pokud je zadán zároveň pks i range, pokud není zadán ani jeden, nebo pokud se některý
+            soubor nepodařilo obnovit (např. odmítnutá fotografie PAS); ostatní soubory se přesto zpracují a chybné
+            záznamy se vypíší.
         """
         storage_path = options["storage_path"]
         pks = options.get("pks")
@@ -116,6 +118,7 @@ class Command(BaseCommand):
 
         self.stdout.write(_("core.management.commands.save_files_from_storage.processing_total") + " " + str(total))
 
+        failed = []
         for index, item in enumerate(queryset, 1):
             try:
                 save_single_file_from_storage_impl(item, storage_path, save_thumbs, disable_antivirus)
@@ -128,6 +131,7 @@ class Command(BaseCommand):
                         + str(total)
                     )
             except Exception as e:
+                failed.append(item.pk)
                 logger.error(
                     "core.management.commands.save_files_from_storage.error",
                     extra={"pk": item.pk, "error": str(e)},
@@ -146,6 +150,14 @@ class Command(BaseCommand):
             "core.management.commands.save_files_from_storage.end",
             extra={"count": total, "file": storage_path},
         )
+        if failed:
+            # Neúplná obnova nesmí skončit hlášením o úspěchu a nulovým návratovým kódem.
+            raise CommandError(
+                _("core.management.commands.save_files_from_storage.error_prefix")
+                + " "
+                + ", ".join(str(pk) for pk in failed)
+                + f" ({len(failed)}/{total})"
+            )
         self.stdout.write(
             self.style.SUCCESS(_("core.management.commands.save_files_from_storage.finished") + " " + str(total))
         )

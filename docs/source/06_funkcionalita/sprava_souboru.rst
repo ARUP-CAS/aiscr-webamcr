@@ -74,8 +74,9 @@ Oba příkazy mají volitelné přepínače ``--save-thumbs`` (vygenerovat náhl
   Fotografie PAS (soubory samostatných nálezů) procházejí při obnově stejným zpracováním jako při nahrání: odstraní se
   z nich GPS a kontroluje se rozměr (viz :ref:`fotografie-pas-gps`). Fotografii, kterou nelze bezpečně zpracovat nebo
   která překračuje limit rozměru, příkaz neuloží a záznam zůstane beze změny. ``save_single_file_from_storage`` skončí
-  chybou, ``save_files_from_storage`` vypíše chybový řádek s číslem záznamu a pokračuje dalším souborem; důvod je
-  i ve varování ``pas_image_rejected`` v logu.
+  chybou, ``save_files_from_storage`` vypíše chybový řádek s číslem záznamu, pokračuje dalším souborem a na konci
+  skončí chybou se seznamem neobnovených záznamů (to platí pro jakoukoli chybu obnovy v dávce); důvod je i ve varování
+  ``pas_image_rejected`` v logu.
 
 
 .. _fotografie-pas-gps:
@@ -88,7 +89,9 @@ dat i při obnově ze skladiště před archivací zbavují GPS souřadnic. Úpr
 (``core.gps_strip``) a obraz se **nedekóduje ani nepřekóduje**:
 pixely, komprese, barevný profil, rozlišení i ostatní metadata zůstanou shodná s originálem a délka souboru se
 nemění. Odstraňuje se ukazatel na GPS IFD včetně jeho hodnot a XMP, které obsahuje GPS. Soubor bez GPS se archivuje
-beze změny.
+beze změny. Jedinou výjimkou je PNG s profilem ``Raw profile type exif`` / ``APP1`` v textovém chunku (výstup
+ImageMagick): profil je uložený jako hexadecimální text a nedá se upravit na místě, takže se při nálezu GPS neutralizuje
+celý včetně ostatních tagů v něm.
 
 Modul rozumí i kontejneru AVIF (stejná struktura boxů jako HEIF); PAS ho jako MIME typ nepřijímá, ale odstranění
 GPS (včetně příkazu ``remove_gps_data``) ho zpracuje.
@@ -128,13 +131,13 @@ v prohlížeči a hlásí chybu náhledu. U těchto formátů se chyba ignoruje 
 U ostatních formátů (JPEG, PNG...) chyba náhledu dál znamená poškozený obrázek, zobrazí se a nahrání se zruší.
 
 Nasazení: fail-closed odstranění GPS musí platit pro všechny procesy, které fotografie PAS zpracovávají (web i Celery
-workery pro import dat). Skript ``scripts/prod_deploy.sh -u`` aktualizuje jen image služeb ``web`` a ``proxy``.
+workery pro import dat). Skript ``scripts/prod_deploy.sh -u <tag>`` aktualizuje jen image služeb ``web`` a ``proxy``.
 Pouhý restart workerů nestačí, protože znovu použije původní image. Starý worker přitom nepracuje správně nejen při
 chybě: původní ``remove_gps_data`` vracelo originál, kdykoli EXIF chyběl, neobsahoval GPS nebo se soubor nepodařilo
 otevřít, a v ostatních případech upravovalo jen EXIF. Starý worker proto mohl archivovat fotografie s GPS jen v XMP
 a soubory, které nešlo otevřít (například HEIC/HEIF), beze změny a bez chyby; má také starý limit
-dekompresní bomby Pillow. Po ``-u`` je proto nutné aktualizovat image i služeb s workery
-(``docker service update --image <nový image> <služba workeru>``) nebo použít plné nasazení ``prod_deploy.sh -t``.
+dekompresní bomby Pillow. Po ``-u <tag>`` je proto nutné aktualizovat image i služeb s workery
+(``docker service update --image <nový image> <služba workeru>``) nebo použít plné nasazení ``prod_deploy.sh -t <tag>``.
 Totéž platí při návratu na předchozí verzi: ``prod_deploy.sh -u <starý tag>`` vrátí jen ``web`` a ``proxy``, takže
 ``celery_worker`` zůstane na nové verzi s fail-closed odstraněním GPS a import může dál odmítat soubory, zatímco webové
 rozhraní už je vrácené. Při návratu použijte ``prod_deploy.sh -t <starý tag>`` nebo aktualizujte image workerů ručně.
