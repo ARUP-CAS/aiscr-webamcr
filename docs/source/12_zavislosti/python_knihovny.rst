@@ -76,7 +76,7 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - MIT; MIT License
      - https://pyyaml.org/
    * - Pygments
-     - 2.21.0
+     - 2.21.1
      - BSD-2-Clause
      - https://pygments.org
    * - Sphinx
@@ -331,7 +331,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - BSD-3-Clause
      - https://www.django-rest-framework.org
    * - docutils
-     - 0.22.4
+     - 0.23.2
      - BSD License; GNU General Public License (GPL); Public Domain
      - https://docutils.sourceforge.io
    * - et_xmlfile
@@ -339,7 +339,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - MIT; MIT License
      - https://foss.heptapod.net/openpyxl/et_xmlfile
    * - filelock
-     - 4.6.1
+     - 4.7.0
      - MIT
      - https://github.com/tox-dev/filelock
    * - freezegun
@@ -451,7 +451,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - BSD-3-Clause
      - https://github.com/pypa/pip-tools/
    * - platformdirs
-     - 4.15.1
+     - 4.16.0
      - MIT
      - https://github.com/tox-dev/platformdirs
    * - polib
@@ -527,7 +527,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - BSD-3-Clause
      - https://github.com/dateutil/dateutil
    * - python-discovery
-     - 1.9.14
+     - 1.9.16
      - MIT
      - https://github.com/tox-dev/python-discovery
    * - python-logstash
@@ -555,7 +555,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - BSD License; BSD-3-Clause
      - https://github.com/RDFLib/rdflib
    * - redis
-     - 8.2.0
+     - 8.2.1
      - MIT
      - https://github.com/redis/redis-py
    * - reportlab
@@ -603,11 +603,11 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - Apache 2.0; Apache Software License
      - http://www.grantjenks.com/docs/sortedcontainers/
    * - soupsieve
-     - 4.1.5
+     - 4.1.6
      - MIT
      - https://github.com/facelessuser/soupsieve
    * - sphinx_rtd_theme
-     - 3.1.0
+     - 3.1.1
      - MIT; MIT License
      - https://sphinx-rtd-theme.readthedocs.io/
    * - sphinxcontrib-applehelp
@@ -659,7 +659,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - MIT
      - https://github.com/astanin/python-tabulate
    * - texttable
-     - 1.7.5
+     - 1.7.6
      - MIT
      - https://github.com/foutaise/texttable/
    * - tornado
@@ -699,7 +699,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - BSD; BSD License
      - https://github.com/celery/vine
    * - virtualenv
-     - 21.18.1
+     - 21.19.0
      - MIT
      - https://github.com/pypa/virtualenv
    * - wcwidth
