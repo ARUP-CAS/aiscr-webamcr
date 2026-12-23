@@ -1080,7 +1080,9 @@ def presunout_projekt_radek(request, ident_cely):
     if not check_presun_permission(request.user, nalez):
         raise PermissionDenied()
     projekt_id = request.GET.get("id", "")
-    if not projekt_id.isdigit():
+    # isdigit() samo propouští i jiné než ASCII číslice (např. "²"), na kterých int() padá; délka chrání před
+    # limitem int() pro extrémně dlouhé řetězce a před přetečením primárního klíče
+    if not (projekt_id.isascii() and projekt_id.isdigit() and len(projekt_id) <= 18):
         raise Http404
     nabidka = PresunNalezForm(user=request.user, nalez=nalez).fields["projekt"].queryset
     projekt = get_object_or_404(nabidka, pk=int(projekt_id))

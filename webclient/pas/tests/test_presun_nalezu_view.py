@@ -144,7 +144,7 @@ class PresunoutProjektRadekTest(SimpleTestCase):
 
     def test_neplatne_id_vraci_404(self):
         """Chybějící nebo nečíselné ``id`` je 404 a do databáze se nesahá."""
-        for value in ("", "abc", "-1"):
+        for value in ("", "abc", "-1", "\u00b2", "\u0663", "1" * 5000):
             with self.subTest(value=value):
                 request = RequestFactory().get("/x", {"id": value})
                 request.user = self.request.user
