@@ -356,6 +356,14 @@ class MultiScanJpegAndMemoryTests(SimpleTestCase):
             with self.assertRaises(Image.DecompressionBombError):
                 open_for_thumbnail(io.BytesIO(data))
 
+    def test_multi_scan_jpeg_after_leading_eoi_is_rejected(self):
+        """EOI před prvním skenem Pillow přeskočí, proto se víceskenový JPEG za ním počítá stejně jako bez něj."""
+        data = b"\xff\xd8\xff\xd9" + multi_scan_baseline_jpeg_with_declared_size(12000, 12000)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            with self.assertRaises(Image.DecompressionBombError):
+                open_for_thumbnail(io.BytesIO(data))
+
     def test_single_scan_baseline_jpeg_of_same_size_opens(self):
         """Jednoskenový baseline JPEG stejné velikosti se otevře."""
         with warnings.catch_warnings():

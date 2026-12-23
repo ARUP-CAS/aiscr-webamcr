@@ -1686,10 +1686,14 @@ class ReviewRound7Tests(SimpleTestCase):
             with self.assertRaises(GpsStripError):
                 remove_gps_lossless(data)
 
-    def test_jpeg_size_stops_at_eoi(self):
-        """Čtečka rozměru JPEG nehledá rámec za EOI: falešný SOF za koncem obrazu se nepoužije."""
+    def test_jpeg_size_treats_eoi_before_frame_like_pillow(self):
+        """EOI je značka bez délky: nečte se jako segment a rámec za ním se najde stejně jako v Pillow.
+
+        Bajty ``00 02`` za EOI by při čtení EOI jako segmentu s délkou posunuly čtení jinam; Pillow EOI před prvním
+        rámcem přeskočí, a kdyby ho čtečka rozměru brala jako konec, obešel by takový soubor limit strany.
+        """
         fake = b"\xff\xd8\xff\xd9\x00\x02\xff\xc0\x00\x0b\x08\x00\x10\x00\x10\x01\x01\x11\x00"
-        self.assertIsNone(image_dimensions(fake))
+        self.assertEqual(image_dimensions(fake), Image.open(io.BytesIO(fake)).size)
 
     def test_jpeg_scan_count_is_budgeted(self):
         """Počítání skenů JPEG má strop kroků; při jeho překročení se bere konzervativně jako více skenů."""
@@ -2131,3 +2135,45 @@ class ReviewRound12Tests(SimpleTestCase):
         data = tiff_blob([ifd0], extra=array + frame_a + frame_b)
         self.assertEqual(image_dimensions(data), (25000, 100))
         self.assertTrue(exceeds_max_side(data))
+
+
+def tiff_with_shifted_subifd_arrays(ifds, length):
+    """Složí TIFF, jehož IFD odkazují na pole SubIFD posunutá vždy o 4 B (různá pole, překrývající se hodnoty).
+
+    :param ifds: Počet IFD v řetězu.
+    :param length: Počet offsetů v každém poli.
+    :return: Bajty TIFF.
+    """
+    values = [0xFFFFFF00 - index for index in range(length + ifds)]
+    region = struct.pack("<%dI" % len(values), *values)
+    first = 8 + len(region)
+    body = b""
+    for index in range(ifds):
+        link = first + (index + 1) * 18 if index + 1 < ifds else 0
+        body += ifd_bytes([(TAG_SUB_IFDS, 4, length, 8 + 4 * index)], link=link)
+    return b"II*\x00" + struct.pack("<I", first) + region + body
+
+
+class ReviewRound13Tests(SimpleTestCase):
+    """Regrese připomínek k F35 a F31: posunutá pole SubIFD a EOI před prvním rámcem JPEG."""
+
+    def test_shifted_subifd_arrays_are_read_with_one_unpack_per_array(self):
+        """Pole posunutá o 4 B obejdou deduplikaci polí; každá hodnota se přesto posoudí jen jednou.
+
+        Rozbalení pole po jednom offsetu by stálo jedno ``struct.unpack`` na offset (téměř milion volání).
+        """
+        data = tiff_with_shifted_subifd_arrays(999, 1000)
+        original = struct.unpack
+        with mock.patch("core.image_dimensions.struct.unpack", side_effect=original) as unpack:
+            self.assertIsNone(image_dimensions(data))
+        self.assertLess(unpack.call_count, 20000)
+
+    def test_eoi_before_first_frame_does_not_hide_jpeg_size(self):
+        """EOI před prvním rámcem Pillow přeskočí a čte dál; čtečka rozměru proto také, jinak by obešla limit strany."""
+        data = bytearray(plain_jpeg((64, 64)))
+        sof = data.index(b"\xff\xc0")
+        data[sof + 5 : sof + 9] = struct.pack(">HH", 8, 21000)
+        leading_eoi = b"\xff\xd8\xff\xd9" + bytes(data)
+        self.assertEqual(image_dimensions(leading_eoi), (21000, 8))
+        self.assertTrue(exceeds_max_side(leading_eoi))
+        self.assertEqual(Image.open(io.BytesIO(leading_eoi)).size, (21000, 8))

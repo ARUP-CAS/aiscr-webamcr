@@ -69,8 +69,10 @@ def _jpeg_size(data):
                 return None
             height, width = struct.unpack(">HH", bytes(data[pos + 5 : pos + 9]))
             return width, height
-        elif marker in (0xD9, 0xDA):
-            return None  # konec obrazu nebo začátek dat: za nimi už rámec nehledáme
+        elif marker == 0xD9:
+            pos += 2  # EOI před prvním rámcem Pillow přeskočí a čte dál, proto i tady
+        elif marker == 0xDA:
+            return None  # začátek dat bez rámce: za ním už rámec nehledáme
         elif marker == 0x00:
             pos += 2  # vyplněný bajt mimo entropická data není segment s délkou
         else:
@@ -96,25 +98,27 @@ def _tiff_size(data):
     :return: Dvojice ``(šířka, výška)`` s největší šířkou a největší výškou, nebo ``None``.
     """
     e = "<" if bytes(data[:2]) == b"II" else ">"
-    # Fronta nese offsety IFD a pole SubIFD jako dvojice ``(pozice pole, počet zbývajících offsetů)``; pole se čte
-    # postupně, takže se nerozbalí do milionu čísel najednou, a totéž pole se nezařadí dvakrát.
-    queue = [struct.unpack(e + "I", bytes(data[4:8]))[0]]
+    size = len(data)
+    # Každá hodnota offsetu se posoudí jen jednou (``known``): do fronty jdou jen nové platné offsety a už viděné
+    # nebo neplatné hodnoty se z dalších polí SubIFD odfiltrují množinovou operací bez smyčky v Pythonu. Fronta ani
+    # ``known`` tak nikdy nemají víc prvků, než kolik různých hodnot soubor nese, a stejné pole se čte jen jednou.
+    queue = []
+    known = set()
+    arrays = set()
+
+    def enqueue(offsets):
+        fresh = set(offsets)
+        fresh.difference_update(known)
+        known.update(fresh)
+        queue.extend(candidate for candidate in fresh if candidate and candidate + 2 <= size)
+
+    enqueue(struct.unpack(e + "I", bytes(data[4:8])))
     width = height = 0
     total_entries = 0
-    seen = set()
-    arrays = set()
-    while queue and len(seen) < MAX_IFDS:
-        item = queue.pop()
-        if isinstance(item, tuple):
-            pointer, remaining = item
-            if remaining > 1:
-                queue.append((pointer + 4, remaining - 1))
-            offset = struct.unpack(e + "I", bytes(data[pointer : pointer + 4]))[0]
-        else:
-            offset = item
-        if not offset or offset in seen or offset + 2 > len(data):
-            continue
-        seen.add(offset)
+    visited = 0
+    while queue and visited < MAX_IFDS:
+        offset = queue.pop()
+        visited += 1
         count = struct.unpack(e + "H", bytes(data[offset : offset + 2]))[0]
         total_entries += count
         if total_entries > _MAX_TIFF_TOTAL_ENTRIES:
@@ -130,12 +134,13 @@ def _tiff_size(data):
                 if total_entries > _MAX_TIFF_TOTAL_ENTRIES:
                     return None
                 if n == 1:
-                    queue.append(struct.unpack(e + "I", bytes(data[entry + 8 : entry + 12]))[0])
+                    enqueue(struct.unpack(e + "I", bytes(data[entry + 8 : entry + 12])))
                 else:
                     pointer = struct.unpack(e + "I", bytes(data[entry + 8 : entry + 12]))[0]
-                    if pointer + 4 * n <= len(data) and (pointer, n) not in arrays:
+                    if pointer + 4 * n <= size and (pointer, n) not in arrays:
+                        # Celé pole jedním voláním; do fronty se dostanou jen nové platné offsety.
                         arrays.add((pointer, n))
-                        queue.append((pointer, n))
+                        enqueue(struct.unpack(e + "%dI" % n, bytes(data[pointer : pointer + 4 * n])))
                 continue
             if tag not in (256, 257) or n != 1 or type_id not in (3, 4):
                 continue
@@ -147,8 +152,8 @@ def _tiff_size(data):
                 width = max(width, value)
             else:
                 height = max(height, value)
-        if entries_end + 4 <= len(data):
-            queue.append(struct.unpack(e + "I", bytes(data[entries_end : entries_end + 4]))[0])
+        if entries_end + 4 <= size:
+            enqueue(struct.unpack(e + "I", bytes(data[entries_end : entries_end + 4])))
     return (width, height) if width and height else None
 
 
@@ -249,6 +254,9 @@ def _jpeg_scan_count(data, limit=2):
             break
         code = data[marker.start() + 1]
         if code == 0xD9:
+            if scans == 0:
+                pos = marker.end()  # EOI před prvním skenem Pillow přeskočí (viz ``_jpeg_size``)
+                continue
             break
         if code in (0x01, 0xD8):
             pos = marker.end()
