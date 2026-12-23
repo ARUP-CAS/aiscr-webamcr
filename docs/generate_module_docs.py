@@ -2625,11 +2625,16 @@ def _is_git_ignored(path: Path) -> bool:
     return result.returncode == 0
 
 
+# Dockerfile, jejichž základní image patří do přehledu image. Služby redis a fcrepo mají v compose
+# jen ``build:``, takže verzi určuje výhradně ``FROM``.
+DOCKER_IMAGE_DOCKERFILES = ("Dockerfile-DB", "redis/Dockerfile", "fedora/Dockerfile")
+
+
 class DockerImageScanner:
     """Prohledává soubory projektu a sbírá tagy Docker image.
 
     Prochází všechny soubory ``docker-compose*.yml`` v kořenovém adresáři projektu
-    a soubor ``Dockerfile-DB``. Výsledkem je slovník mapující základní název image
+    a soubory :data:`DOCKER_IMAGE_DOCKERFILES`. Výsledkem je slovník mapující základní název image
     (bez tagu) na jeho plný tag.
 
     :param project_root: Kořenový adresář projektu.
@@ -2646,9 +2651,9 @@ class DockerImageScanner:
         self.skipped_files: List[str] = []
 
     def collect_versions(self) -> Dict[str, str]:
-        """Shromáždí verze image ze souborů docker-compose a Dockerfile-DB.
+        """Shromáždí verze image ze souborů docker-compose a z vybraných Dockerfile.
 
-        Prochází nejprve compose soubory, poté ``Dockerfile-DB``. Pro každý
+        Prochází nejprve compose soubory, poté :data:`DOCKER_IMAGE_DOCKERFILES`. Pro každý
         základní název image je uložen první nalezený plný tag (produkční soubory
         mají přednost díky pořadí vrácenému metodou :meth:`_ordered_compose_files`).
 
@@ -2735,24 +2740,24 @@ class DockerImageScanner:
         return images
 
     def _dockerfile_images(self) -> List[str]:
-        """Extrahuje image z direktiv FROM v souboru Dockerfile-DB.
+        """Extrahuje image z direktiv FROM v souborech :data:`DOCKER_IMAGE_DOCKERFILES`.
 
-        Pokud soubor ``Dockerfile-DB`` neexistuje, vrátí prázdný seznam.
+        Neexistující soubory přeskočí.
 
         :return: Seznam plných tagů image z direktiv FROM.
         :rtype: List[str]
         """
-        dockerfile_db = self.project_root / "Dockerfile-DB"
-        if not dockerfile_db.exists():
-            return []
-
         from_re = re.compile(r"^FROM\s+(\S+)")
         images: List[str] = []
 
-        for line in dockerfile_db.read_text(encoding="utf-8").splitlines():
-            m = from_re.match(line)
-            if m:
-                images.append(m.group(1).strip())
+        for name in DOCKER_IMAGE_DOCKERFILES:
+            dockerfile = self.project_root / name
+            if not dockerfile.exists():
+                continue
+            for line in dockerfile.read_text(encoding="utf-8").splitlines():
+                m = from_re.match(line)
+                if m:
+                    images.append(m.group(1).strip())
 
         return images
 
@@ -2796,8 +2801,8 @@ class DockerImageScanner:
 
 
 def _parse_compose_versions(project_root: Path) -> Dict[str, str]:
-    """Parsuje všechny soubory docker-compose*.yml a Dockerfile-DB v project_root
-    a hledá direktivy image:. Vrátí slovník mapující základní název image na plný tag.
+    """Parsuje všechny soubory docker-compose*.yml a DOCKER_IMAGE_DOCKERFILES v project_root
+    a hledá direktivy image: a FROM. Vrátí slovník mapující základní název image na plný tag.
 
     Priorita: docker-compose.yml / docker-compose-proxy.yml (produkce) jako první,
     poté ostatní soubory.
@@ -2818,7 +2823,7 @@ def _check_missing_meta_images(
     versions: Dict[str, str],
     images_meta: List[Dict[str, str]],
 ) -> List[str]:
-    """Vrátí seznam základních názvů image nalezených v docker-compose / Dockerfile-DB,
+    """Vrátí seznam základních názvů image nalezených v docker-compose a DOCKER_IMAGE_DOCKERFILES,
     které nejsou pokryty žádným záznamem v docker_images_meta.yaml.
 
     Proměnné reference na image (``${...}``) v compose souborech jsou již filtrovány
@@ -2956,7 +2961,7 @@ def generate_docker_images_rst() -> bool:
     banner_lines = [
         "..",
         "   Tento soubor je automaticky generován. Neupravujte ručně.",
-        "   Změny tagů: ``docker-compose*.yml``, ``Dockerfile-DB``; popis a licence:",
+        "   Změny tagů: ``docker-compose*.yml``, ``Dockerfile-DB``, ``redis/Dockerfile``, ``fedora/Dockerfile``; popis a licence:",
         "   ``docs/docker_images_meta.yaml``. Obnovení: ``python docs/generate_module_docs.py``",
         "   nebo ``python docs/licenses/convert_to_rst.py``.",
         "",

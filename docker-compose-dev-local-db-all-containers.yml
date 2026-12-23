@@ -92,7 +92,6 @@ services:
 
   redis:
     build: ./redis
-    image: redis:8.12.0
     ports:
       - "6379:6379"
     secrets:
@@ -240,7 +239,6 @@ services:
       - elasticsearch
 
   fcrepo:
-    image: fcrepo/fcrepo:7.1.0-tomcat10
     build:
       context: .
       dockerfile: ./fedora/Dockerfile

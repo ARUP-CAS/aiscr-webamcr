@@ -12,6 +12,7 @@ Kontrola a úprava shody pinů (tag/digest) u stejného container image v Docker
 
 - V jednom souboru: stejný image repozitář nesmí mít různé tagy/digesty (FROM nebo image:).
 - docker-compose.yml je zdroj pravdy pro literály; spotřebitelské compose soubory se při --fix srovnají na prod.
+- Služba s ``build:`` ve spotřebitelském compose nesmí mít v ``image:`` jméno základního image z ``FROM``.
 
 Výstup pro CI: řádky na stderr s prefixem ``[image-ref-parity]``.
 
@@ -135,32 +136,33 @@ Funkce
    :param data: Parsovaný ``docker-compose.yml`` (nebo ekvivalent).
    :return: Slovník pro cross-file srovnání se spotřebitelskými compose.
 
-.. py:function:: extract_dockerfile_repo_map(root)
+.. py:function:: extract_dockerfile_base_repos(root)
 
-   Vytvoří mapu ``repo_key`` -> display reference ze zdrojových lokálních Dockerfile.
-
-   Používá se pro případy, kdy konkrétní compose repo nemá být porovnáváno proti
-   produkčnímu compose literálu, ale proti základnímu ``FROM`` v lokálním Dockerfile.
+   Shromáždí repozitáře základních image ze všech lokálních Dockerfile.
 
    :param root: Kořen repozitáře.
-   :return: Mapa ``repo_key`` -> referenční image string.
+   :return: Množina ``repo_key`` z ``FROM`` v souborech ``DOCKERFILE_PATHS``.
 
-.. py:function:: apply_compose_cross_fix(consumer_data, consumer_path, prod_map, dockerfile_source_map, fix, verbose)
+.. py:function:: apply_compose_cross_fix(consumer_data, consumer_path, prod_map, dockerfile_base_repos, fix, verbose)
 
    Porovná literální image ve spotřebitelském compose s mapou z produkce a případně je srovná.
 
    Repozitáře bez produkčního literálu jsou povolené jen tehdy, když jsou
    explicitně uvedené v ``COMPOSE_CROSS_FILE_WHITELIST`` pro daný consumer
-   compose, nebo když mají explicitní zdroj pravdy v ``COMPOSE_DOCKERFILE_SOURCES``.
-   Ostatní případy jsou chyba i bez ``--verbose``.
+   compose. Ostatní případy jsou chyba i bez ``--verbose``.
+
+   Chybou je i služba s ``build:``, jejíž ``image:`` nese jméno základního image
+   z lokálního Dockerfile. Compose pak pod tímto jménem stáhne oficiální image
+   místo sestavení, nebo další build použije předchozí výsledek jako základ.
+   Režim ``--fix`` tuto chybu neopravuje.
 
    :param consumer_data: Parsovaný compose spotřebitele (mění se in-place při ``fix=True``).
    :param consumer_path: Cesta k souboru spotřebitele (logy a chyby).
    :param prod_map: Výstup :func:`extract_prod_literal_map` z ``docker-compose.yml``.
-   :param dockerfile_source_map: Mapa ``repo_key`` -> referenční image z lokálního Dockerfile.
+   :param dockerfile_base_repos: Výstup :func:`extract_dockerfile_base_repos`.
    :param fix: Pokud True, přepíše ``image`` na hodnotu z prod při nesouladu pinu.
    :param verbose: Zapíná podrobné SKIP logy u neliterálních image (přes ``log_msg``).
-   :return: ``(seznam_chyb při fix=False, byl_proveden_zápis)``.
+   :return: ``(seznam_chyb, byl_proveden_zápis)``.
 
 .. py:function:: process_dockerfiles(root, fix, verbose)
 
