@@ -45,19 +45,34 @@
       const signal = controller.signal;
 
       // Změny dočasných hodnot exportu jdou přes POST s CSRF tokenem; keepalive dokončí požadavek i při reloadu stránky.
+      // Odpověď mimo 2xx (např. 403 z CSRF) se vyhodí jako chyba, aby ji zalogoval .catch volajícího.
       const postTempValue = (url, redis_variable_name) => fetch(url, {
           method: "POST",
           headers: {"X-CSRFToken": "{{ csrf_token }}"},
           body: new URLSearchParams({temp_name: redis_variable_name}),
           keepalive: true,
+      }).then(response => {
+          if (!response.ok) {
+              throw new Error(`Temp value request failed: ${response.status}`);
+          }
+          return response;
       });
 
+      // Posluchače a dotazování jednoho exportu; další export na stejné stránce je zruší,
+      // aby se obsluhy událostí a tlačítka Zrušit při opakovaném exportu nehromadily.
+      let exportListeners = null;
+
       const manageExportDownload = (downloadUrl, redis_variable_name) => {
-          
+          if (exportListeners) {
+              exportListeners.abort();
+          }
+          exportListeners = new AbortController();
+          const listenerOptions = {signal: exportListeners.signal};
+
           document.addEventListener('downloadStart', () => {
               const parMessage = document.getElementById('export-progress-model-file-message');
               parMessage.style.display = null;
-          });
+          }, listenerOptions);
 
           document.addEventListener('downloadComplete', () => {
               updateProgressBar(100,"");
@@ -67,8 +82,8 @@
               setTimeout(() => {
                   $('#export-progress-modal').modal('hide')
               }, 500);
-          });
-          
+          }, listenerOptions);
+
           const downloadStartEvent = new Event('downloadStart');
           document.dispatchEvent(downloadStartEvent);
           
@@ -99,9 +114,10 @@
                   .catch(error => console.error('Error in reset function:', error));
           }
 
-          const intervalId = setInterval(() => {              
-                checkDownloadStatus();           
+          const intervalId = setInterval(() => {
+                checkDownloadStatus();
           }, 1000);
+          listenerOptions.signal.addEventListener('abort', () => clearInterval(intervalId));
 
           fetch(downloadUrl, {signal})
               .then(response => {
@@ -132,7 +148,7 @@
               updateRedisDownloadAbort()
               controller.abort("AbortedByUser")
               location.reload()
-          })
+          }, listenerOptions)
       };
 
 

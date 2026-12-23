@@ -210,6 +210,21 @@ class ExportTemplatesTest(SimpleTestCase):
             with self.subTest(url_name=url_name):
                 self.assertIn(f"postTempValue(\"{{% url 'core:{url_name}' %}}\", redis_variable_name)", zdroj)
 
+    def test_export_modal_hlasi_neuspesnou_odpoved(self):
+        """``postTempValue`` vyhodí chybu u odpovědi mimo 2xx (např. CSRF 403), aby ji zalogoval ``.catch``."""
+        zdroj = self._zdroj("core", "templates", "core", "export_modal.html")
+        self.assertIn("if (!response.ok) {\n              throw new Error(`Temp value request failed:", zdroj)
+
+    def test_export_modal_nehromadi_posluchace(self):
+        """Každý export ruší posluchače a dotazování předchozího, takže se obsluhy při dalším exportu nehromadí."""
+        zdroj = self._zdroj("core", "templates", "core", "export_modal.html")
+        funkce = zdroj[zdroj.index("const manageExportDownload") :]
+        self.assertIn("exportListeners.abort();", funkce)
+        # Oba posluchače na ``document`` i obsluha tlačítka Zrušit se registrují s ``signal`` aktuálního exportu.
+        self.assertEqual(funkce.count("addEventListener("), funkce.count("}, listenerOptions)") + 1)
+        self.assertEqual(funkce.count("}, listenerOptions)"), 3)
+        self.assertIn("listenerOptions.signal.addEventListener('abort', () => clearInterval(intervalId));", funkce)
+
     def test_search_list_klic_odpovida_serveru(self):
         """Klient escapuje e-mail pro JavaScript a nahrazuje všechny ``@``, stejně jako server."""
         zdroj = self._zdroj("templates", "search_list.html")
