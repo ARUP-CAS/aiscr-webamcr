@@ -101,7 +101,9 @@ behaviour.
 `settings/base.py` reads `APP_VERSION` from the `VERSION` environment variable,
 stripped, defaulting to an empty string. It does not go through `get_secret`:
 the image sets the value (`ENV VERSION`), it is not a secret, and the secrets
-JSON does not carry it.
+JSON does not carry it. `scripts/entrypoint.sh` starts uWSGI through `sudo`,
+whose default `env_reset` drops the variable, so the script passes it on with
+`--preserve-env=VERSION`; no other variable is passed.
 
 A context processor in `core/context_processors.py`, registered in `TEMPLATES`,
 exposes the version text and an optional link. A pure function decides the
@@ -141,6 +143,24 @@ change.
 `footer.html` keeps the existing `templates.baseLogedIn.footer.*` keys. Because
 an empty version omits the entry instead of rendering a placeholder, no new key
 is needed and both catalogues stay unchanged.
+
+### D7 — Public pages keep the footer at the bottom of the window
+
+The rules that hold the logged-in footer at the bottom of a short page are in
+`_app-sidebar.scss`, which `base.html` does not load for anonymous visitors.
+The public layouts (`app-accounts`, `app-oznameni`) in `_app-layout.scss`
+therefore share their own: the page wrapper is a column at least as high as the
+window, and the content fills the free space. The height is `100dvh`, with
+`100vh` for browsers without it, because on phones `100vh` includes the area
+under the address bar and the footer would end below the visible window. This
+replaces the
+`calc(100vh - 7rem)` minimum height of the registration, activation and
+password-reset content, which left no room for the footer in the window. On the
+login page the background area fills the free space too.
+
+Alternative: move the `_app-sidebar.scss` rules to a stylesheet every page
+loads. Rejected: they also make `#app-wrapper` the scrolling element, which
+would change scrolling on the login page.
 
 ## Risks / Trade-offs
 

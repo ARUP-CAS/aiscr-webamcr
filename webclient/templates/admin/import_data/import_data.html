@@ -131,6 +131,9 @@
       <hr style="margin: 2rem 0;">
       <p><strong>{% trans "core.templates.admin.import_data.import_directory_not_configured" %}</strong></p>
       {% endif %}
+    {% elif db_copy_running %}
+      {# Zámek importu drží úloha kopie DB; import nezačne, dokud neskončí. #}
+      <p>{% trans "core.templates.admin.import_data.db_copy_is_running" %}</p>
     {% elif import_data_running %}
       <p>{% trans "core.templates.admin.import_data.import_is_running" %}</p>
       {% if url_reset %}
