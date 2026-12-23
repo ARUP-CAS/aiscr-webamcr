@@ -1,5 +1,6 @@
 import logging
 from itertools import groupby
+from operator import itemgetter
 
 from core.widgets import AutocompleteListSelect2
 from crispy_forms.helper import FormHelper
@@ -140,10 +141,11 @@ def create_pes_form(not_readonly=True, model_typ=None):
                     ),
                 )
             elif model_typ == OKRES_CONTENT_TYPE:
-                okresy = RuianOkres.objects.select_related("kraj").order_by("kraj__nazev", "nazev")
+                # Jen sloupce pro volby: celé modely by načetly i hranice okresů a krajů (stovky ms na formulář).
+                okresy = RuianOkres.objects.order_by("kraj__nazev", "nazev").values_list("pk", "nazev", "kraj__nazev")
                 choices = [
-                    (kraj_nazev, tuple((okres.pk, okres.nazev) for okres in skupina))
-                    for kraj_nazev, skupina in groupby(okresy, key=lambda okres: okres.kraj.nazev)
+                    (kraj_nazev, tuple((pk, nazev) for pk, nazev, _kraj_nazev in skupina))
+                    for kraj_nazev, skupina in groupby(okresy, key=itemgetter(2))
                 ]
                 if self.instance.pk is None:
                     choices = [("", "")] + choices
