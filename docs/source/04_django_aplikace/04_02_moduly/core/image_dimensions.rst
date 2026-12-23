@@ -42,10 +42,11 @@ Funkce
    Vrátí největší rozměr z boxů ``ispe`` (rozměry obrazových položek HEIF).
 
    :param data: Bajty souboru.
-   :param limit: Nejdelší povolená strana; při vyčerpání rozpočtu se přečtený rozměr vrátí, jen pokud ji překračuje.
-   :return: Dvojice ``(šířka, výška)``, nebo ``None``, pokud hlavička žádný ``ispe`` nenese.
+   :param limit: Nejdelší povolená strana; při chybě rozboru se přečtený rozměr vrátí, jen pokud ji překračuje.
+   :return: Dvojice ``(šířka, výška)`` (jedna strana smí být nulová, rozhoduje delší), nebo ``None``, pokud hlavička
+       žádný nenulový ``ispe`` nenese.
    :raises GpsStripBudgetError: Pokud se vyčerpal rozpočet práce dřív, než se prokázalo překročení ``limit``.
-   :raises GpsStripError: Pokud je struktura boxů porušená; rozměry se v tom případě nevracejí a
+   :raises GpsStripError: Pokud je struktura boxů porušená a dosud přečtený rozměr ``limit`` nepřekračuje;
        :func:`image_dimensions` tuto chybu převede na ``None``.
 
 .. py:function:: image_dimensions(data, limit)
@@ -102,3 +103,17 @@ Funkce
    :param image: Binární obsah obrázku (``BytesIO``).
    :return: Otevřený, dosud nedekódovaný obrázek.
    :raises Image.DecompressionBombError: Pokud obrázek překročí příslušný limit pixelů.
+
+.. py:function:: draft_for_thumbnail(opened, edge)
+
+   Zmenší JPEG při dekódování stejně jako ``Image.thumbnail`` a ověří, kolik pixelů se po zmenšení opravdu načte.
+
+   ``Image.thumbnail`` volá ``draft`` s dvojnásobkem cílové hrany (výchozí ``reducing_gap=2.0``) a Pillow volí
+   měřítko podle kratší strany. U obrazu s extrémním poměrem stran (např. 65535 × 3199) tak měřítko zůstane 1
+   a dekódoval by se celý obraz. Po zmenšení proto platí stejný strop ``MAX_THUMBNAIL_PIXELS`` jako u ostatních
+   formátů. Následné ``Image.thumbnail`` už ``draft`` znovu nemění. Jiné formáty než JPEG se nemění.
+
+   :param opened: Obrázek z :func:`open_for_thumbnail` (dosud nedekódovaný).
+   :param edge: Nejdelší hrana náhledu v pixelech (stejná, jakou dostane ``Image.thumbnail``).
+   :return: Týž obrázek, u JPEG nastavený na dekódování ve zmenšeném měřítku.
+   :raises Image.DecompressionBombError: Pokud by se ani po zmenšení nevešel pod ``MAX_THUMBNAIL_PIXELS``.

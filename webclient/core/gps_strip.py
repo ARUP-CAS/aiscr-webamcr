@@ -137,10 +137,8 @@ _PNG_TEXT_CHUNKS = (b"tEXt", b"zTXt", b"iTXt")
 _PNG_KEY_PROBE = 80
 #: Počet bajtů, jejichž prohledání se započítá jako jedna jednotka práce (``bytes.find`` přes zbytek souboru).
 _SCAN_BYTES_PER_UNIT = 16384
-#: Nejkratší rozsah, jehož pozice signatur se ukládají do mezipaměti; kratší rozsah se prohledá znovu levněji, než by
-#: stálo držet záznam pro každou z mnoha drobných miniatur.
-_SIGNATURE_CACHE_MIN_SPAN = 64 * 1024
-#: Nejvyšší počet záznamů mezipaměti signatur za průchod (pojistka; dlouhých rozsahů s různým koncem je v souboru málo).
+#: Nejvyšší počet záznamů mezipaměti signatur za průchod; při překročení se vyřadí nejstarší. Dotazy jednoho rozsahu
+#: (kandidáti za koncem téhož JPEG nebo miniatury) přicházejí po sobě, takže živý záznam se nevyřadí.
 _SIGNATURE_CACHE_MAX_ENTRIES = 256
 #: Velikost okna, v němž se prohledává XMP; delší rozsah (např. zbytek za koncem PNG) se nekopíruje celý.
 _XMP_SCAN_WINDOW = 4 * 1024 * 1024
@@ -906,9 +904,9 @@ def _last_signature_positions(buf, start: int, end: int, ctx: _Context) -> dict:
     Signatura leží v ``[začátek, konec)`` právě tehdy, když její poslední výskyt v ``[nejnižší začátek, konec)``
     začíná na nebo za ``začátek``. Opakované dotazy na kratší zbytek (odmítnutí kandidáti na další JPEG) proto nestojí
     další průchod celým zbytkem souboru. Průchod se započítává do rozpočtu práce (jednotka na
-    ``_SCAN_BYTES_PER_UNIT`` bajtů a signaturu) a při dotazu s nižším začátkem než dosud se provede znovu. Ukládají se
-    jen rozsahy dlouhé aspoň ``_SIGNATURE_CACHE_MIN_SPAN`` a nejvýše ``_SIGNATURE_CACHE_MAX_ENTRIES`` záznamů, takže
-    mnoho drobných miniatur paměť nezvětší.
+    ``_SCAN_BYTES_PER_UNIT`` bajtů a signaturu) a při dotazu s nižším začátkem než dosud se provede znovu. Mezipaměť
+    drží nejvýše ``_SIGNATURE_CACHE_MAX_ENTRIES`` záznamů a při překročení vyřadí nejstarší, takže mnoho drobných
+    miniatur paměť nezvětší a rozsah libovolné délky se přesto prochází jen jednou.
 
     :param buf: Bajty souboru.
     :param start: Začátek rozsahu dotazu.
@@ -922,10 +920,10 @@ def _last_signature_positions(buf, start: int, end: int, ctx: _Context) -> dict:
     if cached is not None and cached[0] <= start:
         return cached[1]
     positions = {}
-    if end - start >= _SIGNATURE_CACHE_MIN_SPAN and (
-        end in ctx.signature_cache or len(ctx.signature_cache) < _SIGNATURE_CACHE_MAX_ENTRIES
-    ):
-        ctx.signature_cache[end] = (start, positions)
+    cache = ctx.signature_cache
+    if end not in cache and len(cache) >= _SIGNATURE_CACHE_MAX_ENTRIES:
+        del cache[next(iter(cache))]  # slovník drží pořadí vložení: vyřadí se nejstarší záznam
+    cache[end] = (start, positions)
     pass_cost = 1 + (end - start) // _SCAN_BYTES_PER_UNIT
     for signature in (_JPEG_EXIF_PREFIX, _TRAILING_XMP_EXTENSION_SIGNATURE, _TRAILING_XMP_SIGNATURE):
         ctx.charge(pass_cost)

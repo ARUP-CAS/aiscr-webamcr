@@ -13,6 +13,7 @@ from core.exceptions import GpsDataRemovalError, PasImageRejectedError, PasImage
 from core.image_dimensions import (
     MAX_THUMBNAIL_PIXELS,
     PAS_MAX_IMAGE_SIDE_PX,
+    draft_for_thumbnail,
     exceeds_max_side,
     image_dimensions,
     open_for_thumbnail,
@@ -259,6 +260,33 @@ class ThumbnailGenerationTests(SimpleTestCase):
         with mock.patch.object(Soubor, "get_thumb_icon", return_value=(None, "image/png")):
             result = self.generate("mala.png", small, False)
         self.assertEqual(Image.open(result).size, (100, 50))
+
+    def test_skewed_jpeg_that_draft_cannot_shrink_gets_icon(self):
+        """JPEG s extrémním poměrem stran ``draft`` pro velký náhled nezmenší (měřítko podle kratší strany).
+
+        Malý náhled ho zmenšit umí (8192 × 400), velký ne; místo dekódování 210 Mpx se použije ikona.
+        """
+        small = draft_for_thumbnail(open_for_thumbnail(io.BytesIO(jpeg_with_declared_size(65535, 3199))), 100)
+        self.assertEqual(small.size, (8192, 400))
+        with self.assertRaises(Image.DecompressionBombError):
+            draft_for_thumbnail(open_for_thumbnail(io.BytesIO(jpeg_with_declared_size(65535, 3199))), 800)
+        icon = io.BytesIO(encoded((64, 64), "PNG"))
+        original = Image.Image.thumbnail
+        with (
+            mock.patch.object(Soubor, "get_thumb_icon", return_value=(icon, "image/jpeg")),
+            mock.patch.object(Image.Image, "thumbnail", autospec=True, side_effect=original) as thumbnail,
+        ):
+            result = self.generate("sikma.jpg", io.BytesIO(jpeg_with_declared_size(65535, 3199)), True)
+        self.assertEqual(Image.open(result).size, (64, 64))
+        # ``thumbnail`` (a tím dekódování) proběhl jen u ikony, ne u šikmého JPEG.
+        self.assertEqual([call.args[0].format for call in thumbnail.call_args_list], ["PNG"])
+
+    def test_square_jpeg_is_drafted_to_eighth_before_decoding(self):
+        """Velký JPEG běžného tvaru se po ``draft`` dekóduje v měřítku 1/8 a limit náhledu nepřekročí."""
+        opened = draft_for_thumbnail(open_for_thumbnail(io.BytesIO(jpeg_with_declared_size(20000, 20000))), 800)
+        self.assertEqual(opened.size, (2500, 2500))
+        png = Image.open(io.BytesIO(encoded((64, 64), "PNG")))
+        self.assertIs(draft_for_thumbnail(png, 800), png)  # jiný formát se nemění
 
 
 def progressive_jpeg_with_declared_size(width, height):

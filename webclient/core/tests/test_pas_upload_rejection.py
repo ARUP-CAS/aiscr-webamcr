@@ -224,7 +224,7 @@ class RestoreCommandOutcomeTests(SimpleTestCase):
         """Spustí dávkovou obnovu nad atrapami záznamů 1 až 3; obnova vybraných záznamů selže odmítnutím.
 
         :param failing_pks: Primární klíče, u nichž obnova vyvolá ``PasImageTooLargeError``.
-        :return: Dvojice ``(výstup příkazu, atrapa obnovy jednoho souboru)``.
+        :return: Trojice ``(výstup příkazu, atrapa obnovy jednoho souboru, CommandError nebo None)``.
         """
         items = [mock.Mock(pk=pk) for pk in (1, 2, 3)]
         queryset = mock.MagicMock()
@@ -238,6 +238,7 @@ class RestoreCommandOutcomeTests(SimpleTestCase):
                 raise PasImageTooLargeError("x")
 
         out = io.StringIO()
+        error = None
         with (
             mock.patch.object(Soubor, "objects", manager),
             mock.patch(
@@ -245,18 +246,25 @@ class RestoreCommandOutcomeTests(SimpleTestCase):
                 side_effect=restore,
             ) as impl,
         ):
-            call_command("save_files_from_storage", "/storage", "--pks", "1", "2", "3", stdout=out)
-        return out.getvalue(), impl
+            try:
+                call_command("save_files_from_storage", "/storage", "--pks", "1", "2", "3", stdout=out)
+            except CommandError as err:
+                error = err
+        return out.getvalue(), impl, error
 
     def test_batch_command_continues_and_fails_with_rejected_pks(self):
         """Dávka zpracuje i soubory za odmítnutým, ale skončí ``CommandError`` se seznamem neobnovených záznamů."""
-        with self.assertRaises(CommandError) as raised:
-            self._run_batch({2})
-        self.assertIn("2", str(raised.exception))
-        self.assertIn("(1/3)", str(raised.exception))
+        output, impl, error = self._run_batch({2})
+        self.assertIsNotNone(error)
+        self.assertIn("2", str(error))
+        self.assertIn("(1/3)", str(error))
+        # Záznam 3 za odmítnutým se zpracoval: dávka se po chybě nezastavila.
+        self.assertEqual([call.args[0].pk for call in impl.call_args_list], [1, 2, 3])
+        self.assertNotIn(_("core.management.commands.save_files_from_storage.finished"), output)
 
     def test_batch_command_reports_success_when_all_files_are_restored(self):
         """Bez chyby dávka zpracuje všechny soubory a skončí hlášením o úspěchu."""
-        output, impl = self._run_batch(set())
+        output, impl, error = self._run_batch(set())
+        self.assertIsNone(error)
         self.assertEqual(impl.call_count, 3)
         self.assertIn(_("core.management.commands.save_files_from_storage.finished"), output)

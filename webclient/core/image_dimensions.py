@@ -52,7 +52,13 @@ def _jpeg_size(data):
         if segments > _MAX_JPEG_SEGMENTS:
             return None
         if data[pos] != 0xFF:
-            return None
+            # Bajty mezi segmenty, které nejsou markerem, Pillow i ``gps_strip`` přeskočí; jinak by jeden takový bajt
+            # skryl rámec a obešel limit strany.
+            found = _JPEG_MARKER_AFTER_FF.search(data, pos)
+            if found is None:
+                return None
+            pos = found.start()
+            continue
         marker = data[pos + 1]
         if marker == 0xFF:
             pos += 1
@@ -90,12 +96,22 @@ def _tiff_size(data):
     :return: Dvojice ``(šířka, výška)`` s největší šířkou a největší výškou, nebo ``None``.
     """
     e = "<" if bytes(data[:2]) == b"II" else ">"
+    # Fronta nese offsety IFD a pole SubIFD jako dvojice ``(pozice pole, počet zbývajících offsetů)``; pole se čte
+    # postupně, takže se nerozbalí do milionu čísel najednou, a totéž pole se nezařadí dvakrát.
     queue = [struct.unpack(e + "I", bytes(data[4:8]))[0]]
     width = height = 0
     total_entries = 0
     seen = set()
+    arrays = set()
     while queue and len(seen) < MAX_IFDS:
-        offset = queue.pop()
+        item = queue.pop()
+        if isinstance(item, tuple):
+            pointer, remaining = item
+            if remaining > 1:
+                queue.append((pointer + 4, remaining - 1))
+            offset = struct.unpack(e + "I", bytes(data[pointer : pointer + 4]))[0]
+        else:
+            offset = item
         if not offset or offset in seen or offset + 2 > len(data):
             continue
         seen.add(offset)
@@ -117,8 +133,9 @@ def _tiff_size(data):
                     queue.append(struct.unpack(e + "I", bytes(data[entry + 8 : entry + 12]))[0])
                 else:
                     pointer = struct.unpack(e + "I", bytes(data[entry + 8 : entry + 12]))[0]
-                    if pointer + 4 * n <= len(data):
-                        queue.extend(struct.unpack(e + "%dI" % n, bytes(data[pointer : pointer + 4 * n])))
+                    if pointer + 4 * n <= len(data) and (pointer, n) not in arrays:
+                        arrays.add((pointer, n))
+                        queue.append((pointer, n))
                 continue
             if tag not in (256, 257) or n != 1 or type_id not in (3, 4):
                 continue
@@ -139,10 +156,11 @@ def _heif_size(data, limit=PAS_MAX_IMAGE_SIDE_PX):
     """Vrátí největší rozměr z boxů ``ispe`` (rozměry obrazových položek HEIF).
 
     :param data: Bajty souboru.
-    :param limit: Nejdelší povolená strana; při vyčerpání rozpočtu se přečtený rozměr vrátí, jen pokud ji překračuje.
-    :return: Dvojice ``(šířka, výška)``, nebo ``None``, pokud hlavička žádný ``ispe`` nenese.
+    :param limit: Nejdelší povolená strana; při chybě rozboru se přečtený rozměr vrátí, jen pokud ji překračuje.
+    :return: Dvojice ``(šířka, výška)`` (jedna strana smí být nulová, rozhoduje delší), nebo ``None``, pokud hlavička
+        žádný nenulový ``ispe`` nenese.
     :raises GpsStripBudgetError: Pokud se vyčerpal rozpočet práce dřív, než se prokázalo překročení ``limit``.
-    :raises GpsStripError: Pokud je struktura boxů porušená; rozměry se v tom případě nevracejí a
+    :raises GpsStripError: Pokud je struktura boxů porušená a dosud přečtený rozměr ``limit`` nepřekračuje;
         :func:`image_dimensions` tuto chybu převede na ``None``.
     """
     sizes = []
@@ -160,14 +178,15 @@ def _heif_size(data, limit=PAS_MAX_IMAGE_SIDE_PX):
                     for leaf_type, leaf_begin, leaf_end in iter_boxes(data, prop_begin, prop_end, budget):
                         if leaf_type == b"ispe" and leaf_end - leaf_begin >= 12:
                             sizes.append(struct.unpack(">II", bytes(data[leaf_begin + 4 : leaf_begin + 12])))
-    except GpsStripBudgetError:
-        # Vyčerpaný rozpočet nesmí smazat už přečtený rozměr: ``ispe`` před ním může limit prokazatelně překračovat.
-        # Pokud limit překračuje, je výsledek jasný; jinak se hlavička nedočetla a volající ji musí odmítnout.
+    except GpsStripError:
+        # Vyčerpaný rozpočet ani vadný box za ``ispe`` nesmí smazat už prokázané překročení limitu. Jinak se hlavička
+        # nedočetla: vyčerpání rozpočtu volající odmítne, strukturální chybu převede na ``None``.
         if not any(max(size) > limit for size in sizes):
             raise
     width = max((w for w, _ in sizes), default=0)
     height = max((h for _, h in sizes), default=0)
-    return (width, height) if width and height else None
+    # Nulová strana nesmí skrýt druhou, která limit překračuje.
+    return (width, height) if width or height else None
 
 
 def image_dimensions(data, limit=PAS_MAX_IMAGE_SIDE_PX):
@@ -302,5 +321,29 @@ def open_for_thumbnail(image):
     elif opened.width * opened.height > MAX_THUMBNAIL_PIXELS:
         raise Image.DecompressionBombError(
             f"Obrázek ({opened.width * opened.height} pixelů) překračuje limit náhledu {MAX_THUMBNAIL_PIXELS} pixelů."
+        )
+    return opened
+
+
+def draft_for_thumbnail(opened, edge):
+    """Zmenší JPEG při dekódování stejně jako ``Image.thumbnail`` a ověří, kolik pixelů se po zmenšení opravdu načte.
+
+    ``Image.thumbnail`` volá ``draft`` s dvojnásobkem cílové hrany (výchozí ``reducing_gap=2.0``) a Pillow volí
+    měřítko podle kratší strany. U obrazu s extrémním poměrem stran (např. 65535 × 3199) tak měřítko zůstane 1
+    a dekódoval by se celý obraz. Po zmenšení proto platí stejný strop ``MAX_THUMBNAIL_PIXELS`` jako u ostatních
+    formátů. Následné ``Image.thumbnail`` už ``draft`` znovu nemění. Jiné formáty než JPEG se nemění.
+
+    :param opened: Obrázek z :func:`open_for_thumbnail` (dosud nedekódovaný).
+    :param edge: Nejdelší hrana náhledu v pixelech (stejná, jakou dostane ``Image.thumbnail``).
+    :return: Týž obrázek, u JPEG nastavený na dekódování ve zmenšeném měřítku.
+    :raises Image.DecompressionBombError: Pokud by se ani po zmenšení nevešel pod ``MAX_THUMBNAIL_PIXELS``.
+    """
+    if opened.format != "JPEG":
+        return opened
+    opened.draft(None, (2 * edge, 2 * edge))
+    if opened.width * opened.height > MAX_THUMBNAIL_PIXELS:
+        raise Image.DecompressionBombError(
+            f"JPEG ({opened.width * opened.height} pixelů po zmenšení) překračuje limit náhledu "
+            f"{MAX_THUMBNAIL_PIXELS} pixelů."
         )
     return opened

@@ -19,12 +19,12 @@ from core.gps_strip import (
     _JPEG_EXIF_PREFIX,
     _TRAILING_XMP_EXTENSION_SIGNATURE,
     _TRAILING_XMP_SIGNATURE,
+    TAG_SUB_IFDS,
     GpsStripBudgetError,
     GpsStripError,
     _Context,
     _has_metadata_signature,
     _intervals_overlap,
-    _last_signature_positions,
     _merge_intervals,
     iter_boxes,
     read_gps_position,
@@ -1943,11 +1943,7 @@ class TrailingSignatureScanTests(SimpleTestCase):
         # Kandidát se zkrácenou délkou segmentu selže hned, takže další kandidát začíná těsně za ním.
         candidate = b"\xff\xd8\xff\xe1\x00\x00" + bytes(1018)
         data = plain_jpeg() + candidate * 60 + b"http://ns.adobe.com/xap/1.0/"
-        # Zmenšený zbytek (60 KiB) zastupuje dlouhý zbytek, proto se zmenší i práh ukládání do mezipaměti.
-        with (
-            mock.patch("core.gps_strip._SCAN_BYTES_PER_UNIT", 1024),
-            mock.patch("core.gps_strip._SIGNATURE_CACHE_MIN_SPAN", 1024),
-        ):
+        with mock.patch("core.gps_strip._SCAN_BYTES_PER_UNIT", 1024):
             with mock.patch("core.gps_strip._MAX_WORK", 1500):
                 self.assertEqual(remove_gps_lossless(data), (data, False))
             with mock.patch("core.gps_strip._MAX_WORK", 100):
@@ -2003,27 +1999,14 @@ class ReviewRound10Tests(SimpleTestCase):
 class ReviewRound11Tests(SimpleTestCase):
     """Regrese nálezů F14 a F21 až F23: limit HEIF, mezipaměť signatur, duplicitní ``infe`` a ``iloc``."""
 
-    def test_short_ranges_are_not_cached(self):
-        """Krátké rozsahy (např. drobné miniatury) se do mezipaměti signatur neukládají; dlouhé ano."""
-        buf = b"-" * (256 * 1024)
-        ctx = _Context(edit=False)
-        for end in range(10, 1000, 3):
-            _last_signature_positions(buf, end - 3, end, ctx)
-        self.assertEqual(ctx.signature_cache, {})
-        _last_signature_positions(buf, 0, len(buf), ctx)
-        self.assertEqual(list(ctx.signature_cache), [len(buf)])
-
-    def test_signature_cache_has_entry_cap(self):
-        """Počet záznamů mezipaměti je omezen i u dlouhých rozsahů s různým koncem."""
+    def test_signature_cache_evicts_oldest_entry_at_cap(self):
+        """Mezipaměť drží nejvýše strop záznamů; nový konec vyřadí nejstarší, rozsah libovolné délky se uloží."""
         buf = b"-" * 64
         ctx = _Context(edit=False)
-        with (
-            mock.patch("core.gps_strip._SIGNATURE_CACHE_MIN_SPAN", 1),
-            mock.patch("core.gps_strip._SIGNATURE_CACHE_MAX_ENTRIES", 5),
-        ):
+        with mock.patch("core.gps_strip._SIGNATURE_CACHE_MAX_ENTRIES", 5):
             for end in range(10, 60):
                 self.assertEqual(_has_metadata_signature(buf, 0, end, ctx), naive_metadata_signature(buf, 0, end))
-        self.assertEqual(len(ctx.signature_cache), 5)
+        self.assertEqual(list(ctx.signature_cache), list(range(55, 60)))
 
     def test_duplicate_heif_infe_is_rejected(self):
         """Druhá deklarace téže položky (Exif, pak XMP) by GPS v EXIF schovala; soubor se odmítne."""
@@ -2066,3 +2049,85 @@ class ReviewRound11Tests(SimpleTestCase):
             remove_gps_lossless(data)
         plain, _image = build_heif(with_gps=False, xmp=xmp)
         self.assertTrue(remove_gps_lossless(plain)[1])
+
+
+def tiff_with_shared_subifd_array(ifds, offsets):
+    """Složí TIFF s řetězem IFD, z nichž každý odkazuje na totéž pole SubIFD offsetů.
+
+    :param ifds: Počet IFD v řetězu.
+    :param offsets: Offsety uložené ve sdíleném poli (jejich počet je délka pole).
+    :return: Bajty TIFF.
+    """
+    array = struct.pack("<%dI" % len(offsets), *offsets)
+    first = 8 + len(array)
+    body = b""
+    for index in range(ifds):
+        link = first + (index + 1) * 18 if index + 1 < ifds else 0
+        body += ifd_bytes([(TAG_SUB_IFDS, 4, len(offsets), 8)], link=link)
+    return b"II*\x00" + struct.pack("<I", first) + array + body
+
+
+class ReviewRound12Tests(SimpleTestCase):
+    """Regrese nálezů F28, F29, F31, F34 a F35: rozměr HEIF a JPEG, mezipaměť signatur, pole SubIFD."""
+
+    def test_heif_structural_error_keeps_proven_oversize(self):
+        """Vadný box za ``ispe``, který limit překračuje, nesmí překročení smazat; menší rozměr se dál nevrací."""
+        data = heif_with_ipco(ispe_box(30000, 100), struct.pack(">I4s", 5000, b"free"))
+        self.assertEqual(image_dimensions(data), (30000, 100))
+        self.assertTrue(exceeds_max_side(data))
+        small = heif_with_ipco(ispe_box(300, 200), struct.pack(">I4s", 5000, b"free"))
+        self.assertIsNone(image_dimensions(small))
+
+    def test_heif_zero_side_does_not_hide_oversized_side(self):
+        """``ispe`` s jednou nulovou stranou se posuzuje podle druhé, i při vyčerpání rozpočtu boxů."""
+        self.assertTrue(exceeds_max_side(heif_with_ipco(ispe_box(25000, 0))))
+        self.assertFalse(exceeds_max_side(heif_with_ipco(ispe_box(300, 0))))
+        exhausted = heif_with_ipco(ispe_box(25000, 0), *[box(b"free", b"")] * 10)
+        with mock.patch("core.gps_strip._MAX_BOXES", 4):
+            for limit in (10000, 20000, 30000):
+                with self.subTest(limit=limit):
+                    self.assertTrue(exceeds_max_side(exhausted, limit=limit))
+
+    def test_jpeg_junk_byte_between_segments_does_not_hide_frame(self):
+        """Bajt, který není markerem, mezi segmenty JPEG nesmí skrýt rámec a obejít limit strany."""
+        data = bytearray(plain_jpeg((64, 64)))
+        sof = data.index(b"\xff\xc0")
+        data[sof + 5 : sof + 9] = struct.pack(">HH", 30000, 30000)
+        app0_end = 4 + struct.unpack(">H", bytes(data[4:6]))[0]
+        junky = bytes(data[:app0_end]) + b"X" + bytes(data[app0_end:])
+        self.assertEqual(image_dimensions(junky), (30000, 30000))
+        self.assertTrue(exceeds_max_side(junky))
+
+    def test_signature_cache_works_just_under_former_threshold(self):
+        """Rozsah kratší než 64 KiB se také prochází jen jednou: opakované dotazy stojí jednotku práce."""
+        end = 65535
+        buf = b"-" * (end - 40) + b"http://ns.adobe.com/xap/1.0/" + b"-" * 12
+        ctx = _Context(edit=False)
+        for start in range(0, 60000, 1000):
+            self.assertEqual(_has_metadata_signature(buf, start, end, ctx), naive_metadata_signature(buf, start, end))
+        self.assertIn(end, ctx.signature_cache)
+        self.assertLess(ctx.work, 200)
+
+    def test_shared_subifd_array_is_not_expanded_per_ifd(self):
+        """Sdílené pole SubIFD se nerozbaluje pro každé IFD znovu, takže malý TIFF nenafoukne paměť."""
+        data = tiff_with_shared_subifd_array(999, [0xFFFFFF00] * 1000)
+        tracemalloc.start()
+        try:
+            self.assertIsNone(image_dimensions(data))
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertLess(peak, 2 * 1024 * 1024)
+
+    def test_subifd_array_frames_are_still_measured(self):
+        """Snímky z pole SubIFD (více offsetů) se do rozměru dál započítávají."""
+        sub_a = 8 + 2 + 12 + 4 + 8
+        sub_b = sub_a + 2 + 2 * 12 + 4
+        array_at = 8 + 2 + 12 + 4
+        ifd0 = ifd_bytes([(TAG_SUB_IFDS, 4, 2, array_at)])
+        array = struct.pack("<II", sub_a, sub_b)
+        frame_a = ifd_bytes([(256, 4, 1, 100), (257, 4, 1, 100)])
+        frame_b = ifd_bytes([(256, 4, 1, 25000), (257, 4, 1, 100)])
+        data = tiff_blob([ifd0], extra=array + frame_a + frame_b)
+        self.assertEqual(image_dimensions(data), (25000, 100))
+        self.assertTrue(exceeds_max_side(data))

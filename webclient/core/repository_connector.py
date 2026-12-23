@@ -19,7 +19,7 @@ from core.distribution_names import (
     is_reserved_distribution_name,
     normalize_distribution_name,
 )
-from core.image_dimensions import open_for_thumbnail
+from core.image_dimensions import draft_for_thumbnail, open_for_thumbnail
 from core.log_middleware import LogMiddleware
 from core.utils import get_mime_type
 from django.conf import settings
@@ -1817,6 +1817,7 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
             """
             image = open_for_thumbnail(image)
             hrana = THUMB_LARGE_MAX_PX if large_inner else THUMB_MAX_PX
+            image = draft_for_thumbnail(image, hrana)
             max_size = (hrana, hrana)
             image.thumbnail(max_size)
             image = ImageOps.exif_transpose(image)

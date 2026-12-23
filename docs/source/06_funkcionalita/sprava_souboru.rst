@@ -75,8 +75,10 @@ Oba příkazy mají volitelné přepínače ``--save-thumbs`` (vygenerovat náhl
   z nich GPS a kontroluje se rozměr (viz :ref:`fotografie-pas-gps`). Fotografii, kterou nelze bezpečně zpracovat nebo
   která překračuje limit rozměru, příkaz neuloží a záznam zůstane beze změny. ``save_single_file_from_storage`` skončí
   chybou, ``save_files_from_storage`` vypíše chybový řádek s číslem záznamu, pokračuje dalším souborem a na konci
-  skončí chybou se seznamem neobnovených záznamů (to platí pro jakoukoli chybu obnovy v dávce); důvod je i ve varování
-  ``pas_image_rejected`` v logu.
+  skončí chybou se seznamem neobnovených záznamů; důvod je i ve varování ``pas_image_rejected`` v logu. Chybou dávky
+  končí výjimky při obnově (včetně odmítnuté fotografie PAS). Záznam, k němuž ve skladišti chybí soubor, neprošel
+  antivirovou kontrolou nebo jehož typ se nepodařilo rozpoznat, se jako dosud jen přeskočí a dávku neukončí chybou
+  (``--range`` běžně zahrnuje i záznamy bez souboru ve skladišti).
 
 
 .. _fotografie-pas-gps:
@@ -117,7 +119,9 @@ Generování náhledů u všech nahrávaných obrázků:
   vlastní strop ``THUMB_JPEG_MAX_PIXELS`` (1 miliarda pixelů); nad ním se použije ikona typu. U **progresivního JPEG**
   ``draft`` paměť neušetří (dekodér drží koeficienty celého obrazu, naměřeno +310 MB při 100 milionech pixelů proti
   +11 MB u baseline), proto pro něj platí nižší strop ``THUMB_PROGRESSIVE_JPEG_MAX_PIXELS`` (100 milionů pixelů). Totéž platí pro
-  víceskenový baseline JPEG (u velkých obrazů se spočítají segmenty ``SOS``).
+  víceskenový baseline JPEG (u velkých obrazů se spočítají segmenty ``SOS``). Měřítko ``draft`` volí Pillow podle
+  kratší strany, takže obraz s extrémním poměrem stran (např. 65535 × 3199) by se nezmenšil; proto se po nastavení
+  ``draft`` ověří počet pixelů, které se opravdu dekódují, proti ``MAX_THUMBNAIL_PIXELS`` a nad ním se použije ikona.
 - **Ostatní formáty** (PNG, TIFF, BMP a další) se dekódují celé, a proto se u nich po otevření (jen hlavička)
   hlídá práh ``MAX_THUMBNAIL_PIXELS`` (200 milionů pixelů, šířka krát výška). Větší obrázek se nedekóduje a místo
   náhledu se rovnou použije ikona, jako při neúspěšném generování.
