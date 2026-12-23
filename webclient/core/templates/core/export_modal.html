@@ -44,26 +44,35 @@
       const controller = new AbortController();
       const signal = controller.signal;
 
-      const manageExportDownload = (downloadUrl, redis_variable_name) => {
-          
-          document.addEventListener('downloadStart', () => {
-              const parMessage = document.getElementById('export-progress-model-file-message');
-              parMessage.style.display = null;
-          });
+      // Změny dočasných hodnot exportu jdou přes POST s CSRF tokenem; keepalive dokončí požadavek i při reloadu stránky.
+      // Odpověď mimo 2xx (např. 403 z CSRF) se vyhodí jako chyba, aby ji zalogoval .catch volajícího.
+      const postTempValue = (url, redis_variable_name) => fetch(url, {
+          method: "POST",
+          headers: {"X-CSRFToken": "{{ csrf_token }}"},
+          body: new URLSearchParams({temp_name: redis_variable_name}),
+          keepalive: true,
+      }).then(response => {
+          if (!response.ok) {
+              throw new Error(`Temp value request failed: ${response.status}`);
+          }
+          return response;
+      });
 
-          document.addEventListener('downloadComplete', () => {
-              updateProgressBar(100,"");
-              clearInterval(intervalId);
-              fetch(`{% url 'core:delete_temp_value' %}?temp_name=${encodeURIComponent(redis_variable_name)}`)
-                  .catch(error => console.error('Error in Check Value Function:', error));
-              setTimeout(() => {
-                  $('#export-progress-modal').modal('hide')
-              }, 500);
-          });
-          
-          const downloadStartEvent = new Event('downloadStart');
-          document.dispatchEvent(downloadStartEvent);
-          
+      // Aktuální export. Modal lze během exportu zavřít a spustit další; novější export převezme lištu průběhu
+      // a modal a zruší dotazování i obsluhu tlačítka Zrušit předchozího. Předchozí export ale doběhne,
+      // stáhne svůj soubor a smaže svůj klíč, protože dokončení i úklid patří jen exportu, který je spustil.
+      let currentExport = null;
+
+      const manageExportDownload = (downloadUrl, redis_variable_name) => {
+          if (currentExport) {
+              currentExport.abort();
+          }
+          currentExport = new AbortController();
+          // Zrušený signál znamená, že export nahradil novější a nesmí už měnit lištu průběhu ani modal.
+          const exportSignal = currentExport.signal;
+
+          document.getElementById('export-progress-model-file-message').style.display = null;
+
           const getFileName = target_link => {
               if (target_link.includes("export=csv")) {
                   return "export.csv"
@@ -87,13 +96,26 @@
           }
           
           const updateRedisDownloadAbort = () => {
-              fetch(`{% url 'core:abort_download_update_temp_value' %}?temp_name=${encodeURIComponent(redis_variable_name)}`)
+              postTempValue("{% url 'core:abort_download_update_temp_value' %}", redis_variable_name)
                   .catch(error => console.error('Error in reset function:', error));
           }
 
-          const intervalId = setInterval(() => {              
-                checkDownloadStatus();           
+          const intervalId = setInterval(() => {
+                checkDownloadStatus();
           }, 1000);
+          exportSignal.addEventListener('abort', () => clearInterval(intervalId));
+
+          const finishExport = () => {
+              clearInterval(intervalId);
+              postTempValue("{% url 'core:delete_temp_value' %}", redis_variable_name)
+                  .catch(error => console.error('Error in Check Value Function:', error));
+              if (!exportSignal.aborted) {
+                  updateProgressBar(100,"");
+                  setTimeout(() => {
+                      $('#export-progress-modal').modal('hide')
+                  }, 500);
+              }
+          };
 
           fetch(downloadUrl, {signal})
               .then(response => {
@@ -107,24 +129,24 @@
                   downloadLink.click();
                   URL.revokeObjectURL(downloadLink.href);
               })
-              .then(() => {
-                  const downloadCompleteEvent = new Event('downloadComplete');
-                  document.dispatchEvent(downloadCompleteEvent);
-              })
+              .then(finishExport)
               .catch(error => {
                   if (error === 'AbortedByUser') {
                       console.log('Fetch request was aborted');
                   } else {
+                      // Soubor už nedorazí, proto se zastaví dotazování na průběh. Tlačítko Zrušit zůstává, aby
+                      // šlo serveru poslat přerušení, pokud export dál generuje (např. po timeoutu proxy).
+                      clearInterval(intervalId);
                       console.error('Fetch error:', error);
                   }
               })
-          
+
           document.getElementById('export-progress-modal-button-cancel').addEventListener('click', () => {
               clearInterval(intervalId);
               updateRedisDownloadAbort()
               controller.abort("AbortedByUser")
               location.reload()
-          })
+          }, {signal: exportSignal})
       };
 
 

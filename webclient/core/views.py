@@ -2472,12 +2472,15 @@ class ExportTempValueMixin(LoginRequiredMixin):
 
     Vyžaduje přihlášení (anonym je přesměrován na přihlášení) a povoluje jen klíče
     ``export_<e-mail>_<suffix>`` patřící přihlášenému uživateli, tj. stejný tvar jména,
-    jaký vytváří ``SearchListView.create_export``.
+    jaký vytváří ``SearchListView.create_export``. Pohledy, které hodnotu mění, obsluhují
+    jen POST, takže je chrání CSRF middleware a GET odmítnou se stavem 405.
     """
 
     def get_temp_name(self):
         """
-        Vrací ``temp_name`` z GET parametrů, pokud patří přihlášenému uživateli.
+        Vrací ``temp_name`` z parametrů požadavku, pokud patří přihlášenému uživateli.
+
+        U POST se jméno čte z těla požadavku, u ostatních metod z GET parametrů.
 
         Shoda je přesná: za prefixem ``export_<e-mail>_`` musí následovat právě 20 alfanumerických znaků
         (suffix generovaný v ``search_list.html``), takže e-mail, který je jen delším prefixem cizího e-mailu,
@@ -2485,7 +2488,8 @@ class ExportTempValueMixin(LoginRequiredMixin):
 
         :return: Jméno dočasné hodnoty, nebo ``None`` pokud neodpovídá ``export_<e-mail>_<suffix>``.
         """
-        temp_name = self.request.GET.get("temp_name", "")
+        params = self.request.POST if self.request.method == "POST" else self.request.GET
+        temp_name = params.get("temp_name", "")
         prefix = f"export_{self.request.user.email.replace('@', '(at)')}_"
         if re.fullmatch(re.escape(prefix) + r"[A-Za-z0-9]{20}", temp_name):
             return temp_name
@@ -2528,19 +2532,18 @@ class ReadTempValueView(ExportTempValueMixin, View):
 class DeleteTempValueView(ExportTempValueMixin, View):
     """Implementuje komponentu ``DeleteTempValueView`` v rámci aplikace."""
 
-    def get(self, request):
+    def post(self, request):
         """
-        Vrací výsledek operace.
+        Smaže dočasnou hodnotu exportu z Redis.
 
-        :param request: Parametr ``request`` pracuje se s atributy ``GET``.
-
-            :return: Vrací výsledek volání ``JsonResponse()``.
+        :param request: POST požadavek s parametrem ``temp_name`` a platným CSRF tokenem.
+        :return: ``JsonResponse`` s výsledkem ``success``, nebo odpověď 403 pro cizí či neplatné jméno.
         """
         r = RedisConnector.get_connection()
         temp_name = self.get_temp_name()
         if temp_name:
             r.delete(temp_name)
-            logger.debug("core.views.ResetTempValueView.get.result", extra={"value": temp_name})
+            logger.debug("core.views.DeleteTempValueView.post.result", extra={"value": temp_name})
             return JsonResponse({"result": "success"})
         else:
             return self.forbidden_response()
@@ -2549,19 +2552,18 @@ class DeleteTempValueView(ExportTempValueMixin, View):
 class AbortDownloadUpdateTempValueView(ExportTempValueMixin, View):
     """Implementuje komponentu ``AbortDownloadUpdateTempValueView`` v rámci aplikace."""
 
-    def get(self, request):
+    def post(self, request):
         """
-        Vrací výsledek operace.
+        Označí export jako zrušený zápisem ``-1`` do klíče ``<temp_name>_stat`` s platností 3500 s.
 
-        :param request: Parametr ``request`` pracuje se s atributy ``GET``.
-
-            :return: Vrací výsledek volání ``JsonResponse()``.
+        :param request: POST požadavek s parametrem ``temp_name`` a platným CSRF tokenem.
+        :return: ``JsonResponse`` s výsledkem ``success``, nebo odpověď 403 pro cizí či neplatné jméno.
         """
         r = RedisConnector.get_connection()
         temp_name = self.get_temp_name()
         if temp_name:
             r.set(temp_name + "_stat", -1, ex=3500)
-            logger.debug("core.views.AbortDownloadUpdateTempValueView.get.result", extra={"value": temp_name})
+            logger.debug("core.views.AbortDownloadUpdateTempValueView.post.result", extra={"value": temp_name})
             return JsonResponse({"result": "success"})
         else:
             return self.forbidden_response()
