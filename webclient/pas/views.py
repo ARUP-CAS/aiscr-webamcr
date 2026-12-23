@@ -47,14 +47,20 @@ from core.message_constants import (
     ZAZNAM_USPESNE_VYTVOREN,
 )
 from core.models import Permissions as p
-from core.models import Soubor, check_permissions, soubor_nazev_razeni_klic
+from core.models import Soubor, check_nahled_permissions, check_permissions, soubor_nazev_razeni_klic
 from core.repository_connector import (
     FedoraError,
     FedoraRepositoryConnector,
     FedoraTransaction,
 )
 from core.translation import format_message
-from core.utils import TwoQueryPaginator, get_cadastre_from_point, hodnota_pro_log
+from core.utils import (
+    TwoQueryPaginator,
+    get_cadastre_from_point,
+    hodnota_pro_log,
+    nahled_kontext,
+    velky_nahled_pristupny_v_kontextu,
+)
 from core.views import PermissionFilterMixin, SearchListView, check_stav_changed
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -921,6 +927,7 @@ class SamostatnyNalezListView(SearchListView, PasPermissionFilterMixin):
             qs.select_related(
                 "nalezce",
                 "predano_organizace",
+                "projekt__organizace",
                 "katastr",
                 "katastr__okres__kraj",
                 "soubory",
@@ -936,6 +943,9 @@ class SamostatnyNalezListView(SearchListView, PasPermissionFilterMixin):
             .defer(
                 "geom",
                 "geom_sjtsk",
+                # projekt se načítá kvůli organizaci (kontrola náhledu), geometrie projektu seznam nepotřebuje
+                "projekt__geom",
+                "projekt__geom_sjtsk",
                 # nalezce (Osoba.__str__ = vypis_cely)
                 "nalezce__jmeno",
                 "nalezce__prijmeni",
@@ -1684,7 +1694,8 @@ def get_detail_template_shows(sn, user):
         "presunout": check_presun_permission(user, sn),
         "ulozeni_edit": check_permissions(p.actionChoices.pas_ulozeni_edit, user, sn.ident_cely),
         "soubor_stahnout": check_permissions(p.actionChoices.soubor_stahnout_pas, user, sn.ident_cely),
-        "soubor_nahled": check_permissions(p.actionChoices.soubor_nahled_pas, user, sn.ident_cely),
+        "soubor_nahled": check_nahled_permissions("pas", False, user, sn.ident_cely),
+        "soubor_nahled_velky": check_nahled_permissions("pas", True, user, sn.ident_cely),
         "soubor_smazat": check_permissions(p.actionChoices.soubor_smazat_pas, user, sn.ident_cely),
         "soubor_nahradit": check_permissions(p.actionChoices.soubor_nahradit_pas, user, sn.ident_cely),
         "soubor_prejmenovat": check_permissions(p.actionChoices.soubor_prejmenovat_pas, user, sn.ident_cely),
@@ -1765,7 +1776,16 @@ class ProjektPasTableView(LoginRequiredMixin, View):
         """
         projekt = Projekt.objects.get(ident_cely=ident_cely)
         qs = (
-            projekt.samostatne_nalezy.select_related("obdobi", "druh_nalezu", "specifikace", "nalezce", "katastr")
+            projekt.samostatne_nalezy.select_related(
+                "obdobi",
+                "druh_nalezu",
+                "specifikace",
+                "nalezce",
+                "katastr",
+                "predano_organizace",
+                "soubory",
+            )
+            .prefetch_related("soubory__soubory")
             .all()
             .order_by("ident_cely")
         )
@@ -1773,5 +1793,9 @@ class ProjektPasTableView(LoginRequiredMixin, View):
         perm_object.request = request
         perm_object.typ_zmeny_lookup = ZAPSANI_SN
         qs = perm_object.check_filter_permission(qs, p.actionChoices.projekt_pas_zobrazit)
-        context = {"samostatne_nalezy": qs}
+        nalezy = list(qs)
+        kontext = nahled_kontext("pas", request.user, nalezy)
+        for nalez in nalezy:
+            nalez.velky_nahled_pristupny = velky_nahled_pristupny_v_kontextu(kontext, "pas", request.user, nalez)
+        context = {"samostatne_nalezy": nalezy}
         return HttpResponse(render_to_string("pas/samostatne_nalezy_table.html", context))
