@@ -32,13 +32,41 @@ Funkce
 
    Stejné chybějící repo v jednom consumer compose má být nahlášeno jen jednou.
 
-.. py:function:: test_cross_fix_uses_dockerfile_source_for_repo_alignment()
+.. py:function:: _write_root(root, service_yaml)
 
-   Repo může být srovnáno podle lokálního Dockerfile zdroje pravdy.
+   Založí dočasný kořen repozitáře s ``fedora/Dockerfile`` a jednou službou v dev compose.
 
-.. py:function:: test_cross_fix_reports_dockerfile_source_drift()
+   :param root: Adresář, do kterého se soubory zapíší.
+   :param service_yaml: Řádky definice služby ``fcrepo`` bez odsazení.
+   :return: Cesta k vytvořenému dev compose.
 
-   Drift vůči Dockerfile source of truth musí vrátit chybu.
+.. py:function:: test_built_service_named_after_base_image_is_reported(tmp_path, tag, fix)
+
+   Služba s ``build:`` pojmenovaná jako základní image je chyba i při shodném tagu a ``--fix`` ji nemění.
+
+   :param tmp_path: Dočasný adresář pytestu použitý jako kořen repozitáře.
+   :param tag: Tag image ``fcrepo/fcrepo`` v dev compose.
+   :param fix: Zda kontrola běží v opravném režimu.
+
+.. py:function:: test_scan_dockerfile_matches_stage_names_case_insensitively()
+
+   Odkaz na dřívější stage s jinou velikostí písmen není externí image.
+
+.. py:function:: test_collision_check_covers_git_proxy_compose(tmp_path)
+
+   Kolize jmen se hlásí i v ``git_docker-compose-proxy.yml``.
+
+   :param tmp_path: Dočasný adresář pytestu použitý jako kořen repozitáře.
+
+.. py:function:: test_built_service_without_image_passes(tmp_path)
+
+   Služba s ``build:`` bez ``image:`` projde bez chyby.
+
+   :param tmp_path: Dočasný adresář pytestu použitý jako kořen repozitáře.
+
+.. py:function:: test_base_image_without_build_is_not_a_name_collision()
+
+   Přímé použití základního image bez ``build:`` není kolize a srovnává se s produkcí.
 
 Zdrojový kód
 ------------

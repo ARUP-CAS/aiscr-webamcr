@@ -47,6 +47,32 @@ class DockerImageReferenceTests(unittest.TestCase):
         self.assertEqual(versions, {"eeacms/rsync": f"eeacms/rsync:3.1@{DIGEST}"})
         self.assertEqual(generator._check_missing_meta_images(versions, [{"image": "eeacms/rsync"}]), [])
 
+    def test_versions_of_built_images_come_from_their_dockerfiles(self):
+        """Verze image služby, která má v compose jen ``build:``, se čte z ``FROM`` jejího Dockerfile."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, reference in (("redis", "redis:8.12.0"), ("fedora", "fcrepo/fcrepo:7.1.0-tomcat10")):
+                (root / name).mkdir()
+                (root / name / "Dockerfile").write_text(f"FROM {reference}\n", encoding="utf-8")
+            (root / "docker-compose-dev.yml").write_text("services:\n  redis:\n    build: ./redis\n", encoding="utf-8")
+            versions = generator.DockerImageScanner(root).collect_versions()
+        self.assertEqual(versions, {"redis": "redis:8.12.0", "fcrepo/fcrepo": "fcrepo/fcrepo:7.1.0-tomcat10"})
+
+    def test_from_syntax_variants_yield_only_external_images(self):
+        """Příznaky, velikost písmen, ``scratch`` a odkazy na dřívější stage nezkreslí seznam základních image."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "redis").mkdir()
+            (root / "redis" / "Dockerfile").write_text(
+                "FROM --platform=linux/amd64 redis:8.12.0 AS Base\n"
+                "from postgis/postgis:16-3.4 as db\n"
+                "FROM base AS final\n"
+                "FROM scratch\n",
+                encoding="utf-8",
+            )
+            images = generator.DockerImageScanner(root)._dockerfile_images()
+        self.assertEqual(images, ["redis:8.12.0", "postgis/postgis:16-3.4"])
+
     def test_wrapped_image_value_is_read_whole(self):
         """Hodnota ``image:`` zalomená na další řádek se načte celá, ne jako prázdný název."""
         with tempfile.TemporaryDirectory() as directory:

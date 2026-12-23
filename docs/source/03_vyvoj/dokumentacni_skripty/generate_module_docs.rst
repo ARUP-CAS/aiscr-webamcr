@@ -52,7 +52,7 @@ Třídy
    Prohledává soubory projektu a sbírá tagy Docker image.
 
    Prochází všechny soubory ``docker-compose*.yml`` v kořenovém adresáři projektu
-   a soubor ``Dockerfile-DB``. Výsledkem je slovník mapující základní název image
+   a soubory :data:`DOCKER_IMAGE_DOCKERFILES`. Výsledkem je slovník mapující základní název image
    (bez tagu) na jeho plný tag.
 
    :param project_root: Kořenový adresář projektu.
@@ -69,9 +69,9 @@ Třídy
 
    .. py:method:: collect_versions()
 
-      Shromáždí verze image ze souborů docker-compose a Dockerfile-DB.
+      Shromáždí verze image ze souborů docker-compose a z vybraných Dockerfile.
 
-      Prochází nejprve compose soubory, poté ``Dockerfile-DB``. Pro každý
+      Prochází nejprve compose soubory, poté :data:`DOCKER_IMAGE_DOCKERFILES`. Pro každý
       základní název image je uložen první nalezený plný tag (produkční soubory
       mají přednost díky pořadí vrácenému metodou :meth:`_ordered_compose_files`).
 
@@ -94,9 +94,10 @@ Třídy
 
    .. py:method:: _dockerfile_images()
 
-      Extrahuje image z direktiv FROM v souboru Dockerfile-DB.
+      Extrahuje image z direktiv FROM v souborech :data:`DOCKER_IMAGE_DOCKERFILES`.
 
-      Pokud soubor ``Dockerfile-DB`` neexistuje, vrátí prázdný seznam.
+      Neexistující soubory, ``scratch`` a odkazy na dřívější stage téhož souboru
+      (bez ohledu na velikost písmen) přeskočí.
 
       :return: Seznam plných tagů image z direktiv FROM.
       :rtype: List[str]
@@ -586,8 +587,8 @@ Funkce
 
 .. py:function:: _parse_compose_versions(project_root)
 
-   Parsuje všechny soubory docker-compose*.yml a Dockerfile-DB v project_root
-   a hledá direktivy image:. Vrátí slovník mapující základní název image na plný tag.
+   Parsuje všechny soubory docker-compose*.yml a DOCKER_IMAGE_DOCKERFILES v project_root
+   a hledá direktivy image: a FROM. Vrátí slovník mapující základní název image na plný tag.
 
    Priorita: docker-compose.yml / docker-compose-proxy.yml (produkce) jako první,
    poté ostatní soubory.
@@ -599,7 +600,7 @@ Funkce
 
 .. py:function:: _check_missing_meta_images(versions, images_meta)
 
-   Vrátí seznam základních názvů image nalezených v docker-compose / Dockerfile-DB,
+   Vrátí seznam základních názvů image nalezených v docker-compose a DOCKER_IMAGE_DOCKERFILES,
    které nejsou pokryty žádným záznamem v docker_images_meta.yaml.
 
    Proměnné reference na image (``${...}``) v compose souborech jsou již filtrovány

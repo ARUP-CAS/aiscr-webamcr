@@ -27,6 +27,14 @@ Třídy
 
       Připnuté image v compose souboru se spárují se záznamem metadat podle názvu bez tagu.
 
+   .. py:method:: test_versions_of_built_images_come_from_their_dockerfiles()
+
+      Verze image služby, která má v compose jen ``build:``, se čte z ``FROM`` jejího Dockerfile.
+
+   .. py:method:: test_from_syntax_variants_yield_only_external_images()
+
+      Příznaky, velikost písmen, ``scratch`` a odkazy na dřívější stage nezkreslí seznam základních image.
+
    .. py:method:: test_wrapped_image_value_is_read_whole()
 
       Hodnota ``image:`` zalomená na další řádek se načte celá, ne jako prázdný název.

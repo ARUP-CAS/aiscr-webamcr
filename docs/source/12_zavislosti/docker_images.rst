@@ -1,6 +1,6 @@
 ..
    Tento soubor je automaticky generován. Neupravujte ručně.
-   Změny tagů: ``docker-compose*.yml``, ``Dockerfile-DB``; popis a licence:
+   Změny tagů: ``docker-compose*.yml``, ``Dockerfile-DB``, ``redis/Dockerfile``, ``fedora/Dockerfile``; popis a licence:
    ``docs/docker_images_meta.yaml``. Obnovení: ``python docs/generate_module_docs.py``
    nebo ``python docs/licenses/convert_to_rst.py``.
 
@@ -63,7 +63,7 @@ redis
 - **Licence:** RSALv2, SSPLv1
 - **Odkaz:** https://github.com/redis/redis
 
-Oficiální Redis image. Používá se v lokálním vývojovém prostředí jako přímá náhrada za vlastní AMCR Redis image.
+Oficiální Redis image. Slouží jako základ (FROM v redis/Dockerfile), ze kterého se sestavuje vlastní AMCR Redis image.
 
 postgis/postgis
 ~~~~~~~~~~~~~~~
