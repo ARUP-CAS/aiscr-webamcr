@@ -487,30 +487,19 @@ Funkce
 
    :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``values()``, None.
 
-.. py:function:: get_num_pass_from_envelope(left, bottom, right, top, request)
-
-   Funkce pro získaní počtu pas ze čtverce.
-
-   musi zohlednit pristupnost [mapa_pas]
-
-   :param left: Parametr ``left`` se předává do volání ``Q()``, ``from_bbox()``.
-   :param bottom: Parametr ``bottom`` se předává do volání ``Q()``, ``from_bbox()``.
-   :param right: Parametr ``right`` se předává do volání ``Q()``, ``from_bbox()``.
-   :param top: Parametr ``top`` se předává do volání ``Q()``, ``from_bbox()``.
-   :param request: Parametr ``request`` slouží jako vstup pro logiku funkce ``get_num_pass_from_envelope``.
-
-   :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``count()``, None.
-
 .. py:function:: get_pas_from_envelope(bounds, request)
 
-   Funkce pro získaní pas ze čtverce.
+   Vrátí samostatné nálezy ve výřezu mapy v detailu a formulářích záznamu.
 
-   musi zohlednit pristupnost [mapa_pas]
+   Nálezy filtruje podle řádku ``mapa_pas`` matice oprávnění. Vlastnictví „naše“ určuje stejně
+   jako přehled a detail nálezu ``PasPermissionFilterMixin``, tedy podle organizace projektu
+   nebo ``predano_organizace`` včetně podřízených organizací, ne podle organizace zapisujícího
+   uživatele.
 
-   :param bounds: Parametr ``bounds`` předává se do volání ``Q()``, ``Polygon()``.
-   :param request: Parametr ``request`` slouží jako vstup pro logiku funkce ``get_pas_from_envelope``.
+   :param bounds: Rohy výřezu mapy (``topLeft``/``topRight``/``bottomRight``/``bottomLeft`` s ``lat``/``lng``).
+   :param request: HTTP požadavek endpointu ``mapa-pian-pas``; z něj se berou uživatel a route pro matici oprávnění.
 
-   :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``only()``, None.
+   :return: Queryset nálezů s poli ``id``, ``ident_cely`` a ``geom``, nebo ``None``, pokud filtr oprávnění vyvolá ``IndexError``.
 
 .. py:function:: get_pian_from_envelope(bounds, zoom, request)
 
