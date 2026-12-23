@@ -35,6 +35,7 @@ from core.constants import (
     UPDATE_DISTRIBUCE,
     ZAPSANI_PROJ,
 )
+from core.exceptions import PasImageRejectedError
 from core.forms import ImportDataAdminForm
 from core.ident_cely import get_record_from_ident
 from core.import_data_mappers import (
@@ -67,6 +68,7 @@ from core.repository_connector import (
     FedoraRepositoryConnector,
     FedoraTransaction,
     FedoraUpdatedByAnotherTransactionError,
+    rollback_fedora_transaction_safely,
 )
 from core.translation import format_message
 from core.utils import (
@@ -287,6 +289,8 @@ TRANSLATABLE_MESSAGE_IDS = (
     _("cron.tasks.run_data_import.failed_mime_unsupported"),
     _("cron.tasks.run_data_import.failed_mime_extension_mismatch"),
     _("cron.tasks.run_data_import.failed_mime_not_allowed"),
+    _("cron.tasks.run_data_import.failed_gps_removal"),
+    _("cron.tasks.run_data_import.failed_pas_image_too_large"),
     _("cron.tasks.run_data_import.finished"),
     _("cron.tasks.run_data_import.finished_with_skipped_files"),
     _("cron.tasks.run_data_import.cancelled"),
@@ -610,12 +614,7 @@ def _rollback_fedora_transaction_quietly(fedora_transaction):
 
     :param fedora_transaction: Transakce k vrácení zpět nebo ``None``, když ještě nevznikla.
     """
-    if fedora_transaction is None:
-        return
-    try:
-        fedora_transaction.rollback_transaction()
-    except Exception as err:
-        logger.warning("cron.tasks.rollback_fedora_transaction_quietly.failed", extra={"error": str(err)})
+    rollback_fedora_transaction_safely(fedora_transaction, logger)
 
 
 @shared_task
@@ -3411,10 +3410,10 @@ def run_data_import(job_id, user_id, lock_token):
                             raise SouborMimeExtensionMismatchError(filename, file_extension, mimetype)
                         if mimetype not in Soubor.allowed_mimes_for_record(soubor.vazba.navazany_objekt):
                             raise SouborMimeNotAllowedError(filename, mimetype, ident_cely)
-                        if mimetype in ["image/png", "image/jpeg", "image/tiff"] and isinstance(
+                        if mimetype in Soubor.PAS_ACCEPTED_MIMES and isinstance(
                             soubor.vazba.navazany_objekt, SamostatnyNalez
                         ):
-                            bio = Soubor.remove_gps_data(bio)
+                            bio = Soubor.process_pas_photo(bio)
                         if performed_action == ImportDataAdminForm.PERFORMED_ACTION_INSERT:
                             rep_bin_file = conn.save_binary_file(filename, mimetype, bio)
                         elif not soubor.repository_uuid:
@@ -3553,8 +3552,7 @@ def run_data_import(job_id, user_id, lock_token):
                             # Throttled writes may lag; the last state must reach the report on every exit.
                             save_distribution_results()
                 except SouborMissingRepositoryUuidError as err:
-                    if fedora_transaction is not None:
-                        fedora_transaction.rollback_transaction()
+                    rollback_fedora_transaction_safely(fedora_transaction)
                     logger.error(
                         "cron.tasks.run_data_import.files.missing_repository_uuid",
                         extra={
@@ -3577,8 +3575,7 @@ def run_data_import(job_id, user_id, lock_token):
                     )
                     failed = True
                 except SouborMimeUnsupportedError as err:
-                    if fedora_transaction is not None:
-                        fedora_transaction.rollback_transaction()
+                    rollback_fedora_transaction_safely(fedora_transaction)
                     logger.error(
                         "cron.tasks.run_data_import.files.mime_unsupported",
                         extra={
@@ -3601,8 +3598,7 @@ def run_data_import(job_id, user_id, lock_token):
                     )
                     failed = True
                 except SouborMimeExtensionMismatchError as err:
-                    if fedora_transaction is not None:
-                        fedora_transaction.rollback_transaction()
+                    rollback_fedora_transaction_safely(fedora_transaction)
                     logger.error(
                         "cron.tasks.run_data_import.files.mime_extension_mismatch",
                         extra={
@@ -3625,8 +3621,7 @@ def run_data_import(job_id, user_id, lock_token):
                     )
                     failed = True
                 except SouborMimeNotAllowedError as err:
-                    if fedora_transaction is not None:
-                        fedora_transaction.rollback_transaction()
+                    rollback_fedora_transaction_safely(fedora_transaction)
                     logger.error(
                         "cron.tasks.run_data_import.files.mime_not_allowed",
                         extra={
@@ -3649,9 +3644,30 @@ def run_data_import(job_id, user_id, lock_token):
                         translation_value("cron.tasks.run_data_import.failed_mime_not_allowed"),
                     )
                     failed = True
+                except PasImageRejectedError as err:
+                    rollback_fedora_transaction_safely(fedora_transaction)
+                    logger.error(
+                        "cron.tasks.run_data_import.files.pas_image_rejected",
+                        extra={
+                            "error": err,
+                            "job_id": job_id,
+                            "file": filename,
+                            **related_metadata_log_context,
+                        },
+                    )
+                    if record_id is not None:
+                        import_fedora_result[record_id] = [
+                            translation_value("cron.tasks.run_data_import.error.raw", raw=True, message=str(err))
+                        ]
+                        redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
+                    redis_connector.set(job_key("import_data_stop"), 1)
+                    redis_connector.set(
+                        job_key("import_data_status_message_tr"),
+                        translation_value(err.import_status_id),
+                    )
+                    failed = True
                 except FedoraError as err:
-                    if fedora_transaction is not None:
-                        fedora_transaction.rollback_transaction()
+                    rollback_fedora_transaction_safely(fedora_transaction)
                     fedora_error_stack = traceback.format_exc()
                     logger.error(
                         "cron.tasks.run_data_import.files.fedora_error",
@@ -3678,12 +3694,10 @@ def run_data_import(job_id, user_id, lock_token):
                     )
                     failed = True
                 except ImportLockLostError:
-                    if fedora_transaction is not None:
-                        fedora_transaction.rollback_transaction()
+                    rollback_fedora_transaction_safely(fedora_transaction)
                     raise
                 except Exception as err:
-                    if fedora_transaction is not None:
-                        fedora_transaction.rollback_transaction()
+                    rollback_fedora_transaction_safely(fedora_transaction)
                     error_stack = traceback.format_exc()
                     logger.error(
                         "cron.tasks.run_data_import.directory_error",

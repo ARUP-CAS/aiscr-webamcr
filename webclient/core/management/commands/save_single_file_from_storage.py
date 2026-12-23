@@ -1,7 +1,8 @@
 import logging
 
+from core.exceptions import PasImageRejectedError
 from core.management.commands.utils.file_storage import save_single_file_from_storage_impl
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.utils.translation import gettext as _
 
 logger = logging.getLogger(__name__)
@@ -69,6 +70,8 @@ class Command(BaseCommand):
 
         :param args: Poziční argumenty příkazu (nepoužívá se).
         :param options: Pojmenované argumenty (pk, storage_path, save_thumbs, disable_antivirus).
+        :raises CommandError: Pokud je fotografie PAS odmítnuta (GPS nelze bezpečně odstranit nebo je příliš velká);
+            příkaz pak nehlásí úspěch.
         """
         pk = options["pk"]
         storage_path = options["storage_path"]
@@ -80,7 +83,10 @@ class Command(BaseCommand):
             extra={"pk": pk, "file": storage_path},
         )
 
-        save_single_file_from_storage_impl(pk, storage_path, save_thumbs, disable_antivirus)
+        try:
+            save_single_file_from_storage_impl(pk, storage_path, save_thumbs, disable_antivirus)
+        except PasImageRejectedError as err:
+            raise CommandError(f"{pk}: {err}") from err
 
         logger.debug(
             "core.management.commands.save_single_file_from_storage.end",

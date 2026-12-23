@@ -9,6 +9,7 @@ import io
 import logging
 import os
 
+from core.exceptions import PasImageRejectedError
 from core.models import AntivirusCheckResult, Soubor
 from core.soubor_naming import get_mime_safe_soubor_name
 from django.utils.translation import gettext_lazy as _
@@ -17,13 +18,21 @@ logger = logging.getLogger(__name__)
 
 
 def save_single_file_from_storage_impl(
-    record_par: int | Soubor, storage_path: str, save_thumbs: bool = False, disable_antivirus: bool = False
+    record_par: int | Soubor,
+    storage_path: str,
+    save_thumbs: bool = False,
+    disable_antivirus: bool = False,
 ) -> None:
     """
     Uloží jednotlivý soubor ze storage do Fedora repozitáře.
 
     Tato funkce načte soubor z lokálního úložiště, provede kontroly (MIME type, antivirus),
     a uloží jej do Fedora repozitáře včetně aktualizace metadat v databázi.
+
+    Fotografie k samostatnému nálezu (MIME typy z ``Soubor.PAS_ACCEPTED_MIMES``) projdou stejným zpracováním jako při
+    nahrání (:meth:`core.models.Soubor.process_pas_photo`): odstraní se z nich GPS a odmítne se příliš velký obraz.
+    Takový soubor se neuloží, transakce se zruší, důvod se zapíše do logu (varování ``pas_image_rejected``) a výjimka
+    :class:`core.exceptions.PasImageRejectedError` se předá volajícímu, aby příkaz neoznámil úspěšnou obnovu.
 
     Příklad:
         >>> save_single_file_from_storage_impl(123, "/tmp/files", save_thumbs=True)
@@ -35,8 +44,14 @@ def save_single_file_from_storage_impl(
     :param disable_antivirus: Určuje, zda přeskočit antivirovou kontrolu.
     :return: None
     :raises core.models.Soubor.DoesNotExist: Pokud záznam s daným PK neexistuje.
+    :raises core.exceptions.PasImageRejectedError: Pokud fotografii PAS nelze bezpečně zbavit GPS nebo je příliš velká.
     """
-    from core.repository_connector import FedoraRepositoryConnector, FedoraTransaction
+    from core.repository_connector import (
+        FedoraRepositoryConnector,
+        FedoraTransaction,
+        rollback_fedora_transaction_safely,
+    )
+    from pas.models import SamostatnyNalez
     from xml_generator.models import ModelWithMetadata
 
     if isinstance(record_par, int):
@@ -72,7 +87,11 @@ def save_single_file_from_storage_impl(
     if file_path is None:
         logger.warning(
             "core.management.commands.utils.file_storage.save_single_file_from_storage_impl.file_not_found",
-            extra={"pk": record.pk, "value": storage_path, "transaction": fedora_transaction.uid},
+            extra={
+                "pk": record.pk,
+                "value": storage_path,
+                "transaction": fedora_transaction.uid,
+            },
         )
         fedora_transaction.rollback_transaction()
         return
@@ -101,6 +120,22 @@ def save_single_file_from_storage_impl(
     elif mimetype is False:
         return
     record.mimetype = mimetype
+    if mimetype in Soubor.PAS_ACCEPTED_MIMES and isinstance(related_record, SamostatnyNalez):
+        # Stejná podmínka jako při nahrání, v API a při importu dat: obnovená fotografie PAS se nesmí dostat do
+        # repozitáře s GPS ani s příliš velkým rozměrem.
+        try:
+            soubor_data = Soubor.process_pas_photo(soubor_data)
+        except PasImageRejectedError as err:
+            logger.warning(
+                "core.management.commands.utils.file_storage.save_single_file_from_storage_impl.pas_image_rejected",
+                extra={
+                    "pk": record.pk,
+                    "error_type": type(err).__name__,
+                    "transaction": fedora_transaction.uid,
+                },
+            )
+            rollback_fedora_transaction_safely(fedora_transaction)
+            raise
     if record.repository_uuid:
         rep_bin_file = conn.update_binary_file(record.nazev, mimetype, soubor_data, record.repository_uuid, save_thumbs)
     else:

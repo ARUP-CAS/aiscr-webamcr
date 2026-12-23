@@ -22,8 +22,10 @@ from core.constants import (
     SAMOSTATNY_NALEZ_RELATION_TYPE,
 )
 from core.distribution_names import ORIGINAL_DISTRIBUTION_NAME
+from core.exceptions import PasImageRejectedError
 from core.forms import CheckStavNotChangedForm, RenameSouborForm, TranslationImportForm
 from core.ident_cely import get_record_from_ident
+from core.image_dimensions import PAS_MAX_IMAGE_SIDE_PX
 from core.message_constants import (
     APPLICATION_RESTART_ERROR,
     APPLICATION_RESTART_SUCCESS,
@@ -58,6 +60,7 @@ from core.repository_connector import (
     FedoraTransaction,
     FedoraTransactionStatus,
     FedoraUpdatedByAnotherTransactionError,
+    rollback_fedora_transaction_safely,
 )
 from core.soubor_naming import (
     get_free_suffixes,
@@ -200,7 +203,12 @@ def delete_file_DZ(request, typ_vazby, ident_cely, pk):
         return JsonResponse({"success": False}, status=400)
     logger.debug(
         "core.views.delete_file_DZ.start",
-        extra={"ident_cely": ident_cely, "typ_vazby": typ_vazby, "pk": pk, "method": request.method},
+        extra={
+            "ident_cely": ident_cely,
+            "typ_vazby": typ_vazby,
+            "pk": pk,
+            "method": request.method,
+        },
     )
 
     soubor: Soubor = get_object_or_404(Soubor, pk=pk)
@@ -209,7 +217,12 @@ def delete_file_DZ(request, typ_vazby, ident_cely, pk):
     except ZaznamSouborNotmatching as err:
         logger.debug(
             "core.views.delete_file_DZ.vazbar_error",
-            extra={"ident_cely": ident_cely, "typ_vazby": typ_vazby, "pk": pk, "error": err},
+            extra={
+                "ident_cely": ident_cely,
+                "typ_vazby": typ_vazby,
+                "pk": pk,
+                "error": err,
+            },
         )
         messages.add_message(request, messages.ERROR, SPATNY_ZAZNAM_ZAZNAM_VAZBA)
         return JsonResponse({"success": False}, status=400)
@@ -227,21 +240,32 @@ def delete_file_DZ(request, typ_vazby, ident_cely, pk):
         with transaction.atomic():
             soubor.delete()
             connector = FedoraRepositoryConnector(soubor.vazba.navazany_objekt, fedora_transaction)
-            logger.debug("core.views.delete_file_DZ.deleted.delete_binary_file_completely", extra={"pk": soubor_pk})
+            logger.debug(
+                "core.views.delete_file_DZ.deleted.delete_binary_file_completely",
+                extra={"pk": soubor_pk},
+            )
             connector.delete_binary_file_completely(soubor)
             transaction.on_commit(fedora_transaction.mark_transaction_as_closed)
             return JsonResponse({"success": True})
     except FedoraUpdatedByAnotherTransactionError as err:
         logger.debug(
             "core.views.delete_file_DZ.another_transaction",
-            extra={"pk": soubor_pk, "error": err, "transaction": fedora_transaction.uid},
+            extra={
+                "pk": soubor_pk,
+                "error": err,
+                "transaction": fedora_transaction.uid,
+            },
         )
         messages.add_message(request, messages.ERROR, ZAZNAM_SE_NEPOVEDLO_SMAZAT_JINA_TRANSAKCE)
     except FedoraBinaryFileAlreadyDeletedError as err:
         # Soubor mezitím smazal souběžný požadavek z jiného okna (issue #4174).
         logger.info(
             "core.views.delete_file_DZ.already_deleted",
-            extra={"pk": soubor_pk, "error": err, "transaction": fedora_transaction.uid},
+            extra={
+                "pk": soubor_pk,
+                "error": err,
+                "transaction": fedora_transaction.uid,
+            },
         )
         messages.add_message(request, messages.ERROR, ZAZNAM_SE_NEPOVEDLO_SMAZAT)
     # Úspěch vrací uvnitř ``atomic`` bloku; Fedora transakci při chybě odvolá už konektor před vyhozením výjimky.
@@ -263,7 +287,12 @@ def delete_file(request, typ_vazby, ident_cely, pk):
     """
     logger.debug(
         "core.views.delete_file.start",
-        extra={"ident_cely": ident_cely, "typ_vazby": typ_vazby, "pk": pk, "method": request.method},
+        extra={
+            "ident_cely": ident_cely,
+            "typ_vazby": typ_vazby,
+            "pk": pk,
+            "method": request.method,
+        },
     )
     soubor: Soubor = get_object_or_404(Soubor, pk=pk)
     try:
@@ -271,7 +300,12 @@ def delete_file(request, typ_vazby, ident_cely, pk):
     except ZaznamSouborNotmatching as err:
         logger.debug(
             "core.views.delete_file.vazbar_error",
-            extra={"ident_cely": ident_cely, "typ_vazby": typ_vazby, "pk": pk, "error": err},
+            extra={
+                "ident_cely": ident_cely,
+                "typ_vazby": typ_vazby,
+                "pk": pk,
+                "error": err,
+            },
         )
         messages.add_message(request, messages.ERROR, SPATNY_ZAZNAM_ZAZNAM_VAZBA)
         if request.method == "POST":
@@ -298,13 +332,20 @@ def delete_file(request, typ_vazby, ident_cely, pk):
             with transaction.atomic():
                 soubor.delete()
                 connector = FedoraRepositoryConnector(soubor.vazba.navazany_objekt, fedora_transaction)
-                logger.debug("core.views.delete_file.deleted.delete_binary_file", extra={"pk": soubor_pk})
+                logger.debug(
+                    "core.views.delete_file.deleted.delete_binary_file",
+                    extra={"pk": soubor_pk},
+                )
                 connector.delete_binary_file(soubor)
                 messages.add_message(request, messages.SUCCESS, ZAZNAM_USPESNE_SMAZAN)
         except FedoraUpdatedByAnotherTransactionError as err:
             logger.debug(
                 "core.views.delete_file.another_transaction",
-                extra={"pk": soubor_pk, "error": err, "transaction": fedora_transaction.uid},
+                extra={
+                    "pk": soubor_pk,
+                    "error": err,
+                    "transaction": fedora_transaction.uid,
+                },
             )
             messages.add_message(request, messages.ERROR, ZAZNAM_SE_NEPOVEDLO_SMAZAT_JINA_TRANSAKCE)
             return JsonResponse({"success": False}, status=400)
@@ -312,7 +353,11 @@ def delete_file(request, typ_vazby, ident_cely, pk):
             # Soubor mezitím smazal souběžný požadavek z jiného okna (issue #4174).
             logger.info(
                 "core.views.delete_file.already_deleted",
-                extra={"pk": soubor_pk, "error": err, "transaction": fedora_transaction.uid},
+                extra={
+                    "pk": soubor_pk,
+                    "error": err,
+                    "transaction": fedora_transaction.uid,
+                },
             )
             messages.add_message(request, messages.ERROR, ZAZNAM_SE_NEPOVEDLO_SMAZAT)
             return JsonResponse({"success": False}, status=400)
@@ -321,7 +366,10 @@ def delete_file(request, typ_vazby, ident_cely, pk):
             if url_has_allowed_host_and_scheme(next_url, allowed_hosts=settings.ALLOWED_HOSTS):
                 response = next_url
             else:
-                logger.warning("core.views.delete_file.redirect_not_safe", extra={"next_url": next_url})
+                logger.warning(
+                    "core.views.delete_file.redirect_not_safe",
+                    extra={"next_url": next_url},
+                )
                 response = reverse("core:home")
         else:
             response = reverse("core:home")
@@ -393,7 +441,12 @@ def rename_file(request, typ_vazby, ident_cely, pk):
     """
     logger.debug(
         "core.views.rename_file.start",
-        extra={"ident_cely": ident_cely, "typ_vazby": typ_vazby, "pk": pk, "method": request.method},
+        extra={
+            "ident_cely": ident_cely,
+            "typ_vazby": typ_vazby,
+            "pk": pk,
+            "method": request.method,
+        },
     )
     soubor: Soubor = get_object_or_404(Soubor, pk=pk)
     try:
@@ -401,7 +454,12 @@ def rename_file(request, typ_vazby, ident_cely, pk):
     except ZaznamSouborNotmatching as err:
         logger.debug(
             "core.views.rename_file.vazba_error",
-            extra={"ident_cely": ident_cely, "typ_vazby": typ_vazby, "pk": pk, "error": err},
+            extra={
+                "ident_cely": ident_cely,
+                "typ_vazby": typ_vazby,
+                "pk": pk,
+                "error": err,
+            },
         )
         messages.add_message(request, messages.ERROR, SPATNY_ZAZNAM_ZAZNAM_VAZBA)
         # POST jde přes AJAX z modalu – ten očekává JSON s přesměrováním, ne HTTP redirect.
@@ -454,7 +512,10 @@ def rename_file(request, typ_vazby, ident_cely, pk):
                 soubor.close_active_transaction_when_finished = True
                 soubor.save()
         except _SuffixNoLongerFreeError:
-            logger.debug("core.views.rename_file.suffix_taken", extra={"pk": pk, "suffix": chosen_suffix})
+            logger.debug(
+                "core.views.rename_file.suffix_taken",
+                extra={"pk": pk, "suffix": chosen_suffix},
+            )
             if fedora_transaction.status == FedoraTransactionStatus.ACTIVE:
                 fedora_transaction.rollback_transaction()
             return _rename_file_messages_response(request, SOUBOR_SUFFIX_OBSAZEN)
@@ -488,7 +549,12 @@ def rename_file(request, typ_vazby, ident_cely, pk):
             return _rename_file_messages_response(request, SOUBOR_SE_NEPOVEDLO_PREJMENOVAT)
         logger.debug(
             "core.views.rename_file.success",
-            extra={"pk": pk, "old": old_nazev, "new": new_nazev, "transaction": fedora_transaction.uid},
+            extra={
+                "pk": pk,
+                "old": old_nazev,
+                "new": new_nazev,
+                "transaction": fedora_transaction.uid,
+            },
         )
         messages.add_message(request, messages.SUCCESS, SOUBOR_USPESNE_PREJMENOVAN)
         return JsonResponse({"redirect": _rename_file_safe_redirect(request)})
@@ -543,7 +609,8 @@ class DownloadFile(LoginRequiredMixin, View):
             logger.debug(e)
             messages.add_message(request, messages.ERROR, SPATNY_ZAZNAM_SOUBOR_VAZBA)
             if url_has_allowed_host_and_scheme(
-                request.GET.get("next", "core:home"), allowed_hosts=settings.ALLOWED_HOSTS
+                request.GET.get("next", "core:home"),
+                allowed_hosts=settings.ALLOWED_HOSTS,
             ):
                 safe_redirect = request.GET.get("next", "core:home")
             else:
@@ -705,6 +772,7 @@ class UpdateFileView(LoginRequiredMixin, TemplateView):
         context["typ_vazby"] = self.kwargs.get("typ_vazby")
         context["info_tooltip"] = _("core.upload_file_replace.tooltip")
         context["seznam_mock"] = json_mock
+        context["max_image_side_px"] = PAS_MAX_IMAGE_SIDE_PX
         return context
 
     def dispatch(self, request, *args, **kwargs):
@@ -741,7 +809,8 @@ class UploadFileView(LoginRequiredMixin, TemplateView):
         self.typ_vazby = self.kwargs.get("typ_vazby")
         self.ident = self.kwargs.get("ident_cely")
         logger.debug(
-            "core.views.UploadFileView.get_zaznam.start", extra={"typ_vazby": self.typ_vazby, "ident_cely": self.ident}
+            "core.views.UploadFileView.get_zaznam.start",
+            extra={"typ_vazby": self.typ_vazby, "ident_cely": self.ident},
         )
         if self.typ_vazby == "pas":
             self.info_tooltip = _("core.upload_file_PAS.tooltip")
@@ -781,6 +850,7 @@ class UploadFileView(LoginRequiredMixin, TemplateView):
             "typ_vazby": self.typ_vazby,
             "info_tooltip": self.info_tooltip,
             "seznam_mock": json_mock,
+            "max_image_side_px": PAS_MAX_IMAGE_SIDE_PX,
         }
         logger.debug(
             "core.views.UploadFileView.get_context_data.start",
@@ -855,6 +925,8 @@ class BasePostUploadView(View):
         Response Status Codes:
             200: Soubor byl úspěšně validován a zpracován
             400: Validační chyba (šifrovaný soubor, virus, selhání antivirové kontroly, neplatný MIME typ)
+            413: Fotografie PAS má některou stranu delší než ``PAS_MAX_IMAGE_SIDE_PX``
+            422: Fotografii PAS nelze bezpečně zbavit GPS (nezpracovatelný soubor)
             500: Chybějící soubor v requestu nebo neznámá chyba při zpracování
 
         :param request: Parametr ``request`` předává se do volání ``warning()``, ``handle_upload()``, pracuje se s atributem ``FILES``, vstupuje do návratové hodnoty.
@@ -902,6 +974,13 @@ class BasePostUploadView(View):
         self.fedora_transaction_close_scheduled = False
         try:
             response = self.handle_upload(request, soubor, soubor_data, *args, **kwargs)
+        except PasImageRejectedError as err:
+            logger.warning(
+                "core.views.post_upload.pas_image_rejected",
+                extra={"error_type": type(err).__name__},
+            )
+            rollback_fedora_transaction_safely(self.fedora_transaction)
+            return JsonResponse({"error": _(err.message_id)}, status=err.http_status)
         except Exception:
             # Výjimka vrátí DB transakci requestu, takže případně naplánovaný commit Fedory se neprovede.
             self._rollback_unfinished_transaction()
@@ -978,7 +1057,9 @@ class BasePostUploadView(View):
                 else ""
             )
             response_data["duplicate"] = format_message(
-                gettext_noop("core.views.post_upload.duplikat2"), file=self.original_filename, ident=parent_ident
+                gettext_noop("core.views.post_upload.duplikat2"),
+                file=self.original_filename,
+                ident=parent_ident,
             )
         return response_data
 
@@ -995,7 +1076,9 @@ class BasePostUploadView(View):
         """
         if renamed:
             response_data["file_renamed"] = format_message(
-                gettext_noop("core.views.post_upload.renamed"), file=self.original_filename, new_name=new_name
+                gettext_noop("core.views.post_upload.renamed"),
+                file=self.original_filename,
+                new_name=new_name,
             )
         return response_data
 
@@ -1035,6 +1118,8 @@ class NewFileUploadView(BasePostUploadView):
             200: Soubor úspěšně nahrán
             400: Chyba při nahrávání (transakční konflikt, MIME typ, atd.)
             403: Nedostatečná oprávnění nebo překročen limit souborů
+            413: Fotografie PAS má některou stranu delší než ``PAS_MAX_IMAGE_SIDE_PX``
+            422: Fotografii PAS nelze bezpečně zbavit GPS (nezpracovatelný soubor)
             500: Neexistující záznam nebo jiná interní chyba
 
         :param request: HTTP request s informacemi o uživateli a session.
@@ -1083,12 +1168,15 @@ class NewFileUploadView(BasePostUploadView):
                 "core.views.post_upload.check_mime_for_url.rename",
                 extra={"mime_type": mimetype, "old": old_name, "new": new_name},
             )
-        if mimetype in ["image/png", "image/jpeg", "image/tiff"] and isinstance(objekt, SamostatnyNalez):
-            soubor_data = Soubor.remove_gps_data(soubor_data)
+        if mimetype in Soubor.PAS_ACCEPTED_MIMES and isinstance(objekt, SamostatnyNalez):
+            soubor_data = Soubor.process_pas_photo(soubor_data)
         try:
             rep_bin_file = conn.save_binary_file(new_name, mimetype, soubor_data)
         except FedoraUpdatedByAnotherTransactionError as err:
-            logger.debug("core.views.post_upload.upload_failed_another_transaction", extra={"error": err})
+            logger.debug(
+                "core.views.post_upload.upload_failed_another_transaction",
+                extra={"error": err},
+            )
             help_translation = _("core.views.post_upload.upload_failed_another_transaction")
             return JsonResponse({"error": help_translation}, status=400)
         except FedoraError as err:
@@ -1201,7 +1289,11 @@ class NewFileUploadView(BasePostUploadView):
             if not check_permissions(action, request.user, objekt.ident_cely):
                 logger.warning(
                     "core.views._resolve_object_and_name.permission_denied",
-                    extra={"user": request.user.pk, "value": action, "ident_cely": ident_cely},
+                    extra={
+                        "user": request.user.pk,
+                        "value": action,
+                        "ident_cely": ident_cely,
+                    },
                 )
                 return JsonResponse({"error": str(PRISTUP_ZAKAZAN)}, status=403)
 
@@ -1216,7 +1308,8 @@ class NewFileUploadView(BasePostUploadView):
             return JsonResponse(
                 {
                     "error": format_message(
-                        gettext_noop("core.views.post_upload.error.maximal_file_name_exceeded"), ident=ident_cely
+                        gettext_noop("core.views.post_upload.error.maximal_file_name_exceeded"),
+                        ident=ident_cely,
                     )
                 },
                 status=403,
@@ -1252,6 +1345,8 @@ class UpdateExistingFileUploadView(LoginRequiredMixin, BasePostUploadView):
             200: Soubor úspěšně aktualizován
             400: Chyba vazby, transakční konflikt, MIME typ nebo neplatný typ_vazby
             403: Nedostatečná oprávnění k nahrazení souboru
+            413: Fotografie PAS má některou stranu delší než ``PAS_MAX_IMAGE_SIDE_PX``
+            422: Fotografii PAS nelze bezpečně zbavit GPS (nezpracovatelný soubor)
             500: Chybějící vazba nebo jiná interní chyba
 
         :param request: HTTP request s informacemi o přihlášeném uživateli.
@@ -1267,7 +1362,10 @@ class UpdateExistingFileUploadView(LoginRequiredMixin, BasePostUploadView):
         typ_vazby = kwargs.get("typ_vazby")
         ident_cely = kwargs.get("ident_cely")
         file_id = kwargs.get("file_id")
-        logger.debug("core.views.post_upload.updating", extra={"pk": file_id, "source_url": self.source_url})
+        logger.debug(
+            "core.views.post_upload.updating",
+            extra={"pk": file_id, "source_url": self.source_url},
+        )
 
         # Kontrola platnosti typu vazby. a oprávnění
         permission_check = self._check_update_permissions(request, typ_vazby, ident_cely, file_id)
@@ -1279,7 +1377,12 @@ class UpdateExistingFileUploadView(LoginRequiredMixin, BasePostUploadView):
         except ZaznamSouborNotmatching as err:
             logger.debug(
                 "core.views.post_upload.vazbar_error_update",
-                extra={"ident_cely": ident_cely, "typ_vazby": typ_vazby, "pk": file_id, "error": err},
+                extra={
+                    "ident_cely": ident_cely,
+                    "typ_vazby": typ_vazby,
+                    "pk": file_id,
+                    "error": err,
+                },
             )
             return JsonResponse({"error": SPATNY_ZAZNAM_SOUBOR_VAZBA}, status=400)
 
@@ -1298,7 +1401,10 @@ class UpdateExistingFileUploadView(LoginRequiredMixin, BasePostUploadView):
         mimetype = Soubor.get_mime_types(soubor)
         mime_extensions = Soubor.get_file_extension_by_mime(soubor)
         if len(mime_extensions) == 0:
-            logger.debug("core.views.post_upload.check_mime_for_url.rejected", extra={"old": original_name})
+            logger.debug(
+                "core.views.post_upload.check_mime_for_url.rejected",
+                extra={"old": original_name},
+            )
             help_translation = _("core.views.post_upload.mime_rename_failed")
             return JsonResponse({"error": f"{help_translation}"}, status=400)
         new_name = get_mime_safe_soubor_name(soubor_instance.nazev, soubor.name, mime_extensions)
@@ -1309,17 +1415,17 @@ class UpdateExistingFileUploadView(LoginRequiredMixin, BasePostUploadView):
                 "core.views.post_upload.check_mime_for_url.rename",
                 extra={"mime_type": mimetype, "old": original_name, "new": new_name},
             )
-        if (
-            mimetype in ["image/png", "image/jpeg", "image/tiff"]
-            and soubor_instance.vazba.typ_vazby == SAMOSTATNY_NALEZ_RELATION_TYPE
-        ):
-            soubor_data = Soubor.remove_gps_data(soubor_data)
+        if mimetype in Soubor.PAS_ACCEPTED_MIMES and soubor_instance.vazba.typ_vazby == SAMOSTATNY_NALEZ_RELATION_TYPE:
+            soubor_data = Soubor.process_pas_photo(soubor_data)
         rep_bin_file = None
         if soubor_instance.repository_uuid is not None:
             try:
                 rep_bin_file = conn.update_binary_file(new_name, mimetype, soubor_data, soubor_instance.repository_uuid)
             except FedoraUpdatedByAnotherTransactionError as err:
-                logger.debug("core.views.post_upload.update_failed_another_transaction", extra={"error": err})
+                logger.debug(
+                    "core.views.post_upload.update_failed_another_transaction",
+                    extra={"error": err},
+                )
                 help_translation = _("core.views.post_upload.update_failed_another_transaction")
                 return JsonResponse({"error": help_translation}, status=400)
             except FedoraError as err:
@@ -1413,7 +1519,12 @@ class UpdateExistingFileUploadView(LoginRequiredMixin, BasePostUploadView):
             if not check_permissions(action, request.user, objekt.ident_cely):
                 logger.warning(
                     "core.views._check_update_permissions.permission_denied",
-                    extra={"user": request.user.pk, "value": action, "ident_cely": ident_cely, "pk": file_id},
+                    extra={
+                        "user": request.user.pk,
+                        "value": action,
+                        "ident_cely": ident_cely,
+                        "pk": file_id,
+                    },
                 )
                 return JsonResponse({"error": str(PRISTUP_ZAKAZAN)}, status=403)
 
@@ -1481,13 +1592,19 @@ def check_stav_changed(request, zaznam, prefix=None):
                     messages.add_message(request, messages.ERROR, DOKUMENT_NEKDO_ZMENIL_STAV)
                     logger.debug(
                         "core.views.check_stav_changed.state_changed.error",
-                        extra={"value": DOKUMENT_NEKDO_ZMENIL_STAV, "form_error": hodnota_pro_log(form_check.errors)},
+                        extra={
+                            "value": DOKUMENT_NEKDO_ZMENIL_STAV,
+                            "form_error": hodnota_pro_log(form_check.errors),
+                        },
                     )
                 elif isinstance(zaznam, Projekt):
                     messages.add_message(request, messages.ERROR, PROJEKT_NEKDO_ZMENIL_STAV)
                     logger.debug(
                         "core.views.check_stav_changed.state_changed.error",
-                        extra={"value": PROJEKT_NEKDO_ZMENIL_STAV, "form_error": hodnota_pro_log(form_check.errors)},
+                        extra={
+                            "value": PROJEKT_NEKDO_ZMENIL_STAV,
+                            "form_error": hodnota_pro_log(form_check.errors),
+                        },
                     )
                 return True
 
@@ -1520,13 +1637,21 @@ def check_stav_changed(request, zaznam, prefix=None):
                 messages.add_message(request, messages.ERROR, DOKUMENT_NEKDO_ZMENIL_STAV)
                 logger.debug(
                     "core.views.check_stav_changed.sent_stav.error",
-                    extra={"value": DOKUMENT_NEKDO_ZMENIL_STAV, "zaznam": zaznam_stav, "info": sent_stav},
+                    extra={
+                        "value": DOKUMENT_NEKDO_ZMENIL_STAV,
+                        "zaznam": zaznam_stav,
+                        "info": sent_stav,
+                    },
                 )
             elif isinstance(zaznam, Projekt):
                 messages.add_message(request, messages.ERROR, PROJEKT_NEKDO_ZMENIL_STAV)
                 logger.debug(
                     "core.views.check_stav_changed.sent_stav.error",
-                    extra={"value": PROJEKT_NEKDO_ZMENIL_STAV, "zaznam": zaznam_stav, "info": sent_stav},
+                    extra={
+                        "value": PROJEKT_NEKDO_ZMENIL_STAV,
+                        "zaznam": zaznam_stav,
+                        "info": sent_stav,
+                    },
                 )
             return True
     logger.debug("core.views.check_stav_changed.sent_stav.false")
@@ -1618,7 +1743,11 @@ class PermissionFilterMixin:
     typ_zmeny_lookup = ""
     group_to_accessibility = {
         ROLE_BADATEL_ID: [PRISTUPNOST_BADATEL_ID, PRISTUPNOST_ANONYM_ID],
-        ROLE_ARCHEOLOG_ID: [PRISTUPNOST_ARCHEOLOG_ID, PRISTUPNOST_BADATEL_ID, PRISTUPNOST_ANONYM_ID],
+        ROLE_ARCHEOLOG_ID: [
+            PRISTUPNOST_ARCHEOLOG_ID,
+            PRISTUPNOST_BADATEL_ID,
+            PRISTUPNOST_ANONYM_ID,
+        ],
         ROLE_ARCHIVAR_ID: [
             PRISTUPNOST_ARCHIVAR_ID,
             PRISTUPNOST_ARCHEOLOG_ID,
@@ -1644,7 +1773,9 @@ class PermissionFilterMixin:
         """
         if action:
             permissions = Permissions.objects.filter(
-                main_role=self.request.user.hlavni_role, address_in_app=self.request.resolver_match.route, action=action
+                main_role=self.request.user.hlavni_role,
+                address_in_app=self.request.resolver_match.route,
+                action=action,
             )
         else:
             permissions = Permissions.objects.filter(
@@ -1765,7 +1896,8 @@ class PermissionFilterMixin:
         """
         accessibility_key = self.permission_model_lookup + "pristupnost__in"
         accessibilities = Heslar.objects.filter(
-            nazev_heslare=HESLAR_PRISTUPNOST, id__in=self.group_to_accessibility.get(self.request.user.hlavni_role.id)
+            nazev_heslare=HESLAR_PRISTUPNOST,
+            id__in=self.group_to_accessibility.get(self.request.user.hlavni_role.id),
         )
         filter = {accessibility_key: accessibilities}
         return qs.filter(Q(**filter) | self.add_ownership_lookup(permission.accessibility, qs))
@@ -1822,7 +1954,11 @@ class SearchListView(ExportMixin, LoginRequiredMixin, SingleTableMixin, FilterVi
 
                 :return: Vrací výsledek volání ``check_if_aborted()``.
             """
-            r_inner.set(key_inner, json.dumps({"percent": int(new_value), "text": message}), ex=3600)
+            r_inner.set(
+                key_inner,
+                json.dumps({"percent": int(new_value), "text": message}),
+                ex=3600,
+            )
             return check_if_aborted(r_inner, key_inner)
 
         def file_iterator(content, r, redis_variable_name, chunk_size=8192):
@@ -1854,10 +1990,16 @@ class SearchListView(ExportMixin, LoginRequiredMixin, SingleTableMixin, FilterVi
                 logger.warning("core.views.SearchListView.file_iterator.Connection_closed_by_client")
                 r.delete(redis_variable_name)
             except Exception as e:
-                logger.warning("core.views.SearchListView.file_iterator.Error_during_streaming", extra={"error": e})
+                logger.warning(
+                    "core.views.SearchListView.file_iterator.Error_during_streaming",
+                    extra={"error": e},
+                )
                 raise
 
-        logger.debug("core.views.SearchListView.create_export.start", extra={"format": export_format})
+        logger.debug(
+            "core.views.SearchListView.create_export.start",
+            extra={"format": export_format},
+        )
         if self.redis_value_list_field and self.redis_snapshot_prefix:
             export_suffix_string = self.request.GET.get("export_suffix_string")
             if not export_suffix_string:
@@ -1865,7 +2007,12 @@ class SearchListView(ExportMixin, LoginRequiredMixin, SingleTableMixin, FilterVi
                 return HttpResponseBadRequest("Missing parameter export_suffix_string")
             r = RedisConnector.get_connection_decode()
             redis_variable_name = f"export_{self.request.user.email.replace('@', '(at)')}_{export_suffix_string}"
-            update_progress_bar(r, redis_variable_name, 0, _("core.templates.core.export_modal.collecting_data"))
+            update_progress_bar(
+                r,
+                redis_variable_name,
+                0,
+                _("core.templates.core.export_modal.collecting_data"),
+            )
             dataset = self.get_table_data()
             ident_cely_list = list(dataset.values_list(self.redis_value_list_field, flat=True))
             ident_cely_list = [f"{self.redis_snapshot_prefix}_{x}" for x in ident_cely_list]
@@ -1910,7 +2057,12 @@ class SearchListView(ExportMixin, LoginRequiredMixin, SingleTableMixin, FilterVi
                     data.extend(results)
                     base_index = i + 1
 
-            if update_progress_bar(r, redis_variable_name, 100, _("core.templates.core.export_modal.converting_data")):
+            if update_progress_bar(
+                r,
+                redis_variable_name,
+                100,
+                _("core.templates.core.export_modal.converting_data"),
+            ):
                 return HttpResponse()
             data = pandas.DataFrame(data)
             filtered_column_order = [col.name for col in self.get_table().columns if col.name in data.columns]
@@ -1934,7 +2086,12 @@ class SearchListView(ExportMixin, LoginRequiredMixin, SingleTableMixin, FilterVi
                 return HttpResponse(_("core.views.SearchListView.create_export.export_format_not_supported"))
             response = StreamingHttpResponse(file_iterator(resdata, r, redis_variable_name))
             response["Content-Disposition"] = filetype
-            if update_progress_bar(r, redis_variable_name, 100, _("core.templates.core.export_modal.file_generated")):
+            if update_progress_bar(
+                r,
+                redis_variable_name,
+                100,
+                _("core.templates.core.export_modal.file_generated"),
+            ):
                 return HttpResponse()
             logger.debug(
                 "core.views.SearchListView.create_export.end",
@@ -2019,7 +2176,8 @@ class SearchListView(ExportMixin, LoginRequiredMixin, SingleTableMixin, FilterVi
                 qs.order_by(param).query.get_compiler(using=qs.db).as_sql()
             except FieldError:
                 logger.warning(
-                    "core.views.SearchListView.filter_valid_sort_params.invalid_field", extra={"sort": param}
+                    "core.views.SearchListView.filter_valid_sort_params.invalid_field",
+                    extra={"sort": param},
                 )
                 continue
             valid_params.append(param)
@@ -2187,7 +2345,11 @@ class StahnoutDataHistorickaView(LoginRequiredMixin, View):
                 # Stažení historické verze jen čte; výpadek Fedory skončí 404 jako u souboru výše.
                 logger.warning(
                     "core.views.StahnoutDataHistorickaView.fedora_read.failed",
-                    extra={"model_name": model_name, "ident_cely": ident_cely, "error": err},
+                    extra={
+                        "model_name": model_name,
+                        "ident_cely": ident_cely,
+                        "error": err,
+                    },
                 )
                 raise Http404
             response = StreamingHttpResponse(context_processor(metadata), content_type="text/xml")
@@ -2362,7 +2524,10 @@ def post_ajax_get_list_map_data(request, layer):
 
     base_qs, type_label, geom_field = get_list_map_records_in_envelope(layer, bounds, request)
     if base_qs is None:
-        logger.warning("core.views.post_ajax_get_list_map_data.unknown_layer", extra={"value": layer})
+        logger.warning(
+            "core.views.post_ajax_get_list_map_data.unknown_layer",
+            extra={"value": layer},
+        )
         return JsonResponse({"points": [], "algorithm": "detail", "count": 0}, status=200)
 
     # U projektů posíláme i stav, aby je klient rozdělil do vrstev „Projekty - P1 … P7-P8“ jako v detailu.
@@ -2374,7 +2539,7 @@ def post_ajax_get_list_map_data(request, layer):
     else:
         extra_fields = ()
     points_qs = base_qs.values("ident_cely", *extra_fields, type=Value(type_label)).annotate(
-        geom=pian_geom_expression(geom_field) if type_label == "pian" else AsWKT(geom_field)
+        geom=(pian_geom_expression(geom_field) if type_label == "pian" else AsWKT(geom_field))
     )
 
     # Knihovna 3D heatmapu nemá (stejně jako náhled 3D mapy) – vždy vracíme jednotlivé body.
@@ -2392,13 +2557,21 @@ def post_ajax_get_list_map_data(request, layer):
     if layer == "pas":
         heats = get_heatmap_pas(*params)
         back = [
-            {"id": str(cid), "pocet": heat["count"], "geom": heat["geometry"].replace(", ", ",")}
+            {
+                "id": str(cid),
+                "pocet": heat["count"],
+                "geom": heat["geometry"].replace(", ", ","),
+            }
             for cid, heat in enumerate(heats, start=1)
         ]
     elif layer in ("akce", "lokalita"):
         heats = get_heatmap_pian(*params)
         back = [
-            {"id": str(cid), "pocet": heat["count"], "geom": heat["geometry"].replace(", ", ",")}
+            {
+                "id": str(cid),
+                "pocet": heat["count"],
+                "geom": heat["geometry"].replace(", ", ","),
+            }
             for cid, heat in enumerate(heats, start=1)
         ]
     else:  # projekt
@@ -2520,7 +2693,12 @@ class ReadTempValueView(ExportTempValueMixin, View):
                 return JsonResponse(json.loads(value))
             except Exception:
                 # Ošetření případu, kdy klíč v Redis neexistuje.
-                return JsonResponse({"percent": 0, "text": _("core.templates.core.export_modal.file_being_generated")})
+                return JsonResponse(
+                    {
+                        "percent": 0,
+                        "text": _("core.templates.core.export_modal.file_being_generated"),
+                    }
+                )
         else:
             return self.forbidden_response()
 
@@ -2561,7 +2739,10 @@ class AbortDownloadUpdateTempValueView(ExportTempValueMixin, View):
         temp_name = self.get_temp_name()
         if temp_name:
             r.set(temp_name + "_stat", -1, ex=3500)
-            logger.debug("core.views.AbortDownloadUpdateTempValueView.get.result", extra={"value": temp_name})
+            logger.debug(
+                "core.views.AbortDownloadUpdateTempValueView.get.result",
+                extra={"value": temp_name},
+            )
             return JsonResponse({"result": "success"})
         else:
             return self.forbidden_response()
@@ -3115,7 +3296,10 @@ class DataImportProgress(LoginRequiredMixin, View):
         # owner, consistent with stop/start/report.
         if not _check_import_ownership(request, job_id, redis_connector):
             return JsonResponse(
-                {"result": "error", "status_message": _("core.templates.admin.import_data.not_owner")},
+                {
+                    "result": "error",
+                    "status_message": _("core.templates.admin.import_data.not_owner"),
+                },
                 status=403,
             )
         translate = _memoized_translator()
@@ -3226,20 +3410,25 @@ class DataImportProgress(LoginRequiredMixin, View):
             elif phase_progress >= IMPORT_PROGRESS_PHASE_FINISHED:
                 progress_data = IMPORT_PROGRESS_PHASE_FINISHED
             elif phase_progress >= IMPORT_PROGRESS_PHASE_FEDORA_DONE:
-                fraction = _phase_fraction(f"import_data_files_progress_{job_id}", f"import_data_files_total_{job_id}")
+                fraction = _phase_fraction(
+                    f"import_data_files_progress_{job_id}",
+                    f"import_data_files_total_{job_id}",
+                )
                 progress_data = IMPORT_PROGRESS_PHASE_FEDORA_DONE + math.floor(
                     fraction * (IMPORT_PROGRESS_PHASE_FINISHED - IMPORT_PROGRESS_PHASE_FEDORA_DONE)
                 )
             elif phase_progress >= IMPORT_PROGRESS_PHASE_HISTORY_DONE:
                 fraction = _phase_fraction(
-                    f"import_data_fedora_progress_{job_id}", f"import_data_fedora_total_{job_id}"
+                    f"import_data_fedora_progress_{job_id}",
+                    f"import_data_fedora_total_{job_id}",
                 )
                 progress_data = IMPORT_PROGRESS_PHASE_HISTORY_DONE + math.floor(
                     fraction * (IMPORT_PROGRESS_PHASE_FEDORA_DONE - IMPORT_PROGRESS_PHASE_HISTORY_DONE)
                 )
             elif phase_progress >= IMPORT_PROGRESS_PHASE_DATA_DONE:
                 fraction = _phase_fraction(
-                    f"import_data_history_progress_{job_id}", f"import_data_history_total_{job_id}"
+                    f"import_data_history_progress_{job_id}",
+                    f"import_data_history_total_{job_id}",
                 )
                 progress_data = IMPORT_PROGRESS_PHASE_DATA_DONE + math.floor(
                     fraction * (IMPORT_PROGRESS_PHASE_HISTORY_DONE - IMPORT_PROGRESS_PHASE_DATA_DONE)
@@ -3315,7 +3504,10 @@ class DataImportStop(LoginRequiredMixin, View):
         # Only the owner may stop their running import/validation.
         if not _check_import_ownership(request, job_id, redis_connector):
             return JsonResponse(
-                {"result": "error", "status_message": _("core.templates.admin.import_data.not_owner")},
+                {
+                    "result": "error",
+                    "status_message": _("core.templates.admin.import_data.not_owner"),
+                },
                 status=403,
             )
         redis_connector.set(f"import_data_stop_{job_id}", 1)
@@ -3435,7 +3627,10 @@ class DataImportStart(LoginRequiredMixin, View):
         # Only the owner may start their validated job.
         if not _check_import_ownership(request, job_id, redis_connector):
             return JsonResponse(
-                {"result": "error", "status_message": _("core.templates.admin.import_data.not_owner")},
+                {
+                    "result": "error",
+                    "status_message": _("core.templates.admin.import_data.not_owner"),
+                },
                 status=403,
             )
         # Atomic phase check + awaiting_approval->importing transition, so two concurrent Start
@@ -3463,7 +3658,9 @@ class DataImportStart(LoginRequiredMixin, View):
             # Phase/validity were fine but the claim failed — the lock was lost (force-cancel or
             # Redis restart), since there's no TTL to expire during review.
             redis_connector.set(
-                f"import_data_phase_{job_id}", tasks.IMPORT_PHASE_FAILED, ex=tasks.IMPORT_DATA_EXPIRATION_SECONDS
+                f"import_data_phase_{job_id}",
+                tasks.IMPORT_PHASE_FAILED,
+                ex=tasks.IMPORT_DATA_EXPIRATION_SECONDS,
             )
             redis_connector.set(
                 f"import_data_status_message_tr_{job_id}",
@@ -3481,7 +3678,10 @@ class DataImportStart(LoginRequiredMixin, View):
             RedisConnector.delete_if_value_matches(redis_connector, RedisConnector.IMPORT_DATA_ACTIVE_JOB_KEY, job_id)
             _expire_import_data_keys(redis_connector, job_id, tasks.IMPORT_DATA_EXPIRATION_SECONDS)
             return JsonResponse(
-                {"result": "error", "status_message": _("cron.tasks.run_data_import.failed_lock_lost")},
+                {
+                    "result": "error",
+                    "status_message": _("cron.tasks.run_data_import.failed_lock_lost"),
+                },
                 status=409,
             )
         # Approval-state keys have a bounded seven-day TTL. Renew every staged record and routing
@@ -3502,16 +3702,23 @@ class DataImportStart(LoginRequiredMixin, View):
                 ex=tasks.IMPORT_DATA_AWAITING_APPROVAL_TTL_SECONDS,
             )
             RedisConnector.refresh_import_lock(
-                redis_connector, lock_token, tasks.IMPORT_DATA_AWAITING_APPROVAL_TTL_SECONDS
+                redis_connector,
+                lock_token,
+                tasks.IMPORT_DATA_AWAITING_APPROVAL_TTL_SECONDS,
             )
             _expire_import_data_keys(redis_connector, job_id, tasks.IMPORT_DATA_AWAITING_APPROVAL_TTL_SECONDS)
             approval_pipe = redis_connector.pipeline()
             RedisConnector.schedule_import_routing_pointer_expirations(
-                approval_pipe, request.user.id, tasks.IMPORT_DATA_AWAITING_APPROVAL_TTL_SECONDS
+                approval_pipe,
+                request.user.id,
+                tasks.IMPORT_DATA_AWAITING_APPROVAL_TTL_SECONDS,
             )
             approval_pipe.execute()
             return JsonResponse(
-                {"result": "error", "status_message": _("core.admin.import_data.error.import_error")},
+                {
+                    "result": "error",
+                    "status_message": _("core.admin.import_data.error.import_error"),
+                },
                 status=500,
             )
         return JsonResponse({"result": "ok"})
@@ -3555,7 +3762,10 @@ class DataImportCancel(LoginRequiredMixin, View):
                 tasks.translation_value("cron.tasks.run_data_import.cancelled"),
             ):
                 return JsonResponse(
-                    {"result": "error", "status_message": _("core.templates.admin.import_data.cancel_not_allowed")},
+                    {
+                        "result": "error",
+                        "status_message": _("core.templates.admin.import_data.cancel_not_allowed"),
+                    },
                     status=409,
                 )
             _expire_import_data_keys(redis_connector, job_id, tasks.IMPORT_DATA_EXPIRATION_SECONDS)
@@ -3565,15 +3775,25 @@ class DataImportCancel(LoginRequiredMixin, View):
             # cancel ≡ stop; owner only. Defensive no-op — the UI never reaches this branch.
             if not _check_import_ownership(request, job_id, redis_connector):
                 return JsonResponse(
-                    {"result": "error", "status_message": _("core.templates.admin.import_data.not_owner")},
+                    {
+                        "result": "error",
+                        "status_message": _("core.templates.admin.import_data.not_owner"),
+                    },
                     status=403,
                 )
-            redis_connector.set(f"import_data_stop_{job_id}", 1, ex=tasks.IMPORT_DATA_RUNNING_TTL_SECONDS)
+            redis_connector.set(
+                f"import_data_stop_{job_id}",
+                1,
+                ex=tasks.IMPORT_DATA_RUNNING_TTL_SECONDS,
+            )
             return JsonResponse({"result": "ok"})
 
         # importing → use Stop (the import task owns the lock); terminal phases → nothing to cancel.
         return JsonResponse(
-            {"result": "error", "status_message": _("core.templates.admin.import_data.cancel_not_allowed")},
+            {
+                "result": "error",
+                "status_message": _("core.templates.admin.import_data.cancel_not_allowed"),
+            },
             status=409,
         )
 
@@ -3618,15 +3838,22 @@ class DataImportReset(LoginRequiredMixin, View):
             tasks.IMPORT_PHASE_AWAITING_APPROVAL,
         ):
             return JsonResponse(
-                {"result": "error", "status_message": _("core.templates.admin.import_data.nothing_to_reset")},
+                {
+                    "result": "error",
+                    "status_message": _("core.templates.admin.import_data.nothing_to_reset"),
+                },
                 status=409,
             )
         if not tasks.reset_import_job(redis_connector, job_id):
             return JsonResponse(
-                {"result": "error", "status_message": _("core.templates.admin.import_data.reset_recent_progress")},
+                {
+                    "result": "error",
+                    "status_message": _("core.templates.admin.import_data.reset_recent_progress"),
+                },
                 status=409,
             )
         logger.warning(
-            "core.views.DataImportReset.reset", extra={"job_id": job_id, "by_user": request.user.id, "value": phase}
+            "core.views.DataImportReset.reset",
+            extra={"job_id": job_id, "by_user": request.user.id, "value": phase},
         )
         return JsonResponse({"result": "ok"})

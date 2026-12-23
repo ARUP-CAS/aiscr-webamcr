@@ -1,5 +1,6 @@
 """Jednotkové testy pro ``cron.tasks.run_data_import`` — mapper ``SouborMapper``."""
 
+import io
 import json
 import uuid
 from types import SimpleNamespace
@@ -12,8 +13,23 @@ from core.tests.fake_redis import FakeRedis
 from cron.tests._run_data_import_mapper_base import JOB_ID, RunDataImportMapperTestBase
 from historie.models import Historie, HistorieVazby
 from pas.models import SamostatnyNalez
+from PIL import Image
 
 SOUBOR_FILE_KEY = "soubory"
+
+
+def _file_content(mimetype: str) -> bytes:
+    """Vrátí obsah souboru pro mock; obrázek je platný PNG, protože fotografie PAS se při importu zbavují GPS.
+
+    :param mimetype: MIME typ importovaného souboru.
+    :return: Bajty souboru.
+    """
+    formats = {"image/png": "PNG", "image/jpeg": "JPEG", "image/tiff": "TIFF"}
+    if mimetype not in formats:
+        return b"data"
+    out = io.BytesIO()
+    Image.new("RGB", (4, 4)).save(out, formats[mimetype])
+    return out.getvalue()
 
 
 class RunDataImportSouborTest(RunDataImportMapperTestBase):
@@ -51,7 +67,7 @@ class RunDataImportSouborTest(RunDataImportMapperTestBase):
             # The report-directory gate (which used to read CustomAdminSettings directly here) is
             # now mocked globally by run_import_records via cron.tasks.check_import_report_directory.
             patch("cron.tasks.os.path.isfile", return_value=True),
-            patch("builtins.open", mock_open(read_data=b"data")),
+            patch("builtins.open", mock_open(read_data=_file_content(mimetype))),
             patch("core.models.Soubor.get_mime_types", return_value=mimetype),
             patch("cron.tasks.FedoraRepositoryConnector", side_effect=connector_factory),
         ]
