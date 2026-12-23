@@ -27,6 +27,8 @@ from django.core.exceptions import PermissionDenied
 from django.db import models, transaction
 from django.db.models import CheckConstraint, Prefetch, Q
 from django.urls import reverse
+from django.utils import timezone
+from django.utils.formats import date_format
 from django.utils.translation import gettext_lazy as _
 from django_prometheus.models import ExportModelOperationsMixin
 from heslar.hesla import (
@@ -642,10 +644,11 @@ class SamostatnyNalez(ExportModelOperationsMixin("samostatny_nalez"), ModelWithM
             # Fedory po commitu DB nesmí zabránit skrytí původního IGSN (selhání commitu DB callbacky nespustí vůbec).
             transaction.on_commit(lambda: _zaradit_skryti_igsn(self.pk, old_ident, puvodni_igsn))
         self.record_ident_change(old_ident, fedora_transaction, delete_container=False)
-        poznamka = f"{old_ident} -> {new_ident}"
+        # Čas je až za dvojicí identů: odkazy ``/id/<starý ident>`` hledají v historii text ``starý ident ->``.
+        poznamka = f"{old_ident} -> {new_ident} ({date_format(timezone.localtime(), 'j. n. Y H:i')})"
         zapsani = self.historie.historie_set.filter(typ_zmeny=ZAPSANI_SN).order_by("datum_zmeny", "pk").first()
         if zapsani is not None:
-            zapsani.poznamka = f"{zapsani.poznamka}\n{poznamka}" if zapsani.poznamka else poznamka
+            zapsani.poznamka = f"{zapsani.poznamka}; {poznamka}" if zapsani.poznamka else poznamka
             zapsani.save()
         else:
             # Záznam SN01 se nevytváří: jeho uživatel určuje vlastníka nálezu a přesouvající uživatel by jím neoprávněně

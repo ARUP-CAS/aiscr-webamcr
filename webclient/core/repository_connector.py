@@ -1193,7 +1193,7 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
 
     def _connect_deleted_container(self):
         """
-        Obnoví smazaný záznam změnou metadata v Fedoře z 'deleted' na 'restored'.
+        Obnoví smazaný záznam změnou metadata v Fedoře z 'deleted' na 'restored' a odstraní zděděné ``dcterms:replaces``.
 
         :return: Textová reprezentace UID transakce.
         """
@@ -1211,7 +1211,11 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
         headers = {
             "Content-Type": "application/sparql-update",
         }
-        data = "INSERT DATA {<> <http://purl.org/dc/terms/type> 'restored'}"
+        # ``dcterms:replaces`` patří předchozímu záznamu se stejným identem (po přesunu); nový záznam ho nesmí zdědit.
+        data = (
+            "DELETE WHERE {<> <http://purl.org/dc/terms/replaces> ?replaced};"
+            " INSERT DATA {<> <http://purl.org/dc/terms/type> 'restored'}"
+        )
         self._send_request(url, FedoraRequestType.CONNECT_DELETED_RECORD_2, headers=headers, data=data)
         url = self._get_request_url(FedoraRequestType.CONNECT_DELETED_RECORD_3)
         self._send_request(url, FedoraRequestType.CONNECT_DELETED_RECORD_3)

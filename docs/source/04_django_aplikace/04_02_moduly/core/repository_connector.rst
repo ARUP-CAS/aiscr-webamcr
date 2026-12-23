@@ -302,7 +302,7 @@ Třídy
 
    .. py:method:: _connect_deleted_container()
 
-      Obnoví smazaný záznam změnou metadata v Fedoře z 'deleted' na 'restored'.
+      Obnoví smazaný záznam změnou metadata v Fedoře z 'deleted' na 'restored' a odstraní zděděné ``dcterms:replaces``.
 
       :return: Textová reprezentace UID transakce.
 

@@ -418,6 +418,19 @@ Funkce
    :return: ``JsonResponse`` s adresou přesměrování po POST, jinak vykreslený modal s výběrem projektu.
    :raises PermissionDenied: Pokud uživatel nemá oprávnění nález přesunout.
 
+.. py:function:: presunout_projekt_radek(request, ident_cely)
+
+   Vrací řádek tabulky s detaily cílového projektu vybraného v modalu přesunu nálezu.
+
+   Povolené jsou jen projekty z nabídky formuláře ``PresunNalezForm`` (stejná pravidla jako při přesunu), takže
+   detail nelze zjistit pro projekt, do kterého by uživatel nález přesunout nemohl.
+
+   :param request: Požadavek; parametr ``id`` v ``GET`` je primární klíč projektu.
+   :param ident_cely: Ident přesouvaného samostatného nálezu.
+   :return: ``HttpResponse`` s HTML řádkem tabulky projektů.
+   :raises PermissionDenied: Pokud uživatel nemá oprávnění nález přesunout.
+   :raises Http404: Pokud ``id`` chybí, není číslo nebo projekt není v nabídce uživatele.
+
 .. py:function:: smazat(request, ident_cely)
 
    Funkce pohledu pro smazání samostatného nálezu pomocí modalu.

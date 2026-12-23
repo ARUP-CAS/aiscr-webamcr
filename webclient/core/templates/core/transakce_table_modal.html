@@ -55,7 +55,7 @@
         </div>
     </div>
     {% endif %}
-    {% if id_tag == "akce-change-form" or id_tag == "pripojit-projekt-form" %}
+    {% if id_tag == "akce-change-form" or id_tag == "pripojit-projekt-form" or id_tag == "presunout-pas-form" %}
     <div class="app-card-projekt">
         <div class="app-table-list-wrapper add-projekt-table" {% if hide_table %} style="display: none;" {%endif%}>
     {%include "projekt/projekt_table.html"%}
@@ -115,6 +115,36 @@
     let cl;
 
     const idTag = "{{ id_tag }}";
+
+    {% if id_tag == "presunout-pas-form" %}
+    // Přesun nálezu: po výběru cílového projektu se pod výběrem zobrazí jeho detaily (ident, stav, katastr, podnět,
+    // organizace), aby uživatel před odesláním ověřil správnost volby. Řádek vrací pohled omezený na nabídku formuláře.
+    if (idTag === "presunout-pas-form") {
+        const select = $('#id_presun-projekt');
+        const wrapper = $('.add-projekt-table');
+        const tbody = wrapper.find('table tbody');
+        if (!select.length) return;
+        select.off('change.presunrow').on('change.presunrow', function () {
+            const projektId = $(this).val();
+            tbody.empty();
+            if (!projektId) {
+                wrapper.css("display", "none");
+                return;
+            }
+            $.ajax({
+                type: "GET",
+                url: '{% url "pas:presunout_projekt_radek" object.ident_cely %}',
+                data: { id: projektId },
+                success: function (row) {
+                    if (String(select.val()) !== String(projektId)) return;
+                    tbody.html(row);
+                    wrapper.css("display", "block");
+                }
+            });
+        });
+        return;
+    }
+    {% endif %}
 
     if (idTag === "pripojit-dokument-form") {
         base_url = '{% url "dokument:get_dokument_table_row" %}';

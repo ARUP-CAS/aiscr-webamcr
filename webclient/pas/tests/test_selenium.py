@@ -7,6 +7,7 @@ from core.models import Soubor
 # from core.tests.runner import EXISTING_PROJECT_IDENT_ZACHRANNY, EXISTING_PROJECT_IDENT_STATUS
 from core.tests.test_selenium import BaseSeleniumTestClass, WaitForPageLoad
 from django.conf import settings
+from freezegun import freeze_time
 from pas.models import SamostatnyNalez
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
@@ -628,8 +629,9 @@ class AkceSamostatneNalezy(BaseSeleniumTestClass):
         self.ElementClick(By.ID, "otherOptions")
         self.ElementClick(By.ID, "pas-presunout")
         self.select_dynamic_selectpicker_option("id_presun-projekt", "M-202301170")
-        with WaitForPageLoad(self.driver):
-            self.ElementClick(By.ID, "submit-btn")
+        with freeze_time("2026-07-27 12:00:01", ignore=["core.tests.test_selenium"]):
+            with WaitForPageLoad(self.driver):
+                self.ElementClick(By.ID, "submit-btn")
         ident = self.driver.current_url.split("/")[-1]
         self.assertNotEqual(ident, puvodni_ident)
         self.assertTrue(ident.startswith("M-202301170-N"))
@@ -643,8 +645,9 @@ class AkceSamostatneNalezy(BaseSeleniumTestClass):
         self.ElementClick(By.ID, "otherOptions")
         self.ElementClick(By.ID, "pas-presunout")
         self.select_dynamic_selectpicker_option("id_presun-projekt", "M-202105907")
-        with WaitForPageLoad(self.driver):
-            self.ElementClick(By.ID, "submit-btn")
+        with freeze_time("2026-07-28 12:00:01", ignore=["core.tests.test_selenium"]):
+            with WaitForPageLoad(self.driver):
+                self.ElementClick(By.ID, "submit-btn")
         ident = self.driver.current_url.split("/")[-1]
         self.assertNotEqual(ident, puvodni_ident)
         self.assertTrue(ident.startswith("M-202105907-N"))

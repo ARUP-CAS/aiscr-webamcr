@@ -196,14 +196,17 @@ class PresunNalezuDoProjektuTest(SimpleTestCase):
         """Změna ``starý -> nový`` se zapíše do poznámky záznamu SN01."""
         self._presun()
         self.historie.historie_set.filter.assert_called_with(typ_zmeny=ZAPSANI_SN)
-        self.assertEqual(self.zapsani.poznamka, "C-202100001-N00001 -> C-202200002-N00005")
+        self.assertRegex(
+            self.zapsani.poznamka,
+            r"^C-202100001-N00001 -> C-202200002-N00005 \(\d{1,2}\. \d{1,2}\. \d{4} \d{2}:\d{2}\)$",
+        )
         self.zapsani.save.assert_called_once()
 
     def test_navazuje_na_existujici_poznamku_sn01(self):
-        """Existující poznámka záznamu SN01 se zachová a změna identu se připojí na nový řádek."""
+        """Existující poznámka záznamu SN01 se zachová a změna identu se připojí za středník."""
         self.zapsani.poznamka = "Původní poznámka"
         self._presun()
-        self.assertEqual(self.zapsani.poznamka, "Původní poznámka\nC-202100001-N00001 -> C-202200002-N00005")
+        self.assertRegex(self.zapsani.poznamka, r"^Původní poznámka; C-202100001-N00001 -> C-202200002-N00005 \(")
 
     def test_transakci_zavira_az_posledni_save(self):
         """Zavření Fedora transakce zajišťuje až poslední uložení nálezu."""

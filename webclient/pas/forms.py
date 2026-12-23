@@ -322,9 +322,11 @@ class CreateSamostatnyNalezForm(OptimisticLockingMixin, forms.ModelForm):
         self.fields["poznamka"].widget.attrs["rows"] = 1
         projekt_qs = Projekt.get_pruzkum_projekty_pro_uzivatele(user)
         if getattr(self.instance, "projekt_id", None):
-            projekt_qs = Projekt.objects.filter(
-                Q(pk__in=projekt_qs.values("pk")) | Q(pk=self.instance.projekt_id)
-            ).select_related("vedouci_projektu")
+            projekt_qs = (
+                Projekt.objects.filter(Q(pk__in=projekt_qs.values("pk")) | Q(pk=self.instance.projekt_id))
+                .select_related("vedouci_projektu")
+                .order_by("ident_cely")
+            )
         self.fields["projekt"] = ProjectModelChoiceField(
             queryset=projekt_qs,
             widget=forms.Select(

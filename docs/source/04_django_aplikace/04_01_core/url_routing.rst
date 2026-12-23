@@ -777,6 +777,9 @@ PAS
    * - ``presunout``
      - ``presunout/<str:ident_cely>``
      - ``views.presunout``
+   * - ``presunout_projekt_radek``
+     - ``presunout/<str:ident_cely>/projekt``
+     - ``views.presunout_projekt_radek``
    * - ``spoluprace_zadost``
      - ``spoluprace/zadost``
      - ``views.zadost``

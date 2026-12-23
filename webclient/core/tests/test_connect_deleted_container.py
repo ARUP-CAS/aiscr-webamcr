@@ -28,6 +28,23 @@ class RecordIdentChangeMarksOldContainerTest(SimpleTestCase):
         self.assertLess(data.index("DELETE WHERE"), data.index("INSERT DATA"))
 
 
+class ConnectDeletedContainerReplacesTest(SimpleTestCase):
+    """Test odstranění zděděného ``dcterms:replaces`` při obnově smazaného kontejneru."""
+
+    def test_obnova_odstrani_zdedene_replaces_a_nastavi_restored(self):
+        """Nový záznam na uvolněném identu nezdědí ``dcterms:replaces`` předchozího (přesunutého) záznamu."""
+        record = mock.Mock(ident_cely="C-202611823-N00001")
+        connector = FedoraRepositoryConnector(record, transaction=None)
+        with mock.patch.object(connector, "_send_request") as send:
+            connector._connect_deleted_container()
+        calls = [c for c in send.call_args_list if c.args[1] == FedoraRequestType.CONNECT_DELETED_RECORD_2]
+        self.assertEqual(len(calls), 1)
+        data = calls[0].kwargs["data"]
+        self.assertIn("DELETE WHERE {<> <http://purl.org/dc/terms/replaces> ?replaced}", data)
+        self.assertIn("INSERT DATA {<> <http://purl.org/dc/terms/type> 'restored'}", data)
+        self.assertLess(data.index("DELETE WHERE"), data.index("INSERT DATA"))
+
+
 class DeleteStaleFilesAfterRestoreTest(SimpleTestCase):
     """Testy smazání starých souborů po obnovení kontejneru označeného jako smazaný."""
 
