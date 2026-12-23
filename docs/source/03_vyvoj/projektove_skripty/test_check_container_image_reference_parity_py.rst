@@ -48,6 +48,10 @@ Funkce
    :param tag: Tag image ``fcrepo/fcrepo`` v dev compose.
    :param fix: Zda kontrola běží v opravném režimu.
 
+.. py:function:: test_scan_dockerfile_matches_stage_names_case_insensitively()
+
+   Odkaz na dřívější stage s jinou velikostí písmen není externí image.
+
 .. py:function:: test_collision_check_covers_git_proxy_compose(tmp_path)
 
    Kolize jmen se hlásí i v ``git_docker-compose-proxy.yml``.

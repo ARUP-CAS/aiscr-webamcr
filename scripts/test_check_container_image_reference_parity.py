@@ -2,7 +2,11 @@ from pathlib import Path
 
 import pytest
 
-from scripts.check_container_image_reference_parity import apply_compose_cross_fix, process_compose_files
+from scripts.check_container_image_reference_parity import (
+    apply_compose_cross_fix,
+    process_compose_files,
+    scan_dockerfile,
+)
 
 DEV_COMPOSE = "docker-compose-dev-local-db-all-containers.yml"
 
@@ -139,6 +143,13 @@ def test_built_service_named_after_base_image_is_reported(tmp_path, tag, fix):
     assert len(errors) == 1
     assert "'fcrepo' má build: a zároveň image:" in errors[0]
     assert compose_path.read_text(encoding="utf-8") == original
+
+
+def test_scan_dockerfile_matches_stage_names_case_insensitively():
+    """Odkaz na dřívější stage s jinou velikostí písmen není externí image."""
+    scan = scan_dockerfile("FROM redis:8.12.0 AS Base\nFROM base AS final\nFROM FINAL\n")
+
+    assert dict(scan.pins_by_repo) == {"redis": {"8.12.0"}}
 
 
 def test_collision_check_covers_git_proxy_compose(tmp_path):

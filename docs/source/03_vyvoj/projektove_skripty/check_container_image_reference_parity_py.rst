@@ -88,6 +88,8 @@ Funkce
 
    Projde text Dockerfile a sejme externí base image (mimo ``scratch`` a odkazy na již definované stage).
 
+   Jména stage se stejně jako v Dockeru porovnávají bez ohledu na velikost písmen.
+
    :param text: Celý obsah Dockerfile.
    :return: Struktura s množinami pinů, mapou původních řetězců a ``line_info`` pro ``FROM_IMG_RE``.
 

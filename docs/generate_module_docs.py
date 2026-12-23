@@ -2745,7 +2745,8 @@ class DockerImageScanner:
     def _dockerfile_images(self) -> List[str]:
         """Extrahuje image z direktiv FROM v souborech :data:`DOCKER_IMAGE_DOCKERFILES`.
 
-        Neexistující soubory, ``scratch`` a odkazy na dřívější stage téhož souboru přeskočí.
+        Neexistující soubory, ``scratch`` a odkazy na dřívější stage téhož souboru
+        (bez ohledu na velikost písmen) přeskočí.
 
         :return: Seznam plných tagů image z direktiv FROM.
         :rtype: List[str]
@@ -2762,10 +2763,10 @@ class DockerImageScanner:
                 if not m:
                     continue
                 image, stage = m.groups()
-                if image.lower() != "scratch" and image not in stages:
+                if image.lower() != "scratch" and image.lower() not in stages:
                     images.append(image)
                 if stage:
-                    stages.add(stage)
+                    stages.add(stage.lower())
 
         return images
 

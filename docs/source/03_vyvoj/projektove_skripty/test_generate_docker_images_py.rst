@@ -33,7 +33,7 @@ Třídy
 
    .. py:method:: test_from_syntax_variants_yield_only_external_images()
 
-      Příznaky, malá písmena, ``scratch`` a odkazy na dřívější stage nezkreslí seznam základních image.
+      Příznaky, velikost písmen, ``scratch`` a odkazy na dřívější stage nezkreslí seznam základních image.
 
    .. py:method:: test_wrapped_image_value_is_read_whole()
 

@@ -59,12 +59,12 @@ class DockerImageReferenceTests(unittest.TestCase):
         self.assertEqual(versions, {"redis": "redis:8.12.0", "fcrepo/fcrepo": "fcrepo/fcrepo:7.1.0-tomcat10"})
 
     def test_from_syntax_variants_yield_only_external_images(self):
-        """Příznaky, malá písmena, ``scratch`` a odkazy na dřívější stage nezkreslí seznam základních image."""
+        """Příznaky, velikost písmen, ``scratch`` a odkazy na dřívější stage nezkreslí seznam základních image."""
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "redis").mkdir()
             (root / "redis" / "Dockerfile").write_text(
-                "FROM --platform=linux/amd64 redis:8.12.0 AS base\n"
+                "FROM --platform=linux/amd64 redis:8.12.0 AS Base\n"
                 "from postgis/postgis:16-3.4 as db\n"
                 "FROM base AS final\n"
                 "FROM scratch\n",

@@ -229,6 +229,8 @@ def scan_dockerfile(text: str) -> DockerfileScan:
     """
     Projde text Dockerfile a sejme externí base image (mimo ``scratch`` a odkazy na již definované stage).
 
+    Jména stage se stejně jako v Dockeru porovnávají bez ohledu na velikost písmen.
+
     :param text: Celý obsah Dockerfile.
     :return: Struktura s množinami pinů, mapou původních řetězců a ``line_info`` pro ``FROM_IMG_RE``.
     """
@@ -241,11 +243,11 @@ def scan_dockerfile(text: str) -> DockerfileScan:
         image_ref, as_name = parsed
         if image_ref.lower() == "scratch":
             if as_name:
-                stages.add(as_name)
+                stages.add(as_name.lower())
             continue
-        if image_ref in stages:
+        if image_ref.lower() in stages:
             if as_name:
-                stages.add(as_name)
+                stages.add(as_name.lower())
             continue
         repo_key, pin_key = repository_and_pin(image_ref)
         scan.pins_by_repo[repo_key].add(pin_key)
@@ -264,7 +266,7 @@ def scan_dockerfile(text: str) -> DockerfileScan:
                 }
             )
         if as_name:
-            stages.add(as_name)
+            stages.add(as_name.lower())
     return scan
 
 
