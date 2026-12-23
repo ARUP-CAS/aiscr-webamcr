@@ -40,6 +40,14 @@ after the page content and without covering any of it.
 - **WHEN** the visitor scrolls to the end of the page
 - **THEN** the footer follows the page content and covers none of it
 
+#### Scenario: Public page that fits the window
+
+- **GIVEN** an anonymous visitor on a public page whose content and footer fit
+  together in the browser window
+- **WHEN** the page renders
+- **THEN** the footer ends at the bottom edge of the window and is visible
+  without scrolling
+
 ### Requirement: Logged-in pages show the site footer
 
 Every page of the logged-in layout SHALL show the site footer.

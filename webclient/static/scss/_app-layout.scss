@@ -12,6 +12,21 @@ body {
 
   overflow-x: hidden;
 
+  // Patička drží dole i na krátké stránce; pravidla v _app-sidebar.scss se nepřihlášeným nenačítají.
+  &.app-accounts,
+  &.app-oznameni {
+    &:not(.app-edit) #app-page-wrapper {
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh; // záloha pro prohlížeče bez dvh
+      min-height: 100dvh; // na mobilu bez výšky pod adresním řádkem
+
+      > .container-fluid {
+        flex: 1 0 auto;
+      }
+    }
+  }
+
   &.app-accounts {
     &:not(.app-edit) {
 
@@ -35,6 +50,10 @@ body {
 
         .container-fluid {
           max-width: $container-max-width-xl;
+        }
+
+        > .container-fluid {
+          padding-bottom: $spacer-4;
         }
       }
     }
