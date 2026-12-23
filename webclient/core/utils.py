@@ -843,59 +843,25 @@ def get_3d_from_envelope(left, bottom, right, top, request):
         return None
 
 
-def get_num_pass_from_envelope(left, bottom, right, top, request):
-    """
-    Funkce pro získaní počtu pas ze čtverce.
-
-    musi zohlednit pristupnost [mapa_pas]
-
-    :param left: Parametr ``left`` se předává do volání ``Q()``, ``from_bbox()``.
-    :param bottom: Parametr ``bottom`` se předává do volání ``Q()``, ``from_bbox()``.
-    :param right: Parametr ``right`` se předává do volání ``Q()``, ``from_bbox()``.
-    :param top: Parametr ``top`` se předává do volání ``Q()``, ``from_bbox()``.
-    :param request: Parametr ``request`` slouží jako vstup pro logiku funkce ``get_num_pass_from_envelope``.
-
-        :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``count()``, None.
-    """
-    from core.models import Permissions as p
-    from core.views import PermissionFilterMixin
-    from django.contrib.gis.geos import Polygon
-    from django.db.models import Q
-    from pas.models import SamostatnyNalez
-
-    c1 = Q(geom__isnull=False)
-    c2 = Q(geom__within=Polygon.from_bbox([right, top, left, bottom]))
-    queryset = SamostatnyNalez.objects.filter(c1).filter(c2)
-    perm_object = PermissionFilterMixin()
-    perm_object.request = request
-    perm_object.typ_zmeny_lookup = ZAPSANI_SN
-
-    try:
-        return perm_object.check_filter_permission(queryset, p.actionChoices.mapa_pas).count()
-    except IndexError:
-        logger.debug(
-            "core.utils.get_num_pas_from_envelope.no_points",
-            extra={"left": left, "bottom": bottom, "right": right, "top": top},
-        )
-        return None
-
-
 def get_pas_from_envelope(bounds, request):
     """
-    Funkce pro získaní pas ze čtverce.
+    Vrátí samostatné nálezy ve výřezu mapy v detailu a formulářích záznamu.
 
-    musi zohlednit pristupnost [mapa_pas]
+    Nálezy filtruje podle řádku ``mapa_pas`` matice oprávnění. Vlastnictví „naše“ určuje stejně
+    jako přehled a detail nálezu ``PasPermissionFilterMixin``, tedy podle organizace projektu
+    nebo ``predano_organizace`` včetně podřízených organizací, ne podle organizace zapisujícího
+    uživatele.
 
-    :param bounds: Parametr ``bounds`` předává se do volání ``Q()``, ``Polygon()``.
-    :param request: Parametr ``request`` slouží jako vstup pro logiku funkce ``get_pas_from_envelope``.
+    :param bounds: Rohy výřezu mapy (``topLeft``/``topRight``/``bottomRight``/``bottomLeft`` s ``lat``/``lng``).
+    :param request: HTTP požadavek endpointu ``mapa-pian-pas``; z něj se berou uživatel a route pro matici oprávnění.
 
-        :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``only()``, None.
+        :return: Queryset nálezů s poli ``id``, ``ident_cely`` a ``geom``, nebo ``None``, pokud filtr oprávnění vyvolá ``IndexError``.
     """
     from core.models import Permissions as p
-    from core.views import PermissionFilterMixin
     from django.contrib.gis.geos import Polygon
     from django.db.models import Q
     from pas.models import SamostatnyNalez
+    from pas.views import PasPermissionFilterMixin
 
     c1 = Q(geom__isnull=False)
     c2 = Q(
@@ -911,7 +877,7 @@ def get_pas_from_envelope(bounds, request):
     )
 
     queryset = SamostatnyNalez.objects.filter(c2).filter(c1)
-    perm_object = PermissionFilterMixin()
+    perm_object = PasPermissionFilterMixin()
     perm_object.request = request
     perm_object.typ_zmeny_lookup = ZAPSANI_SN
 
