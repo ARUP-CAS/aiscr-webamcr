@@ -150,7 +150,10 @@ The rules that hold the logged-in footer at the bottom of a short page are in
 `_app-sidebar.scss`, which `base.html` does not load for anonymous visitors.
 The public layouts (`app-accounts`, `app-oznameni`) in `_app-layout.scss`
 therefore share their own: the page wrapper is a column at least as high as the
-window, and the content fills the free space. This replaces the
+window, and the content fills the free space. The height is `100dvh`, with
+`100vh` for browsers without it, because on phones `100vh` includes the area
+under the address bar and the footer would end below the visible window. This
+replaces the
 `calc(100vh - 7rem)` minimum height of the registration, activation and
 password-reset content, which left no room for the footer in the window. On the
 login page the background area fills the free space too.

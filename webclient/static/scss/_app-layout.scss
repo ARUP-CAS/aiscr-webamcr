@@ -18,7 +18,8 @@ body {
     &:not(.app-edit) #app-page-wrapper {
       display: flex;
       flex-direction: column;
-      min-height: 100vh;
+      min-height: 100vh; // záloha pro prohlížeče bez dvh
+      min-height: 100dvh; // na mobilu bez výšky pod adresním řádkem
 
       > .container-fluid {
         flex: 1 0 auto;
