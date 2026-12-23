@@ -48,6 +48,12 @@ Funkce
    :param tag: Tag image ``fcrepo/fcrepo`` v dev compose.
    :param fix: Zda kontrola běží v opravném režimu.
 
+.. py:function:: test_collision_check_covers_git_proxy_compose(tmp_path)
+
+   Kolize jmen se hlásí i v ``git_docker-compose-proxy.yml``.
+
+   :param tmp_path: Dočasný adresář pytestu použitý jako kořen repozitáře.
+
 .. py:function:: test_built_service_without_image_passes(tmp_path)
 
    Služba s ``build:`` bez ``image:`` projde bez chyby.

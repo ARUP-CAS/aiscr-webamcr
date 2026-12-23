@@ -96,7 +96,7 @@ Třídy
 
       Extrahuje image z direktiv FROM v souborech :data:`DOCKER_IMAGE_DOCKERFILES`.
 
-      Neexistující soubory přeskočí.
+      Neexistující soubory, ``scratch`` a odkazy na dřívější stage téhož souboru přeskočí.
 
       :return: Seznam plných tagů image z direktiv FROM.
       :rtype: List[str]

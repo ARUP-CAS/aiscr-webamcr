@@ -41,6 +41,7 @@ COMPOSE_CONSUMERS = [
     "docker-compose-dev-local-db.yml",
     "docker-compose-test.yml",
     "git_docker-compose.yml",
+    "git_docker-compose-proxy.yml",
 ]
 
 # Repozitáře image, které jsou záměrně jen v konkrétních spotřebitelských compose

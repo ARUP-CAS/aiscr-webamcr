@@ -58,6 +58,21 @@ class DockerImageReferenceTests(unittest.TestCase):
             versions = generator.DockerImageScanner(root).collect_versions()
         self.assertEqual(versions, {"redis": "redis:8.12.0", "fcrepo/fcrepo": "fcrepo/fcrepo:7.1.0-tomcat10"})
 
+    def test_from_syntax_variants_yield_only_external_images(self):
+        """Příznaky, malá písmena, ``scratch`` a odkazy na dřívější stage nezkreslí seznam základních image."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "redis").mkdir()
+            (root / "redis" / "Dockerfile").write_text(
+                "FROM --platform=linux/amd64 redis:8.12.0 AS base\n"
+                "from postgis/postgis:16-3.4 as db\n"
+                "FROM base AS final\n"
+                "FROM scratch\n",
+                encoding="utf-8",
+            )
+            images = generator.DockerImageScanner(root)._dockerfile_images()
+        self.assertEqual(images, ["redis:8.12.0", "postgis/postgis:16-3.4"])
+
     def test_wrapped_image_value_is_read_whole(self):
         """Hodnota ``image:`` zalomená na další řádek se načte celá, ne jako prázdný název."""
         with tempfile.TemporaryDirectory() as directory:

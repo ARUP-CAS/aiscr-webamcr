@@ -2628,6 +2628,9 @@ def _is_git_ignored(path: Path) -> bool:
 # Dockerfile, jejichž základní image patří do přehledu image. Služby redis a fcrepo mají v compose
 # jen ``build:``, takže verzi určuje výhradně ``FROM``.
 DOCKER_IMAGE_DOCKERFILES = ("Dockerfile-DB", "redis/Dockerfile", "fedora/Dockerfile")
+# Stejná pravidla pro ``FROM`` jako v ``scripts/check_container_image_reference_parity.py``. Skript se neimportuje,
+# protože vyžaduje balíčky, které prostředí generátoru nemá.
+DOCKERFILE_FROM_RE = re.compile(r"^\s*FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?", re.IGNORECASE)
 
 
 class DockerImageScanner:
@@ -2742,22 +2745,27 @@ class DockerImageScanner:
     def _dockerfile_images(self) -> List[str]:
         """Extrahuje image z direktiv FROM v souborech :data:`DOCKER_IMAGE_DOCKERFILES`.
 
-        Neexistující soubory přeskočí.
+        Neexistující soubory, ``scratch`` a odkazy na dřívější stage téhož souboru přeskočí.
 
         :return: Seznam plných tagů image z direktiv FROM.
         :rtype: List[str]
         """
-        from_re = re.compile(r"^FROM\s+(\S+)")
         images: List[str] = []
 
         for name in DOCKER_IMAGE_DOCKERFILES:
             dockerfile = self.project_root / name
             if not dockerfile.exists():
                 continue
+            stages = set()
             for line in dockerfile.read_text(encoding="utf-8").splitlines():
-                m = from_re.match(line)
-                if m:
-                    images.append(m.group(1).strip())
+                m = DOCKERFILE_FROM_RE.match(line)
+                if not m:
+                    continue
+                image, stage = m.groups()
+                if image.lower() != "scratch" and image not in stages:
+                    images.append(image)
+                if stage:
+                    stages.add(stage)
 
         return images
 

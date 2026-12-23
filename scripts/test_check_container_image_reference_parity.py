@@ -141,6 +141,25 @@ def test_built_service_named_after_base_image_is_reported(tmp_path, tag, fix):
     assert compose_path.read_text(encoding="utf-8") == original
 
 
+def test_collision_check_covers_git_proxy_compose(tmp_path):
+    """
+    Kolize jmen se hlásí i v ``git_docker-compose-proxy.yml``.
+
+    :param tmp_path: Dočasný adresář pytestu použitý jako kořen repozitáře.
+    """
+    (tmp_path / "proxy").mkdir()
+    (tmp_path / "proxy" / "Dockerfile").write_text("FROM nginxinc/nginx-unprivileged:1.27.3\n", encoding="utf-8")
+    (tmp_path / "git_docker-compose-proxy.yml").write_text(
+        "services:\n  proxy:\n    build: ./proxy\n    image: nginxinc/nginx-unprivileged:1.27.3\n", encoding="utf-8"
+    )
+
+    errors, modified = process_compose_files(tmp_path, fix=False, verbose=False)
+
+    assert modified == []
+    assert len(errors) == 1
+    assert "'proxy' má build: a zároveň image:" in errors[0]
+
+
 def test_built_service_without_image_passes(tmp_path):
     """
     Služba s ``build:`` bez ``image:`` projde bez chyby.

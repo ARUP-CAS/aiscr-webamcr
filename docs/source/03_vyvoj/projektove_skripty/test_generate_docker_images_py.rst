@@ -31,6 +31,10 @@ Třídy
 
       Verze image služby, která má v compose jen ``build:``, se čte z ``FROM`` jejího Dockerfile.
 
+   .. py:method:: test_from_syntax_variants_yield_only_external_images()
+
+      Příznaky, malá písmena, ``scratch`` a odkazy na dřívější stage nezkreslí seznam základních image.
+
    .. py:method:: test_wrapped_image_value_is_read_whole()
 
       Hodnota ``image:`` zalomená na další řádek se načte celá, ne jako prázdný název.
