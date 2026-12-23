@@ -49,8 +49,8 @@ Zdrojem verze a commitu jsou workflow, nikoli ručně udržovaný seznam.
      - ``.github/workflows/deployment.yml:69``, ``.github/workflows/deployment.yml:76``, ``.github/workflows/new-version.yml:273``, ``.github/workflows/new-version.yml:69``, ``.github/workflows/pre_commit.yml:111``, ``.github/workflows/publish_images.yml:74``, ``.github/workflows/run-tests.yml:79``
    * - ``actions/create-github-app-token``
      - `actions <https://github.com/actions>`__
-     - `v3.4.0 <https://github.com/actions/create-github-app-token/releases/tag/v3.4.0>`__
-     - `f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc <https://github.com/actions/create-github-app-token/tree/f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc>`__
+     - `v3.5.0 <https://github.com/actions/create-github-app-token/releases/tag/v3.5.0>`__
+     - `acaece7d8da19e4b5d04e168913c70a76932682e <https://github.com/actions/create-github-app-token/tree/acaece7d8da19e4b5d04e168913c70a76932682e>`__
      - ``.github/workflows/new-version.yml:265``, ``.github/workflows/new-version.yml:61``, ``.github/workflows/pre_commit.yml:290``
    * - ``actions/github-script``
      - `actions <https://github.com/actions>`__
@@ -99,8 +99,8 @@ Zdrojem verze a commitu jsou workflow, nikoli ručně udržovaný seznam.
      - ``.github/workflows/docker_scout.yml:30``, ``.github/workflows/publish_images.yml:90``
    * - ``github/codeql-action/upload-sarif``
      - `github <https://github.com/github>`__
-     - `v4.39.6 <https://github.com/github/codeql-action/releases/tag/v4.39.6>`__
-     - `819595899d1cfe1cc8699600736abce75d59edb3 <https://github.com/github/codeql-action/tree/819595899d1cfe1cc8699600736abce75d59edb3/upload-sarif>`__
+     - `v4.39.7 <https://github.com/github/codeql-action/releases/tag/v4.39.7>`__
+     - `536ab0cf61cdc964bbc218ac93b5274e7c297b2c <https://github.com/github/codeql-action/tree/536ab0cf61cdc964bbc218ac93b5274e7c297b2c/upload-sarif>`__
      - ``.github/workflows/publish_images.yml:242``
    * - ``sigstore/cosign-installer``
      - `sigstore <https://github.com/sigstore>`__
