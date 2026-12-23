@@ -8,7 +8,7 @@ amqp==5.4.2
     # via kombu
 anyio==4.16.0
     # via httpx
-asgiref==3.13.0
+asgiref==3.14.0
     # via
     #   -r requirements.in
     #   django
