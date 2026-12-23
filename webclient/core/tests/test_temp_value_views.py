@@ -1,6 +1,7 @@
 """Testy autorizace a ochrany proti CSRF pohledů pro dočasné hodnoty exportu v Redis (issue #4557, #4608)."""
 
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -210,20 +211,56 @@ class ExportTemplatesTest(SimpleTestCase):
             with self.subTest(url_name=url_name):
                 self.assertIn(f"postTempValue(\"{{% url 'core:{url_name}' %}}\", redis_variable_name)", zdroj)
 
+    def _assert_vzor(self, zdroj, vzor):
+        """
+        Ověří, že zdroj obsahuje vzor bez ohledu na odsazení a zalomení řádků.
+
+        Mezera ve vzoru znamená libovolné (i žádné) bílé znaky, `` ... `` libovolný úsek kódu mezi částmi vzoru.
+
+        :param zdroj: Zdrojový text šablony.
+        :param vzor: Hledaný úsek kódu.
+        """
+        casti = [r"\s*".join(re.escape(token) for token in cast.split()) for cast in vzor.split(" ... ")]
+        self.assertRegex(zdroj, re.compile(".*?".join(casti), re.S))
+
     def test_export_modal_hlasi_neuspesnou_odpoved(self):
         """``postTempValue`` vyhodí chybu u odpovědi mimo 2xx (např. CSRF 403), aby ji zalogoval ``.catch``."""
         zdroj = self._zdroj("core", "templates", "core", "export_modal.html")
-        self.assertIn("if (!response.ok) {\n              throw new Error(`Temp value request failed:", zdroj)
+        self._assert_vzor(zdroj, "const postTempValue = ... .then(response => { if (!response.ok) { throw new Error(")
 
-    def test_export_modal_nehromadi_posluchace(self):
-        """Každý export ruší posluchače a dotazování předchozího, takže se obsluhy při dalším exportu nehromadí."""
+    def test_export_modal_dokonceni_patri_jen_svemu_exportu(self):
+        """
+        Dokončení exportu uklidí jen jeho klíč a dotazování; lištu a modal mění jen aktuální export.
+
+        Modal lze během exportu zavřít a spustit další export, proto se nepoužívají globální události
+        a novější export zruší dotazování i obsluhu tlačítka Zrušit předchozího.
+        """
         zdroj = self._zdroj("core", "templates", "core", "export_modal.html")
-        funkce = zdroj[zdroj.index("const manageExportDownload") :]
-        self.assertIn("exportListeners.abort();", funkce)
-        # Oba posluchače na ``document`` i obsluha tlačítka Zrušit se registrují s ``signal`` aktuálního exportu.
-        self.assertEqual(funkce.count("addEventListener("), funkce.count("}, listenerOptions)") + 1)
-        self.assertEqual(funkce.count("}, listenerOptions)"), 3)
-        self.assertIn("listenerOptions.signal.addEventListener('abort', () => clearInterval(intervalId));", funkce)
+        self.assertNotIn("dispatchEvent", zdroj)
+        self.assertNotRegex(zdroj, r"document\s*\.\s*addEventListener")
+        self._assert_vzor(zdroj, "if (currentExport) { currentExport.abort(); }")
+        self._assert_vzor(zdroj, "exportSignal.addEventListener('abort', () => clearInterval(intervalId));")
+        self._assert_vzor(
+            zdroj,
+            "const finishExport = () => { clearInterval(intervalId); "
+            "postTempValue(\"{% url 'core:delete_temp_value' %}\", redis_variable_name) ... "
+            "if (!exportSignal.aborted) { updateProgressBar(100, ... .modal('hide')",
+        )
+        self._assert_vzor(zdroj, ".then(finishExport)")
+        self._assert_vzor(
+            zdroj,
+            "getElementById('export-progress-modal-button-cancel').addEventListener('click', ... "
+            "}, {signal: exportSignal})",
+        )
+
+    def test_export_modal_neuspesne_stahovani_zastavi_dotazovani(self):
+        """Při chybě stahování (mimo zrušení uživatelem) se zastaví dotazování na průběh exportu."""
+        zdroj = self._zdroj("core", "templates", "core", "export_modal.html")
+        self._assert_vzor(
+            zdroj,
+            ".catch(error => { if (error === 'AbortedByUser') { ... } else { ... clearInterval(intervalId); ... "
+            "console.error('Fetch error:', error);",
+        )
 
     def test_search_list_klic_odpovida_serveru(self):
         """Klient escapuje e-mail pro JavaScript a nahrazuje všechny ``@``, stejně jako server."""
