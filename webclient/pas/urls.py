@@ -19,6 +19,7 @@ urlpatterns = [
     path("vyber", SamostatnyNalezListView.as_view(), name="list"),
     path("smazat/<str:ident_cely>", views.smazat, name="smazat"),
     path("presunout/<str:ident_cely>", views.presunout, name="presunout"),
+    path("presunout/<str:ident_cely>/projekt", views.presunout_projekt_radek, name="presunout_projekt_radek"),
     path("spoluprace/zadost", views.zadost, name="spoluprace_zadost"),
     path("spoluprace/vyber", UzivatelSpolupraceListView.as_view(), name="spoluprace_list"),
     path(

@@ -9,6 +9,7 @@ from core.exceptions import MaximalIdentNumberError
 from core.repository_connector import FedoraError
 from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError
+from django.http import Http404
 from django.test import RequestFactory, SimpleTestCase
 from pas import views
 from pas.forms import PresunNalezForm
@@ -101,6 +102,61 @@ class PresunoutViewTest(SimpleTestCase):
         with self.assertRaises(ValueError):
             self._post()
         self.fedora_transaction.rollback_transaction.assert_called_once_with()
+
+
+class PresunoutProjektRadekTest(SimpleTestCase):
+    """Testy pohledu ``presunout_projekt_radek`` (detail cílového projektu v modalu přesunu)."""
+
+    def setUp(self):
+        """Připraví GET požadavek, mock nálezu a patche závislostí pohledu."""
+        self.request = RequestFactory().get("/pas/presunout/" + IDENT + "/projekt", {"id": "7"})
+        self.request.user = MagicMock(is_authenticated=True)
+        self.nalez = MagicMock(ident_cely=IDENT)
+        self.nabidka = MagicMock()
+        form = MagicMock()
+        form.fields = {"projekt": MagicMock(queryset=self.nabidka)}
+        self.projekt = MagicMock()
+        self.get_object = MagicMock(side_effect=[self.nalez, self.projekt])
+        patches = {
+            "get_object_or_404": patch.object(views, "get_object_or_404", self.get_object),
+            "permission": patch.object(views, "check_presun_permission", return_value=True),
+            "form": patch.object(views, "PresunNalezForm", return_value=form),
+            "render": patch.object(views, "render_to_string", return_value="<tr id='d7'></tr>"),
+        }
+        self.mocks = {}
+        for name, patcher in patches.items():
+            self.mocks[name] = patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_vraci_radek_projektu_z_nabidky(self):
+        """Projekt se hledá jen v nabídce formuláře a vrátí se vykreslený řádek tabulky."""
+        response = views.presunout_projekt_radek(self.request, IDENT)
+        self.assertEqual(response.content, b"<tr id='d7'></tr>")
+        self.assertEqual(self.get_object.call_args_list[1].args[0], self.nabidka)
+        self.assertEqual(self.get_object.call_args_list[1].kwargs, {"pk": 7})
+
+    def test_bez_opravneni_vraci_403(self):
+        """Uživatel, který nález nesmí přesunout, nezíská detail žádného projektu."""
+        self.mocks["permission"].return_value = False
+        with self.assertRaises(PermissionDenied):
+            views.presunout_projekt_radek(self.request, IDENT)
+        self.mocks["render"].assert_not_called()
+
+    def test_neplatne_id_vraci_404(self):
+        """Chybějící nebo nečíselné ``id`` je 404 a do databáze se nesahá."""
+        for value in ("", "abc", "-1"):
+            with self.subTest(value=value):
+                request = RequestFactory().get("/x", {"id": value})
+                request.user = self.request.user
+                self.get_object.side_effect = [self.nalez, self.projekt]
+                with self.assertRaises(Http404):
+                    views.presunout_projekt_radek(request, IDENT)
+
+    def test_projekt_mimo_nabidku_vraci_404(self):
+        """Projekt mimo nabídku formuláře (``get_object_or_404`` selže) se nezobrazí."""
+        self.get_object.side_effect = [self.nalez, Http404()]
+        with self.assertRaises(Http404):
+            views.presunout_projekt_radek(self.request, IDENT)
 
 
 class PresunNalezFormTest(SimpleTestCase):

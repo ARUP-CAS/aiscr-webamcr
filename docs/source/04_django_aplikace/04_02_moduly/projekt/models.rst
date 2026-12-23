@@ -70,9 +70,10 @@ Třídy
       ve které je uveden badatel jako spolupracovník.
       Pro archeology jsou to projekty vlastní organizace v relevantních stavech.
       Pro archiváře a administrátory všechny projekty průzkumu.
+      Výsledek je seřazený podle identifikátoru projektu, aby byla nabídka v nabídkách projektů předvídatelná.
 
       :param user: Uživatel, pro kterého se vrací dostupné projekty. Pokud je ``None``, vrací prázdný queryset.
-      :return: Queryset modelu ``Projekt`` s předvybraným ``vedouci_projektu``.
+      :return: Queryset modelu ``Projekt`` seřazený podle ``ident_cely`` s předvybraným ``vedouci_projektu``.
 
    .. py:method:: send_ep01()
 

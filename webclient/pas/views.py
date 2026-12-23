@@ -69,7 +69,7 @@ from django.contrib.gis.geos import Point
 from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, transaction
 from django.db.models import Q
-from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
+from django.http import Http404, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
 from django.urls import reverse
@@ -1056,8 +1056,35 @@ def presunout(request, ident_cely):
         "title": _("pas.views.presunout.title.text"),
         "id_tag": "presunout-pas-form",
         "button": _("pas.views.presunout.submitButton.text"),
+        "hide_table": True,
     }
-    return render(request, "core/transakce_modal.html", context)
+    return render(request, "core/transakce_table_modal.html", context)
+
+
+@login_required
+@require_http_methods(["GET"])
+def presunout_projekt_radek(request, ident_cely):
+    """
+    Vrací řádek tabulky s detaily cílového projektu vybraného v modalu přesunu nálezu.
+
+    Povolené jsou jen projekty z nabídky formuláře ``PresunNalezForm`` (stejná pravidla jako při přesunu), takže
+    detail nelze zjistit pro projekt, do kterého by uživatel nález přesunout nemohl.
+
+    :param request: Požadavek; parametr ``id`` v ``GET`` je primární klíč projektu.
+    :param ident_cely: Ident přesouvaného samostatného nálezu.
+    :return: ``HttpResponse`` s HTML řádkem tabulky projektů.
+    :raises PermissionDenied: Pokud uživatel nemá oprávnění nález přesunout.
+    :raises Http404: Pokud ``id`` chybí, není číslo nebo projekt není v nabídce uživatele.
+    """
+    nalez: SamostatnyNalez = get_object_or_404(SamostatnyNalez, ident_cely=ident_cely)
+    if not check_presun_permission(request.user, nalez):
+        raise PermissionDenied()
+    projekt_id = request.GET.get("id", "")
+    if not projekt_id.isdigit():
+        raise Http404
+    nabidka = PresunNalezForm(user=request.user, nalez=nalez).fields["projekt"].queryset
+    projekt = get_object_or_404(nabidka, pk=int(projekt_id))
+    return HttpResponse(render_to_string("projekt/projekt_table_row.html", {"p": projekt}))
 
 
 @login_required

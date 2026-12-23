@@ -279,9 +279,10 @@ class Projekt(ExportModelOperationsMixin("projekt"), ModelWithMetadata):
         ve které je uveden badatel jako spolupracovník.
         Pro archeology jsou to projekty vlastní organizace v relevantních stavech.
         Pro archiváře a administrátory všechny projekty průzkumu.
+        Výsledek je seřazený podle identifikátoru projektu, aby byla nabídka v nabídkách projektů předvídatelná.
 
         :param user: Uživatel, pro kterého se vrací dostupné projekty. Pokud je ``None``, vrací prázdný queryset.
-        :return: Queryset modelu ``Projekt`` s předvybraným ``vedouci_projektu``.
+        :return: Queryset modelu ``Projekt`` seřazený podle ``ident_cely`` s předvybraným ``vedouci_projektu``.
         """
         if user is None:
             return cls.objects.none()
@@ -295,12 +296,17 @@ class Projekt(ExportModelOperationsMixin("projekt"), ModelWithMetadata):
                 )
                 .select_related("vedouci_projektu")
                 .distinct()
+                .order_by("ident_cely")
             )
-        return cls.objects.filter(
-            typ_projektu=TYP_PROJEKTU_PRUZKUM_ID,
-            organizace__in=user.moje_spolupracujici_organizace(),
-            stav__in=user.moje_stavy_pruzkumnych_projektu(),
-        ).select_related("vedouci_projektu")
+        return (
+            cls.objects.filter(
+                typ_projektu=TYP_PROJEKTU_PRUZKUM_ID,
+                organizace__in=user.moje_spolupracujici_organizace(),
+                stav__in=user.moje_stavy_pruzkumnych_projektu(),
+            )
+            .select_related("vedouci_projektu")
+            .order_by("ident_cely")
+        )
 
     def send_ep01(self, rep_bin_file=None):
         """
