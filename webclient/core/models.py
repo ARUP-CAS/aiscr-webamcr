@@ -1660,7 +1660,9 @@ class Permissions(models.Model):
         verbose_name = _("core.model.permissions.modelTitle.label")
         verbose_name_plural = _("core.model.permissions.modelTitles.label")
 
-    def check_concrete_permission(self, user, ident=None, typ=None, skip_status=False):
+    def check_concrete_permission(
+        self, user, ident=None, typ=None, skip_status=False, permission_object=None, perm_skips=None
+    ):
         """
         Ověří, zda má uživatel konkrétní oprávnění na daný záznam a typ.
 
@@ -1669,12 +1671,18 @@ class Permissions(models.Model):
         :param typ: Typ objektu, pro který se kontroluje oprávnění (např. projekt, lokalita).
         :param skip_status: Pokud ``True``, přeskočí stavovou podmínku oprávnění a vyhodnotí pouze
             základ, vlastnictví a přístupnost.
+        :param permission_object: Už načtený objekt, podle kterého se oprávnění vyhodnocuje (výsledek
+            ``get_permission_object()`` záznamu). Je-li zadán, nehledá se záznam znovu podle ``ident``;
+            to šetří dotazy při vyhodnocení pro mnoho řádků seznamu.
+        :param perm_skips: Už načtené hodnoty ``ident_list`` z ``PermissionsSkip`` uživatele; bez nich se
+            načtou dotazem při každém vyhodnocení.
         :return: ``True`` pokud má uživatel oprávnění, ``False`` jinak.
         """
+        self.perm_skips = perm_skips
         self.typ = typ
         self.object = None
         self.logged_in_user = user
-        self.permission_object = None
+        self.permission_object = permission_object
         self.ident = ident
         perm_check = True
         if not self.check_base():
@@ -1745,6 +1753,18 @@ class Permissions(models.Model):
                     return False
         return True
 
+    @property
+    def je_bez_podminek(self):
+        """
+        Říká, zda je pravidlo bezpodmínečné (základní řádek bez omezení stavem, vlastnictvím a přístupností).
+
+        Stejnou podmínku (jako dotaz do databáze) používá ``PermissionService`` při mazání bezpodmínečných řádků
+        matice, takže se tato vlastnost musí měnit společně s ním.
+
+        :return: ``True``, pokud je ``base`` nastaveno a žádná z podmínek ``status``, ``ownership``, ``accessibility`` není vyplněna.
+        """
+        return bool(self.base and not (self.status or self.ownership or self.accessibility))
+
     def check_ownership(self, ownership):
         """
         Ověří ownership. v aplikaci.
@@ -1758,10 +1778,8 @@ class Permissions(models.Model):
                 self.get_permission_object()
             if self.permission_object == "error":
                 return True
-            if (
-                self.permission_object.get_create_user()
-                and self.logged_in_user in self.permission_object.get_create_user()
-            ):
+            create_user = self.permission_object.get_create_user()
+            if create_user and self.logged_in_user in create_user:
                 return True
             if ownership == self.ownershipChoices.our:
                 create_orgs = self.permission_object.get_create_org()
@@ -1800,7 +1818,11 @@ class Permissions(models.Model):
             self.get_permission_object()
             if self.permission_object == "error":
                 return True
-        perm_skips = list(PermissionsSkip.objects.filter(user=self.logged_in_user).values_list("ident_list", flat=True))
+        perm_skips = getattr(self, "perm_skips", None)
+        if perm_skips is None:
+            perm_skips = list(
+                PermissionsSkip.objects.filter(user=self.logged_in_user).values_list("ident_list", flat=True)
+            )
         if len(perm_skips) > 0:
             try:
                 id = self.permission_object.ident_cely
@@ -1888,6 +1910,79 @@ def check_permissions(action, user, ident=None, skip_status=False):
         if not any(tested):
             return False
     return True
+
+
+NAHLED_MALY_ROUTE = "soubor/stahnout-nahled/<str:typ_vazby>/<str:ident_cely>/<int:pk>"
+NAHLED_VELKY_ROUTE = "soubor/stahnout-nahled-velky/<str:typ_vazby>/<str:ident_cely>/<int:pk>"
+
+
+NAHLED_ACTIONS = {
+    "dokument": "soubor_nahled_dokument",
+    "model3d": "soubor_nahled_model3d",
+    "pas": "soubor_nahled_pas",
+    "projekt": "soubor_nahled_projekt",
+}
+
+
+def nahled_pravidla(typ_vazby, velky, user):
+    """
+    Načte pravidla matice oprávnění pro malý nebo velký náhled daného typu vazby a role uživatele.
+
+    Výsledek lze předat do ``check_nahled_permissions`` a použít pro více záznamů (řádky seznamu), takže se
+    matice čte jednou, a ne pro každý řádek.
+
+    :param typ_vazby: Typ vazby souboru (``dokument``, ``model3d``, ``pas`` nebo ``projekt``).
+    :param velky: ``True`` pro velký náhled, ``False`` pro malý.
+    :param user: Uživatel, pro jehož roli se pravidla načítají.
+    :return: Seznam pravidel (``Permissions``); prázdný, pokud pro trasu žádné pravidlo neexistuje, nebo
+        ``None`` pro neznámý typ vazby či nepřihlášeného uživatele (náhled je zakázán).
+    """
+    action = NAHLED_ACTIONS.get(typ_vazby)
+    if action is None or not getattr(user, "is_authenticated", False):
+        return None
+    return list(
+        Permissions.objects.filter(
+            main_role=user.hlavni_role,
+            action=action,
+            address_in_app=NAHLED_VELKY_ROUTE if velky else NAHLED_MALY_ROUTE,
+        )
+    )
+
+
+def check_nahled_permissions(
+    typ_vazby, velky, user, ident=None, permission_object=None, pravidla=None, perm_skips=None
+):
+    """
+    Ověří oprávnění k malému nebo velkému náhledu souboru podle trasy, ne jen podle názvu akce.
+
+    Malý a velký náhled sdílejí název akce (např. ``soubor_nahled_dokument``), ale mají různé řádky matice
+    oprávnění: velký náhled je omezený přístupností, malý ne. ``check_permissions`` by řádky smísil, proto se
+    zde filtruje i podle trasy. Řádek bez omezení se při importu matice nevytváří, takže chybějící pravidlo
+    pro trasu znamená povoleno (stejně jako v ``PermissionMiddleware``). Pravidlo bez stavové, vlastnické
+    a přístupnostní podmínky povoluje bez dalších dotazů.
+
+    :param typ_vazby: Typ vazby souboru (``dokument``, ``model3d``, ``pas`` nebo ``projekt``).
+    :param velky: ``True`` pro velký náhled, ``False`` pro malý.
+    :param user: Uživatel, pro kterého se oprávnění vyhodnocuje.
+    :param ident: Identifikátor záznamu, ke kterému soubor patří.
+    :param permission_object: Už načtený objekt záznamu (``get_permission_object()``); ušetří dotaz na záznam.
+    :param pravidla: Pravidla z ``nahled_pravidla``; bez nich se načtou (jeden dotaz).
+    :param perm_skips: Už načtené hodnoty ``ident_list`` z ``PermissionsSkip`` uživatele (viz
+        ``check_concrete_permission``).
+    :return: ``True``, pokud uživatel smí daný náhled zobrazit.
+    """
+    if pravidla is None:
+        pravidla = nahled_pravidla(typ_vazby, velky, user)
+        if pravidla is None:
+            return False
+    if not pravidla:
+        return True
+    if any(p.je_bez_podminek for p in pravidla):
+        return True
+    return any(
+        p.check_concrete_permission(user, ident, permission_object=permission_object, perm_skips=perm_skips)
+        for p in pravidla
+    )
 
 
 class PermissionsSkip(models.Model):

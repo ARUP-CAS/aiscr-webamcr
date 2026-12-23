@@ -70,6 +70,7 @@ class PermissionService:
                 base=False,
             )
         )
+        # Bezpodmínečné řádky (DB podoba ``Permissions.je_bez_podminek``); při změně upravit obě místa.
         Permissions.objects.filter(
             base=True,
             status__isnull=True,

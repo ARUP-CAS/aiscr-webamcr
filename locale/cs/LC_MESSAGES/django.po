@@ -5731,6 +5731,10 @@ msgstr "PAS"
 msgid "core.templates.index.cardSamostatneNalezy.text"
 msgstr "Modul pro správu samostatných nálezů v systému AMČR PAS."
 
+#: core/templates/core/nahled_obrazek.html:5
+msgid "core.nahled.nepristupny.tooltip"
+msgstr "Pro otevření velkého náhledu nemáte dostatečná oprávnění."
+
 #: core/templates/core/permission_import_form.html:18
 msgid "core.admin.templates.permissionImportForm.home"
 msgstr "Domů"
