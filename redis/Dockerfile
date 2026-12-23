@@ -1,6 +1,6 @@
 # Dockerfile for Redis
 
-FROM redis:8.12.0
+FROM redis:8.12.1
 
 ARG VERSION_APP
 ARG TAG_APP
