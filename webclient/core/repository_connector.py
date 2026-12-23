@@ -5,6 +5,8 @@ import os
 import re
 import threading
 from abc import ABC
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from email.message import Message
 from enum import Enum
@@ -1120,9 +1122,7 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
 
     def _create_container(self):
         """
-        Vytvoří container.
-
-        :return: Nově vytvořená hodnota připravená touto funkcí.
+        Vytvoří kontejner záznamu v ``/record`` a s ním i link v ``/model/{model}/member``.
         """
         logger.debug(
             "core_repository_connector._create_container.start",
@@ -1274,9 +1274,9 @@ INSERT DATA {{ <> dcterms:creator <info:fedora/{settings.FEDORA_SERVER_NAME}/rec
 
     def _check_container(self):
         """
-        Ověří container.
+        Ověří kontejner záznamu: chybějící založí, smazaný obnoví a doplní chybějící link.
 
-        :return: Vrací výsledek ověření nebo validačního pravidla.
+        Link se zakládá ve stejné transakci jako zbytek zápisu záznamu.
         """
         logger.debug(
             "core_repository_connector._check_container.start",
@@ -3122,6 +3122,10 @@ class FedoraTransactionStatus(Enum):
     ABORTED = 3
 
 
+#: Stav odložené aktualizace DigiArchivu uvnitř ``defer_digiarchiv_update``; mimo blok ``None``.
+_digiarchiv_update_deferred: ContextVar[Optional[dict]] = ContextVar("_digiarchiv_update_deferred", default=None)
+
+
 class BaseFedoraTransaction(ABC):
     """
     Abstraktní základní třída pro Fedora transakce.
@@ -3157,6 +3161,9 @@ class DryRunFedoraTransaction(BaseFedoraTransaction):
         """Inicializuje instanci třídy."""
         super().__init__()
         self.updated_ident_cely: set[str] = set()
+        # Záznamy, které signály během datové fáze potřebují smazat (např. osiřelý nepotvrzený PIAN).
+        # Smaže je až import ve vlastní transakci mazání, protože dry-run transakce do Fedory nezapisuje.
+        self.pending_deletions: list = []
 
     def add_updated_ident_cely(self, ident_cely: str):
         """
@@ -3388,7 +3395,11 @@ class FedoraTransaction(BaseFedoraTransaction):
         self._send_transaction_request()
         self._perform_post_commit_tasks()
         if settings.DIGIARCHIV_UPDATE != "" and self.changes_count > 0:
-            self.call_digiarchiv_update()
+            deferred = _digiarchiv_update_deferred.get()
+            if deferred is not None:
+                deferred["changed"] = True
+            else:
+                self.call_digiarchiv_update()
         self.__status = FedoraTransactionStatus.COMMITTED
         logger.debug(
             "core_repository_connector.FedoraTransaction.mark_transaction_as_closed.end",
@@ -3495,6 +3506,37 @@ class FedoraTransaction(BaseFedoraTransaction):
                         return
         call_digiarchiv_update_task.apply_async()
         logger.debug("core_repository_connector.FedoraTransaction.call_digiarchiv_update.end")
+
+
+@contextmanager
+def defer_digiarchiv_update():
+    """
+    Odloží aktualizaci DigiArchivu z commitů Fedora transakcí v bloku a po bloku ji spustí jednou.
+
+    Commit se změnou (``FedoraTransaction.mark_transaction_as_closed``) v bloku jen zaznamená, že se něco
+    změnilo, místo aby při každém commitu kontroloval fronty Celery a spouštěl aktualizaci. Používá ho
+    import dat, který provádí tisíce commitů.
+
+    Selhání spuštění aktualizace po bloku (např. nedostupný broker Celery) se jen zaloguje: data bloku
+    jsou už potvrzená a výjimka by nahradila výsledek nebo chybu bloku. Zmeškanou aktualizaci dožene
+    další commit se změnou, protože DigiArchiv aktualizuje všechny změny najednou.
+
+    Pokud proces během bloku zanikne (worker ukončený signálem ``SIGKILL`` nebo kvůli nedostatku paměti),
+    závěrečná část se neprovede a aktualizace se nespustí za celý blok, ne jen za poslední commity. Nic
+    zmeškanou aktualizaci nezaznamená a žádná periodická úloha ji nespouští. DigiArchiv zůstane zastaralý
+    do dalšího commitu se změnou, nebo do ručního spuštění ``cron.tasks.call_digiarchiv_update_task``.
+    """
+    state = {"changed": False}
+    token = _digiarchiv_update_deferred.set(state)
+    try:
+        yield
+    finally:
+        _digiarchiv_update_deferred.reset(token)
+        if state["changed"]:
+            try:
+                FedoraTransaction.call_digiarchiv_update()
+            except Exception:
+                logger.exception("core_repository_connector.defer_digiarchiv_update.dispatch_failed")
 
 
 class FedoraDeletionOnlyTransaction(FedoraTransaction):

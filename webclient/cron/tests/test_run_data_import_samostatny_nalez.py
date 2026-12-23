@@ -188,6 +188,44 @@ class RunDataImportSamostatnyNalezTest(RunDataImportMapperTestBase):
             payloads.append(payload)
         return payloads
 
+    def _assert_one_completed_target(self, targets, other_results):
+        """
+        Ověří, že ve Fedoře doběhl právě jeden cíl a ostatní mají dané výsledky.
+
+        Pořadí cílů není dané, proto se výsledek dokončeného cíle odvodí z něj: nález vložený importem
+        je „vytvořený“, ostatní cíle „aktualizované“.
+
+        :param targets: Výsledky cílů z ``import_fedora_target_results_tr``.
+        :param other_results: Očekávané výsledky ostatních cílů (bez ohledu na pořadí).
+        """
+        inserted_idents = {payload["ident_cely"] for payload in self._three_fedora_payloads()}
+        completed_results = (
+            "cron.tasks.run_data_import.fedora_target_created",
+            "cron.tasks.run_data_import.fedora_target_success",
+        )
+        completed = [target for target in targets if target["result"] in completed_results]
+        self.assertEqual(len(completed), 1, targets)
+        self.assertEqual(
+            completed[0]["result"],
+            completed_results[0] if completed[0]["ident_cely"] in inserted_idents else completed_results[1],
+        )
+        self.assertCountEqual(
+            [target["result"] for target in targets if target["result"] not in completed_results], other_results
+        )
+
+    def test_fedora_sheet_distinguishes_created_and_updated_targets(self):
+        """Nález vytvořený importem je v listu Fedora jako vytvořený, sdílený nadřazený cíl jako aktualizovaný."""
+        fake_redis, _ = self.run_import_records(FILE_KEY, self._three_fedora_payloads()[:1])
+
+        self.assert_import_success(fake_redis)
+        targets = {
+            target["ident_cely"]: target["result"]
+            for target in json.loads(fake_redis.get(f"import_fedora_target_results_tr_{JOB_ID}"))
+        }
+        self.assertEqual(targets.pop("C-202399001-N00100"), "cron.tasks.run_data_import.fedora_target_created")
+        self.assertTrue(targets)
+        self.assertEqual(set(targets.values()), {"cron.tasks.run_data_import.fedora_target_success"})
+
     def test_fedora_failure_preserves_success_failed_and_unattempted_targets(self):
         """Selhání druhého cíle ponechá v reportu i úspěšný první a neprovedený třetí cíl."""
         closed_count = 0
@@ -206,10 +244,9 @@ class RunDataImportSamostatnyNalezTest(RunDataImportMapperTestBase):
 
         self.assert_import_failed(fake_redis)
         targets = json.loads(fake_redis.get(f"import_fedora_target_results_tr_{JOB_ID}"))
-        self.assertCountEqual(
-            [target["result"] for target in targets],
+        self._assert_one_completed_target(
+            targets,
             [
-                "cron.tasks.run_data_import.fedora_target_success",
                 "cron.tasks.run_data_import.fedora_target_error",
                 "cron.tasks.run_data_import.fedora_target_unattempted",
                 "cron.tasks.run_data_import.fedora_target_unattempted",
@@ -235,10 +272,9 @@ class RunDataImportSamostatnyNalezTest(RunDataImportMapperTestBase):
         )
 
         targets = json.loads(fake_redis.get(f"import_fedora_target_results_tr_{JOB_ID}"))
-        self.assertCountEqual(
-            [target["result"] for target in targets],
+        self._assert_one_completed_target(
+            targets,
             [
-                "cron.tasks.run_data_import.fedora_target_success",
                 "cron.tasks.run_data_import.fedora_target_unattempted",
                 "cron.tasks.run_data_import.fedora_target_unattempted",
                 "cron.tasks.run_data_import.fedora_target_unattempted",
@@ -252,7 +288,7 @@ class RunDataImportSamostatnyNalezTest(RunDataImportMapperTestBase):
         self.assertEqual(len(dataframe.index), 4)
 
     def test_fedora_target_result_writes_are_throttled(self):
-        """Průběžný seznam Fedora cílů se zapisuje po intervalech, ne po každém cíli."""
+        """Průběžný seznam Fedora cílů se zapisuje nejvýš jednou za výchozích 30 s, ne po každém cíli."""
         target_result_writes = []
 
         def observe_redis_set(key):
@@ -262,12 +298,12 @@ class RunDataImportSamostatnyNalezTest(RunDataImportMapperTestBase):
         fake_redis, _ = self.run_import_records(
             FILE_KEY,
             self._three_fedora_payloads(),
-            extra_patches=[patch("cron.tasks.HISTORY_REDIS_UPDATE_INTERVAL", 2)],
             redis_set_observer=observe_redis_set,
         )
 
         self.assert_import_success(fake_redis)
-        # Durable plan, the two-target checkpoint, and the terminal snapshot.
+        # Reset at the start of the run, the durable plan and the terminal snapshot; the targets finish well within
+        # the flush interval, so none is written per target.
         self.assertEqual(len(target_result_writes), 3)
 
     def test_fedora_plan_report_failure_prevents_first_fedora_mutation(self):

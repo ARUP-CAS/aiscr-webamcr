@@ -362,8 +362,9 @@ Třídy
 
       Vrátí názvy distribucí z ``available_distributions()``, ke kterým ve Fedoře existují paradata.
 
-      Paradata nemají záznam v databázi ani v historii (zadání #3527), takže jejich existenci lze
-      zjistit jen dotazem do Fedory. Nejprve se jedním dotazem ověří kontejner ``paradata``
+      Paradata nemají vlastní záznam v databázi a historie souboru zachycuje jen jejich import
+      (poznámka ``paradata/{distribution}``), ne současný stav, takže jejich existenci lze spolehlivě
+      zjistit jen dotazem do Fedory (zadání #3527). Nejprve se jedním dotazem ověří kontejner ``paradata``
       a teprve když existuje, ověří se jednotlivé distribuce. Výsledek se ukládá na instanci
       a navíc do sdílené cache (``PARADATA_CACHE_TIMEOUT``), aby tabulka souborů neposílala
       do Fedory dotaz za každý řádek při každém zobrazení detailu záznamu. Cache vyprazdňuje

@@ -1,5 +1,6 @@
 """Jednotkové testy pro ``cron.tasks.run_data_import`` — mapper ``DokumentCastMapper``."""
 
+import json
 from unittest.mock import patch
 
 from core.forms import ImportDataAdminForm
@@ -28,6 +29,16 @@ class RunDataImportDokumentCastTest(RunDataImportMapperTestBase):
 
         self.assert_import_success(fake_redis)
         self.assertTrue(DokumentCast.objects.filter(ident_cely="C-FD-991000001-D002").exists())
+
+    def test_history_result_names_parent_dokument(self):
+        """Historie části dokumentu se zapíše k dokumentu a report u řádku uvede jeho identifikátor."""
+        fake_redis, _ = self.run_import(FILE_KEY, self._base_payload())
+
+        self.assert_import_success(fake_redis)
+        result = json.loads(self.history_record_result(fake_redis)["0"])
+        self.assertEqual(result["id"], "cron.tasks.run_data_import.history_record_created_for")
+        self.assertEqual(result["params"]["ident_cely"], self.dokument.ident_cely)
+        self.assertEqual(Historie.objects.get(pk=result["params"]["pk"]).vazba_id, self.dokument.historie_id)
 
     def test_update_modifies_dokument_cast(self):
         """Ověřuje, že UPDATE import upraví záznam dokument cast."""

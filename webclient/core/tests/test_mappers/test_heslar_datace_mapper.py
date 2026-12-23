@@ -7,6 +7,7 @@ from core.import_data_mappers import (
     ImportDataMissingHeslarValueError,
 )
 from django.test import TestCase
+from django.utils import translation
 from django.utils.translation import gettext_lazy as _
 from heslar.hesla import HESLAR_OBDOBI
 from heslar.models import Heslar, HeslarDatace, HeslarNazev
@@ -302,6 +303,7 @@ class HeslarDataceMapperObdobiValueFromOtherHeslareTest(TestCase):
         )
         self.assertEqual(ctx.exception.import_field_verbose_name, "obdobi")
 
+    @translation.override(None)
     def test_obdobi_value_from_other_heslare_message_contains_context(self):
         """Zpráva výjimky obsahuje hodnotu, název pole i název hesláře."""
         row = VALID_ROW.copy()

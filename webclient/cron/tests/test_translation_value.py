@@ -5,6 +5,7 @@ import json
 from core.utils import translate_status_value
 from cron.tasks import translation_value
 from django.test import SimpleTestCase
+from django.utils import translation
 
 
 class TranslationValueTest(SimpleTestCase):
@@ -74,6 +75,7 @@ class TranslationValueRoundTripTest(SimpleTestCase):
 
         self.assertEqual(translate_status_value(value), "Row 3/10")
 
+    @translation.override(None)
     def test_round_trip_plain_id_returns_translated_string(self):
         """Plain ID (bez parametrů) projde překladem beze změny, když není zkompilován žádný ``.po``."""
         value = translation_value("cron.tasks.run_data_import.finished")

@@ -272,13 +272,12 @@ class HeslarHierarchieMapperCheckRequiredFieldsTest(TestCase):
         with self.assertRaises(ImportDataError):
             mapper.check_required_fields(INSERT)
 
-    def test_heslo_podrazene_empty_string_raises_error(self):
-        """check_required_fields() vyvolá ImportDataError, pokud je heslo_podrazene prázdný řetězec."""
+    def test_required_field_empty_string_is_not_missing(self):
+        """check_required_fields() nepovažuje prázdný řetězec v poli heslo_podrazene za chybějící hodnotu; prázdné buňky CSV jsou ``None``."""
         row = VALID_ROW.copy()
         row["heslo_podrazene"] = ""
         mapper = HeslarHierarchieMapper(row)
-        with self.assertRaises(ImportDataError):
-            mapper.check_required_fields(INSERT)
+        mapper.check_required_fields(INSERT)
 
     def test_typ_none_raises_error(self):
         """check_required_fields() vyvolá ImportDataError, pokud je typ None (not null v modelu)."""
@@ -340,8 +339,8 @@ class HeslarHierarchieMapperValidateBatchOrderingTest(TestCase):
         HeslarHierarchieMapper.validate_batch_ordering([self._make_row(None, "HES-B")])
 
     def test_nan_value_skipped(self):
-        """'nan' hodnota pro heslo_podrazene je přeskočena bez chyby."""
-        HeslarHierarchieMapper.validate_batch_ordering([self._make_row("HES-A", "nan")])
+        """Prázdná hodnota ``NaN`` pro heslo_podrazene je přeskočena bez chyby."""
+        HeslarHierarchieMapper.validate_batch_ordering([self._make_row("HES-A", float("nan"))])
 
     def test_error_message_contains_missing_ident_cely(self):
         """Zpráva výjimky obsahuje ident_cely chybějícího záznamu."""

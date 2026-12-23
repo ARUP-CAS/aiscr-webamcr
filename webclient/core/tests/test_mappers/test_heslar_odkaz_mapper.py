@@ -197,6 +197,13 @@ class HeslarOdkazMapperImportValidationTest(TestCase):
         result = mapper.import_validation(INSERT)
         self.assertIsNone(result)
 
+    def test_insert_with_id_of_existing_record_passes(self):
+        """INSERT s id existujícího záznamu projde, protože insert id ignoruje a databáze přidělí nové."""
+        row = VALID_ROW.copy()
+        row["id"] = f"hodk-{self.odkaz.pk}"
+        mapper = HeslarOdkazMapper(row)
+        self.assertEqual(mapper.import_validation(INSERT), {"id": self.odkaz.pk})
+
     def test_update_existing_record_returns_primary_key_dict(self):
         """import_validation() UPDATE vrátí slovník s id pro existující záznam."""
         row = VALID_ROW.copy()
@@ -258,13 +265,12 @@ class HeslarOdkazMapperCheckRequiredFieldsTest(TestCase):
         with self.assertRaises(ImportDataError):
             mapper.check_required_fields(INSERT)
 
-    def test_required_field_kod_empty_raises_error(self):
-        """check_required_fields() vyvolá ImportDataError, pokud je povinné pole kod prázdný řetězec."""
+    def test_required_field_empty_string_is_not_missing(self):
+        """check_required_fields() nepovažuje prázdný řetězec v poli kod za chybějící hodnotu; prázdné buňky CSV jsou ``None``."""
         row = VALID_ROW.copy()
         row["kod"] = ""
         mapper = HeslarOdkazMapper(row)
-        with self.assertRaises(ImportDataError):
-            mapper.check_required_fields(INSERT)
+        mapper.check_required_fields(INSERT)
 
     def test_optional_field_uri_none_passes(self):
         """check_required_fields() projde bez výjimky, pokud je nepovinné pole uri None."""
