@@ -144,3 +144,47 @@ def create_soubor_fixture(
     soubor.save()
     soubor.create_soubor_vazby()
     return soubor
+
+
+def primary_key_columns(mapper_class) -> tuple:
+    """
+    Vrátí sloupce primárního klíče mapperu jako n-tici.
+
+    :param mapper_class: Testovaný mapper.
+    :return: Názvy sloupců primárního klíče.
+    """
+    if isinstance(mapper_class.primary_key, str):
+        return (mapper_class.primary_key,)
+    return tuple(mapper_class.primary_key)
+
+
+def primary_key_prefixes(mapper_class) -> tuple:
+    """
+    Vrátí prefixy primárního klíče mapperu sladěné se sloupci klíče.
+
+    :param mapper_class: Testovaný mapper.
+    :return: Prefixy v pořadí sloupců klíče; ``None`` u sloupce bez prefixu.
+    """
+    if isinstance(mapper_class.primary_key, str):
+        return (mapper_class.primary_key_prefix,)
+    return tuple(mapper_class.primary_key_prefix or (None,) * len(mapper_class.primary_key))
+
+
+def primary_key_row(mapper_class, number: str) -> dict:
+    """
+    Sestaví řádek obsahující jen primární klíč mapperu.
+
+    Prefixované části dostanou ``<prefix>-<number>``. Neprefixované části nesou ``number`` jen
+    u klíče bez prefixu (aby se klíče lišily); u složeného klíče s prefixem zůstávají pevné,
+    takže ``13253`` a ``013253`` ukazují na tentýž záznam.
+
+    :param mapper_class: Testovaný mapper.
+    :param number: Číselná část klíče včetně případných úvodních nul.
+    :return: Slovník ``{sloupec: hodnota}`` pro sloupce primárního klíče.
+    """
+    prefixes = primary_key_prefixes(mapper_class)
+    plain_value = "C-TX-000001" if any(prefixes) else f"C-TX-{number}"
+    return {
+        column: f"{prefix}-{number}" if prefix else plain_value
+        for column, prefix in zip(primary_key_columns(mapper_class), prefixes)
+    }

@@ -19,6 +19,7 @@ from core.import_data_mappers import (
     MultipleClassImportModelMapper,
     UzivatelNotifikaceProjektMapper,
 )
+from core.tests.test_mappers.fixtures import primary_key_prefixes, primary_key_row
 from django.test import TestCase
 from heslar.models import RuianKatastr
 
@@ -35,36 +36,6 @@ OWN_INSERT_VALIDATION = {
     "UzivatelNotifikaceMapper",
     "UzivatelOpravneniMapper",
 }
-
-
-def _columns(mapper_class) -> tuple:
-    """Vrátí sloupce primárního klíče mapperu jako n-tici."""
-    if isinstance(mapper_class.primary_key, str):
-        return (mapper_class.primary_key,)
-    return tuple(mapper_class.primary_key)
-
-
-def _prefixes(mapper_class) -> tuple:
-    """Vrátí prefixy primárního klíče mapperu sladěné se sloupci klíče."""
-    if isinstance(mapper_class.primary_key, str):
-        return (mapper_class.primary_key_prefix,)
-    return tuple(mapper_class.primary_key_prefix or (None,) * len(mapper_class.primary_key))
-
-
-def _row(mapper_class, number: str) -> dict:
-    """
-    Sestaví řádek obsahující jen primární klíč mapperu.
-
-    Prefixované části dostanou ``<prefix>-<number>``. Neprefixované části nesou ``number`` jen
-    u klíče bez prefixu (aby se klíče lišily); u složeného klíče s prefixem zůstávají pevné,
-    takže ``13253`` a ``013253`` ukazují na tentýž záznam.
-    """
-    prefixes = _prefixes(mapper_class)
-    plain_value = "C-TX-000001" if any(prefixes) else f"C-TX-{number}"
-    return {
-        column: f"{prefix}-{number}" if prefix else plain_value
-        for column, prefix in zip(_columns(mapper_class), prefixes)
-    }
 
 
 def _base_validated_mappers() -> list:
@@ -117,32 +88,34 @@ class BaseValidatedMapperDuplicateInsertTest(TestCase):
         for mapper_class in _base_validated_mappers():
             with self.subTest(mapper=mapper_class.__name__):
                 seen: set = set()
-                self._validate(mapper_class, _row(mapper_class, "13253"), seen_in_batch=seen)
+                self._validate(mapper_class, primary_key_row(mapper_class, "13253"), seen_in_batch=seen)
 
                 with self.assertRaises(ImportDataDuplicateInBatchError) as ctx:
-                    self._validate(mapper_class, _row(mapper_class, "13253"), seen_in_batch=seen)
+                    self._validate(mapper_class, primary_key_row(mapper_class, "13253"), seen_in_batch=seen)
                 self.assertEqual(ctx.exception.performed_action, INSERT)
                 self.assertEqual(ctx.exception.model_name, mapper_class.model_class.__name__)
 
     def test_same_prefixed_key_with_leading_zero_is_rejected(self):
         """U prefixovaných klíčů jsou ``<prefix>-13253`` a ``<prefix>-013253`` tentýž záznam."""
-        prefixed = [mapper_class for mapper_class in _base_validated_mappers() if any(_prefixes(mapper_class))]
+        prefixed = [
+            mapper_class for mapper_class in _base_validated_mappers() if any(primary_key_prefixes(mapper_class))
+        ]
         self.assertTrue(prefixed)
         for mapper_class in prefixed:
             with self.subTest(mapper=mapper_class.__name__):
                 seen: set = set()
-                self._validate(mapper_class, _row(mapper_class, "13253"), seen_in_batch=seen)
+                self._validate(mapper_class, primary_key_row(mapper_class, "13253"), seen_in_batch=seen)
 
                 with self.assertRaises(ImportDataDuplicateInBatchError):
-                    self._validate(mapper_class, _row(mapper_class, "013253"), seen_in_batch=seen)
+                    self._validate(mapper_class, primary_key_row(mapper_class, "013253"), seen_in_batch=seen)
 
     def test_different_keys_pass(self):
         """Různé klíče v jedné dávce projdou."""
         for mapper_class in _base_validated_mappers():
             with self.subTest(mapper=mapper_class.__name__):
                 seen: set = set()
-                self._validate(mapper_class, _row(mapper_class, "13253"), seen_in_batch=seen)
-                self._validate(mapper_class, _row(mapper_class, "13247"), seen_in_batch=seen)
+                self._validate(mapper_class, primary_key_row(mapper_class, "13253"), seen_in_batch=seen)
+                self._validate(mapper_class, primary_key_row(mapper_class, "13247"), seen_in_batch=seen)
 
                 self.assertEqual(len(seen), 2)
 
@@ -150,8 +123,8 @@ class BaseValidatedMapperDuplicateInsertTest(TestCase):
         """Bez ``seen_in_batch`` (validace jednoho řádku) se duplicita nekontroluje."""
         for mapper_class in _base_validated_mappers():
             with self.subTest(mapper=mapper_class.__name__):
-                self._validate(mapper_class, _row(mapper_class, "13253"))
-                self._validate(mapper_class, _row(mapper_class, "13253"))
+                self._validate(mapper_class, primary_key_row(mapper_class, "13253"))
+                self._validate(mapper_class, primary_key_row(mapper_class, "13253"))
 
     def test_update_of_same_key_is_not_rejected(self):
         """Kontrola se týká jen INSERT; opakovaný UPDATE téhož záznamu projde."""
@@ -160,8 +133,8 @@ class BaseValidatedMapperDuplicateInsertTest(TestCase):
                 continue
             with self.subTest(mapper=mapper_class.__name__):
                 seen: set = set()
-                self._validate(mapper_class, _row(mapper_class, "13253"), UPDATE, seen_in_batch=seen)
-                self._validate(mapper_class, _row(mapper_class, "13253"), UPDATE, seen_in_batch=seen)
+                self._validate(mapper_class, primary_key_row(mapper_class, "13253"), UPDATE, seen_in_batch=seen)
+                self._validate(mapper_class, primary_key_row(mapper_class, "13253"), UPDATE, seen_in_batch=seen)
 
     def test_empty_key_is_not_tracked(self):
         """Řádky s prázdným klíčem (NaN z CSV) se jako duplicity neoznačí."""

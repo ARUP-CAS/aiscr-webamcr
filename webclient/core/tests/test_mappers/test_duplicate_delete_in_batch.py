@@ -20,7 +20,12 @@ from core.import_data_mappers import (
     UzivatelNotifikaceProjektMapper,
 )
 from core.repository_connector import FedoraRepositoryConnector
-from core.tests.test_mappers.fixtures import create_dokument_fixture, create_soubor_fixture
+from core.tests.test_mappers.fixtures import (
+    create_dokument_fixture,
+    create_soubor_fixture,
+    primary_key_prefixes,
+    primary_key_row,
+)
 from django.test import SimpleTestCase, TestCase
 from heslar.models import RuianKatastr
 
@@ -31,42 +36,13 @@ DELETE = ImportDataAdminForm.PERFORMED_ACTION_DELETE
 USER_ID = 1
 
 
-def _prefixes(mapper_class) -> tuple:
-    """Vrátí prefixy primárního klíče mapperu jako n-tici sladěnou s ``primary_key``."""
-    if isinstance(mapper_class.primary_key, str):
-        return (mapper_class.primary_key_prefix,)
-    return tuple(mapper_class.primary_key_prefix or (None,) * len(mapper_class.primary_key))
-
-
-def _primary_key_columns(mapper_class) -> tuple:
-    """Vrátí sloupce primárního klíče mapperu jako n-tici."""
-    if isinstance(mapper_class.primary_key, str):
-        return (mapper_class.primary_key,)
-    return tuple(mapper_class.primary_key)
-
-
 def _prefixed_mappers() -> list:
     """Vrátí všechny registrované mappery, jejichž primární klíč má alespoň jeden prefix."""
     return [
         mapper_class
         for _, mapper_class in sorted(ImportModelMapper.get_import_data_mapper_dict().items())
-        if any(_prefixes(mapper_class))
+        if any(primary_key_prefixes(mapper_class))
     ]
-
-
-def _row(mapper_class, number: str) -> dict:
-    """
-    Sestaví řádek obsahující jen primární klíč mapperu.
-
-    Prefixované části dostanou ``<prefix>-<number>``, neprefixované pevný ``ident_cely``.
-
-    :param mapper_class: Testovaný mapper.
-    :param number: Číselná část prefixovaného klíče včetně případných úvodních nul.
-    """
-    return {
-        column: f"{prefix}-{number}" if prefix else "C-TX-DUP-000001"
-        for column, prefix in zip(_primary_key_columns(mapper_class), _prefixes(mapper_class))
-    }
 
 
 def _uses_base_validation(mapper_class) -> bool:
@@ -115,7 +91,7 @@ class PrefixedMapperDuplicateDeleteTest(TestCase):
                 ruian_objects = MagicMock()
                 ruian_objects.get.side_effect = lambda kod: RuianKatastr(pk=kod, kod=kod)
                 stack.enter_context(patch.object(RuianKatastr, "objects", ruian_objects))
-            return mapper_class(_row(mapper_class, number)).import_validation(
+            return mapper_class(primary_key_row(mapper_class, number)).import_validation(
                 performed_action, USER_ID, seen_in_batch=seen_in_batch
             )
 
