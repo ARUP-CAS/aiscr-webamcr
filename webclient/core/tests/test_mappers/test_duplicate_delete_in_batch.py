@@ -27,7 +27,6 @@ from core.tests.test_mappers.fixtures import (
 )
 from django.test import SimpleTestCase, TestCase
 
-INSERT = ImportDataAdminForm.PERFORMED_ACTION_INSERT
 UPDATE = ImportDataAdminForm.PERFORMED_ACTION_UPDATE
 DELETE = ImportDataAdminForm.PERFORMED_ACTION_DELETE
 
