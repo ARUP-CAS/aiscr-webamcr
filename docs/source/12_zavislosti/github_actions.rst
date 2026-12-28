@@ -99,8 +99,8 @@ Zdrojem verze a commitu jsou workflow, nikoli ručně udržovaný seznam.
      - ``.github/workflows/docker_scout.yml:30``, ``.github/workflows/publish_images.yml:90``
    * - ``github/codeql-action/upload-sarif``
      - `github <https://github.com/github>`__
-     - `v4.39.5 <https://github.com/github/codeql-action/releases/tag/v4.39.5>`__
-     - `915412ff23e8b7659517e607487dbeae018f2934 <https://github.com/github/codeql-action/tree/915412ff23e8b7659517e607487dbeae018f2934/upload-sarif>`__
+     - `v4.39.6 <https://github.com/github/codeql-action/releases/tag/v4.39.6>`__
+     - `819595899d1cfe1cc8699600736abce75d59edb3 <https://github.com/github/codeql-action/tree/819595899d1cfe1cc8699600736abce75d59edb3/upload-sarif>`__
      - ``.github/workflows/publish_images.yml:242``
    * - ``sigstore/cosign-installer``
      - `sigstore <https://github.com/sigstore>`__

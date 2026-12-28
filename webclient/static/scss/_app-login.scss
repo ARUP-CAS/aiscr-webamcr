@@ -186,11 +186,18 @@
     // Must match specificity of body.app-accounts:not(.app-edit) in _app-layout.scss
     &.app-accounts:not(.app-edit) {
         #app-page-wrapper {
+            // Pozadí přihlašovací stránky sahá až k patičce i ve vysokém okně
+            > .container-fluid {
+                display: flex;
+                flex-direction: column;
+            }
+
             .container-fluid {
                 max-width: none;
                 padding: 0;
 
                 .login-main-part {
+                    flex: 1 0 auto;
                     background-image: url('img/login-bg-new.png');
                     background-size: 2500px;
                     background-position: center top;
@@ -206,7 +213,7 @@
 &.app-auth-v2:not(.app-login) {
     .login-main {
         padding-top: 3rem;
-        min-height: calc(100vh - 7rem); // 7rem ≈ header height
+        padding-bottom: $spacer-4;
     }
 
     .login-col-info {

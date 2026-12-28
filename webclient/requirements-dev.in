@@ -5,12 +5,12 @@
 -r requirements-test.txt
 
 pre-commit==4.7.0
-pip-tools==7.6.2
+pip-tools==7.7.0
 django-debug-toolbar==8.0.0
 django-livereload-server==0.5.1
 # runserver_plus v scripts/entrypoint.dev.sh; bez pinu, verzi určuje requirements-test.txt.
 Werkzeug
-pyOpenSSL==26.4.0
+pyOpenSSL==26.5.1
 # Bez pinu: verzi PyYAML a packaging určuje pin z requirements.txt (tranzitivně je tam táhne tablib a kombu).
 # docs/generate_module_docs.py (volá jej i docs/licenses/convert_to_rst.py)
 PyYAML

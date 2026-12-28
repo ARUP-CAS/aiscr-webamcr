@@ -1,0 +1,23 @@
+SELECT
+    pr.ident_cely,
+    pr.stav,
+    (SELECT ident_cely FROM heslar h WHERE h.id = pr.typ_projektu) as typ_projektu,
+    (SELECT 'ruian-' || kod FROM ruian_katastr kat WHERE kat.id = pr.hlavni_katastr) as hlavni_katastr,
+    pr.lokalizace,
+    pr.parcelni_cislo,
+    pr.geom_system,
+    ST_asText(pr.geom) as geom,
+    ST_asText(pr.geom_sjtsk) as geom_sjtsk,
+    pr.podnet,
+    pr.planovane_zahajeni,
+    (SELECT ident_cely FROM osoba os WHERE os.id = pr.vedouci_projektu) as vedouci_projektu,
+    (SELECT ident_cely FROM organizace org WHERE org.id = pr.organizace) as organizace,
+    pr.uzivatelske_oznaceni,
+    pr.oznaceni_stavby,
+    (SELECT ident_cely FROM heslar h WHERE h.id = pr.kulturni_pamatka) as kulturni_pamatka,
+    pr.kulturni_pamatka_cislo,
+    pr.kulturni_pamatka_popis,
+    pr.datum_zahajeni,
+    pr.datum_ukonceni,
+    pr.termin_odevzdani_nz
+FROM projekt pr;

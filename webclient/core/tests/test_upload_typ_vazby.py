@@ -90,11 +90,10 @@ class ResolveObjectAndNameTest(SimpleTestCase):
         self.assertEqual(nazev, "X-1-F001.pdf")
 
     def test_bezny_dokument_pres_model3d_je_odmitnut(self):
-        """Běžný dokument přes ``model3d`` vrací 400 a ruší transakci."""
-        resp, view = self._resolve("model3d", _dokument(False))
+        """Běžný dokument přes ``model3d`` vrací 400; transakci pak odvolá ``post()`` (issue #4579)."""
+        resp, _view = self._resolve("model3d", _dokument(False))
         self.assertIsInstance(resp, JsonResponse)
         self.assertEqual(resp.status_code, 400)
-        view.fedora_transaction.rollback_transaction.assert_called_once()
 
     def test_model3d_pres_dokument_je_odmitnut(self):
         """3D model přes ``dokument`` vrací 400."""

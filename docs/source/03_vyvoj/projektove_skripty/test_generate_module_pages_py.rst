@@ -119,6 +119,10 @@ Třídy
 
       Nezbude-li modulu žádná stránka, smaže se i jeho ``index.rst`` a modul se nehlásí jako zpracovaný.
 
+   .. py:method:: test_subpackage_pages_are_kept_and_listed()
+
+      Stránka modulu podbalíčku z ``DOCUMENTED_PACKAGES`` zůstane a index ji uvede.
+
    .. py:method:: test_module_run_drops_a_module_without_pages_from_the_top_level_index()
 
       Běh pro jeden modul, kterému nezbyla žádná stránka, ho vyřadí i z nadřazeného indexu.

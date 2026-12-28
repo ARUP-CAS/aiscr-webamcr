@@ -403,7 +403,9 @@ and refreshes the generated dependency pages before the hooks:
 - `docs/generate_module_docs.py --dependency-docs-only` replaces
   `--docker-images-only` and refreshes the Docker image page, the JavaScript
   library page and the Actions inventory. Exit code 1 still means that a file
-  changed.
+  changed; exit code 2 signals an unreadable, unparseable, or structurally invalid
+  `docker-compose*.yml` file, while `git_docker-compose*.yml` table problems end with
+  exit code 1.
 - Docs and refresh mode run `convert_to_rst.py`, which calls the new flag after
   the Python library table. Checks mode runs the flag alone and accepts exit
   code 1, as `convert_to_rst.py` does.
@@ -514,8 +516,9 @@ environment. Attempt 2 passed deployment, readiness, test 1 and publication.
   inventory. → The next pre-commit CI run refreshes it before the hooks and
   proposes it through the fix PR without failing the check.
 - **Exit code 1 is ambiguous.** The generator returns 1 both when it changes a
-  file and when it crashes. → The refresh step accepts 1; the hook reruns the
-  generator and reports the error.
+  file and when it crashes; `docker-compose*.yml` read, parse, or schema failures
+  exit 2. → The refresh step accepts 1; the hook reruns the generator and reports
+  the error.
 - **A contributor's own stale page no longer fails CI.** → The fix PR proposes
   it, the local hook still refreshes it on commit, and the release refresh
   catches anything left behind.
