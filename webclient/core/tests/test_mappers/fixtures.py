@@ -1,6 +1,10 @@
 """Sdílené pomocné funkce pro vytváření testovacích dat v mapper testech."""
 
+from contextlib import ExitStack, contextmanager
+from unittest.mock import MagicMock, patch
+
 from core.constants import DOKUMENT_RELATION_TYPE
+from core.import_data_mappers import UzivatelNotifikaceProjektMapper
 from core.models import Soubor, SouborVazby
 from django.conf import settings
 from dokument.models import Dokument
@@ -14,7 +18,7 @@ from heslar.hesla import (
     HESLAR_ORGANIZACE_TYP,
     HESLAR_PRISTUPNOST,
 )
-from heslar.models import Heslar, HeslarNazev
+from heslar.models import Heslar, HeslarNazev, RuianKatastr
 from uzivatel.models import Organizace
 
 
@@ -188,3 +192,23 @@ def primary_key_row(mapper_class, number: str) -> dict:
         column: f"{prefix}-{number}" if prefix else plain_value
         for column, prefix in zip(primary_key_columns(mapper_class), prefixes)
     }
+
+
+@contextmanager
+def mocked_mapper_db(mapper_class, record_exists: bool):
+    """
+    Nahradí databázové dotazy mapperu mockem po dobu trvání kontextu.
+
+    :param mapper_class: Testovaný mapper.
+    :param record_exists: Určuje, zda záznam s hledaným primárním klíčem v DB existuje.
+    """
+    objects = MagicMock()
+    objects.filter.return_value.exists.return_value = record_exists
+    with ExitStack() as stack:
+        stack.enter_context(patch.object(mapper_class.model_class, "objects", objects))
+        if mapper_class is UzivatelNotifikaceProjektMapper:
+            # The key resolves ``ruian-<kod>`` to a RUIAN object; each kod maps to its own katastr.
+            ruian_objects = MagicMock()
+            ruian_objects.get.side_effect = lambda kod: RuianKatastr(pk=kod, kod=kod)
+            stack.enter_context(patch.object(RuianKatastr, "objects", ruian_objects))
+        yield

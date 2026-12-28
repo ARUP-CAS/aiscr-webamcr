@@ -9,7 +9,6 @@ záznamů v DB je nahrazena mockem.
 """
 
 import math
-from contextlib import ExitStack
 from unittest.mock import MagicMock, patch
 
 from core.forms import ImportDataAdminForm
@@ -17,11 +16,9 @@ from core.import_data_mappers import (
     ImportDataDuplicateInBatchError,
     ImportModelMapper,
     MultipleClassImportModelMapper,
-    UzivatelNotifikaceProjektMapper,
 )
-from core.tests.test_mappers.fixtures import primary_key_prefixes, primary_key_row
+from core.tests.test_mappers.fixtures import mocked_mapper_db, primary_key_prefixes, primary_key_row
 from django.test import TestCase
-from heslar.models import RuianKatastr
 
 INSERT = ImportDataAdminForm.PERFORMED_ACTION_INSERT
 UPDATE = ImportDataAdminForm.PERFORMED_ACTION_UPDATE
@@ -72,15 +69,7 @@ class BaseValidatedMapperDuplicateInsertTest(TestCase):
 
     def _validate(self, mapper_class, row: dict, performed_action=INSERT, seen_in_batch=None):
         """Zvaliduje řádek mapperu proti DB, ve které záznam (ne)existuje podle akce."""
-        objects = MagicMock()
-        objects.filter.return_value.exists.return_value = performed_action != INSERT
-        with ExitStack() as stack:
-            stack.enter_context(patch.object(mapper_class.model_class, "objects", objects))
-            if mapper_class is UzivatelNotifikaceProjektMapper:
-                # The key resolves ``ruian-<kod>`` to a RUIAN object; each kod maps to its own katastr.
-                ruian_objects = MagicMock()
-                ruian_objects.get.side_effect = lambda kod: RuianKatastr(pk=kod, kod=kod)
-                stack.enter_context(patch.object(RuianKatastr, "objects", ruian_objects))
+        with mocked_mapper_db(mapper_class, record_exists=performed_action != INSERT):
             return mapper_class(row).import_validation(performed_action, USER_ID, seen_in_batch=seen_in_batch)
 
     def test_same_key_is_rejected(self):

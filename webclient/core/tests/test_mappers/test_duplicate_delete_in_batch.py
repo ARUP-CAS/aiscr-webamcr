@@ -7,7 +7,6 @@ mappery s prefixovaným primárním klíčem, aby nový prefixovaný mapper nez�
 Existence záznamů v DB je v testech mapperů s bázovou validací nahrazena mockem.
 """
 
-from contextlib import ExitStack
 from unittest.mock import MagicMock, patch
 
 from core.forms import ImportDataAdminForm
@@ -17,17 +16,16 @@ from core.import_data_mappers import (
     DistribuceMapper,
     ImportDataDuplicateInBatchError,
     ImportModelMapper,
-    UzivatelNotifikaceProjektMapper,
 )
 from core.repository_connector import FedoraRepositoryConnector
 from core.tests.test_mappers.fixtures import (
     create_dokument_fixture,
     create_soubor_fixture,
+    mocked_mapper_db,
     primary_key_prefixes,
     primary_key_row,
 )
 from django.test import SimpleTestCase, TestCase
-from heslar.models import RuianKatastr
 
 INSERT = ImportDataAdminForm.PERFORMED_ACTION_INSERT
 UPDATE = ImportDataAdminForm.PERFORMED_ACTION_UPDATE
@@ -82,15 +80,7 @@ class PrefixedMapperDuplicateDeleteTest(TestCase):
 
     def _validate(self, mapper_class, number: str, performed_action=DELETE, seen_in_batch=None):
         """Zvaliduje řádek mapperu proti DB, ve které záznam existuje."""
-        objects = MagicMock()
-        objects.filter.return_value.exists.return_value = True
-        with ExitStack() as stack:
-            stack.enter_context(patch.object(mapper_class.model_class, "objects", objects))
-            if mapper_class is UzivatelNotifikaceProjektMapper:
-                # The primary key resolves ``ruian-<kod>`` to a RUIAN object; each kod maps to its own katastr.
-                ruian_objects = MagicMock()
-                ruian_objects.get.side_effect = lambda kod: RuianKatastr(pk=kod, kod=kod)
-                stack.enter_context(patch.object(RuianKatastr, "objects", ruian_objects))
+        with mocked_mapper_db(mapper_class, record_exists=True):
             return mapper_class(primary_key_row(mapper_class, number)).import_validation(
                 performed_action, USER_ID, seen_in_batch=seen_in_batch
             )
