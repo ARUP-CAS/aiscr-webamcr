@@ -161,7 +161,7 @@ django-widget-tweaks==1.6.0
     # via -r requirements.txt
 djangorestframework==3.18.3
     # via -r requirements.txt
-docutils==0.22.4
+docutils==0.23.2
     # via
     #   sphinx
     #   sphinx-rtd-theme
@@ -266,7 +266,7 @@ pycryptodomex==3.24.2
     # via
     #   -r requirements.txt
     #   py7zr
-pygments==2.21.0
+pygments==2.21.1
     # via sphinx
 pyparsing==3.3.4
     # via
@@ -329,7 +329,7 @@ simplejson==4.3.0
     # via -r requirements.txt
 snowballstemmer==3.2.1
     # via sphinx
-soupsieve==4.1.5
+soupsieve==4.1.6
     # via
     #   -r requirements.txt
     #   beautifulsoup4
@@ -368,7 +368,7 @@ tablib==3.10.0
     # via -r requirements.txt
 tabulate==0.10.0
     # via -r requirements.txt
-texttable==1.7.5
+texttable==1.7.6
     # via
     #   -r requirements.txt
     #   py7zr
