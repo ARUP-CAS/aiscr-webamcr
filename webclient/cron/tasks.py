@@ -3411,8 +3411,9 @@ def run_data_import(job_id, user_id, lock_token):
                                 )
                                 redis_connector.set(job_key("import_data_stop"), 1)
                                 break
-                            # The file stays in the database and in Fedora; only this delete is dropped.
-                            rollback_fedora_delete_commit(pending_fedora_delete_commits.pop())
+                            # The file stays in the database and in Fedora; only this delete is dropped, together
+                            # with the row's history and Fedora targets. The row deleted no other records.
+                            discard_failed_row(entry["record_id"], None, len(deleted_records))
                             delete_error_result = fedora_error_envelope(err)
                             import_fedora_result[entry["record_id"]].append(delete_error_result)
                             # The row was already reported as saved; its delete did not happen.
