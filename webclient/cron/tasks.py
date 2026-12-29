@@ -479,7 +479,7 @@ class ImportLockLostError(RuntimeError):
     """Vyvoláno, když ``refresh_import_lock`` zjistí, že importní lock byl ztracen.
 
     Použito jako sentinel, aby vnější ``except Exception`` v ``run_data_import`` mohl
-    rozlišit ztrátu zámku od ostatních selhání během importu dat a nepřepsal
+    rozlišit ztrátu zámku od ostatních selhání během importu dat a nastavil
     konkrétní status message ``failed_lock_lost``.
     """
 
@@ -3777,7 +3777,8 @@ def run_data_import(job_id, user_id, lock_token):
                 if fedora_results_flush.should_flush():
                     redis_connector.set(job_key("import_fedora_result_tr"), json.dumps(import_fedora_result))
                     redis_connector.set(job_key("import_fedora_target_results_tr"), json.dumps(fedora_target_results))
-                if not stop_after_error() and not stopped:
+                # A lost lock keeps its error status message instead of a progress message over it.
+                if lock_lost_error is None and not stop_after_error() and not stopped:
                     redis_connector.set(
                         job_key("import_data_status_message_tr"),
                         translation_value(
@@ -4471,12 +4472,13 @@ def run_data_import(job_id, user_id, lock_token):
         # Escaped a phase-local handler (e.g. a bare refresh_import_lock() call) — record it as a
         # failure so finally below doesn't report the job as finished.
         failed = True
-        if not isinstance(err, ImportLockLostError):
-            redis_connector.set(
-                job_key("import_data_status_message_tr"),
-                translation_value("cron.tasks.run_data_import.failed_during_data_import"),
-            )
-            redis_connector.set(job_key("import_data_stop"), 1)
+        # Tasks still running when the lock was lost may have written their own status message since.
+        status_id = "failed_lock_lost" if isinstance(err, ImportLockLostError) else "failed_during_data_import"
+        redis_connector.set(
+            job_key("import_data_status_message_tr"),
+            translation_value("cron.tasks.run_data_import.{}".format(status_id)),
+        )
+        redis_connector.set(job_key("import_data_stop"), 1)
         redis_connector.set(
             job_key("import_data_progress"), IMPORT_PROGRESS_PHASE_FAILED, ex=IMPORT_DATA_RUNNING_TTL_SECONDS
         )
