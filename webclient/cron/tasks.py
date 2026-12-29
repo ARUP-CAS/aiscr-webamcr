@@ -4266,12 +4266,13 @@ def run_data_import(job_id, user_id, lock_token):
                         if report_write_error is not None:
                             raise report_write_error
                         # A failed stop check has no file name; a stopping import (error with "stop after error",
-                        # lost lock) keeps its error status message instead of a progress message over it.
+                        # lost lock, user stop) keeps its status message instead of a progress message over it.
                         if (
                             outcome.value
                             and filename is not None
                             and lock_lost_error is None
                             and not stop_after_error()
+                            and not stopped
                         ):
                             redis_connector.set(
                                 job_key("import_data_status_message_tr"),
