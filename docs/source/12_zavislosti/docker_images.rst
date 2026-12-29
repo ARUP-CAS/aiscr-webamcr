@@ -194,7 +194,7 @@ pgAdmin4 webové rozhraní pro správu PostgreSQL databází. Používá se pro 
 fcrepo/fcrepo
 ~~~~~~~~~~~~~
 
-- **Verze:** 7.0.0-tomcat10
+- **Verze:** 7.1.0-tomcat10
 - **Licence:** Apache-2.0 License
 - **Odkaz:** https://github.com/fcrepo/fcrepo
 

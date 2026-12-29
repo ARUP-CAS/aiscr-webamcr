@@ -30,6 +30,11 @@ Třídy
       Stejně se přes GET parametr ``paradata`` (např. ``?paradata=1&distribution=ocr/alto-xml``)
       stahují paradata zvolené distribuce; bez ``distribution`` jde o paradata původního souboru.
 
+      Na routách náhledů (``thumb_small``/``thumb_large``) se vrací jen požadovaná miniatura; když chybí,
+      končí požadavek chybou 404 a parametry ``distribution`` a ``paradata`` se ignorují. Routy náhledů chrání
+      řádky oprávnění ``soubor_nahled_*``, které jsou u malého náhledu širší než ``soubor_stahnout_*``, takže
+      přes ně nesmí vést cesta k originálu, distribuci ani paradatům.
+
       :param request: Parametr ``request`` předává se do volání ``add_message()``, ``url_has_allowed_host_and_scheme()``, pracuje se s atributy ``GET`` (včetně ``distribution`` a ``paradata``), ovlivňuje větvení podmínek.
       :param typ_vazby: Typ vazby souboru na doménový záznam.
       :param ident_cely: Identifikátor záznamu, ke kterému soubor patří.

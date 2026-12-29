@@ -77,7 +77,7 @@ from core.message_constants import (
 )
 from core.models import Permissions
 from core.models import Permissions as p
-from core.models import Soubor, check_permissions
+from core.models import Soubor, check_nahled_permissions, check_permissions
 from core.repository_connector import FedoraError, FedoraRepositoryConnector, FedoraTransaction
 from core.utils import (
     get_heatmap_project,
@@ -1871,7 +1871,8 @@ def get_detail_template_shows(projekt, user):
         "smazat_link": check_permissions(p.actionChoices.projekt_smazat, user, projekt.ident_cely),
         "zapsat_dokumenty": check_permissions(p.actionChoices.dok_zapsat_do_projekt, user, projekt.ident_cely),
         "soubor_stahnout": check_permissions(p.actionChoices.soubor_stahnout_projekt, user, projekt.ident_cely),
-        "soubor_nahled": check_permissions(p.actionChoices.soubor_nahled_projekt, user, projekt.ident_cely),
+        "soubor_nahled": check_nahled_permissions("projekt", False, user, projekt.ident_cely),
+        "soubor_nahled_velky": check_nahled_permissions("projekt", True, user, projekt.ident_cely),
         "soubor_smazat": check_permissions(p.actionChoices.soubor_smazat_projekt, user, projekt.ident_cely),
         "soubor_nahrat": check_permissions(p.actionChoices.soubor_nahrat_projekt, user, projekt.ident_cely),
         "zadost_udaje_oznamovatel": show_zadost_udaje_oznamovatel,

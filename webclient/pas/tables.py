@@ -4,7 +4,7 @@ import django_tables2 as tables
 from core.constants import ROLE_BADATEL_ID
 from core.models import Permissions as p
 from core.models import Soubor, check_permissions
-from core.utils import SearchTable
+from core.utils import SearchTable, render_nahled_html, velky_nahled_pristupny
 from django.urls import reverse
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
@@ -151,12 +151,7 @@ class SamostatnyNalezTable(SearchTable):
                     soubor.id,
                 ),
             )
-            return format_html(
-                '<img src="{}" class="image-nahled" data-bs-toggle="modal" data-bs-target="#soubor-modal" '
-                'loading="lazy" data-fullsrc="{}" style="opacity:0" onload="this.style.opacity=100">',
-                thumbnail_url,
-                thumbnail_large_url,
-            )
+            return render_nahled_html(thumbnail_url, thumbnail_large_url, velky_nahled_pristupny(self, "pas", record))
         return ""
 
     def __init__(self, *args, **kwargs):

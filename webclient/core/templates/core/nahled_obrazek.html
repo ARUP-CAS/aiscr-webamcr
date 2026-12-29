@@ -1,0 +1,5 @@
+{% load i18n %}{% comment %}
+Malý náhled souboru v tabulce. Jediné místo pro značku přístupného i nepřístupného velkého náhledu.
+Parametry: nahled_src (URL malého náhledu), nahled_fullsrc (URL velkého náhledu), nahled_velky (smí uživatel
+otevřít velký náhled), nahled_id (nepovinné ID souboru; obrázek pak dostane ``id="soubor-nahled-<ID>"``).
+{% endcomment %}{% if nahled_velky %}<img{% if nahled_id %} id="soubor-nahled-{{ nahled_id }}"{% endif %} src="{{ nahled_src }}" class="image-nahled" data-bs-toggle="modal" data-bs-target="#soubor-modal" data-fullsrc="{{ nahled_fullsrc }}" loading="lazy" style="opacity:0" onload="this.style.opacity=100">{% else %}<span class="app-nahled-wrap" title="{% trans 'core.nahled.nepristupny.tooltip' %}"><img{% if nahled_id %} id="soubor-nahled-{{ nahled_id }}"{% endif %} src="{{ nahled_src }}" class="image-nahled image-nahled-blokovan" loading="lazy" style="opacity:0" onload="this.style.opacity=100"><span class="material-icons app-nahled-block" aria-hidden="true">block</span></span>{% endif %}

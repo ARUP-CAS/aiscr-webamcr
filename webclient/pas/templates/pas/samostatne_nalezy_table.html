@@ -6,10 +6,9 @@
             <tr>
               <td>
                 {% if nalez.nahled_soubor %}
-                  <img src="{% soubor_nahled_url nalez.nahled_soubor 'pas' nalez.ident_cely %}" 
-                  class="image-nahled" data-bs-toggle="modal" data-bs-target="#soubor-modal" 
-                  data-fullsrc="{% url 'core:download_thumbnail_large' 'pas' nalez.ident_cely nalez.nahled_soubor.pk %}" 
-                  style="opacity:0" onload="this.style.opacity=100" loading="lazy">
+                  {% soubor_nahled_url nalez.nahled_soubor 'pas' nalez.ident_cely as nahled_src %}
+                  {% url 'core:download_thumbnail_large' 'pas' nalez.ident_cely nalez.nahled_soubor.pk as nahled_fullsrc %}
+                  {% include "core/nahled_obrazek.html" with nahled_src=nahled_src nahled_fullsrc=nahled_fullsrc nahled_velky=nalez.velky_nahled_pristupny %}
                 {% endif %}
               </td>
               <td class="app-ident-cely">

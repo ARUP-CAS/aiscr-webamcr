@@ -7,6 +7,7 @@ import os
 import tempfile
 import uuid
 from datetime import datetime
+from types import SimpleNamespace
 
 import core.message_constants as mc
 import django
@@ -31,9 +32,10 @@ from django.core.cache import caches
 from django.core.paginator import Paginator
 from django.db import OperationalError, connection, connections
 from django.db.models import QuerySet
+from django.template.loader import render_to_string
 from django.utils import timezone
 from django.utils.functional import cached_property
-from django.utils.html import format_html
+from django.utils.safestring import mark_safe
 from django.utils.translation import gettext as _
 from django_tables2.rows import BoundRows
 from django_tables2_column_shifter.tables import ColumnShiftTableBootstrap4
@@ -1354,6 +1356,197 @@ class TwoQueryPaginator(Paginator):
         return self._get_page(page_qs, number, self)
 
 
+def render_nahled_html(thumbnail_url, thumbnail_large_url, velky_pristupny):
+    """
+    Vykreslí HTML malého náhledu souboru v tabulce (šablona ``core/nahled_obrazek.html``, společná se šablonami).
+
+    Pokud je velký náhled uživateli nepřístupný, náhled se nedá otevřít v modalu; zobrazí se přes něj ikona
+    zákazu a tooltip s informací, že je náhled nepřístupný.
+
+    :param thumbnail_url: URL malého náhledu.
+    :param thumbnail_large_url: URL velkého náhledu otevíraného v modalu.
+    :param velky_pristupny: ``True``, pokud uživatel smí zobrazit velký náhled.
+    :return: HTML řetězec s náhledem.
+    """
+    return mark_safe(
+        render_to_string(
+            "core/nahled_obrazek.html",
+            {"nahled_src": thumbnail_url, "nahled_fullsrc": thumbnail_large_url, "nahled_velky": velky_pristupny},
+        ).strip()
+    )
+
+
+class ZaznamSNactenymTvurcem:
+    """
+    Obal záznamu pro vyhodnocení oprávnění, který má tvůrce záznamu a přístupnost už načtené.
+
+    Metody ``Permissions`` si jinak tvůrce, jeho organizaci i přístupnost dohledávají dotazy pro každý záznam.
+    Obal je vrací z hodnot načtených hromadně pro celou stránku seznamu a ostatní atributy (``stav``,
+    ``ident_cely``) předává záznamu.
+    """
+
+    def __init__(self, zaznam, tvurce, organizace_tvurce=True):
+        """
+        Vytvoří obal.
+
+        :param zaznam: Záznam, podle kterého se oprávnění vyhodnocuje (výsledek ``get_permission_object()``).
+        :param tvurce: Uživatel, který záznam založil (s načtenou organizací), nebo ``None``.
+        :param organizace_tvurce: ``True``, pokud je organizací záznamu organizace tvůrce (dokumenty); jinak se
+            ``get_create_org()`` předá záznamu (samostatný nález vrací organizaci projektu a předanou organizaci).
+        """
+        self._zaznam = zaznam
+        self._tvurce = tvurce
+        self._organizace_tvurce = organizace_tvurce
+
+    def __getattr__(self, name):
+        """
+        Předá ostatní atributy záznamu.
+
+        :param name: Název atributu.
+        :return: Hodnota atributu záznamu.
+        """
+        return getattr(self._zaznam, name)
+
+    @property
+    def pristupnost(self):
+        """
+        Vrátí přístupnost záznamu bez dotazu; k vyhodnocení oprávnění stačí její ``pk``.
+
+        :return: Objekt s atributem ``pk`` (ID přístupnosti).
+        """
+        return SimpleNamespace(pk=self._zaznam.pristupnost_id)
+
+    def get_create_user(self):
+        """
+        Vrátí uživatele, který záznam založil.
+
+        :return: N-tice s tvůrcem, nebo prázdná n-tice, pokud není znám.
+        """
+        return (self._tvurce,) if self._tvurce else ()
+
+    def get_create_org(self):
+        """
+        Vrátí organizace, podle kterých se posuzuje vlastnictví záznamu.
+
+        :return: N-tice s organizací tvůrce (dokument), nebo organizace podle záznamu (samostatný nález);
+            prázdná n-tice, pokud tvůrce není znám.
+        """
+        if not self._organizace_tvurce:
+            return self._zaznam.get_create_org()
+        return (self._tvurce.organizace,) if self._tvurce else ()
+
+
+def nahled_kontext(typ_vazby, user, zaznamy):
+    """
+    Načte hromadně podklady pro vyhodnocení velkého náhledu všech záznamů jednoho seznamu.
+
+    Pravidla matice se načtou vždy. Tvůrci záznamů a seznam ``PermissionsSkip`` se načtou jen tehdy, když
+    pravidla obsahují podmínku, kterou nelze vyhodnotit bez nich; jinak vyhodnocení nepotřebuje další dotazy.
+
+    :param typ_vazby: Typ vazby souboru (``dokument``, ``model3d`` nebo ``pas``).
+    :param user: Uživatel, pro kterého se oprávnění vyhodnocují.
+    :param zaznamy: Záznamy seznamu (iterovatelné, projdou se jednou); ``historie_id`` určuje tvůrce.
+    :return: Slovník s klíči ``pravidla``, ``tvurci`` (ID historie → tvůrce, nebo ``None``) a ``skips``;
+        ``None``, pokud je náhled zakázán (neznámý typ vazby, nepřihlášený uživatel).
+    """
+    from core.constants import ZAPSANI_DOK, ZAPSANI_SN
+    from core.models import PermissionsSkip, nahled_pravidla
+    from historie.models import Historie
+
+    pravidla = nahled_pravidla(typ_vazby, True, user)
+    if pravidla is None:
+        return None
+    kontext = {"pravidla": pravidla, "tvurci": None, "skips": None}
+    podminky = [p for p in pravidla if not p.je_bez_podminek]
+    if not podminky or len(podminky) < len(pravidla):
+        return kontext
+    kontext["skips"] = list(PermissionsSkip.objects.filter(user=user).values_list("ident_list", flat=True))
+    if any(p.ownership or p.accessibility for p in podminky):
+        vazby = {z.historie_id for z in zaznamy if z.historie_id}
+        typ_zmeny = ZAPSANI_SN if typ_vazby == "pas" else ZAPSANI_DOK
+        tvurci = {}
+        for zaznam in (
+            Historie.objects.filter(vazba_id__in=vazby, typ_zmeny=typ_zmeny)
+            .select_related("uzivatel__organizace")
+            .order_by("pk")
+        ):
+            tvurci.setdefault(zaznam.vazba_id, zaznam.uzivatel)
+        kontext["tvurci"] = tvurci
+    return kontext
+
+
+def velky_nahled_pristupny_v_kontextu(kontext, typ_vazby, user, record):
+    """
+    Vyhodnotí velký náhled jednoho záznamu z podkladů načtených ``nahled_kontext``, bez dalších dotazů.
+
+    :param kontext: Výsledek ``nahled_kontext`` (``None`` znamená zakázáno).
+    :param typ_vazby: Typ vazby souboru (``dokument``, ``model3d`` nebo ``pas``).
+    :param user: Uživatel, pro kterého se oprávnění vyhodnocuje.
+    :param record: Záznam (má ``ident_cely``, ``historie_id`` a ``get_permission_object()``).
+    :return: ``True``, pokud uživatel smí velký náhled zobrazit.
+    """
+    from core.models import check_nahled_permissions
+
+    if kontext is None:
+        return False
+    objekt = record.get_permission_object()
+    if kontext["tvurci"] is not None:
+        objekt = ZaznamSNactenymTvurcem(
+            objekt, kontext["tvurci"].get(record.historie_id), organizace_tvurce=typ_vazby != "pas"
+        )
+    return check_nahled_permissions(
+        typ_vazby,
+        True,
+        user,
+        record.ident_cely,
+        permission_object=objekt,
+        pravidla=kontext["pravidla"],
+        perm_skips=kontext["skips"],
+    )
+
+
+def oznac_velky_nahled(user, dokumenty):
+    """
+    Označí dokumenty atributem ``velky_nahled_pristupny`` podle oprávnění uživatele k velkému náhledu.
+
+    Podklady se načtou hromadně zvlášť pro běžné dokumenty a modely 3D, takže počet dotazů nezávisí na
+    počtu dokumentů. Atribut používá šablona řádku tabulky dokumentů.
+
+    :param user: Uživatel, pro kterého se oprávnění vyhodnocují.
+    :param dokumenty: Dokumenty (iterovatelné, projdou se jednou).
+    :return: Seznam označených dokumentů ve stejném pořadí.
+    """
+    dokumenty = list(dokumenty)
+    for typ_vazby in ("dokument", "model3d"):
+        skupina = [d for d in dokumenty if d.je_model_3d == (typ_vazby == "model3d")]
+        if not skupina:
+            continue
+        kontext = nahled_kontext(typ_vazby, user, skupina)
+        for dokument in skupina:
+            dokument.velky_nahled_pristupny = velky_nahled_pristupny_v_kontextu(kontext, typ_vazby, user, dokument)
+    return dokumenty
+
+
+def velky_nahled_pristupny(table, typ_vazby, record):
+    """
+    Zjistí, zda smí uživatel tabulky zobrazit velký náhled záznamu v řádku seznamu.
+
+    Podklady se načtou hromadně pro všechny řádky aktuální stránky při prvním řádku a uloží se na instanci
+    tabulky, takže počet dotazů nezávisí na počtu řádků.
+
+    :param table: Tabulka; uživatel se bere z ``table.request`` (nastavuje ho ``RequestConfig``).
+    :param typ_vazby: Typ vazby souboru (``dokument``, ``model3d`` nebo ``pas``).
+    :param record: Záznam v řádku tabulky (má ``ident_cely``, ``historie_id`` a ``get_permission_object()``).
+    :return: ``True``, pokud je velký náhled přístupný; bez požadavku (např. při exportu) ``False``.
+    """
+    user = getattr(getattr(table, "request", None), "user", None)
+    cache = table.__dict__.setdefault("_nahled_kontext", {})
+    if typ_vazby not in cache:
+        radky = table.page.object_list if getattr(table, "page", None) is not None else getattr(table, "rows", ())
+        cache[typ_vazby] = nahled_kontext(typ_vazby, user, (radek.record for radek in radky))
+    return velky_nahled_pristupny_v_kontextu(cache[typ_vazby], typ_vazby, user, record)
+
+
 class SearchTable(ColumnShiftTableBootstrap4):
     """
     Základní setup pro tabulky používané v aplikaci.
@@ -1373,32 +1566,6 @@ class SearchTable(ColumnShiftTableBootstrap4):
         """
         self.column_default_show = list(set(self.columns.columns.keys()) - set(self.columns_to_hide))
         return super(SearchTable, self).get_column_default_show()
-
-    def render_nahled(self, value, record):
-        """
-        Metoda pro správně zobrazení náhledu souboru.
-
-        :param value: Parametr ``value`` slouží jako vstup pro logiku funkce ``render_nahled``.
-        :param record: Parametr ``record`` pracuje se s atributy ``soubory``, ``ident_cely``, ovlivňuje větvení podmínek.
-
-            :return: Vrací hodnotu podle větve zpracování, typicky: výsledek volání ``format_html()``, str.
-        """
-        from core.models import prvni_soubor_dle_nazvu
-        from pas.models import SamostatnyNalez
-
-        record: SamostatnyNalez
-        soubor = prvni_soubor_dle_nazvu(record.soubory.soubory.all())
-        if soubor is not None:
-            from core.models import Soubor
-
-            soubor: Soubor
-            soubor_url = soubor.thumbnail_url("pas", record.ident_cely)
-            return format_html(
-                '<img src="{}" class="image-nahled" data-bs-toggle="modal" data-bs-target="#soubor-modal" '
-                'style="opacity:0" onload="this.style.opacity=100">',
-                soubor_url,
-            )
-        return ""
 
     def get_all_idents(self):
         """

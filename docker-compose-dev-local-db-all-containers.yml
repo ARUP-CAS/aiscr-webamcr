@@ -240,7 +240,7 @@ services:
       - elasticsearch
 
   fcrepo:
-    image: fcrepo/fcrepo:7.0.0-tomcat10
+    image: fcrepo/fcrepo:7.1.0-tomcat10
     build:
       context: .
       dockerfile: ./fedora/Dockerfile
