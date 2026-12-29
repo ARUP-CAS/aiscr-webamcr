@@ -2825,17 +2825,18 @@ def run_data_import(job_id, user_id, lock_token):
                                 }
                             ),
                         )
-                        set_row_status(record_id, "cron.tasks.run_data_import.file_not_found_in_directory")
-                        # Like a Fedora failure: the row's Fedora result must not stay "waiting for data import".
-                        import_fedora_result[record_id] = [
-                            translation_value("cron.tasks.run_data_import.file_not_found_in_directory")
-                        ]
                         missing_file = True
                         break
                     with open(file_path, "rb") as f:
                         row["content"] = BytesIO(f.read())
                 if missing_file:
                     add_fedora_target_result(ident_cely, rows, "cron.tasks.run_data_import.fedora_target_error")
+                    # Nothing of the group is written, so every row fails, not only the one with the missing file.
+                    missing_file_result = translation_value("cron.tasks.run_data_import.file_not_found_in_directory")
+                    for row in rows:
+                        if row["record_id"] is not None:
+                            import_fedora_result[row["record_id"]] = [missing_file_result]
+                            set_row_status(row["record_id"], missing_file_result)
                     failed = True
                     if stop_when_error:
                         stopped = True
@@ -2845,6 +2846,7 @@ def run_data_import(job_id, user_id, lock_token):
                             translation_value("cron.tasks.run_data_import.cannot_read_from_directory"),
                         )
                         break
+                    processed_files += len(rows)
                     continue
                 try:
                     fedora_transaction = FedoraTransaction()
@@ -2978,6 +2980,7 @@ def run_data_import(job_id, user_id, lock_token):
                             set_row_status(row["record_id"], error_result)
                     if stop_when_error:
                         break
+                    processed_files += len(rows)
                     continue
                 processed_files += len(rows)
                 # Both dicts cover the whole run and are re-encoded on every write, so they are written on a timer.
