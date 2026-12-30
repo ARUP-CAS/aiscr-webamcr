@@ -96,7 +96,7 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - BSD; BSD License
      - http://github.com/celery/py-amqp
    * - anyio
-     - 4.16.0
+     - 4.17.0
      - MIT
      - https://anyio.readthedocs.io/en/stable/versionhistory.html
    * - asgiref
@@ -371,12 +371,12 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - BSD-3-Clause
      - https://github.com/kjd/idna
    * - imagesize
-     - 2.0.1
+     - 2.0.2
      - MIT
      - https://github.com/shibukawa/imagesize_py
    * - inflate64
-     - 1.0.4
-     - GNU Lesser General Public License v2 or later (LGPLv2+); LGPL-2.1-or-later
+     - 1.1.1
+     - LGPL-2.1-or-later
      - https://inflate64.readthedocs.io/
    * - kombu
      - 5.7.0
@@ -399,8 +399,8 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - BSD; BSD License
      - https://github.com/ekalinin/nodeenv
    * - numpy
-     - 2.5.5
-     - BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0
+     - 2.6.0
+     - BSD-3-Clause AND 0BSD AND MIT AND CC0-1.0
      - https://numpy.org
    * - odfpy
      - 1.4.1
@@ -427,7 +427,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - MIT; MIT License
      - https://github.com/Belval/pdf2image
    * - phonenumbers
-     - 9.0.45
+     - 9.0.46
      - Apache-2.0
      - https://github.com/daviddrysdale/python-phonenumbers
    * - piexif
@@ -483,7 +483,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - GNU Library or Lesser General Public License (LGPL); LGPL with exceptions
      - https://psycopg.org/
    * - py7zr
-     - 1.1.4
+     - 1.1.5
      - LGPL-2.1-or-later
      - https://py7zr.readthedocs.io/
    * - pyOpenSSL
@@ -498,9 +498,9 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - 3.12
      - BSD-3-Clause
      - https://github.com/eliben/pycparser
-   * - pycryptodomex
-     - 3.24.2
-     - BSD License; BSD, Public Domain; Public Domain
+   * - pycryptodome
+     - 4.8.1
+     - BSD-2-Clause AND Unlicense AND MIT
      - https://www.pycryptodome.org
    * - pyparsing
      - 3.3.4
@@ -659,7 +659,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - MIT
      - https://github.com/astanin/python-tabulate
    * - texttable
-     - 1.7.6
+     - 1.7.8
      - MIT
      - https://github.com/foutaise/texttable/
    * - tornado
@@ -703,7 +703,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - MIT
      - https://github.com/pypa/virtualenv
    * - wcwidth
-     - 0.9.6
+     - 0.9.7
      - MIT License
      - https://github.com/jquast/wcwidth
    * - webencodings

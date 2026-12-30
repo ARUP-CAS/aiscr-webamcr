@@ -8,7 +8,7 @@ amqp==5.4.2
     # via
     #   -r requirements.txt
     #   kombu
-anyio==4.16.0
+anyio==4.17.0
     # via
     #   -r requirements.txt
     #   httpx
@@ -194,7 +194,7 @@ idna==3.22
     #   httpx
     #   requests
     #   trio
-inflate64==1.0.4
+inflate64==1.1.1
     # via
     #   -r requirements.txt
     #   py7zr
@@ -214,7 +214,7 @@ multivolumefile==0.2.3
     # via
     #   -r requirements.txt
     #   py7zr
-numpy==2.5.5
+numpy==2.6.0
     # via
     #   -r requirements.txt
     #   pandas
@@ -344,7 +344,7 @@ tablib==3.10.0
     # via -r requirements.txt
 tabulate==0.10.0
     # via -r requirements.txt
-texttable==1.7.6
+texttable==1.7.8
     # via
     #   -r requirements.txt
     #   py7zr
@@ -383,7 +383,7 @@ vine==5.1.0
     #   amqp
     #   celery
     #   kombu
-wcwidth==0.9.6
+wcwidth==0.9.7
     # via
     #   -r requirements.txt
     #   prompt-toolkit
