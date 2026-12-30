@@ -49,12 +49,21 @@ Funkce
 
    Převede prázdnou buňku na prázdný řetězec a ostatní buňky ořízne.
 
+.. py:function:: _check_row_count(count)
+
+   Odmítne matici s více datovými řádky, než dovoluje ``PERMISSIONS_MAX_ROWS``.
+
+   :param count: Počet dosud načtených datových řádků včetně prázdných.
+   :raises PermissionPolicyError: Pokud počet řádků překračuje limit.
+
 .. py:function:: load_permission_sheet(docfile)
 
    Načte a normalizuje hlavičky CSV nebo listu XLSX bez změny databáze.
 
    Soubor s příponou ``.csv`` se čte jako CSV, jiný soubor musí mít obsah XLSX. Starší formát XLS se odmítne,
-   protože jeho chybové buňky nelze odhalit a načetly by se jako prázdné.
+   protože jeho chybové buňky nelze odhalit a načetly by se jako prázdné. XLSX, jehož obsah po rozbalení překračuje
+   ``PERMISSIONS_XLSX_MAX_UNCOMPRESSED_SIZE``, se odmítne ještě před čtením listu.
+   Čtení obou formátů skončí chybou, jakmile počet datových řádků včetně prázdných překročí ``PERMISSIONS_MAX_ROWS``.
 
    :param docfile: Otevřený soubor s atributem ``name``.
    :return: Dvojice normalizovaného DataFrame a čísla prvního datového řádku.

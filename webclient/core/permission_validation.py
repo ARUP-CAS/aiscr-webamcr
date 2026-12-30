@@ -2,11 +2,13 @@
 
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from zipfile import ZipFile, is_zipfile
 
 import pandas as pd
 from core.constants import (
     PERMISSIONS_IMPORT_SHEET,
+    PERMISSIONS_MAX_ROWS,
     PERMISSIONS_SHEET_ACTION_NAME,
     PERMISSIONS_SHEET_APP_NAME,
     PERMISSIONS_SHEET_PRISTUPNOST_NAME,
@@ -14,16 +16,19 @@ from core.constants import (
     PERMISSIONS_SHEET_URL_NAME,
     PERMISSIONS_SHEET_VLASTNICTVI_NAME,
     PERMISSIONS_SHEET_ZAKLADNI_NAME,
+    PERMISSIONS_XLSX_MAX_UNCOMPRESSED_SIZE,
     ROLE_ADMIN_ID,
     ROLE_ARCHEOLOG_ID,
     ROLE_ARCHIVAR_ID,
     ROLE_BADATEL_ID,
 )
 from core.models import Permissions
+from django.conf import settings
 from django.contrib import admin
 from django.urls import URLPattern, URLResolver, get_resolver
 from openpyxl import load_workbook
 
+POLICY_SOURCE = Path(settings.BASE_DIR) / "core/resources/uzivatelska_prava.csv"
 POLICY_COLUMNS = [
     "app",
     "URL",
@@ -86,11 +91,23 @@ def _text(value):
     return "" if pd.isna(value) else str(value).strip()
 
 
+def _check_row_count(count):
+    """Odmítne matici s více datovými řádky, než dovoluje ``PERMISSIONS_MAX_ROWS``.
+
+    :param count: Počet dosud načtených datových řádků včetně prázdných.
+    :raises PermissionPolicyError: Pokud počet řádků překračuje limit.
+    """
+    if count > PERMISSIONS_MAX_ROWS:
+        raise PermissionPolicyError([PolicyIssue(f"Matice má více než {PERMISSIONS_MAX_ROWS} datových řádků.")])
+
+
 def load_permission_sheet(docfile):
     """Načte a normalizuje hlavičky CSV nebo listu XLSX bez změny databáze.
 
     Soubor s příponou ``.csv`` se čte jako CSV, jiný soubor musí mít obsah XLSX. Starší formát XLS se odmítne,
-    protože jeho chybové buňky nelze odhalit a načetly by se jako prázdné.
+    protože jeho chybové buňky nelze odhalit a načetly by se jako prázdné. XLSX, jehož obsah po rozbalení překračuje
+    ``PERMISSIONS_XLSX_MAX_UNCOMPRESSED_SIZE``, se odmítne ještě před čtením listu.
+    Čtení obou formátů skončí chybou, jakmile počet datových řádků včetně prázdných překročí ``PERMISSIONS_MAX_ROWS``.
 
     :param docfile: Otevřený soubor s atributem ``name``.
     :return: Dvojice normalizovaného DataFrame a čísla prvního datového řádku.
@@ -100,25 +117,34 @@ def load_permission_sheet(docfile):
     try:
         if name.lower().endswith(".csv"):
             # Prázdné řádky zůstávají v tabulce, aby čísla řádků v chybách odpovídala souboru.
-            sheet = pd.read_csv(docfile, keep_default_na=False, skip_blank_lines=False)
+            sheet = pd.read_csv(docfile, keep_default_na=False, skip_blank_lines=False, nrows=PERMISSIONS_MAX_ROWS + 1)
             actual = [_text(column) for column in sheet.columns[: len(POLICY_COLUMNS)]]
             if actual != POLICY_COLUMNS:
                 raise PermissionPolicyError(
                     [PolicyIssue("CSV musí obsahovat očekávané sloupce matice v daném pořadí.")]
                 )
+            _check_row_count(len(sheet))
             first_row = 2
         else:
             issues, formula_cells = [], []
-            is_xlsx = False
+            is_xlsx, uncompressed_size = False, 0
             if is_zipfile(docfile):
                 with ZipFile(docfile) as archive:
                     is_xlsx = "xl/workbook.xml" in archive.namelist()
+                    uncompressed_size = sum(info.file_size for info in archive.infolist())
             if not is_xlsx:
                 raise PermissionPolicyError([PolicyIssue("Soubor musí být ve formátu CSV nebo XLSX.")])
+            if uncompressed_size > PERMISSIONS_XLSX_MAX_UNCOMPRESSED_SIZE:
+                limit = PERMISSIONS_XLSX_MAX_UNCOMPRESSED_SIZE // (1024 * 1024)
+                raise PermissionPolicyError([PolicyIssue(f"Soubor XLSX je po rozbalení větší než {limit} MB.")])
             docfile.seek(0)
             workbook = load_workbook(docfile, read_only=True, data_only=False)
             try:
-                for row_number, cells in enumerate(workbook[PERMISSIONS_IMPORT_SHEET].iter_rows(max_col=20), 1):
+                worksheet = workbook[PERMISSIONS_IMPORT_SHEET]
+                # Rozměry uvedené v souboru nemusí platit a pandas je ignoruje; bez nich se projdou stejné řádky.
+                worksheet.reset_dimensions()
+                for row_number, cells in enumerate(worksheet.iter_rows(max_col=20), 1):
+                    _check_row_count(row_number - 2)  # první dva řádky tvoří hlavička
                     for column_number, cell in enumerate(cells, 1):
                         field = POLICY_COLUMNS[column_number - 1]
                         if cell.data_type == "e":

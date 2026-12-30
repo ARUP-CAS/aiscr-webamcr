@@ -2,8 +2,7 @@
 
 from pathlib import Path
 
-from core.permission_validation import PermissionPolicyError, validate_permission_file
-from django.conf import settings
+from core.permission_validation import POLICY_SOURCE, PermissionPolicyError, validate_permission_file
 from django.core.management.base import BaseCommand, CommandError
 
 
@@ -31,7 +30,7 @@ class Command(BaseCommand):
         :param args: Poziční argumenty příkazu předané Djangem.
         :param options: Pojmenované argumenty příkazu včetně cesty k matici.
         """
-        source = options["file"] or Path(settings.BASE_DIR) / "core/resources/uzivatelska_prava.csv"
+        source = options["file"] or POLICY_SOURCE
         try:
             with source.open("rb") as docfile:
                 sheet, records = validate_permission_file(docfile)

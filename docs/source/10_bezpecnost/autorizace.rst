@@ -39,7 +39,8 @@ s hlavní rolí administrátora. Vlastní kontrola adresy se vyhodnocuje navíc:
    * - ``rosetta/files/<str:po_filter>/<str:lang_id>/<int:idx>/smazat/``
      - Skupina ``ROLE_UPRAVA_TEXTU``.
    * - ``rosetta/files/import/<str:po_filter>/<str:lang_id>/<int:idx>/``
-     - Skupina se ověří až při čtení jazyka; bez ní pohled vrací chybu 404.
+     - Skupina ``ROLE_UPRAVA_TEXTU``; bez ní pohled přesměruje na přihlášení.
+       Neznámý jazyk nebo katalog, který nelze importovat, vrací chybu 404.
    * - ``rosetta/translate/``
      - Skupina ``ROLE_UPRAVA_TEXTU``.
 
@@ -138,6 +139,8 @@ načíst verzovaný CSV soubor. Příkazový import se spouští z adresáře
     python manage.py import_permissions --settings=webclient.settings.production
 
 Všechny vstupy používají stejnou validaci matice před smazáním stávajících záznamů.
+Soubor XLSX, jehož obsah má po rozbalení více než 20 MB, se odmítne bez čtení.
+Matice v CSV i XLSX smí mít nejvýše 5000 datových řádků včetně prázdných.
 Nahrazení a kompakce probíhají v jedné transakci: neplatný soubor, chybějící
 standardní skupina nebo chyba zápisu zachovají předchozí politiku. CLI vrátí
 nenulový kód a administrace zobrazí chybu místo potvrzení úspěchu. Administrace
@@ -167,5 +170,5 @@ startovního importu se webový proces nespustí; předcházející migrace již
 proběhnout. Nasazení, které obchází standardní entrypoint, musí úspěšný import
 nebo již nainstalovanou politiku ověřit před zahájením provozu.
 
-Ověření webu po startovním importu a vyhodnocení neúspěšného nasazení popisuje
-:ref:`deploy-web-readiness`.
+Připravenost služeb po nasazení, tedy i po startovním importu, ověřuje skript
+popsaný na stránce :doc:`/03_vyvoj/projektove_skripty/check_stack_ready_py`.

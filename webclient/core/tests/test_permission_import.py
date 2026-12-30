@@ -12,9 +12,9 @@ import pandas as pd
 from core.admin import PermissionAdmin, PermissionSkipAdmin
 from core.constants import PERMISSIONS_ADMIN_MAX_DISPLAYED_ISSUES
 from core.models import Permissions, PermissionsSkip
-from core.permission_validation import POLICY_COLUMNS, PermissionPolicyError, PolicyIssue
+from core.permission_validation import POLICY_COLUMNS, POLICY_SOURCE, PermissionPolicyError, PolicyIssue
 from core.services import PermissionService
-from core.tests.permission_fixtures import policy_workbook
+from core.tests.permission_fixtures import policy_source_upload, policy_workbook
 from django.contrib import messages
 from django.contrib.admin.sites import AdminSite
 from django.contrib.auth.models import Group
@@ -26,17 +26,10 @@ from django.test import RequestFactory, SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils.translation import gettext
 
-SOURCE = Path(__file__).resolve().parents[1] / "resources" / "uzivatelska_prava.csv"
-
-
-def _source():
-    """Vrátí nový soubor s verzovanou maticí."""
-    return SimpleUploadedFile(SOURCE.name, SOURCE.read_bytes())
-
 
 def _invalid_frame(kind):
     """Připraví matici s vybranou chybou ve zdrojových datech."""
-    frame = pd.read_csv(SOURCE)
+    frame = pd.read_csv(POLICY_SOURCE)
     if kind == "action":
         frame.loc[0, "action"] = "unknown-action"
     elif kind == "address":
@@ -67,7 +60,7 @@ def _snapshot():
 
 def _xlsx_source(frame=None, invalid_header=False):
     """Převede verzovanou CSV matici do importního listu XLSX."""
-    frame = pd.read_csv(SOURCE) if frame is None else frame
+    frame = pd.read_csv(POLICY_SOURCE) if frame is None else frame
     rows = (
         [None if pd.isna(value) else value for value in values]
         for values in frame.iloc[:, : len(POLICY_COLUMNS)].itertuples(index=False, name=None)
@@ -90,7 +83,7 @@ class PermissionImportTest(TestCase):
 
     def test_invalid_rows_leave_previous_policy_untouched(self):
         """Chybná akce, adresa i buňka role se vypíšou před smazáním."""
-        frame = pd.read_csv(SOURCE)
+        frame = pd.read_csv(POLICY_SOURCE)
         frame.loc[0, "action"] = "unknown-action"
         frame.loc[1, "URL"] = "missing-route/"
         frame.loc[2, "Základní_B"] = "invalid"
@@ -108,7 +101,7 @@ class PermissionImportTest(TestCase):
         before = _snapshot()
         with mock.patch("core.services.Group.objects.in_bulk", return_value={1: self.groups[1]}):
             with self.assertRaises(PermissionPolicyError) as caught:
-                PermissionService().run(_source())
+                PermissionService().run(policy_source_upload())
         self.assertIn("2, 3, 4", str(caught.exception))
         self.assertEqual(_snapshot(), before)
 
@@ -127,17 +120,17 @@ class PermissionImportTest(TestCase):
 
         with mock.patch.object(Permissions.objects, "create", side_effect=fail_after_writes):
             with self.assertRaises(PermissionPolicyError):
-                PermissionService().run(_source())
+                PermissionService().run(policy_source_upload())
         self.assertEqual(count, 8)
         self.assertEqual(_snapshot(), before)
 
     def test_repeated_csv_and_xlsx_import_are_equivalent(self):
         """Opakované importy a oba vstupní formáty vytvoří stejnou politiku."""
-        summary = PermissionService().run(_source())
+        summary = PermissionService().run(policy_source_upload())
         first = _snapshot()
-        self.assertEqual(len(summary), len(pd.read_csv(SOURCE)))
+        self.assertEqual(len(summary), len(pd.read_csv(POLICY_SOURCE)))
         self.assertEqual(list(summary.columns), ["app", "URL", "action"])
-        PermissionService().run(_source())
+        PermissionService().run(policy_source_upload())
         self.assertEqual(_snapshot(), first)
         PermissionService().run(_xlsx_source())
         self.assertEqual(_snapshot(), first)
@@ -228,7 +221,7 @@ class PermissionImportTest(TestCase):
         admin = PermissionAdmin(Permissions, AdminSite())
         user = mock.Mock(is_active=True, is_staff=True)
         user.has_perm.return_value = True
-        upload = RequestFactory().post("/", {"file": _source()})
+        upload = RequestFactory().post("/", {"file": policy_source_upload()})
         upload.user = user
         self.assertEqual(admin.import_file(upload).status_code, 302)
         reload_request = RequestFactory().post("/")
@@ -252,7 +245,7 @@ class PermissionAdminIssueReportTest(SimpleTestCase):
     def _submit(self, view, error):
         """Spustí view administrace, jehož import selže s danou výjimkou, a vrátí odpověď a odeslané zprávy."""
         admin = PermissionAdmin(Permissions, AdminSite())
-        request = RequestFactory().post("/", {"file": _source()})
+        request = RequestFactory().post("/", {"file": policy_source_upload()})
         request.user = mock.Mock()
         request.user.has_perm.return_value = True
         with mock.patch("core.admin.open", mock.mock_open(read_data=b""), create=True), mock.patch(

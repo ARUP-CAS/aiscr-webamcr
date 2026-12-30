@@ -1,6 +1,5 @@
 """Regresní testy stávajícího vyhodnocení matice oprávnění a Rosetty."""
 
-from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -8,6 +7,7 @@ from core.constants import ROLE_UPRAVA_TEXTU
 from core.middleware import PermissionMiddleware
 from core.models import Permissions, check_permissions
 from core.services import PermissionService
+from core.tests.permission_fixtures import policy_source_upload
 from core.views import (
     TranslationFileDownloadBackup,
     TranslationFileListWithBackupView,
@@ -17,7 +17,6 @@ from core.views import (
 )
 from django.contrib.auth.models import AnonymousUser, Group
 from django.core.exceptions import PermissionDenied
-from django.core.files.uploadedfile import SimpleUploadedFile
 from django.http import HttpResponse
 from django.test import RequestFactory, SimpleTestCase, TestCase
 from django.urls import Resolver404, resolve, reverse
@@ -80,8 +79,7 @@ class PermissionPolicyCharacterizationTest(TestCase):
         }
         cls.translation_group = Group.objects.get_or_create(pk=ROLE_UPRAVA_TEXTU, defaults={"name": "Překlady"})[0]
         Permissions.objects.all().delete()
-        source = Path(__file__).resolve().parents[1] / "resources" / "uzivatelska_prava.csv"
-        PermissionService().run(SimpleUploadedFile(source.name, source.read_bytes()))
+        PermissionService().run(policy_source_upload())
 
     def test_import_compacts_unrestricted_actions_but_preserves_allows(self):
         """Kompakce nesmí změnit povolení staré ani nově zavedené akce."""

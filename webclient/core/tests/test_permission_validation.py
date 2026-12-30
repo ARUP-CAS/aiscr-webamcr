@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -15,13 +16,14 @@ import xlwt
 from core.admin_sites import AmcrCustomAdminSite
 from core.permission_validation import (
     POLICY_COLUMNS,
+    POLICY_SOURCE,
     PermissionPolicyError,
     _route_details,
     load_permission_sheet,
     validate_permission_file,
     validate_permission_sheet,
 )
-from core.tests.permission_fixtures import policy_workbook
+from core.tests.permission_fixtures import policy_source_upload, policy_workbook
 from django.contrib import admin
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.http import HttpResponse
@@ -102,6 +104,61 @@ class PermissionSheetValidationTest(SimpleTestCase):
         self.assertEqual(
             [str(issue) for issue in caught.exception.issues], ["Soubor musí být ve formátu CSV nebo XLSX."]
         )
+
+    def test_oversized_xlsx_is_rejected_before_the_sheet_is_read(self):
+        """XLSX nad limitem velikosti po rozbalení se odmítne dřív, než se začne číst list."""
+        size = 20 * 1024 * 1024
+        output = io.BytesIO(_xlsx(_row()).read())
+        with zipfile.ZipFile(output, "a", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("xl/padding.xml", b" " * size)
+        self.assertLess(len(output.getvalue()), 1024 * 1024)
+        with mock.patch("core.permission_validation.load_workbook") as load_mock:
+            with self.assertRaises(PermissionPolicyError) as caught:
+                load_permission_sheet(SimpleUploadedFile("policy.xlsx", output.getvalue()))
+        load_mock.assert_not_called()
+        self.assertEqual(
+            [str(issue) for issue in caught.exception.issues], ["Soubor XLSX je po rozbalení větší než 20 MB."]
+        )
+
+    def test_row_limit_applies_to_csv_and_xlsx(self):
+        """Matice s počtem řádků na limitu se načte a o řádek delší se odmítne v obou formátech."""
+        for count, accepted in ((3, True), (4, False)):
+            sheet = _sheet(*[_row()] * count)
+            files = (
+                SimpleUploadedFile("policy.csv", sheet.to_csv(index=False).encode()),
+                policy_workbook(sheet.values.tolist()),
+            )
+            for docfile in files:
+                with self.subTest(name=docfile.name, count=count), mock.patch(
+                    "core.permission_validation.PERMISSIONS_MAX_ROWS", 3
+                ):
+                    if accepted:
+                        self.assertEqual(len(load_permission_sheet(docfile)[0]), count)
+                        continue
+                    with self.assertRaises(PermissionPolicyError) as caught:
+                        load_permission_sheet(docfile)
+                    self.assertEqual(
+                        [str(issue) for issue in caught.exception.issues], ["Matice má více než 3 datových řádků."]
+                    )
+
+    def test_xlsx_row_gap_is_rejected_despite_false_dimensions(self):
+        """Malý XLSX s buňkou na vzdáleném řádku se odmítne před čtením v pandas, i když uvádí malé rozměry."""
+        output = io.BytesIO()
+        with zipfile.ZipFile(_xlsx(_row())) as source, zipfile.ZipFile(output, "w") as target:
+            for name in source.namelist():
+                content = source.read(name)
+                if name == "xl/worksheets/sheet1.xml":
+                    content, dimensions = re.subn(rb'<dimension ref="[^"]*"', b'<dimension ref="A1:T3"', content)
+                    self.assertEqual(dimensions, 1)
+                    far_row = b'<row r="1000000"><c r="A1000000"><v>1</v></c></row></sheetData>'
+                    content = content.replace(b"</sheetData>", far_row)
+                    self.assertIn(far_row, content)
+                target.writestr(name, content)
+        with mock.patch("core.permission_validation.pd.read_excel") as read_mock:
+            with self.assertRaises(PermissionPolicyError) as caught:
+                load_permission_sheet(SimpleUploadedFile("policy.xlsx", output.getvalue()))
+        read_mock.assert_not_called()
+        self.assertEqual([str(issue) for issue in caught.exception.issues], ["Matice má více než 5000 datových řádků."])
 
     def test_empty_rows_are_skipped_without_renumbering(self):
         """Řádek jen z oddělovačů neodmítne soubor a čísla dalších řádků zůstanou zachována."""
@@ -238,21 +295,19 @@ class PermissionSheetValidationTest(SimpleTestCase):
 
     def test_comma_only_rows_do_not_change_the_imported_policy(self):
         """Prázdné řádky z exportu tabulky se nedostanou do pravidel ani do přehledu importu."""
-        source = Path(__file__).resolve().parents[1] / "resources" / "uzivatelska_prava.csv"
-        content = source.read_bytes()
+        content = POLICY_SOURCE.read_bytes()
         empty = b"," * (len(POLICY_COLUMNS) - 1) + b"\n"
-        sheet, records = validate_permission_file(SimpleUploadedFile(source.name, content))
+        sheet, records = validate_permission_file(policy_source_upload())
         padded_sheet, padded_records = validate_permission_file(
-            SimpleUploadedFile(source.name, content.rstrip(b"\r\n") + b"\n" + empty * 2)
+            SimpleUploadedFile(POLICY_SOURCE.name, content.rstrip(b"\r\n") + b"\n" + empty * 2)
         )
         self.assertEqual(padded_records, records)
         self.assertEqual(len(padded_sheet), len(sheet))
 
     def test_tracked_policy_is_valid_without_db_or_network(self):
         """Verzovaná matice projde kontrolou bez síťového připojení a zápisu do DB."""
-        source = Path(__file__).resolve().parents[1] / "resources" / "uzivatelska_prava.csv"
         with mock.patch("socket.socket.connect", side_effect=AssertionError("network")):
-            sheet, records = validate_permission_file(SimpleUploadedFile(source.name, source.read_bytes()))
+            sheet, records = validate_permission_file(policy_source_upload())
         self.assertGreater(len(sheet), 0)
         self.assertGreater(len(records), len(sheet))
 
@@ -326,8 +381,7 @@ class PermissionRoutePatternTest(SimpleTestCase):
 
     def test_translation_routes_require_their_matrix_rows(self):
         """Bez řádku přesměrování nebo překladového endpointu skutečná matice neprojde."""
-        source = Path(__file__).resolve().parents[1] / "resources" / "uzivatelska_prava.csv"
-        sheet, first_row = load_permission_sheet(SimpleUploadedFile(source.name, source.read_bytes()))
+        sheet, first_row = load_permission_sheet(policy_source_upload())
         for url, route in (("/", "rosetta/"), ("files/", "rosetta/files/"), ("translate/", "rosetta/translate/")):
             with self.subTest(route=route):
                 kept = sheet[~((sheet["app"] == "rosetta") & (sheet["URL"] == url))]
@@ -393,7 +447,6 @@ class PermissionCheckCommandTest(SimpleTestCase):
     def test_uncovered_route_fails_and_valid_matrix_entry_passes(self):
         """Příkaz odmítne novou routu a přijme ji po doplnění matice."""
         root = Path(__file__).resolve().parents[2]
-        source = root / "core/resources/uzivatelska_prava.csv"
         with tempfile.TemporaryDirectory() as directory:
             tmp = Path(directory)
             marker = tmp / "network-attempt.txt"
@@ -427,7 +480,7 @@ class PermissionCheckCommandTest(SimpleTestCase):
             self.assertNotEqual(failed.returncode, 0, failed.stdout + failed.stderr)
             self.assertIn("permission-gate-probe/", failed.stderr)
 
-            frame = pd.read_csv(source)
+            frame = pd.read_csv(POLICY_SOURCE)
             row = _row("permission-gate-probe/")
             for column in frame.columns:
                 if column not in row:

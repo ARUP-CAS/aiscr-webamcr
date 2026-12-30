@@ -6,7 +6,7 @@ import string
 
 import pandas as pd
 from bs4 import BeautifulSoup
-from core.permission_validation import PermissionPolicyError
+from core.permission_validation import POLICY_SOURCE, PermissionPolicyError
 from core.services import PermissionService
 from django.conf import settings
 from django.contrib import admin, messages
@@ -403,9 +403,9 @@ class PermissionAdmin(admin.ModelAdmin):
             raise PermissionDenied
         if request.method != "POST":
             return HttpResponseNotAllowed(["POST"])
-        with open("core/resources/uzivatelska_prava.csv", "rb") as f:
+        with open(POLICY_SOURCE, "rb") as f:
             permission_file = SimpleUploadedFile(
-                name="uzivatelska_prava.csv",
+                name=POLICY_SOURCE.name,
                 content=f.read(),
                 content_type="application/csv",
             )

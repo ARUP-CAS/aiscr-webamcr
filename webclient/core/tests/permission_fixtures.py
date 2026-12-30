@@ -1,7 +1,8 @@
-"""Sdílené sestavení importního listu XLSX matice oprávnění pro testy importu a validace."""
+"""Sdílené vstupy testů matice oprávnění: verzovaný CSV soubor a sestavený importní list XLSX."""
 
 import io
 
+from core.permission_validation import POLICY_SOURCE
 from django.core.files.uploadedfile import SimpleUploadedFile
 from openpyxl import Workbook
 
@@ -32,6 +33,14 @@ POLICY_XLSX_HEADER_ROWS = (
     ),
     ("app", "URL", "action", "A", *list("BCDE") * 4),
 )
+
+
+def policy_source_upload():
+    """Vrátí nový nahraný soubor s obsahem verzované matice.
+
+    :return: Soubor CSV připravený pro načtení validací nebo importem.
+    """
+    return SimpleUploadedFile(POLICY_SOURCE.name, POLICY_SOURCE.read_bytes())
 
 
 def policy_workbook(rows, name="policy.xlsx", invalid_header=False):

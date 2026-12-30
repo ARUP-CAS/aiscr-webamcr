@@ -1,6 +1,6 @@
 import logging
 
-from core.permission_validation import PermissionPolicyError
+from core.permission_validation import POLICY_SOURCE, PermissionPolicyError
 from core.services import PermissionService
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management.base import BaseCommand, CommandError
@@ -39,9 +39,9 @@ class Command(BaseCommand):
         :param options: Pojmenované argumenty ze příkazového řádku (nepoužívá se).
         """
         logger.debug("core.management.commands.import_permissions.start")
-        with open("core/resources/uzivatelska_prava.csv", "rb") as f:
+        with open(POLICY_SOURCE, "rb") as f:
             permission_file = SimpleUploadedFile(
-                name="uzivatelska_prava.csv",
+                name=POLICY_SOURCE.name,
                 content=f.read(),
                 content_type="application/csv",
             )
