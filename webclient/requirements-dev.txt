@@ -115,6 +115,7 @@ django==6.0.11
     #   django-filter
     #   django-livereload-server
     #   django-model-utils
+    #   django-object-actions
     #   django-prometheus
     #   django-recaptcha
     #   django-registration
@@ -160,7 +161,7 @@ django-livereload-server==0.5.1
     # via -r requirements-dev.in
 django-model-utils==5.0.0
     # via -r requirements-test.txt
-django-object-actions==5.1.2
+django-object-actions==6.0.1
     # via -r requirements-test.txt
 django-prometheus==2.5.0
     # via -r requirements-test.txt
