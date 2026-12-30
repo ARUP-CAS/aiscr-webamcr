@@ -80,7 +80,7 @@ cron-descriptor==1.4.5
     # via
     #   -r requirements.txt
     #   django-celery-beat
-cryptography==50.0.2
+cryptography==51.0.1
     # via -r requirements-test.in
 defusedxml==0.7.1
     # via
