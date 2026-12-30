@@ -82,17 +82,6 @@ urlpatterns = [
         views.TranslationImportView.as_view(),
         name="rosetta-import-file",
     ),
-    path("rosetta/files/<str:po_filter>/", views.TranslationFileListWithBackupView.as_view(), name="rosetta-file-list"),
-    path(
-        "rosetta/files/<str:po_filter>/<str:lang_id>/<int:idx>/",
-        views.TranslationFormWithBackupView.as_view(),
-        name="rosetta-form",
-    ),
-    path(
-        "rosetta/files/<str:po_filter>/<str:lang_id>/<int:idx>/download/",
-        views.TranslationFileDownloadBackup.as_view(),
-        name="rosetta-download-file",
-    ),
     path(
         "rosetta/files/<str:po_filter>/<str:lang_id>/<int:idx>/smazat/",
         views.TranslationFileSmazatBackup.as_view(),

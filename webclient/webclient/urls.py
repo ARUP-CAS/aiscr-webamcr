@@ -17,12 +17,14 @@ Including another URLconf
 
 import sys
 
+from core import views as core_views
 from core.decorators import odstavka_in_progress
 from django.conf import settings
 from django.contrib import admin
-from django.urls import include, path, re_path
-from django.views.generic import TemplateView
+from django.urls import include, path, reverse_lazy
+from django.views.generic import RedirectView, TemplateView
 from oznameni import views as oznameni_views
+from rosetta import views as rosetta_views
 from uzivatel.views import (
     UserActivationView,
     UserLoginView,
@@ -93,8 +95,32 @@ urlpatterns = [
     path("api/", include("api.urls")),
 ]
 
+# Adresy balíčku Rosetta jsou vypsané zde místo include("rosetta.urls"), aby každá měla jediný vzor, a tím i jediný
+# klíč v matici oprávnění. Adresu přidanou pozdější verzí balíčku je nutné doplnit sem a do matice.
 if "rosetta" in settings.INSTALLED_APPS:
-    urlpatterns += [re_path(r"^rosetta/", include("rosetta.urls"))]
+    rosetta_home_redirect = RedirectView.as_view(
+        url=reverse_lazy("rosetta-file-list", kwargs={"po_filter": "project"}), permanent=False
+    )
+    urlpatterns += [
+        path("rosetta/", rosetta_home_redirect, name="rosetta-old-home-redirect"),
+        path("rosetta/files/", rosetta_home_redirect, name="rosetta-file-list-redirect"),
+        path(
+            "rosetta/files/<str:po_filter>/",
+            core_views.TranslationFileListWithBackupView.as_view(),
+            name="rosetta-file-list",
+        ),
+        path(
+            "rosetta/files/<str:po_filter>/<str:lang_id>/<int:idx>/",
+            core_views.TranslationFormWithBackupView.as_view(),
+            name="rosetta-form",
+        ),
+        path(
+            "rosetta/files/<str:po_filter>/<str:lang_id>/<int:idx>/download/",
+            core_views.TranslationFileDownloadBackup.as_view(),
+            name="rosetta-download-file",
+        ),
+        path("rosetta/translate/", rosetta_views.translate_text, name="rosetta.translate_text"),
+    ]
 
 # DEBUG chrání před zveřejněním toolbaru, INSTALLED_APPS před ImportError tam, kde balíček chybí
 # (django-debug-toolbar je jen v requirements-dev.txt; settings docs i produkce mohou mít DEBUG=True).

@@ -15,7 +15,7 @@ import subprocess
 from pathlib import Path
 
 MARKER = "<!-- precommit-bot-comment -->"
-STEPS = ("compile", "install", "tests", "docs", "hooks", "stage")
+STEPS = ("native_libraries", "compile", "install", "tests", "docs", "hooks", "stage")
 DIAGNOSTICS = {
     "LOG_WARNINGS": "Log warnings",
     "DOC_WARNINGS": "Docstring warnings",
@@ -250,6 +250,7 @@ def common_report(record: dict) -> str:
             "",
             "### Operations",
             "",
+            f"- Native libraries: {record['outcomes']['native_libraries']}.",
             f"- Requirements: {compile_action}; {record['outcomes']['compile']}.",
             f"- Dependency installation: {record['outcomes']['install']}.",
             f"- Dependency documentation: {record['outcomes']['docs']}.",
