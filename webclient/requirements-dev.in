@@ -6,7 +6,7 @@
 
 pre-commit==4.7.0
 pip-tools==7.7.0
-django-debug-toolbar==8.0.0
+django-debug-toolbar==9.0.0
 django-livereload-server==0.5.1
 # runserver_plus v scripts/entrypoint.dev.sh; bez pinu, verzi určuje requirements-test.txt.
 Werkzeug
