@@ -1124,6 +1124,76 @@ def celery_worker_liveness_ping():
     """
 
 
+def _db_copy_outcome(outcome) -> dict:
+    """
+    Převede výsledek úlohy kopie DB na serializovatelný slovník pro výsledek Celery úlohy.
+
+    :param outcome: Výsledek :class:`core.db_copy.jobs.JobOutcome`.
+    :return: Slovník ``started``, ``succeeded``, ``reason`` a ``warnings``.
+    """
+    return {
+        "started": outcome.started,
+        "succeeded": outcome.succeeded,
+        "reason": outcome.reason,
+        "warnings": outcome.warnings,
+    }
+
+
+@shared_task
+def db_copy_refresh(trigger="manual"):
+    """
+    Obnoví průběžnou kopii DB (schéma ``aktualni``) z jednoho snapshotu produkce.
+
+    Spouští ji superadmin tlačítkem „Obnovit nyní“ na stránce kopie DB; úloha nezačne, když běží hromadný
+    import nebo jiná úloha kopie (sdílený zámek importu).
+
+    :param trigger: Původ spuštění pro log (``manual`` nebo ``schedule``).
+    :return: Výsledek úlohy, viz :func:`_db_copy_outcome`.
+    """
+    from core.db_copy import jobs
+
+    return _db_copy_outcome(jobs.run_refresh(trigger=trigger))
+
+
+@shared_task
+def db_copy_snapshot(name):
+    """
+    Vytvoří pojmenovaný snapshot kopie DB jako samostatné schéma.
+
+    :param name: Název snapshotu zadaný superadminem.
+    :return: Výsledek úlohy, viz :func:`_db_copy_outcome`.
+    """
+    from core.db_copy import jobs
+
+    return _db_copy_outcome(jobs.run_snapshot(name))
+
+
+@shared_task
+def db_copy_delete_snapshot(name):
+    """
+    Smaže pojmenovaný snapshot kopie DB; snapshoty se jinak nemažou.
+
+    :param name: Název snapshotu.
+    :return: Výsledek úlohy, viz :func:`_db_copy_outcome`.
+    """
+    from core.db_copy import jobs
+
+    return _db_copy_outcome(jobs.delete_snapshot(name))
+
+
+@shared_task(ignore_result=True)
+def db_copy_schedule_tick():
+    """
+    Plánovač kopie DB, který beat spouští každých 15 minut (``CELERY_BEAT_SCHEDULE``).
+
+    Spustí obnovu průběžné kopie, jakmile dnes uplynul čas z nastavení kopie a poslední úspěšná obnova
+    skončila před ním; když obnova nemůže začít (běží import), zkusí to další tik.
+    """
+    from core.db_copy import jobs
+
+    jobs.schedule_tick()
+
+
 def _normalize_import_file_name(name: str) -> str:
     """
     Normalizuje název souboru ze ZIP archivu na formát pro porovnání s mapery.

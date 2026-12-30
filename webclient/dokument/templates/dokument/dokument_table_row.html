@@ -1,9 +1,12 @@
+{% load i18n %}
 {% load template_tags %}
 {% if d.je_model_3d %}{% firstof "model3d" as typ_vazby %}{% else %}{% firstof "dokument" as typ_vazby %}{% endif %}
 <tr id="{{prefix}}{{d.id}}">
   <td>
   {% if d.thumbnail_image %}
-      <img src="{% soubor_nahled_url d.thumbnail_image_file typ_vazby d.ident_cely %}" class="image-nahled" data-bs-toggle="modal" data-bs-target="#soubor-modal" data-fullsrc="{% url 'core:download_thumbnail_large' typ_vazby d.ident_cely d.thumbnail_image %}" loading="lazy" style="opacity:0" onload="this.style.opacity=100">
+      {% soubor_nahled_url d.thumbnail_image_file typ_vazby d.ident_cely as nahled_src %}
+      {% url 'core:download_thumbnail_large' typ_vazby d.ident_cely d.thumbnail_image as nahled_fullsrc %}
+      {% include "core/nahled_obrazek.html" with nahled_src=nahled_src nahled_fullsrc=nahled_fullsrc nahled_velky=d.velky_nahled_pristupny %}
     {% endif %}
   </td>
     <td class="app-ident-cely">

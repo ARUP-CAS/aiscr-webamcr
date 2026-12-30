@@ -72,11 +72,11 @@ Tento soubor je důležitý pro porozumění právním aspektům použitých kni
      - BSD
      - https://github.com/Anorov/PySocks
    * - PyYAML
-     - 6.0.4
+     - 6.0.5
      - MIT; MIT License
      - https://pyyaml.org/
    * - Pygments
-     - 2.21.0
+     - 2.21.1
      - BSD-2-Clause
      - https://pygments.org
    * - Sphinx
@@ -315,9 +315,9 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - BSD License; BSD-2-Clause
      - https://github.com/mfogel/django-timezone-field/
    * - django-widget-tweaks
-     - 1.5.1
-     - MIT License; MIT license
-     - https://github.com/jazzband/django-widget-tweaks
+     - 1.6.0
+     - MIT
+     - https://github.com/django-commons/django-widget-tweaks
    * - django_celery_results
      - 2.6.0
      - BSD; BSD License
@@ -331,7 +331,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - BSD-3-Clause
      - https://www.django-rest-framework.org
    * - docutils
-     - 0.22.4
+     - 0.23.2
      - BSD License; GNU General Public License (GPL); Public Domain
      - https://docutils.sourceforge.io
    * - et_xmlfile
@@ -339,7 +339,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - MIT; MIT License
      - https://foss.heptapod.net/openpyxl/et_xmlfile
    * - filelock
-     - 4.5.3
+     - 4.7.0
      - MIT
      - https://github.com/tox-dev/filelock
    * - freezegun
@@ -447,11 +447,11 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - MIT
      - https://github.com/raimon49/pip-licenses
    * - pip-tools
-     - 7.6.2
+     - 7.7.0
      - BSD-3-Clause
-     - https://github.com/jazzband/pip-tools/
+     - https://github.com/pypa/pip-tools/
    * - platformdirs
-     - 4.14.10
+     - 4.16.0
      - MIT
      - https://github.com/tox-dev/platformdirs
    * - polib
@@ -467,7 +467,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - BSD-3-Clause
      - https://github.com/prettytable/prettytable
    * - prometheus_client
-     - 0.26.0
+     - 0.27.0
      - Apache-2.0 AND BSD-2-Clause
      - https://github.com/prometheus/client_python
    * - prompt_toolkit
@@ -487,8 +487,8 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - LGPL-2.1-or-later
      - https://py7zr.readthedocs.io/
    * - pyOpenSSL
-     - 26.4.0
-     - Apache License, Version 2.0; Apache Software License
+     - 26.5.1
+     - Apache-2.0
      - https://pyopenssl.org/
    * - pybcj
      - 1.0.8
@@ -503,11 +503,11 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - BSD License; BSD, Public Domain; Public Domain
      - https://www.pycryptodome.org
    * - pyparsing
-     - 3.3.3
+     - 3.3.4
      - MIT
      - https://github.com/pyparsing/pyparsing/
    * - pypdf
-     - 7.1.1
+     - 7.3.1
      - BSD-3-Clause
      - https://github.com/py-pdf/pypdf
    * - pyppmd
@@ -527,7 +527,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - BSD-3-Clause
      - https://github.com/dateutil/dateutil
    * - python-discovery
-     - 1.9.12
+     - 1.9.16
      - MIT
      - https://github.com/tox-dev/python-discovery
    * - python-logstash
@@ -555,11 +555,11 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - BSD License; BSD-3-Clause
      - https://github.com/RDFLib/rdflib
    * - redis
-     - 8.1.0
+     - 8.2.1
      - MIT
      - https://github.com/redis/redis-py
    * - reportlab
-     - 5.1.0
+     - 5.1.3
      - BSD License; BSD license (see license.txt for details), Copyright (c) 2000-2025, ReportLab Inc.
      - https://www.reportlab.com/
    * - requests
@@ -579,7 +579,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - MIT; MIT License
      - https://sourceforge.net/p/ruamel-yaml/code/ci/default/tree/
    * - selenium
-     - 4.53.0
+     - 4.54.0
      - Apache-2.0
      - https://www.selenium.dev
    * - setuptools
@@ -603,11 +603,11 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - Apache 2.0; Apache Software License
      - http://www.grantjenks.com/docs/sortedcontainers/
    * - soupsieve
-     - 4.1.5
+     - 4.1.6
      - MIT
      - https://github.com/facelessuser/soupsieve
    * - sphinx_rtd_theme
-     - 3.1.0
+     - 3.1.1
      - MIT; MIT License
      - https://sphinx-rtd-theme.readthedocs.io/
    * - sphinxcontrib-applehelp
@@ -659,7 +659,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - MIT
      - https://github.com/astanin/python-tabulate
    * - texttable
-     - 1.7.5
+     - 1.7.6
      - MIT
      - https://github.com/foutaise/texttable/
    * - tornado
@@ -691,7 +691,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - GNU General Public License v2 or later (GPLv2+); GPLv2+
      - https://uwsgi-docs.readthedocs.io/en/latest/
    * - urllib3
-     - 2.8.0
+     - 2.8.1
      - MIT
      - https://github.com/urllib3/urllib3/blob/main/CHANGES.rst
    * - vine
@@ -699,7 +699,7 @@ POSSIBILITY OF SUCH DAMAGE.; BSD License
      - BSD; BSD License
      - https://github.com/celery/vine
    * - virtualenv
-     - 21.17.5
+     - 21.19.0
      - MIT
      - https://github.com/pypa/virtualenv
    * - wcwidth

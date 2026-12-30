@@ -7,7 +7,9 @@ Repozitář je autoritativním zdrojem obsahu. Při nasazení se katalogy z imag
 zkopírují na volume ``locale_data`` v ``/vol/web/locale``, doplní se nové klíče
 pomocí ``makemessages`` a vytvoří se binární katalogy ``.mo`` pomocí
 utility ``msgfmt`` v pracovním adresáři image. Soubory ``.mo`` se do repozitáře
-neukládají.
+neukládají. Adresáře ``tests`` a soubory ``tests.py`` ``makemessages``
+neprochází: testy pracují s vlastními zkušebními katalogy a jejich texty by se
+jinak objevily v Rosettě jako nepřesné (fuzzy) položky.
 
 Překlady je možné spravovat přímo v aplikaci přes administraci pomocí
 rozšíření ``rosetta``.

@@ -14,4 +14,5 @@ Tato sekce popisuje instalaci a nasazení aplikace WebAMČR.
    fedora_repository
    ruian_sync_nasazeni
    news_feed_settings
+   kopie_db
 

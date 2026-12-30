@@ -73,6 +73,10 @@ Třídy
 
       Workflow používá obnovené soubory, zachytí je po hookách a znovu nestageuje.
 
+   .. py:method:: test_hooks_still_run_after_dependency_documentation_failure()
+
+      Selhání kroku dokumentace nesmí připravit report o diagnostiku hooků.
+
    .. py:method:: test_hook_log_tail_reaches_capture_and_keeps_last_eighty_lines()
 
       Skutečný hook shell předá posledních osmdesát řádků i původní kód selhání.

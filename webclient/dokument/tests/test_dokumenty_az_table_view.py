@@ -18,7 +18,9 @@ class DokumentyAzTableViewTest(SimpleTestCase):
         request.user = mock.Mock()
         with mock.patch("dokument.views.Dokument"), mock.patch("dokument.views.Projekt"), mock.patch(
             "dokument.views.check_permissions", return_value=povoleno
-        ), mock.patch("dokument.views.render_to_string", return_value="") as render:
+        ), mock.patch("dokument.views.oznac_velky_nahled", return_value=[]), mock.patch(
+            "dokument.views.render_to_string", return_value=""
+        ) as render:
             DokumentyAzTableView().get(request, "projekt", "P-1")
         return render.call_args.args[1]
 

@@ -1,5 +1,6 @@
 import datetime
 import functools
+import math
 import re
 from abc import ABC
 from collections.abc import Iterable
@@ -243,6 +244,8 @@ class ImportDataIntegrityError(ImportDataError):
     při updatu — pokud záznam se zadaným primárním klíčem v databázi neexistuje.
     """
 
+    message_id = gettext_noop("core_admin.ImportDataIntegrityError.message")
+
     def __init__(self, record_id, model_name, performed_action):
         """
         Inicializuje instanci třídy.
@@ -256,12 +259,23 @@ class ImportDataIntegrityError(ImportDataError):
         self.performed_action = performed_action
         super().__init__(
             format_message(
-                gettext_noop("core_admin.ImportDataIntegrityError.message"),
+                self.message_id,
                 record=record_id,
                 model=model_name,
                 action=performed_action,
             )
         )
+
+
+class ImportDataDuplicateInBatchError(ImportDataIntegrityError):
+    """
+    Výjimka vyvolaná, pokud týž záznam vkládá nebo maže už dřívější řádek téže importní dávky.
+
+    Záznamy se porovnávají podle rozparsovaného primárního klíče, takže ``vedo-13253``
+    a ``vedo-013253`` jsou tentýž záznam.
+    """
+
+    message_id = gettext_noop("core_admin.ImportDataDuplicateInBatchError.message")
 
 
 class SouborImportIntegrityError(ImportDataError):
@@ -1133,24 +1147,29 @@ class DateRangeImportField(BaseImportField):
 
     def _process_value(self, value) -> DateRange | None:
         """
-               Provádí operaci process value.
+        Převede řetězec ve formátu ``[YYYY-MM-DD, YYYY-MM-DD)`` na ``DateRange``.
 
-               Převede řetězec na DateRange ve formátu "[YYYY-MM-DD, YYYY-MM-DD)".
-               Pokud hodnota neodpovídá očekávanému formátu, vyvolá ImportDataError.
+        Obě meze musí být existující data a dolní mez musí být menší než horní mez.
+        Shodné meze jsou odmítnuty, protože rozsah ``[d, d)`` uloží Postgres jako prázdný
+        rozsah a formulář projektu takovou hodnotu nedokáže reprezentovat.
 
-               :param value: Parametr ``value`` předává se do volání ``str()``, ``isinstance()``, pracuje se s atributy ``strip``, ovlivňuje větvení podmínek.
-        :return: Výstup funkce odpovídající implementované logice.
-
-            :raises ImportDataError: Vyvolá se v konkrétních chybových větvích této funkce.
+        :param value: Buňka importu ve tvaru ``[YYYY-MM-DD, YYYY-MM-DD)`` nebo ``None``/``nan``
+            pro prázdnou hodnotu.
+        :return: Hodnota ``DateRange`` nebo ``None`` pro prázdnou hodnotu.
+        :raises ImportDataError: Vyvolá se, pokud hodnota neodpovídá formátu, některá z mezí
+            není platné datum nebo dolní mez není menší než horní mez.
         """
 
         if not value or str(value).lower() == "nan":
             return None
-        if isinstance(value, str):
-            if self.pattern.fullmatch(value):
-                start, end = value.strip("[)").split(",")
+        if isinstance(value, str) and self.pattern.fullmatch(value):
+            start, end = value.strip("[)").split(",")
+            try:
                 start = datetime.datetime.strptime(start.strip(), "%Y-%m-%d").date()
                 end = datetime.datetime.strptime(end.strip(), "%Y-%m-%d").date()
+            except ValueError:
+                start = end = None
+            if start is not None and end is not None and start < end:
                 return DateRange(start, end)
         raise ImportDataError(_("core_admin.DateRangeImportField.message.invalid_date_range_value") + ": " + str(value))
 
@@ -1570,6 +1589,11 @@ class ImportModelMapper(ABC):
     require_primary_key_value = None
     primary_key_prefix = None
     allow_update = True
+    # Actions whose target record must not repeat within one import batch.
+    BATCH_UNIQUE_ACTIONS = (
+        ImportDataAdminForm.PERFORMED_ACTION_INSERT,
+        ImportDataAdminForm.PERFORMED_ACTION_DELETE,
+    )
 
     _registry: dict[str, type["ImportModelMapper"]] = {}
 
@@ -1868,18 +1892,53 @@ class ImportModelMapper(ABC):
         """
         pass
 
-    def import_validation(self, performed_action, *args, **kwargs) -> dict | None:
+    def _check_duplicate_key_in_batch(self, performed_action, filter_kwargs: dict | None, seen_in_batch: set | None):
+        """
+        Odmítne řádek, jehož záznam už vkládá nebo maže dřívější řádek téže importní dávky.
+
+        Validace ověřuje existenci záznamu v nezměněné DB, takže opakovaný řádek téhož klíče
+        by prošel a selhal až při importu: druhý DELETE skončí ``DoesNotExist`` a odvolá celou
+        datovou transakci, druhý INSERT u modelu s přirozeným primárním klíčem (např.
+        ``HeslarDatace.obdobi``) první záznam tiše přepíše, protože ``save()`` s existujícím pk
+        provede UPDATE. Klíčem je rozparsovaný primární klíč (filtrační podmínky), nikoli text
+        řádku, takže ``vedo-13253`` a ``vedo-013253`` jsou tentýž záznam.
+
+        :param performed_action: Prováděná importní akce; kontrolují se akce z ``BATCH_UNIQUE_ACTIONS``.
+        :param filter_kwargs: Rozparsované filtrační podmínky primárního klíče; ``None`` nebo prázdná
+            část klíče (klíč se generuje až při importu) kontrolu vypne.
+        :param seen_in_batch: Množina klíčů záznamů již zpracovaných řádků dávky; ``None`` kontrolu vypne.
+        :raises ImportDataDuplicateInBatchError: Pokud týž záznam zpracovává už dřívější řádek dávky.
+        """
+        if performed_action not in self.BATCH_UNIQUE_ACTIONS or seen_in_batch is None or not filter_kwargs:
+            return
+        if any(
+            value is None
+            or (isinstance(value, str) and not value.strip())
+            or (isinstance(value, float) and math.isnan(value))
+            for value in filter_kwargs.values()
+        ):
+            return
+        key = (performed_action, self.model_class, tuple(sorted(filter_kwargs.items())))
+        if key in seen_in_batch:
+            raise ImportDataDuplicateInBatchError(filter_kwargs, self.model_class.__name__, performed_action)
+        seen_in_batch.add(key)
+
+    def import_validation(self, performed_action, *args, seen_in_batch: set | None = None, **kwargs) -> dict | None:
         """
         Provede validaci na základě primárního klíče. Při insertu záznam nesmí existovat,
 
-        při updatu musí existovat. Vrátí slovník s primárními klíči, nebo vyvolá ImportDataIntegrityError.
+        při updatu a mazání musí existovat. Při insertu a mazání se navíc nesmí týž záznam opakovat
+        v jedné dávce. Vrátí slovník s primárními klíči, nebo vyvolá ImportDataIntegrityError.
 
         :param performed_action: Parametr ``performed_action`` předává se do volání ``ImportDataIntegrityError()``, ovlivňuje větvení podmínek.
         :param args: Dodatečné poziční argumenty zachované kvůli jednotné signatuře, metoda je nepoužívá.
+        :param seen_in_batch: Množina klíčů záznamů již zpracovaných řádků dávky; pokud je předána,
+            detekuje opakovaný INSERT nebo DELETE téhož záznamu v rámci jednoho importu.
         :param kwargs: Dodatečné pojmenované argumenty zachované kvůli jednotné signatuře, metoda je nepoužívá.
         :return: Vrací výsledek operace.
 
             :raises ImportDataIntegrityError: Vyvolá se při splnění podmínky ``performed_action == ImportDataAdminForm.PERFORMED_ACTION_INSERT and self.model_class.objects.filter(**self._get_filter_kwargs_primary_key())``; nebo při splnění podmínky ``performed_action in (ImportDataAdminForm.PERFORMED_ACTION_UPDATE, ImportDataAdminForm.PERFORMED_ACTION_DELETE) and (not self.model_class.obj``.
+            :raises ImportDataDuplicateInBatchError: Vyvolá se, pokud týž záznam vkládá nebo maže už dřívější řádek dávky.
         """
 
         if self.primary_key and self._get_filter_kwargs_primary_key():
@@ -1898,7 +1957,24 @@ class ImportModelMapper(ABC):
                 raise ImportDataIntegrityError(
                     self._get_filter_kwargs_primary_key(), self.model_class.__name__, performed_action
                 )
+            self._check_duplicate_key_in_batch(performed_action, self._get_filter_kwargs_primary_key(), seen_in_batch)
             return self._get_filter_kwargs_primary_key()
+
+    @classmethod
+    def expected_column_set(cls, include_primary_key=False) -> set:
+        """
+        Vrátí množinu sloupců CSV, které import třídy očekává při INSERT.
+
+        Jsou to klíče ``get_mapping`` sjednocené se sloupci primárního klíče. Stejnou množinu používá
+        ``_check_column_structure`` i kontrola souladu exportních dotazů kopie DB s importem
+        (``core.db_copy.drift``, ověřená testem ``core.tests.test_db_copy_drift``).
+
+        :param include_primary_key: Předává se do ``get_mapping``; výsledek na něm nezávisí, protože
+            sloupce primárního klíče jsou v množině vždy.
+        :return: Množina názvů sloupců.
+        """
+        primary_keys = set((cls.primary_key,) if isinstance(cls.primary_key, str) else cls.primary_key)
+        return set(cls.get_mapping(include_primary_key).keys()) | primary_keys
 
     def _check_column_structure(self, performed_action, include_primary_key=False):
         """
@@ -1912,7 +1988,7 @@ class ImportModelMapper(ABC):
         """
         primary_keys = set((self.primary_key,) if isinstance(self.primary_key, str) else self.primary_key)
         mapping_column_set = set(self.value_dict.keys())
-        value_dict_column_set = set(self.get_mapping(include_primary_key).keys()) | primary_keys
+        value_dict_column_set = self.expected_column_set(include_primary_key)
         missing_columns = set()
         excess_columns = set()
 
@@ -2247,15 +2323,18 @@ class MultipleClassImportModelMapper(ImportModelMapper):
             return BaseImportField()
         return import_field
 
-    def import_validation(self, performed_action, *args, **kwargs):
+    def import_validation(self, performed_action, *args, seen_in_batch: set | None = None, **kwargs):
         """
         Ověří existenci více-modelového záznamu podle ``ident_cely`` hlavního archeologického záznamu.
 
         :param performed_action: Typ prováděné operace importu.
         :param args: Další poziční argumenty předané nadřazené implementaci.
+        :param seen_in_batch: Množina klíčů záznamů již zpracovaných řádků dávky; pokud je předána,
+            detekuje opakovaný INSERT nebo DELETE téhož ``ident_cely`` v rámci jednoho importu.
         :param kwargs: Další klíčové argumenty předané nadřazené implementaci.
         :return: Slovník filtračních podmínek pro dohledání cílového záznamu.
         :raises ImportDataIntegrityError: Vyvolá se, pokud záznam při insertu již existuje nebo při updatu či mazání chybí.
+        :raises ImportDataDuplicateInBatchError: Vyvolá se, pokud týž ``ident_cely`` vkládá nebo maže už dřívější řádek dávky.
         """
         if (
             performed_action == ImportDataAdminForm.PERFORMED_ACTION_INSERT
@@ -2284,6 +2363,7 @@ class MultipleClassImportModelMapper(ImportModelMapper):
                 raise ImportDataIntegrityError(
                     self._get_filter_kwargs_primary_key(), class_1_model.__name__, performed_action
                 )
+        self._check_duplicate_key_in_batch(performed_action, self._get_filter_kwargs_primary_key(), seen_in_batch)
         return self._get_filter_kwargs_primary_key()
 
     def _get_filter_kwargs_primary_key(self):
@@ -4919,15 +4999,19 @@ class UserRelationMapperMixin:
     user_relation_accessor = None
     relation_error_label = None
 
-    def get_mapping(self, include_primary_key=False):
+    @classmethod
+    def get_mapping(cls, include_primary_key=False):
         """Vrátí mapování uživatele a související hodnoty relace.
+
+        Je to metoda třídy jako u ostatních mapperů, aby ji mohl volat i
+        ``ImportModelMapper.expected_column_set``; čte jen atributy třídy.
 
         :param include_primary_key: Zachovaný parametr jednotného rozhraní mapperů, mapování relace neovlivňuje.
         :return: Slovník importních polí pro uživatele a cílovou relaci.
         """
         return {
             "uzivatel": LookupImportField(User),
-            self.relation_field: LookupImportField(self.relation_model, self.relation_lookup_field),
+            cls.relation_field: LookupImportField(cls.relation_model, cls.relation_lookup_field),
         }
 
     def _get_filter_kwargs_primary_key(self) -> dict:
@@ -5125,7 +5209,7 @@ class SouborMapper(ImportModelMapper):
             mapping_dict = self.map(performed_action, instance_values=True)
             self._validate_extension_allowed_for_vazba(mapping_dict.get("nazev"), mapping_dict.get("vazba"))
         if performed_action != ImportDataAdminForm.PERFORMED_ACTION_INSERT:
-            return super().import_validation(performed_action, *args, **kwargs)
+            return super().import_validation(performed_action, *args, seen_in_batch=seen_in_batch, **kwargs)
         nazev = mapping_dict.get("nazev")
         vazba_instance = mapping_dict.get("vazba")
         if Soubor.objects.filter(nazev=nazev, vazba=vazba_instance).exists():

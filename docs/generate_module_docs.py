@@ -10,7 +10,10 @@ Plný běh obnovuje i další generované stránky a bloky, mimo jiné tabulku s
 compose souborů podle režimu nasazení v
 docs/source/02_instalace_nasazeni/nasazovani.rst (popisy služeb jsou ručně
 v docs/compose_services_meta.yaml; služba bez popisu nebo popis bez služby běh
-ukončí kódem 1 a stránku nepřepíše).
+ukončí kódem 1 a stránku nepřepíše). Pokud některý soubor ``docker-compose*.yml``
+nelze přečíst, naparsovat nebo nemá platnou strukturu ``services`` či hodnoty
+``image``, generování závislostí skončí kódem 2; problémy souborů
+``git_docker-compose*.yml`` ukončí tabulku služeb kódem 1.
 
 Použití::
 
@@ -57,6 +60,7 @@ from yaml.nodes import MappingNode, ScalarNode, SequenceNode
 from yaml.tokens import ScalarToken
 
 sys.stdout.reconfigure(encoding="utf-8")
+sys.stderr.reconfigure(encoding="utf-8")
 
 # Define paths
 docs_dir = Path(__file__).parent
@@ -74,8 +78,14 @@ SKIP_FILES = {"urls.py", "__init__.py", "apps.py"}
 # Adresáře k přeskočení (nejsou to Django aplikace).
 SKIP_DIRS = {"static", "templates", "locale", "__pycache__", "services"}
 
+# Podbalíčky aplikací, jejichž moduly se dokumentují spolu s moduly aplikace. Ostatní podbalíčky
+# generátor nedokumentuje; stránky modulů podbalíčku vzniknou v adresáři aplikace jako
+# ``<podbalíček>.<modul>.rst`` a jsou uvedené v jejím ``index.rst``.
+DOCUMENTED_PACKAGES: Dict[str, Tuple[str, ...]] = {"core": ("db_copy",)}
+
 # Sleduje, zda došlo ke změně souborů.
 changes_detected = False
+_compose_load_failed = False
 
 # Verbose výstup (zapnuto přes --verbose).
 VERBOSE: bool = False
@@ -1831,22 +1841,29 @@ def get_module_title_and_description(module_dir_name: str, filename: str) -> Tup
     return title, description
 
 
-def generate_rst_for_file(source_file: Path, module_dir_name: str, output_dir: Path, mode: str = "autodoc") -> bool:
+def generate_rst_for_file(
+    source_file: Path, module_dir_name: str, output_dir: Path, mode: str = "autodoc", package: str = ""
+) -> bool:
     """Vygeneruje dokumentaci RST pro jeden soubor Python.
 
     :param source_file: Cesta ke zdrojovému souboru Python.
     :param module_dir_name: Název adresáře modulu.
     :param output_dir: Výstupní adresář pro soubory RST.
     :param mode: Režim generování (``autodoc`` nebo ``explicit``).
+    :param package: Podbalíček aplikace se souborem (např. ``db_copy``); prázdný u modulů aplikace.
+        Stránka modulu podbalíčku se jmenuje ``<podbalíček>.<modul>.rst``.
     :return: True v případě úspěchu, False v opačném případě.
     """
     global changes_detected
     filename = source_file.name
-    module_name = f"{module_dir_name}.{source_file.stem}"
-    output_file = output_dir / f"{source_file.stem}.rst"
+    stem = f"{package}.{source_file.stem}" if package else source_file.stem
+    module_name = f"{module_dir_name}.{stem}"
+    output_file = output_dir / f"{stem}.rst"
 
     # Get module info
-    module_title, module_description = get_module_title_and_description(module_dir_name, filename)
+    module_title, module_description = get_module_title_and_description(
+        module_dir_name, f"{stem}.py" if package else filename
+    )
 
     try:
         if mode == "explicit":
@@ -2018,6 +2035,16 @@ def process_module(module_dir_name: str, mode: str = "autodoc") -> bool:
         page_stems.append(source_file.stem)
         if generate_rst_for_file(source_file, module_dir_name, output_dir, mode):
             generated_files.append(filename)
+
+    # Moduly podbalíčků ze seznamu DOCUMENTED_PACKAGES se pojmenují ``<podbalíček>.<modul>``.
+    for package in DOCUMENTED_PACKAGES.get(module_dir_name, ()):
+        for source_file in sorted((source_dir / package).glob("*.py")):
+            if source_file.name in SKIP_FILES or not has_meaningful_code(source_file):
+                skipped_files.append(f"{package}/{source_file.name}")
+                continue
+            page_stems.append(f"{package}.{source_file.stem}")
+            if generate_rst_for_file(source_file, module_dir_name, output_dir, mode, package=package):
+                generated_files.append(f"{package}.{source_file.name}")
 
     pages = remove_stale_pages(output_dir, page_stems)
     index_file = output_dir / "index.rst"
@@ -2616,6 +2643,7 @@ class DockerImageScanner:
         :type project_root: Path
         """
         self.project_root = project_root
+        self.skipped_files: List[str] = []
 
     def collect_versions(self) -> Dict[str, str]:
         """Shromáždí verze image ze souborů docker-compose a Dockerfile-DB.
@@ -2642,27 +2670,62 @@ class DockerImageScanner:
     def _compose_images(self) -> List[str]:
         """Extrahuje plné tagy image ze souborů docker-compose.
 
-        Přeskočí proměnné (``${...}``) a testovací image
-        (``docker.io/library/test_*``).
+        Soubory načítá jako YAML a čte klíč ``image`` u každé služby v ``services``,
+        takže správně zpracuje i hodnoty zalomené na více řádků. Přeskočí proměnné
+        (``${...}``), testovací image (``docker.io/library/test_*``) a služby bez
+        image. Soubor, který nelze přečíst (včetně kódování jiného než UTF-8),
+        naparsovat jako YAML nebo nemá platnou strukturu ``services`` či hodnoty
+        ``image``, přeskočí s varováním na stderr.
 
         :return: Seznam plných tagů image (např. ``redis:8.4.0``).
         :rtype: List[str]
         """
         images: List[str] = []
-        image_re = re.compile(r"^\s+image:\s*(.+)")
 
         for compose_file in self._ordered_compose_files():
+            display_name = " ".join(compose_file.name.split())
             try:
-                text = compose_file.read_text(encoding="utf-8")
-            except OSError:
+                data = yaml.safe_load(compose_file.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
+                self.skipped_files.append(compose_file.name)
+                detail = " ".join(str(e).split())
+                print(f"warning: Nelze načíst {display_name}: {detail}", file=sys.stderr)
                 continue
 
-            for line in text.splitlines():
-                m = image_re.match(line)
-                if not m:
+            services = data.get("services") if isinstance(data, dict) else None
+            if not isinstance(services, dict):
+                self.skipped_files.append(compose_file.name)
+                print(f"warning: {display_name} nemá sekci services", file=sys.stderr)
+                continue
+
+            for service_name, service in services.items():
+                service_label = " ".join(str(service_name).split())
+                if not isinstance(service, dict):
+                    self.skipped_files.append(compose_file.name)
+                    print(f"warning: {display_name}: služba {service_label} nemá mapování", file=sys.stderr)
                     continue
 
-                full_tag = m.group(1).strip()
+                if "image" not in service:
+                    continue
+                full_tag = service.get("image")
+                if full_tag is None:
+                    full_tag = ""
+                elif not isinstance(full_tag, str):
+                    self.skipped_files.append(compose_file.name)
+                    print(
+                        f"warning: {display_name}: služba {service_label} má neplatnou hodnotu image",
+                        file=sys.stderr,
+                    )
+                    continue
+
+                full_tag = full_tag.strip()
+                if not full_tag:
+                    self.skipped_files.append(compose_file.name)
+                    print(
+                        f"warning: {display_name}: služba {service_label} má prázdnou hodnotu image",
+                        file=sys.stderr,
+                    )
+                    continue
 
                 if full_tag.startswith("${") or full_tag.startswith("docker.io/library/test_"):
                     continue
@@ -2744,7 +2807,11 @@ def _parse_compose_versions(project_root: Path) -> Dict[str, str]:
     :return: Slovník ``{základní název image: plný tag}``.
     :rtype: Dict[str, str]
     """
-    return DockerImageScanner(project_root).collect_versions()
+    global _compose_load_failed
+    scanner = DockerImageScanner(project_root)
+    versions = scanner.collect_versions()
+    _compose_load_failed = bool(scanner.skipped_files)
+    return versions
 
 
 def _check_missing_meta_images(
@@ -2837,6 +2904,10 @@ def generate_docker_images_rst() -> bool:
     vprint("\n  Generating Docker images documentation")
     vprint(f"  Output: {output_file}")
 
+    versions = _parse_compose_versions(project_root)
+    if _compose_load_failed:
+        return False
+
     if not meta_file.exists():
         vprint(f"  ⊝ {meta_file} not found, skipping")
         return False
@@ -2847,8 +2918,6 @@ def generate_docker_images_rst() -> bool:
     if not images_meta:
         vprint("  ⊝ No image entries found in docker_images_meta.yaml")
         return False
-
-    versions = _parse_compose_versions(project_root)
 
     # Ověří, zda jsou všechny image z docker-compose souborů zahrnuty v metadatech.
     missing = _check_missing_meta_images(versions, images_meta)
@@ -3747,7 +3816,8 @@ def compose_service_source(definition: Dict[str, Any]) -> Optional[str]:
     :type definition: Dict[str, Any]
     :return: Text buňky tabulky ve tvaru „build <Dockerfile>“ nebo „obraz <název>“
         (cesta i název jako inline literál), případně None, pokud služba nemá
-        ``build`` ani ``image``.
+        ``build`` ani neprázdnou řetězcovou hodnotu ``image``. Platnost hodnoty
+        ``image`` před voláním ověřuje :func:`collect_compose_services`.
     :rtype: Optional[str]
     """
     build = definition.get("build")
@@ -3759,8 +3829,8 @@ def compose_service_source(definition: Dict[str, Any]) -> Optional[str]:
             context, dockerfile = str(build), "Dockerfile"
         return f"build ``{posixpath.normpath(posixpath.join(context, dockerfile))}``"
     image = definition.get("image")
-    if image:
-        return f"obraz ``{DockerImageScanner._base_image(str(image))}``"
+    if isinstance(image, str) and image.strip():
+        return f"obraz ``{DockerImageScanner._base_image(image.strip())}``"
     return None
 
 
@@ -3770,8 +3840,8 @@ def collect_compose_services(root: Path) -> Tuple[Dict[str, List[Optional[str]]]
     Řádky jsou v pořadí prvního výskytu: režimy zleva doprava, soubory v pořadí
     režimu a služby v pořadí souboru. Každý řádek má jednu buňku za režim; None
     znamená, že režim službu nespouští. Chybějící nebo nečitelný soubor, službu
-    definovanou v jednom režimu dvakrát a službu bez ``build`` i ``image`` vrátí jako
-    problém.
+    definovanou v jednom režimu dvakrát a službu bez ``build`` i ``image`` nebo s neplatnou
+    hodnotou ``image`` vrátí jako problém.
 
     :param root: Kořenový adresář projektu s compose soubory.
     :type root: Path
@@ -3787,7 +3857,7 @@ def collect_compose_services(root: Path) -> Tuple[Dict[str, List[Optional[str]]]
             path = root / filename
             try:
                 data = yaml.safe_load(path.read_text(encoding="utf-8"))
-            except (OSError, yaml.YAMLError) as exc:
+            except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
                 problems.append(f"{filename} nelze načíst: {exc}")
                 continue
             services = data.get("services") if isinstance(data, dict) else None
@@ -3795,13 +3865,22 @@ def collect_compose_services(root: Path) -> Tuple[Dict[str, List[Optional[str]]]
                 problems.append(f"{filename} nemá sekci services")
                 continue
             for name, definition in services.items():
+                label = " ".join(str(name).split())
                 if name in defined_in:
-                    problems.append(f"služba {name} je v jednom režimu definována v {defined_in[name]} i v {filename}")
+                    problems.append(f"služba {label} je v jednom režimu definována v {defined_in[name]} i v {filename}")
                     continue
                 defined_in[name] = filename
-                source = compose_service_source(definition if isinstance(definition, dict) else {})
+                if not isinstance(definition, dict):
+                    problems.append(f"služba {label} v {filename} nemá mapování")
+                    continue
+                if "image" in definition:
+                    image = definition.get("image")
+                    if not isinstance(image, str) or not image.strip():
+                        problems.append(f"služba {label} v {filename} má neplatnou hodnotu image")
+                        continue
+                source = compose_service_source(definition)
                 if source is None:
-                    problems.append(f"služba {name} v {filename} nemá build ani image")
+                    problems.append(f"služba {label} v {filename} nemá build ani image")
                     continue
                 rows.setdefault(name, [None] * len(COMPOSE_DEPLOYMENT_MODES))[column] = source
     return rows, problems
@@ -3820,7 +3899,7 @@ def load_compose_service_descriptions(meta_file: Path) -> Tuple[Dict[str, str], 
     """
     try:
         data = yaml.safe_load(meta_file.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         return {}, [f"{meta_file.name} nelze načíst: {exc}"]
     services = data.get("services") if isinstance(data, dict) else None
     if not isinstance(services, dict):
@@ -3865,8 +3944,10 @@ def generate_compose_services_rst() -> bool:
     Služby čte ze souborů režimů :data:`COMPOSE_DEPLOYMENT_MODES`, popisy
     z ``docs/compose_services_meta.yaml``. Před zápisem ověří, že každá služba má
     popis, každý popis patří definované službě a stránka obsahuje obě značky bloku.
-    Při jakémkoli problému vypíše dotčené názvy, nastaví ``changes_detected`` (běh
-    skončí kódem 1) a stránku nepřepíše.
+    Při jakémkoli problému vypíše dotčené názvy, nastaví ``changes_detected`` a stránku
+    nepřepíše; běh skončí kódem 1, případně kódem 2 při neplatném souboru
+    ``docker-compose*.yml``, který ukončí i generování závislostí. Problémy souborů
+    ``git_docker-compose*.yml`` končí kódem 1.
 
     :return: True, pokud je tabulka aktuální nebo byla přepsána; False při problému.
     :rtype: bool
@@ -3913,11 +3994,22 @@ def generate_dependency_docs() -> None:
     Postupně obnoví stránku Docker image, stránku JavaScript knihoven a inventář
     GitHub Actions. Volá ji plný běh generátoru i volba ``--dependency-docs-only``,
     kterou pre-commit CI spouští před hooky; změněný soubor nastaví
-    ``changes_detected``.
+    ``changes_detected``. Pokud některý ``docker-compose*.yml`` soubor nelze načíst
+    nebo nemá platnou strukturu ``services`` či hodnoty ``image``, generování
+    skončí výjimkou ``SystemExit`` s kódem 2.
 
     :raises ValueError: Při neplatném odkazu na externí akci ve workflow; inventář se nepřepíše.
+    :raises SystemExit: Když některý ``docker-compose*.yml`` soubor nelze načíst nebo nemá platnou strukturu ``services`` či hodnoty ``image``; generování skončí kódem 2.
     """
+    global _compose_load_failed
+    _compose_load_failed = False
     generate_docker_images_rst()
+    if _compose_load_failed:
+        print(
+            "error: Dokumentaci Docker image nelze spolehlivě vygenerovat kvůli neplatnému nebo nečitelnému compose souboru.",
+            file=sys.stderr,
+        )
+        sys.exit(2)
     generate_js_libraries_rst()
     generate_github_actions_rst()
 

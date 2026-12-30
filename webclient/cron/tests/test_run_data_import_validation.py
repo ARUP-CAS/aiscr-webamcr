@@ -15,7 +15,8 @@ from django.contrib.auth.models import Group
 from django.db import connection
 from django.test import TestCase, override_settings
 from heslar.hesla import HESLAR_LICENCE, HESLAR_ORGANIZACE_TYP, HESLAR_PRISTUPNOST
-from heslar.models import Heslar, HeslarNazev
+from heslar.models import Heslar, HeslarNazev, RuianKatastr, RuianKraj, RuianOkres
+from notifikace_projekty.models import Pes
 from uzivatel.models import Organizace, User
 
 JOB_ID = "test-job-validation"
@@ -470,6 +471,78 @@ class RunDataImportValidationTest(TestCase):
         status_raw = fake_redis.get(f"import_data_status_message_tr_{JOB_ID}")
         self.assertIsNotNone(status_raw)
         self.assertIn("validation_rejected", status_raw.decode("utf-8"))
+
+    def _create_katastry(self, *kody: int) -> list:
+        """Vytvoří katastry RÚIAN s danými kódy (pod jedním krajem a okresem)."""
+        point_wkt = "SRID=4326;POINT(14.5 50.0)"
+        multipoly_wkt = "SRID=4326;MULTIPOLYGON(((14.4 49.9, 14.6 49.9, 14.6 50.1, 14.4 50.1, 14.4 49.9)))"
+        kraj = RuianKraj(
+            nazev="Kraj-VAL", kod=99, rada_id="X", nazev_en="Kraj-VAL", definicni_bod=point_wkt, hranice=multipoly_wkt
+        )
+        kraj.suppress_signal = True
+        kraj.save()
+        okres = RuianOkres(
+            nazev="Okres-VAL",
+            kraj=kraj,
+            spz="VLX",
+            kod=9999,
+            nazev_en="Okres-VAL",
+            definicni_bod=point_wkt,
+            hranice=multipoly_wkt,
+        )
+        okres.suppress_signal = True
+        okres.save()
+        katastry = []
+        for kod in kody:
+            katastr = RuianKatastr(
+                nazev=f"Katastr-{kod}", kod=kod, okres=okres, definicni_bod=point_wkt, hranice=multipoly_wkt
+            )
+            katastr.suppress_signal = True
+            katastr.save()
+            katastry.append(katastr)
+        return katastry
+
+    def test_duplicate_notifikace_projekty_insert_is_rejected_per_row(self):
+        """Opakovaná dvojice (uživatel, RÚIAN) v ``uzivatele_notifikace_projekty.csv`` se odmítne (issue #4645).
+
+        Bez kontroly dávky prošly všechny řádky a INSERT druhého skončil na ``unique_pes``. Validace
+        dokončí všechny řádky, odmítne jen opakovaný řádek a nic nezapíše.
+        """
+        with patch(
+            "core.repository_connector.FedoraRepositoryConnector.check_container_deleted_or_not_exists",
+            return_value=True,
+        ), patch("xml_generator.models.ModelWithMetadata.save_metadata", lambda *a, **kw: None):
+            katastr_a, katastr_b = self._create_katastry(999016, 999024)
+        user = self.runner.ident_cely
+        csv_text = (
+            "uzivatel,ruian\n"
+            f"{user},ruian-{katastr_a.kod}\n"
+            f"{user},ruian-{katastr_a.kod}\n"
+            f"{user},ruian-{katastr_b.kod}\n"
+        )
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("uzivatele_notifikace_projekty.csv", csv_text)
+        fake_redis = self._build_redis(blob=archive.getvalue())
+
+        self._run_validation(fake_redis)
+
+        self._assert_phase(fake_redis, cron_tasks.IMPORT_PHASE_FAILED)
+        self.assertEqual(
+            fake_redis.get(f"import_data_failure_reason_{JOB_ID}").decode("utf-8"),
+            cron_tasks.IMPORT_FAILURE_REASON_VALIDATION_REJECTED,
+        )
+        results = {
+            result["item_order"]: result["validation_result"]
+            for result in (
+                json.loads(item) for item in fake_redis.lrange(f"import_data_validation_details_{JOB_ID}", 0, -1)
+            )
+        }
+        self.assertEqual(sorted(results), [0, 1, 2])
+        self.assertEqual(results[0], "core.admin.import_data.record_valid")
+        self.assertNotEqual(results[1], "core.admin.import_data.record_valid")
+        self.assertEqual(results[2], "core.admin.import_data.record_valid")
+        self.assertFalse(Pes.objects.filter(user=self.runner).exists())
 
     def test_duplicate_soubory_across_zip_paths_is_rejected(self):
         """Duplicitní soubor v různých cestách ZIPu sdílí stav dávky a validace jej odmítne."""

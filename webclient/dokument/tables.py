@@ -2,9 +2,8 @@ import logging
 
 import django_tables2 as tables
 from core.models import Soubor, prvni_soubor_dle_nazvu
-from core.utils import SearchTable
+from core.utils import SearchTable, render_nahled_html, velky_nahled_pristupny
 from django.urls import reverse
-from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
 
 from .models import Dokument
@@ -123,11 +122,10 @@ class Model3DTable(SearchTable):
                     soubor.id,
                 ),
             )
-            return format_html(
-                '<img src="{}" class="image-nahled" data-bs-toggle="modal" data-bs-target="#soubor-modal" loading="lazy" data-fullsrc="{}" '
-                'style="opacity:0" onload="this.style.opacity=100">',
+            return render_nahled_html(
                 thumbnail_url,
                 thumbnail_large_url,
+                velky_nahled_pristupny(self, "model3d", record),
             )
         return ""
 
@@ -270,11 +268,10 @@ class DokumentTable(SearchTable):
                     soubor.id,
                 ),
             )
-            return format_html(
-                '<img src="{}" class="image-nahled" data-bs-toggle="modal" data-bs-target="#soubor-modal" '
-                'loading="lazy" data-fullsrc="{}" style="opacity:0" onload="this.style.opacity=100">',
+            return render_nahled_html(
                 thumbnail_url,
                 thumbnail_large_url,
+                velky_nahled_pristupny(self, "dokument", record),
             )
         return ""
 

@@ -14,7 +14,9 @@ Ukládání souborů — file storage and enrichment contract
 This page defines how AMČR stores files, their alternative distributions, paradata and the
 per-document enrichment record, and how these are written into Fedora. It covers the storage
 side of the ATRIUM text workflow (SSH Open Marketplace
-`0xSpVP <https://marketplace.sshopencloud.eu/workflow/0xSpVP>`__). It builds on the mechanism of
+`0xSpVP <https://marketplace.sshopencloud.eu/workflow/0xSpVP>`__) and the one distribution of the
+ATRIUM image workflow (`G6ck4w <https://marketplace.sshopencloud.eu/workflow/G6ck4w>`__; see
+`Image annotations`_). It builds on the mechanism of
 `aiscr-webamcr#3527 <https://github.com/ARUP-CAS/aiscr-webamcr/issues/3527>`__ and
 `aiscr-digiarchiv-2#693 <https://github.com/ARUP-CAS/aiscr-digiarchiv-2/issues/693>`__.
 
@@ -31,7 +33,7 @@ committed transaction creates one new version of that object.
   (``orig``), the thumbnails and the distributions with their paradata.
 - AMČR writes inside Fedora transactions (the ``Atomic-ID`` header, ``fcr:tx``). A transaction
   commits as a single version, however many writes it holds.
-- AMČR runs Fedora 6.5.1 with the default storage settings: ``fcrepo.autoversioning.enabled=true``
+- AMČR runs Fedora 7.1.0 with the default storage settings: ``fcrepo.autoversioning.enabled=true``
   (every commit is a new OCFL version), ``fcrepo.persistence.defaultDigestAlgorithm=sha512``, and
   ``ocfl-fs`` storage.
 - Inside the OCFL object, a binary is four files: its content, its RDF description
@@ -57,7 +59,7 @@ per record per run (see `Write plan`_).
        F --> T["thumb · thumb-large"]
        F --> OF["orig-format"]
        F --> AT["atr/docproc-json · atr/teitok-xml"]
-       F --> CV["cva/coco-json · cva/wadm"]
+       F --> CV["cva/wadm"]
        F --> DJ["atrium/document-json"]
        F --> P["paradata/orig · paradata/{distribution}"]
 
@@ -160,13 +162,10 @@ Distribution catalogue
      - `aiscr-docs-pipeline#4 <https://github.com/ARUP-CAS/aiscr-docs-pipeline/issues/4>`__,
        `aiscr-digiarchiv-2#113 <https://github.com/ARUP-CAS/aiscr-digiarchiv-2/issues/113>`__
        (the TEITOK view)
-   * - ``cva/coco-json``
-     - ``application/json``
-     - vision-detect (ARÚB; family kept open)
-     - `aiscr-webamcr#3583 <https://github.com/ARUP-CAS/aiscr-webamcr/issues/3583>`__
    * - ``cva/wadm``
      - ``application/ld+json``
-     - AMČR, converted from ``cva/coco-json`` (family kept open)
+     - the image pipeline, which returns it finished; one per image (Agreed, 3 December 2026; see
+       `Image annotations`_)
      - `aiscr-webamcr#3583 <https://github.com/ARUP-CAS/aiscr-webamcr/issues/3583>`__
 
 **Two levels** (Agreed, 11–17 November 2026). ``atr/docproc-json`` is the layout: the route of
@@ -215,6 +214,40 @@ record; a per-line quality table ``atr/lines-csv`` (``text/csv``), which duplica
 lines and has no consumer (a human-readable table can be generated on demand if someone asks);
 converting the DROID output into another format, which would add a conversion to maintain. The
 name ``atr/stats-csv`` was used only on a temporary test fixture.
+
+
+Image annotations
+-----------------
+
+**Agreed** at the image workflow meeting of 3 December 2026, except where marked Open.
+
+- **One WADM per image.** An image file has at most one ``cva/wadm``: a W3C
+  `Web Annotation <https://www.w3.org/TR/annotation-model/>`__ document (JSON-LD) holding all
+  annotations of the image. It is the source of truth for the image's annotations.
+- **Finished by the pipeline.** The image pipeline
+  (`aiscr-images-pipeline <https://github.com/ARUP-CAS/aiscr-images-pipeline>`__, orchestrated by
+  Temporal and kept separate from the text pipeline) returns the finished WADM. Any conversion,
+  such as from a model's COCO output, is a step inside the pipeline. AMČR stores the WADM it
+  receives and does not convert it.
+- **Minimal content.** Each annotation carries the vocabulary term URIs and their full Czech and
+  English labels, without descriptions or definitions. The exact structure is set by the AIS CR
+  application profile of the Web Annotation Data Model (Open: a full example is being prepared
+  for review).
+- **Paradata.** The pipeline records each run as a plain JSON run record following the ÚFAL
+  paradata schema 3.0. ``paradata/cva/wadm`` is the ``CreateAction`` built from that record, as
+  described in `Paradata`_ (Open: which step builds it).
+- **Open:**
+
+  - how runs are started: when a find record is archived was discussed as the first stage, and the
+    archival photos of the demonstrator need a batch;
+  - whether human annotations (CVAT, ArchaeoTag) stay out of the WADM and go only into training
+    data. Then the WADM holds only pipeline output, and a new run replaces it with an explicit
+    overwrite, its version recorded in the paradata;
+  - a stable namespace for the annotation identifiers in production data.
+
+*Considered and rejected:* ``cva/coco-*`` distributions in AMČR, for example one per model, which
+would need a process merging them into the image's WADM; a COCO-to-WADM conversion in AMČR, which
+would be a separate service to maintain for a step the pipeline already does.
 
 
 Inputs
@@ -673,6 +706,9 @@ Open points
   (`atrium-project#78 <https://github.com/ufal/atrium-project/issues/78>`__).
 - **The first stored pilot batch:** the converted mass OCR, or the ATR re-run where it has landed
   (`aiscr-webamcr#3529 <https://github.com/ARUP-CAS/aiscr-webamcr/issues/3529>`__).
+- **Image annotations:** the WADM application profile, how runs are started, human annotations
+  and the annotation namespace (see `Image annotations`_,
+  `aiscr-webamcr#3583 <https://github.com/ARUP-CAS/aiscr-webamcr/issues/3583>`__).
 
 
 Where each part is implemented

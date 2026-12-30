@@ -1,0 +1,440 @@
+# Manifest tabulek kopie DB (viz core/db_copy/__init__.py).
+#
+# Každá tabulka odpovídá jednomu dotazu sql/<klíč>.sql:
+#   kind = "import"     klíč je registrovaná importní třída; primární klíč se musí shodovat s mapperem,
+#   kind = "reference"  tabulka bez importu, slouží jen jako cíl vazeb nebo log.
+# Cizí klíče jsou deklarované jen tam, kde sloupec ukazuje na právě jednu exportovanou tabulku;
+# polymorfní vazby (archeologicky_zaznam, vazba historie, souborů a komponent) cizí klíč nemají.
+# Soulad manifestu s dotazy a s importem hlídá core/db_copy/drift.py (pre-commit hook).
+
+# Importní třídy bez DB modelu, které export nemají (data jsou jen ve Fedoře).
+no_db_model = ["distribution", "paradata"]
+
+[tables.az_adb]
+kind = "import"
+primary_key = ["ident_cely"]
+foreign_keys = [
+    { columns = ["dokumentacni_jednotka"], table = "az_dokumentacni_jednotky", references = ["ident_cely"] },
+    { columns = ["typ_sondy"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["podnet"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["autor_popisu"], table = "osoby", references = ["ident_cely"] },
+    { columns = ["autor_revize"], table = "osoby", references = ["ident_cely"] },
+    { columns = ["sm5"], table = "klady_sm5", references = ["mapno"] },
+]
+
+[tables.az_adb_vyskove_body]
+kind = "import"
+primary_key = ["ident_cely"]
+foreign_keys = [
+    { columns = ["adb"], table = "az_adb", references = ["ident_cely"] },
+    { columns = ["typ"], table = "heslar", references = ["ident_cely"] },
+]
+
+[tables.az_akce]
+kind = "import"
+primary_key = ["ident_cely"]
+foreign_keys = [
+    { columns = ["projekt"], table = "projekty", references = ["ident_cely"] },
+    { columns = ["pristupnost"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["hlavni_katastr"], table = "ruian_katastr", references = ["kod"] },
+    { columns = ["hlavni_vedouci"], table = "osoby", references = ["ident_cely"] },
+    { columns = ["organizace"], table = "organizace", references = ["ident_cely"] },
+    { columns = ["specifikace_data"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["hlavni_typ"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["vedlejsi_typ"], table = "heslar", references = ["ident_cely"] },
+]
+
+[tables.az_akce_vedouci]
+kind = "import"
+primary_key = ["id"]
+foreign_keys = [
+    { columns = ["akce"], table = "az_akce", references = ["ident_cely"] },
+    { columns = ["vedouci"], table = "osoby", references = ["ident_cely"] },
+    { columns = ["organizace"], table = "organizace", references = ["ident_cely"] },
+]
+
+[tables.az_dokumentacni_jednotky]
+kind = "import"
+primary_key = ["ident_cely"]
+foreign_keys = [
+    { columns = ["pian"], table = "az_pian", references = ["ident_cely"] },
+    { columns = ["typ"], table = "heslar", references = ["ident_cely"] },
+]
+
+[tables.az_katastry]
+kind = "import"
+primary_key = ["archeologicky_zaznam", "katastr"]
+foreign_keys = [
+    { columns = ["katastr"], table = "ruian_katastr", references = ["kod"] },
+]
+
+[tables.az_lokality]
+kind = "import"
+primary_key = ["ident_cely"]
+foreign_keys = [
+    { columns = ["pristupnost"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["hlavni_katastr"], table = "ruian_katastr", references = ["kod"] },
+    { columns = ["typ_lokality"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["druh"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["zachovalost"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["jistota"], table = "heslar", references = ["ident_cely"] },
+]
+
+[tables.az_pian]
+kind = "import"
+primary_key = ["ident_cely"]
+foreign_keys = [
+    { columns = ["typ"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["presnost"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["zm10"], table = "klady_zm", references = ["cislo"] },
+    { columns = ["zm50"], table = "klady_zm", references = ["cislo"] },
+]
+
+[tables.dokumenty]
+kind = "import"
+primary_key = ["ident_cely"]
+foreign_keys = [
+    { columns = ["let"], table = "dokumenty_lety", references = ["ident_cely"] },
+    { columns = ["typ_dokumentu"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["material_originalu"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["rada"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["organizace"], table = "organizace", references = ["ident_cely"] },
+    { columns = ["pristupnost"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["ulozeni_originalu"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["licence"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["format"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["zachovalost"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["nahrada"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["udalost_typ"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["zeme"], table = "heslar", references = ["ident_cely"] },
+]
+
+[tables.dokumenty_autori]
+kind = "import"
+primary_key = ["dokument", "autor"]
+foreign_keys = [
+    { columns = ["dokument"], table = "dokumenty", references = ["ident_cely"] },
+    { columns = ["autor"], table = "osoby", references = ["ident_cely"] },
+]
+
+[tables.dokumenty_casti]
+kind = "import"
+primary_key = ["ident_cely"]
+foreign_keys = [
+    { columns = ["dokument"], table = "dokumenty", references = ["ident_cely"] },
+    { columns = ["projekt"], table = "projekty", references = ["ident_cely"] },
+]
+
+[tables.dokumenty_jazyky]
+kind = "import"
+primary_key = ["dokument", "jazyk"]
+foreign_keys = [
+    { columns = ["dokument"], table = "dokumenty", references = ["ident_cely"] },
+    { columns = ["jazyk"], table = "heslar", references = ["ident_cely"] },
+]
+
+[tables.dokumenty_lety]
+kind = "import"
+primary_key = ["ident_cely"]
+foreign_keys = [
+    { columns = ["letiste_start"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["letiste_cil"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["pozorovatel"], table = "osoby", references = ["ident_cely"] },
+    { columns = ["organizace"], table = "organizace", references = ["ident_cely"] },
+    { columns = ["pocasi"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["dohlednost"], table = "heslar", references = ["ident_cely"] },
+]
+
+[tables.dokumenty_neident_akce]
+kind = "import"
+primary_key = ["dokument_cast"]
+foreign_keys = [
+    { columns = ["dokument_cast"], table = "dokumenty_casti", references = ["ident_cely"] },
+    { columns = ["katastr"], table = "ruian_katastr", references = ["kod"] },
+]
+
+[tables.dokumenty_neident_akce_vedouci]
+kind = "import"
+primary_key = ["neident_akce", "vedouci"]
+foreign_keys = [
+    { columns = ["neident_akce"], table = "dokumenty_neident_akce", references = ["dokument_cast"] },
+    { columns = ["vedouci"], table = "osoby", references = ["ident_cely"] },
+]
+
+[tables.dokumenty_osoby]
+kind = "import"
+primary_key = ["dokument", "osoba"]
+foreign_keys = [
+    { columns = ["dokument"], table = "dokumenty", references = ["ident_cely"] },
+    { columns = ["osoba"], table = "osoby", references = ["ident_cely"] },
+]
+
+[tables.dokumenty_posudky]
+kind = "import"
+primary_key = ["dokument", "posudek"]
+foreign_keys = [
+    { columns = ["dokument"], table = "dokumenty", references = ["ident_cely"] },
+    { columns = ["posudek"], table = "heslar", references = ["ident_cely"] },
+]
+
+[tables.dokumenty_tvary]
+kind = "import"
+primary_key = ["id"]
+foreign_keys = [
+    { columns = ["dokument"], table = "dokumenty", references = ["ident_cely"] },
+    { columns = ["tvar"], table = "heslar", references = ["ident_cely"] },
+]
+
+[tables.externi_odkazy]
+kind = "import"
+primary_key = ["id"]
+foreign_keys = [
+    { columns = ["externi_zdroj"], table = "externi_zdroje", references = ["ident_cely"] },
+]
+
+[tables.externi_zdroje]
+kind = "import"
+primary_key = ["ident_cely"]
+foreign_keys = [
+    { columns = ["typ"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["typ_dokumentu"], table = "heslar", references = ["ident_cely"] },
+]
+
+[tables.externi_zdroje_autori]
+kind = "import"
+primary_key = ["externi_zdroj", "autor"]
+foreign_keys = [
+    { columns = ["externi_zdroj"], table = "externi_zdroje", references = ["ident_cely"] },
+    { columns = ["autor"], table = "osoby", references = ["ident_cely"] },
+]
+
+[tables.externi_zdroje_editori]
+kind = "import"
+primary_key = ["externi_zdroj", "editor"]
+foreign_keys = [
+    { columns = ["externi_zdroj"], table = "externi_zdroje", references = ["ident_cely"] },
+    { columns = ["editor"], table = "osoby", references = ["ident_cely"] },
+]
+
+[tables.heslar]
+kind = "import"
+primary_key = ["ident_cely"]
+
+[tables.heslar_datace]
+kind = "import"
+primary_key = ["obdobi"]
+foreign_keys = [
+    { columns = ["obdobi"], table = "heslar", references = ["ident_cely"] },
+]
+
+[tables.heslar_dokument_typ_material]
+kind = "import"
+primary_key = ["id"]
+foreign_keys = [
+    { columns = ["dokument_typ"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["dokument_material"], table = "heslar", references = ["ident_cely"] },
+]
+
+[tables.heslar_hierarchie]
+kind = "import"
+primary_key = ["id"]
+foreign_keys = [
+    { columns = ["heslo_nadrazene"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["heslo_podrazene"], table = "heslar", references = ["ident_cely"] },
+]
+
+[tables.heslar_odkazy]
+kind = "import"
+primary_key = ["id"]
+foreign_keys = [
+    { columns = ["heslo"], table = "heslar", references = ["ident_cely"] },
+]
+
+[tables.historie]
+kind = "import"
+primary_key = ["id"]
+foreign_keys = [
+    { columns = ["uzivatel"], table = "uzivatele", references = ["ident_cely"] },
+]
+
+[tables.klady_sm5]
+kind = "reference"
+primary_key = ["mapno"]
+
+[tables.klady_zm]
+kind = "reference"
+primary_key = ["cislo"]
+
+[tables.komponenty]
+kind = "import"
+primary_key = ["ident_cely"]
+foreign_keys = [
+    { columns = ["obdobi"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["areal"], table = "heslar", references = ["ident_cely"] },
+]
+
+[tables.komponenty_aktivity]
+kind = "import"
+primary_key = ["komponenta", "aktivita"]
+foreign_keys = [
+    { columns = ["komponenta"], table = "komponenty", references = ["ident_cely"] },
+    { columns = ["aktivita"], table = "heslar", references = ["ident_cely"] },
+]
+
+[tables.komponenty_nalezy_objekty]
+kind = "import"
+primary_key = ["id"]
+foreign_keys = [
+    { columns = ["komponenta"], table = "komponenty", references = ["ident_cely"] },
+    { columns = ["druh"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["specifikace"], table = "heslar", references = ["ident_cely"] },
+]
+
+[tables.komponenty_nalezy_predmety]
+kind = "import"
+primary_key = ["id"]
+foreign_keys = [
+    { columns = ["komponenta"], table = "komponenty", references = ["ident_cely"] },
+    { columns = ["druh"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["specifikace"], table = "heslar", references = ["ident_cely"] },
+]
+
+[tables.organizace]
+kind = "import"
+primary_key = ["ident_cely"]
+foreign_keys = [
+    { columns = ["soucast"], table = "organizace", references = ["ident_cely"] },
+    { columns = ["typ_organizace"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["zverejneni_pristupnost"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["licence"], table = "heslar", references = ["ident_cely"] },
+]
+
+[tables.osoby]
+kind = "import"
+primary_key = ["ident_cely"]
+
+[tables.projekty]
+kind = "import"
+primary_key = ["ident_cely"]
+foreign_keys = [
+    { columns = ["typ_projektu"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["hlavni_katastr"], table = "ruian_katastr", references = ["kod"] },
+    { columns = ["vedouci_projektu"], table = "osoby", references = ["ident_cely"] },
+    { columns = ["organizace"], table = "organizace", references = ["ident_cely"] },
+    { columns = ["kulturni_pamatka"], table = "heslar", references = ["ident_cely"] },
+]
+
+[tables.projekty_katastry]
+kind = "import"
+primary_key = ["projekt", "katastr"]
+foreign_keys = [
+    { columns = ["projekt"], table = "projekty", references = ["ident_cely"] },
+    { columns = ["katastr"], table = "ruian_katastr", references = ["kod"] },
+]
+
+[tables.projekty_oznamovatele]
+kind = "import"
+primary_key = ["projekt"]
+foreign_keys = [
+    { columns = ["projekt"], table = "projekty", references = ["ident_cely"] },
+]
+
+[tables.ruian_katastr]
+kind = "reference"
+primary_key = ["kod"]
+foreign_keys = [
+    { columns = ["okres"], table = "ruian_okres", references = ["kod"] },
+    { columns = ["pian"], table = "az_pian", references = ["ident_cely"] },
+]
+
+[tables.ruian_kraj]
+kind = "reference"
+primary_key = ["kod"]
+
+[tables.ruian_okres]
+kind = "reference"
+primary_key = ["kod"]
+foreign_keys = [
+    { columns = ["kraj"], table = "ruian_kraj", references = ["kod"] },
+]
+
+[tables.samostatne_nalezy]
+kind = "import"
+primary_key = ["ident_cely"]
+foreign_keys = [
+    { columns = ["projekt"], table = "projekty", references = ["ident_cely"] },
+    { columns = ["pristupnost"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["katastr"], table = "ruian_katastr", references = ["kod"] },
+    { columns = ["okolnosti"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["nalezce"], table = "osoby", references = ["ident_cely"] },
+    { columns = ["predano_organizace"], table = "organizace", references = ["ident_cely"] },
+    { columns = ["obdobi"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["druh_nalezu"], table = "heslar", references = ["ident_cely"] },
+    { columns = ["specifikace"], table = "heslar", references = ["ident_cely"] },
+]
+
+[tables.soubory]
+kind = "import"
+primary_key = ["id"]
+# Vypočtené vlastnosti souboru; import je odvozuje ze souboru sám a v CSV je nepřijímá.
+extra_columns = ["path", "mimetype", "rozsah", "size_mb", "sha_512"]
+
+[tables.uzivatele]
+kind = "import"
+primary_key = ["ident_cely"]
+foreign_keys = [
+    { columns = ["osoba"], table = "osoby", references = ["ident_cely"] },
+    { columns = ["organizace"], table = "organizace", references = ["ident_cely"] },
+]
+
+[tables.uzivatele_log_notifikace]
+kind = "reference"
+foreign_keys = [
+    { columns = ["notifikace"], table = "uzivatele_notifikace_typy", references = ["ident_cely"] },
+    { columns = ["uzivatel"], table = "uzivatele", references = ["ident_cely"] },
+]
+
+[tables.uzivatele_log_prihlaseni]
+kind = "reference"
+foreign_keys = [
+    { columns = ["uzivatel"], table = "uzivatele", references = ["ident_cely"] },
+]
+
+[tables.uzivatele_notifikace]
+kind = "import"
+primary_key = ["uzivatel", "notifikace"]
+foreign_keys = [
+    { columns = ["uzivatel"], table = "uzivatele", references = ["ident_cely"] },
+    { columns = ["notifikace"], table = "uzivatele_notifikace_typy", references = ["ident_cely"] },
+]
+
+[tables.uzivatele_notifikace_projekty]
+kind = "import"
+primary_key = ["uzivatel", "ruian"]
+foreign_keys = [
+    { columns = ["uzivatel"], table = "uzivatele", references = ["ident_cely"] },
+]
+
+[tables.uzivatele_notifikace_typy]
+kind = "reference"
+primary_key = ["ident_cely"]
+
+[tables.uzivatele_opravneni]
+kind = "import"
+primary_key = ["uzivatel", "skupina"]
+foreign_keys = [
+    { columns = ["uzivatel"], table = "uzivatele", references = ["ident_cely"] },
+    { columns = ["skupina"], table = "uzivatele_skupiny", references = ["name"] },
+]
+
+[tables.uzivatele_skupiny]
+kind = "reference"
+primary_key = ["name"]
+
+[tables.uzivatele_spoluprace]
+kind = "import"
+primary_key = ["id"]
+foreign_keys = [
+    { columns = ["vedouci"], table = "uzivatele", references = ["ident_cely"] },
+    { columns = ["spolupracovnik"], table = "uzivatele", references = ["ident_cely"] },
+]
