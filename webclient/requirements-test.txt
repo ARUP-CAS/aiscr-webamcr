@@ -257,7 +257,7 @@ psutil==7.2.2
     #   py7zr
 psycopg2-binary==2.9.13
     # via -r requirements.txt
-py7zr==1.1.4
+py7zr==1.1.5
     # via -r requirements.txt
 pybcj==1.0.8
     # via
@@ -265,7 +265,7 @@ pybcj==1.0.8
     #   py7zr
 pycparser==3.12
     # via cffi
-pycryptodomex==3.24.2
+pycryptodome==4.8.1
     # via
     #   -r requirements.txt
     #   py7zr
