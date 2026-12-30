@@ -339,7 +339,13 @@ class PermissionStartupHarnessTest(SimpleTestCase):
         self.assertIn("set -e", lines)
         start = lines.index("python3 manage.py migrate")
         end = lines.index("python3 manage.py import_permissions")
-        self.assertLess(end, lines.index("sudo uwsgi /scripts/uwsgi_site.ini"))
+        uwsgi = [
+            number
+            for number, line in enumerate(lines)
+            if line.startswith("sudo ") and line.endswith("uwsgi /scripts/uwsgi_site.ini")
+        ]
+        self.assertEqual(len(uwsgi), 1)
+        self.assertLess(end, uwsgi[0])
         with tempfile.TemporaryDirectory() as directory:
             temp = Path(directory)
             command = temp / "python3"

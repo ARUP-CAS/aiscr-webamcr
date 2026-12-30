@@ -33,7 +33,7 @@ committed transaction creates one new version of that object.
   (``orig``), the thumbnails and the distributions with their paradata.
 - AMČR writes inside Fedora transactions (the ``Atomic-ID`` header, ``fcr:tx``). A transaction
   commits as a single version, however many writes it holds.
-- AMČR runs Fedora 6.5.1 with the default storage settings: ``fcrepo.autoversioning.enabled=true``
+- AMČR runs Fedora 7.1.0 with the default storage settings: ``fcrepo.autoversioning.enabled=true``
   (every commit is a new OCFL version), ``fcrepo.persistence.defaultDigestAlgorithm=sha512``, and
   ``ocfl-fs`` storage.
 - Inside the OCFL object, a binary is four files: its content, its RDF description
