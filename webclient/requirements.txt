@@ -6,7 +6,7 @@
 #
 amqp==5.4.2
     # via kombu
-anyio==4.16.0
+anyio==4.17.0
     # via httpx
 asgiref==3.13.0
     # via
@@ -145,7 +145,7 @@ idna==3.22
     #   anyio
     #   httpx
     #   requests
-inflate64==1.0.4
+inflate64==1.1.1
     # via py7zr
 kombu==5.7.0
     # via celery
@@ -155,7 +155,7 @@ lxml==6.2.1
     # via -r requirements.in
 multivolumefile==0.2.3
     # via py7zr
-numpy==2.5.5
+numpy==2.6.0
     # via pandas
 odfpy==1.4.1
     # via tablib
@@ -247,7 +247,7 @@ tablib==3.10.0
     # via -r requirements.in
 tabulate==0.10.0
     # via tablib
-texttable==1.7.6
+texttable==1.7.8
     # via py7zr
 typing-extensions==4.16.0
     # via
@@ -269,7 +269,7 @@ vine==5.1.0
     #   amqp
     #   celery
     #   kombu
-wcwidth==0.9.6
+wcwidth==0.9.7
     # via prompt-toolkit
 webencodings==0.6.1
     # via bleach
