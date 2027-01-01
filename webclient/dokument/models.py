@@ -590,13 +590,16 @@ class Dokument(ExportModelOperationsMixin("dokument"), ModelWithMetadata):
             self.autori_snapshot = None
         else:
             self.autori_snapshot = "; ".join(
-                [x.autor.vypis_cely for x in self.dokumentautor_set.order_by("poradi").all()]
+                [x.autor.vypis_cely for x in self.dokumentautor_set.select_related("autor").order_by("poradi")]
             )
         if not self.dokumentosoba_set.all():
             self.osoby_snapshot = None
         else:
             self.osoby_snapshot = "; ".join(
-                [x.osoba.vypis_cely for x in self.dokumentosoba_set.order_by("osoba__vypis_cely").all()]
+                [
+                    x.osoba.vypis_cely
+                    for x in self.dokumentosoba_set.select_related("osoba").order_by("osoba__vypis_cely")
+                ]
             )
 
     @property
