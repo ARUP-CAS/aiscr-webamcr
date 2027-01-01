@@ -1925,7 +1925,7 @@ def check_import_report_directory(check_writable=True):
                 None,
                 "core.utils.check_import_report_directory.directory_not_found: {}".format(import_directory_path),
             )
-    except (CustomAdminSettings.DoesNotExist, json.JSONDecodeError, ValueError, KeyError) as err:
+    except (CustomAdminSettings.DoesNotExist, json.JSONDecodeError, ValueError, KeyError, AttributeError) as err:
         return None, None, "core.utils.check_import_report_directory.invalid_settings: {}".format(err)
 
     reports_directory_path = os.path.join(import_directory_path, IMPORT_REPORT_SUBDIRECTORY)
