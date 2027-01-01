@@ -4127,6 +4127,9 @@ def run_data_import(job_id, user_id, lock_token):
                         výsledek ``failed`` s příznakem ``stops_import``, aby hlavní vlákno nahrané soubory zapsalo
                         do reportu a import zastavilo.
 
+                        Chyba, která import zastavuje, nastaví ``files_abort`` hned ve vlákně: ostatní vlastníci tak
+                        nezačnou další soubor dřív, než hlavní vlákno výsledek převezme a zapíše zastavení do Redisu.
+
                         S jedním vláknem běží v hlavním vlákně a ``run_parallel`` kontroluje zastavení jen jednou
                         za vlastníka. Před každým souborem proto volá ``should_stop_parallel_phase``, která obnoví
                         importní zámek: jinak by vlastník nahrávaný déle než pět minut umožnil reset běžícího
@@ -4158,6 +4161,7 @@ def run_data_import(job_id, user_id, lock_token):
                                         "stops_import": True,
                                     }
                                 )
+                                files_abort.set()
                                 break
                             if stop:
                                 break
@@ -4177,6 +4181,8 @@ def run_data_import(job_id, user_id, lock_token):
                                 }
                             results.append(result)
                             if result["status"] == "failed" and stop_when_error:
+                                # Other owners must not wait for the main thread to write the stop key.
+                                files_abort.set()
                                 break
                         return results
 

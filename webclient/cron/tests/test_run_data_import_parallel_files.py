@@ -108,7 +108,12 @@ class RunDataImportParallelFilesTest(RunDataImportMapperTestBase):
         self.assertIn("cron.tasks.run_data_import.finished_with_errors", status_message)
 
     def test_failed_file_with_stop_after_error_stops_owner_and_new_owners(self):
-        """S volbou „zastavit po chybě“ se další soubory vlastníka ani nespuštění vlastníci nenahrají."""
+        """
+        S volbou „zastavit po chybě“ se po chybě souboru nenahraje žádný další soubor.
+
+        Druhý vlastník se spustí dřív, než hlavní vlákno chybu převezme, a proto ho zastaví až kontrola před
+        souborem; třetí vlastník se už nespustí.
+        """
         druhy_dokument = self._create_dokument("C-FD-991000002")
 
         fake_redis = self.run_parallel_soubor_import(
@@ -121,10 +126,9 @@ class RunDataImportParallelFilesTest(RunDataImportMapperTestBase):
         )
 
         self.assert_import_failed(fake_redis)
-        uploaded = self.uploaded_files(fake_redis)
-        self.assertNotIn("a2.txt", uploaded)
-        self.assertNotIn("c1.txt", uploaded)
+        self.assertEqual(self.uploaded_files(fake_redis), [])
         reported = [entry["file_name"] for entry in self._file_import_results(fake_redis)]
+        self.assertNotIn("b1.txt", reported)
         self.assertNotIn("c1.txt", reported)
 
     def test_user_stop_during_file_phase_stops_before_next_file(self):
