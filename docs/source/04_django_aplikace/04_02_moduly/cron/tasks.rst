@@ -517,6 +517,9 @@ Funkce
 
    Zapíše společné listy živého i archivovaného reportu v pořadí Import, Fedora.
 
+   Hodnoty začínající ``=`` (např. identifikátor z CSV) zapíše jako text, aby se v tabulkovém procesoru
+   nevyhodnotily jako vzorec.
+
    :param writer: Otevřený Excel writer spravovaný volajícím.
    :param job_id: Identifikátor importní úlohy, jejíž data se načítají z Redis.
    :param redis_connector: Redis spojení s bytovými nebo dekódovanými odpověďmi.

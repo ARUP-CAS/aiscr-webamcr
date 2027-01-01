@@ -1621,6 +1621,9 @@ def build_import_fedora_target_dataframe(job_id, redis_connector):
 def write_import_report_sheets(writer, job_id, redis_connector):
     """Zapíše společné listy živého i archivovaného reportu v pořadí Import, Fedora.
 
+    Hodnoty začínající ``=`` (např. identifikátor z CSV) zapíše jako text, aby se v tabulkovém procesoru
+    nevyhodnotily jako vzorec.
+
     :param writer: Otevřený Excel writer spravovaný volajícím.
     :param job_id: Identifikátor importní úlohy, jejíž data se načítají z Redis.
     :param redis_connector: Redis spojení s bytovými nebo dekódovanými odpověďmi.
@@ -1630,6 +1633,11 @@ def write_import_report_sheets(writer, job_id, redis_connector):
     fedora_dataframe = build_import_fedora_target_dataframe(job_id, redis_connector)
     for sheet_name, sheet in (("Import", dataframe), ("Fedora", fedora_dataframe)):
         sheet.to_excel(writer, index=False, sheet_name=sheet_name)
+        # openpyxl stores text starting with "=" as a formula; the report never contains an intended one.
+        for row in writer.sheets[sheet_name].iter_rows():
+            for cell in row:
+                if cell.data_type == "f":
+                    cell.data_type = "s"
     return phase
 
 
