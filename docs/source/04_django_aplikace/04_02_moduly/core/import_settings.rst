@@ -43,7 +43,7 @@ Funkce
    :param instance: Ukládaný záznam ``CustomAdminSettings``.
    :raises ValidationError: Pokud hodnota není JSON objekt nebo obsahuje neplatnou hodnotu.
 
-.. py:function:: _load_import_settings()
+.. py:function:: load_import_settings()
 
    Načte JSON objekt nastavení importu.
 

@@ -69,7 +69,7 @@ def validate_import_setting(instance):
             )
 
 
-def _load_import_settings():
+def load_import_settings():
     """Načte JSON objekt nastavení importu.
 
     :return: Slovník nastavení; prázdný, pokud nastavení chybí nebo není platný JSON objekt
@@ -120,7 +120,7 @@ def get_import_tuning():
 
     :return: Hodnoty ladění pro jeden běh importu.
     """
-    payload = _load_import_settings()
+    payload = load_import_settings()
     return ImportTuning(
         result_flush_seconds=_integer_setting(
             payload, REDIS_RESULT_FLUSH_SECONDS_KEY, DEFAULT_REDIS_RESULT_FLUSH_SECONDS

@@ -18,7 +18,7 @@ from .connectors import RedisConnector
 from .forms import ImportDataAdminForm
 from .import_data_mappers import ImportDataMissingFileError
 from .import_maintenance import acquire_import_lock_during_maintenance
-from .setting_models import CustomAdminSettings
+from .import_settings import load_import_settings
 from .utils import (
     ImportReportIndexError,
     check_import_report_directory,
@@ -392,26 +392,13 @@ class AmcrCustomAdminSite(admin.AdminSite):
             ImportDataAdminForm.PERFORMED_ACTION_DELETE: _("core.forms.ImportDataAdminForm.delete"),
         }
 
-    @staticmethod
-    def _import_directory_settings():
-        """
-        Načte nastavení importu z ``CustomAdminSettings`` (``import_directory_settings``).
-
-        :return: Slovník nastavení; prázdný, pokud nastavení chybí nebo není platný JSON.
-        """
-        try:
-            import_directory_settings_obj = CustomAdminSettings.objects.get(item_id="import_directory_settings")
-            return json.loads(import_directory_settings_obj.value)
-        except (CustomAdminSettings.DoesNotExist, json.JSONDecodeError, ValueError):
-            return {}
-
     def _import_directory_configured(self):
         """
         Zjistí, zda je nakonfigurovaný a dostupný adresář pro import binárních souborů.
 
         :return: ``True``, pokud je ``DIRECTORY_PATH`` nastavený a ukazuje na existující adresář.
         """
-        import_directory_path = self._import_directory_settings().get("DIRECTORY_PATH")
+        import_directory_path = load_import_settings().get("DIRECTORY_PATH")
         return bool(import_directory_path and os.path.isdir(import_directory_path))
 
     def _import_data_form(self):
@@ -424,7 +411,7 @@ class AmcrCustomAdminSite(admin.AdminSite):
 
         :return: Instance ``ImportDataAdminForm``.
         """
-        null_values = self._import_directory_settings().get("NULL_VALUES")
+        null_values = load_import_settings().get("NULL_VALUES")
         return ImportDataAdminForm(initial={} if null_values is None else {"null_values": null_values})
 
     def _render_lock_busy(self, request, context):

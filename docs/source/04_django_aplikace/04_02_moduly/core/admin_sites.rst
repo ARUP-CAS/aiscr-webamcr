@@ -62,12 +62,6 @@ Třídy
 
       :return: Slovník ``{kód akce: přeložený popisek}`` pro zobrazení ve stavu importu.
 
-   .. py:method:: _import_directory_settings()
-
-      Načte nastavení importu z ``CustomAdminSettings`` (``import_directory_settings``).
-
-      :return: Slovník nastavení; prázdný, pokud nastavení chybí nebo není platný JSON.
-
    .. py:method:: _import_directory_configured()
 
       Zjistí, zda je nakonfigurovaný a dostupný adresář pro import binárních souborů.
