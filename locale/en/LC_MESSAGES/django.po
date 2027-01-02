@@ -6500,6 +6500,10 @@ msgstr "Import was reset by an administrator."
 msgid "core.admin.import_data.record_valid"
 msgstr "record validated"
 
+#: cron/tasks.py
+msgid "core.admin.import_data.error.unexpected_row_error"
+msgstr "The row could not be validated because of an unexpected error. Please contact the system administrator."
+
 #: cron/tasks.py:297
 msgid "core.admin.import_data.error.virus_found"
 msgstr "Malicious code was found in the file."

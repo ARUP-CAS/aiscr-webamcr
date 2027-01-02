@@ -6470,6 +6470,10 @@ msgstr "Import byl resetován administrátorem."
 msgid "core.admin.import_data.record_valid"
 msgstr "záznam ověřen"
 
+#: cron/tasks.py
+msgid "core.admin.import_data.error.unexpected_row_error"
+msgstr "Řádek se nepodařilo ověřit kvůli neočekávané chybě. Kontaktujte prosím správce systému."
+
 #: cron/tasks.py:297
 msgid "core.admin.import_data.error.virus_found"
 msgstr "V souboru byl nalezen škodlivý kód."

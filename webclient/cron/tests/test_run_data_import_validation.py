@@ -7,12 +7,13 @@ from unittest.mock import patch
 
 from core.constants import ROLE_BADATEL_ID
 from core.forms import ImportDataAdminForm
-from core.import_data_mappers import SouborImportIntegrityError
+from core.import_data_mappers import ImportModelMapper, SouborImportIntegrityError
 from core.models import AntivirusCheckResult
+from core.repository_connector import FedoraNoResponseError
 from core.tests.fake_redis import FakeRedis
 from cron import tasks as cron_tasks
 from django.contrib.auth.models import Group
-from django.db import connection
+from django.db import OperationalError, connection
 from django.test import TestCase, override_settings
 from dokument.models import Dokument, DokumentCast
 from heslar.hesla import HESLAR_LICENCE, HESLAR_ORGANIZACE_TYP, HESLAR_PRISTUPNOST
@@ -603,6 +604,58 @@ class RunDataImportValidationTest(TestCase):
         self.assertEqual(len(persisted_results), 2)
         self.assertEqual([result["item_order"] for result in persisted_results], [0, 1])
         self.assertGreaterEqual(self.validation_report_save_mock.call_count, 2)
+
+    def _run_validation_with_row_error(self, err: Exception) -> FakeRedis:
+        """
+        Spustí validaci tří platných řádků, při níž kontrola prostředního z nich skončí výjimkou.
+
+        :param err: Výjimka vyvolaná při kontrole druhého řádku.
+        :return: FakeRedis s výsledkem validace.
+        """
+        rows = [_uzivatel_row(ident_cely=f"U-VAL-{n}", email=f"row{n}@example.cz") for n in range(3)]
+        fake_redis = self._build_redis(blob=_build_zip(rows))
+        with patch.object(ImportModelMapper, "validate_model_records", side_effect=[None, err, None]):
+            self._run_validation(fake_redis)
+        self._assert_phase(fake_redis, cron_tasks.IMPORT_PHASE_FAILED)
+        return fake_redis
+
+    def test_unexpected_row_error_is_reported_on_row_and_validation_continues(self):
+        """Neočekávaná výjimka odmítne jen svůj řádek, další řádky se ověří a dávka neprojde (issue #4656)."""
+        # ValueError hlídá, že chybu řádku nezachytí vnější ``except ValueError`` určený pro celou dávku.
+        for err in (RuntimeError("boom"), ValueError("boom")):
+            with self.subTest(err=type(err).__name__):
+                with self.assertLogs("cron.tasks", level="ERROR") as logs:
+                    fake_redis = self._run_validation_with_row_error(err)
+
+                self.assertEqual(
+                    fake_redis.get(f"import_data_failure_reason_{JOB_ID}").decode("utf-8"),
+                    cron_tasks.IMPORT_FAILURE_REASON_VALIDATION_REJECTED,
+                )
+                results = [
+                    json.loads(item) for item in fake_redis.lrange(f"import_data_validation_details_{JOB_ID}", 0, -1)
+                ]
+                self.assertEqual(
+                    [result["validation_result"] for result in results],
+                    [
+                        "core.admin.import_data.record_valid",
+                        "core.admin.import_data.error.unexpected_row_error",
+                        "core.admin.import_data.record_valid",
+                    ],
+                )
+                self.assertEqual(json.loads(fake_redis.get(f"import_data_invalid_records_{JOB_ID}")), [1])
+                self.assertIn("boom", "\n".join(logs.output))
+
+    def test_lost_connection_stops_whole_validation(self):
+        """Nedostupná databáze nebo Fedora ukončí celou validaci, protože by selhal každý další řádek."""
+        for err in (OperationalError("lost"), FedoraNoResponseError("http://fedora.test", "lost", None)):
+            with self.subTest(err=type(err).__name__):
+                fake_redis = self._run_validation_with_row_error(err)
+
+                self.assertEqual(
+                    fake_redis.get(f"import_data_failure_reason_{JOB_ID}").decode("utf-8"),
+                    cron_tasks.IMPORT_FAILURE_REASON_ERROR,
+                )
+                self.assertEqual(len(fake_redis.lrange(f"import_data_validation_details_{JOB_ID}", 0, -1)), 1)
 
     def test_rejected_row_stores_message_id_for_reader_translation(self):
         """Chyba řádku se uloží jako překladové ID s parametry a přeloží ji až čtenář."""

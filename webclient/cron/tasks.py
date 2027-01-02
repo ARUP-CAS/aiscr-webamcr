@@ -70,6 +70,7 @@ from core.repository_connector import (
     DryRunFedoraTransaction,
     FedoraDeletionOnlyTransaction,
     FedoraError,
+    FedoraNoResponseError,
     FedoraRepositoryConnector,
     FedoraTransaction,
     FedoraUpdatedByAnotherTransactionError,
@@ -358,6 +359,7 @@ TRANSLATABLE_MESSAGE_IDS = (
     _("cron.tasks.run_data_import.validation_done"),
     _("cron.tasks.run_data_import.reset_by_admin"),
     _("core.admin.import_data.record_valid"),
+    _("core.admin.import_data.error.unexpected_row_error"),
     _("core.admin.import_data.error.virus_found"),
     _("core.admin.import_data.error.zip_too_large"),
     _("core.admin.import_data.error.bad_zip_file"),
@@ -1985,6 +1987,24 @@ def run_data_import_validation(job_id, user_id, lock_token, performed_action):
                                         item_order=row_order,
                                         file_name=file_name,
                                         validation_result=import_error_translation_value(err),
+                                    )
+                                )
+                                invalid_records.append(row_order)
+                            except (OperationalError, InterfaceError, FedoraNoResponseError):
+                                # The database or Fedora is unavailable, so every following row would fail too.
+                                raise
+                            except Exception:
+                                # An error nobody expected (usually a bug) rejects only its own row, so the
+                                # user still gets the results of the remaining rows.
+                                logger.exception(
+                                    "cron.tasks.run_data_import_validation.unexpected_row_error",
+                                    extra={"job_id": job_id, "file_name": file_name, "row_order": row_order},
+                                )
+                                push_validation_result(
+                                    ImportDataValidationResult(
+                                        item_order=row_order,
+                                        file_name=file_name,
+                                        validation_result="core.admin.import_data.error.unexpected_row_error",
                                     )
                                 )
                                 invalid_records.append(row_order)
