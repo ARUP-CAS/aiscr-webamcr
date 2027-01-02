@@ -251,6 +251,14 @@ class IntegerImportFieldTest(SimpleTestCase):
         with self.assertRaises(ImportDataError):
             field.value = "abc"
 
+    def test_text_containing_digits_is_not_shortened_to_integer(self):
+        """Text, který není celé číslo, se odmítne místo zkrácení na první skupinu číslic (issue #4656)."""
+        for field_class in (IntegerImportField, PositiveIntegerImportField):
+            for value in ("12.7", "1e2", "1923.5", "1,923", "1e3", "19x23", "19 23"):
+                with self.subTest(field=field_class.__name__, value=value):
+                    with self.assertRaises(ImportDataError):
+                        field_class().value = value
+
     def test_plain_integer_string_parsed(self):
         """Řetězec bez desetinné tečky (např. '4') se přijme jako int."""
         field = IntegerImportField()

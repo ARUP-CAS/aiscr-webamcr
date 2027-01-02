@@ -908,16 +908,15 @@ class FileNameImportField(BaseImportField):
 class IntegerImportField(BaseImportField):
     """Importní pole pro hodnoty datového typu integer."""
 
-    pattern = re.compile(r"-?\d+")
-
     def _process_value(self, value) -> int | None:
         """
-               Provádí operaci process value.
+        Převede hodnotu na celé číslo; celá hodnota musí být číslo, číslice se z textu nevybírají.
 
-               :param value: Parametr ``value`` předává se do volání ``isinstance()``, ``str()``, pracuje se s atributy ``decode``, ovlivňuje větvení podmínek, vstupuje do návratové hodnoty.
-        :return: Výstup funkce odpovídající implementované logice.
+        Přijme i zápis s nulovou desetinnou částí (``2010.0``), který vzniká exportem z tabulkových programů.
 
-            :raises ImportDataError: Vyvolá se při splnění podmínky ``value``.
+        :param value: Hodnota buňky nebo už převedené číslo.
+        :return: Celé číslo, nebo ``None`` pro prázdnou hodnotu.
+        :raises ImportDataError: Pokud hodnota není celé číslo (např. ``12.7``, ``1e2``, ``1,923`` nebo ``19x23``).
         """
 
         if is_empty_import_value(value):
@@ -933,9 +932,6 @@ class IntegerImportField(BaseImportField):
         stripped = str(value).strip()
         if re.fullmatch(r"-?\d+(?:\.0+)?", stripped):
             return int(stripped.split(".")[0])
-        match = self.pattern.search(stripped)
-        if match:
-            return int(match.group())
         raise ImportDataError(_("core_admin.ImportDataError.message.invalid_integer_value") + ": " + str(value))
 
 
@@ -989,7 +985,7 @@ class PrefixedPrimaryKeyImportField(IntegerImportField):
     Importní pole pro číselný primární klíč ve tvaru ``<prefix>-<číslo>`` (např. ``hdtm-769``).
 
     Text parsuje stejně jako ``ImportModelMapper._parse_primary_key`` při validaci, takže řádek uložený pro datovou
-    fázi nese tentýž klíč. Obecný ``IntegerImportField`` by z ``hdtm-769`` udělal ``-769``.
+    fázi nese tentýž klíč. Obecný ``IntegerImportField`` by ``hdtm-769`` odmítl.
     """
 
     def __init__(self, prefix):
@@ -1047,16 +1043,18 @@ class BooleanImportField(BaseImportField):
 
     def _process_value(self, value) -> bool | None:
         """
-               Provádí operaci process value.
+        Převede hodnotu na bool; prázdnou hodnotu vrátí jako ``None``.
 
-                Převede řetězec na bool. Pokud hodnota není "true"/"1" ani "false"/"0", vyvolá ImportDataError.
+        Zda pole prázdnou hodnotu dovoluje, tady není známo: u polí bez ``null`` ji odmítne
+        ``check_required_fields`` nebo ``validate_model_records`` mapperu.
 
-               :param value: Parametr ``value`` předává se do volání ``isinstance()``, ``ImportDataError()``, pracuje se s atributy ``lower``, ovlivňuje větvení podmínek, vstupuje do návratové hodnoty.
-        :return: Výstup funkce odpovídající implementované logice.
-
-            :raises ImportDataError: Vyvolá se v konkrétních chybových větvích této funkce.
+        :param value: Hodnota buňky nebo už převedená hodnota.
+        :return: ``True``, ``False``, nebo ``None`` pro prázdnou hodnotu.
+        :raises ImportDataError: Pokud hodnota není ``true``/``1``/``-1``/``1.0`` ani ``false``/``0``/``0.0``.
         """
 
+        if is_empty_import_value(value):
+            return None
         if isinstance(value, bool):
             return value
         if isinstance(value, bytes):
