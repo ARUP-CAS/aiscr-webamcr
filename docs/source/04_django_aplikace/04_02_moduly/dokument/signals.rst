@@ -67,7 +67,9 @@ Funkce
 
 .. py:function:: dokument_cast_save_metadata_delete(sender, instance, **kwargs)
 
-   Po smazání části dokumentu přepočítá metadata navázaných objektů.
+   Po smazání části dokumentu smaže její komponenty a přepočítá metadata navázaných objektů.
+
+   Maže vazbu komponent a kaskádou komponenty s jejich objekty a předměty; databáze by je ponechala bez rodiče.
 
    :param sender: Model, který signal vyvolal.
    :param instance: Smazaná instance části dokumentu.

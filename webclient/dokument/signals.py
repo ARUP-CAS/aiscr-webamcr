@@ -265,7 +265,9 @@ def dokument_cast_save_metadata_save(sender, instance: DokumentCast, created, **
 @receiver(post_delete, sender=DokumentCast, weak=False)
 def dokument_cast_save_metadata_delete(sender, instance: DokumentCast, **kwargs):
     """
-    Po smazání části dokumentu přepočítá metadata navázaných objektů.
+    Po smazání části dokumentu smaže její komponenty a přepočítá metadata navázaných objektů.
+
+    Maže vazbu komponent a kaskádou komponenty s jejich objekty a předměty; databáze by je ponechala bez rodiče.
 
     :param sender: Model, který signal vyvolal.
     :param instance: Smazaná instance části dokumentu.
@@ -275,6 +277,8 @@ def dokument_cast_save_metadata_delete(sender, instance: DokumentCast, **kwargs)
     fedora_transaction: FedoraTransaction = instance.active_transaction
     invalidate_model(Dokument)
     invalidate_model(Akce)
+    # Před zápisem metadat. Přes queryset, protože vazbu už mohl smazat volající.
+    KomponentaVazby.objects.filter(pk=instance.komponenty_id).delete()
     # Zápisy do Fedory uvnitř DB transakce, aby chyba Fedory vedla k rollbacku smazání (#4437).
     if instance.initial_archeologicky_zaznam_id is not None and instance.suppress_signal_arch_z is False:
         instance.initial_archeologicky_zaznam.save_metadata(fedora_transaction, skip_container_check=True)
