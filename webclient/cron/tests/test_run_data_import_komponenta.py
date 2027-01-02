@@ -71,6 +71,41 @@ class RunDataImportKomponentaTest(RunDataImportMapperTestBase):
         self.assert_import_success(fake_redis)
         self.assertTrue(Komponenta.objects.filter(ident_cely="C-202399001A-K002").exists())
 
+    def test_insert_links_komponenta_to_owner_created_in_same_batch(self):
+        """Komponenta se naváže na část dokumentu i dokumentační jednotku vloženou dřívějším řádkem dávky."""
+        dokument_cast_ident = f"{self.dokument.ident_cely}-D002"
+        dj_ident = f"{self.az.ident_cely}-D02"
+        fake_redis, _ = self.run_import_records(
+            FILE_KEY,
+            [
+                {
+                    "__file_name": "az_dokumentacni_jednotky",
+                    "ident_cely": dj_ident,
+                    "nazev": "Nová jednotka",
+                    "negativni_jednotka": False,
+                    "archeologicky_zaznam": self.az.ident_cely,
+                    "pian": self.pian.ident_cely,
+                    "typ": self.base_heslars["dj_typ"].ident_cely,
+                },
+                {
+                    "__file_name": "dokumenty_casti",
+                    "ident_cely": dokument_cast_ident,
+                    "dokument": self.dokument.ident_cely,
+                    "archeologicky_zaznam": None,
+                    "projekt": None,
+                    "poznamka": "Nová část",
+                },
+                {**self._base_payload("C-202399001A-K002"), "vazba": dj_ident},
+                {**self._base_payload(f"{self.dokument.ident_cely}-K001"), "vazba": dokument_cast_ident},
+            ],
+        )
+
+        self.assert_import_success(fake_redis)
+        komponenta_dj = Komponenta.objects.get(ident_cely="C-202399001A-K002")
+        self.assertEqual(komponenta_dj.komponenta_vazby.navazany_objekt.ident_cely, dj_ident)
+        komponenta_dokumentu = Komponenta.objects.get(ident_cely=f"{self.dokument.ident_cely}-K001")
+        self.assertEqual(komponenta_dokumentu.komponenta_vazby.navazany_objekt.ident_cely, dokument_cast_ident)
+
     def test_update_modifies_komponenta(self):
         """Ověřuje, že UPDATE import upraví záznam komponenta."""
         fake_redis, _ = self.run_import(

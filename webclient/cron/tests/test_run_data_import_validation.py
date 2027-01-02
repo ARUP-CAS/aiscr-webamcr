@@ -14,6 +14,7 @@ from cron import tasks as cron_tasks
 from django.contrib.auth.models import Group
 from django.db import connection
 from django.test import TestCase, override_settings
+from dokument.models import Dokument, DokumentCast
 from heslar.hesla import HESLAR_LICENCE, HESLAR_ORGANIZACE_TYP, HESLAR_PRISTUPNOST
 from heslar.models import Heslar, HeslarNazev, RuianKatastr, RuianKraj, RuianOkres
 from notifikace_projekty.models import Pes
@@ -660,6 +661,52 @@ class RunDataImportValidationTest(TestCase):
         self.assertEqual(len(results), 3)
         self.assertEqual(results[:2], ["core.admin.import_data.record_valid"] * 2)
         self.assertIn("abc", results[2])
+
+    def test_komponenta_may_reference_dokument_cast_from_same_batch(self):
+        """Komponenta smí odkazovat na část dokumentu z téže dávky, i když je její soubor v ZIPu první.
+
+        Odkaz na část, která není v databázi ani v dávce, validace dál odmítne.
+        """
+        heslo = self.organizace.typ_organizace
+        # bulk_create nevolá signály, takže se nezapisuje do Fedory ani neplánují úlohy.
+        Dokument.objects.bulk_create(
+            [
+                Dokument(
+                    ident_cely="C-TX-000000001",
+                    stav=1,
+                    rada=heslo,
+                    typ_dokumentu=heslo,
+                    material_originalu=heslo,
+                    organizace=self.organizace,
+                    pristupnost=self.organizace.zverejneni_pristupnost,
+                )
+            ]
+        )
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr(
+                "komponenty.csv",
+                "ident_cely,vazba,obdobi,areal,jistota,presna_datace,poznamka\n"
+                "C-TX-000000001-K001,C-TX-000000001-D001,,,,,\n"
+                "C-TX-000000001-K002,C-TX-000000001-D009,,,,,\n",
+            )
+            zf.writestr(
+                "dokumenty_casti.csv",
+                "ident_cely,dokument,archeologicky_zaznam,projekt,poznamka\nC-TX-000000001-D001,C-TX-000000001,,,\n",
+            )
+        fake_redis = self._build_redis(blob=archive.getvalue())
+
+        self._run_validation(fake_redis)
+
+        results = [json.loads(item) for item in fake_redis.lrange(f"import_data_validation_details_{JOB_ID}", 0, -1)]
+        self.assertEqual(
+            [result["file_name"] for result in results], ["dokumenty_casti.csv", "komponenty.csv", "komponenty.csv"]
+        )
+        self.assertEqual(
+            [result["validation_result"] for result in results[:2]], ["core.admin.import_data.record_valid"] * 2
+        )
+        self.assertIn("C-TX-000000001-D009", results[2]["validation_result"])
+        self.assertFalse(DokumentCast.objects.exists())
 
     def test_nonexistent_user_insert_in_uzivatele_opravneni_is_rejected_per_row(self):
         """INSERT s neexistujícím uživatelem v uzivatele_opravneni.csv odmítne konkrétní řádek.

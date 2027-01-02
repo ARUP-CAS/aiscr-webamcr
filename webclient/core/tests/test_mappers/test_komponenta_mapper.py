@@ -1,10 +1,17 @@
+from core.constants import DOKUMENT_CAST_RELATION_TYPE
 from core.forms import ImportDataAdminForm
 from core.import_data_mappers import (
     ImportDataError,
     ImportDataIncorrectStructureError,
+    ImportDataMissingReferencedValueError,
     KomponentaMapper,
+    LookupImportField,
 )
+from core.tests.test_mappers.fixtures import create_dokument_fixture
+from dj.models import DokumentacniJednotka
 from django.test import TestCase
+from dokument.models import DokumentCast
+from komponenta.models import Komponenta, KomponentaVazby
 
 INSERT = ImportDataAdminForm.PERFORMED_ACTION_INSERT
 UPDATE = ImportDataAdminForm.PERFORMED_ACTION_UPDATE
@@ -113,3 +120,69 @@ class KomponentaMapperMapValidTest(TestCase):
         result = mapper.map(INSERT, serialize=True, include_primary_key=True)
         expected_keys = {"ident_cely", "jistota", "presna_datace", "poznamka", "vazba", "obdobi", "areal"}
         self.assertEqual(set(result.keys()), expected_keys)
+
+
+class KomponentaMapperVazbaTest(TestCase):
+    """Testy vazby komponenty na část dokumentu (issue #4656, případ 1b)."""
+
+    def setUp(self):
+        """Vytvoří dokument s jednou částí."""
+        dokument = create_dokument_fixture("C-TX-000000001")
+        self.dokument_cast = DokumentCast(
+            ident_cely=f"{dokument.ident_cely}-D001",
+            dokument=dokument,
+            komponenty=KomponentaVazby.objects.create(typ_vazby=DOKUMENT_CAST_RELATION_TYPE),
+        )
+        self.dokument_cast.suppress_signal = True
+        self.dokument_cast.save()
+
+    def _map_vazba(self, vazba):
+        """Namapuje řádek UPDATE jen s klíčem a vazbou a vrátí instanci vazby."""
+        mapper = KomponentaMapper({"ident_cely": "C-TX-000000001-K001", "vazba": vazba})
+        return mapper.map(UPDATE, instance_values=True, include_primary_key=True)["vazba"]
+
+    def test_existing_dokument_cast_is_resolved(self):
+        """Existující část dokumentu se převede na její vazbu komponent."""
+        self.assertEqual(self._map_vazba(self.dokument_cast.ident_cely), self.dokument_cast.komponenty)
+
+    def test_missing_reference_is_reported_as_row_error(self):
+        """Neexistující odkaz vyvolá chybu řádku, ne ``DoesNotExist`` nebo ``AttributeError``."""
+        cases = {
+            "neexistující část dokumentu": "C-TX-000000001-D009",
+            "komponenta místo části dokumentu": "C-TX-000000001-K001",
+            "neexistující dokument": "C-TX-000000002-D001",
+            "neexistující dokumentační jednotka": "C-202400001A-D01",
+            "neznámý tvar identifikátoru": "nesmysl",
+        }
+        for label, vazba in cases.items():
+            with self.subTest(label):
+                with self.assertRaises(ImportDataMissingReferencedValueError):
+                    self._map_vazba(vazba)
+
+    def test_owner_from_earlier_row_of_batch_is_accepted(self):
+        """Odkaz na záznam vkládaný dřívějším řádkem dávky projde a zastoupí ho neuložená vazba komponent."""
+        pending = [
+            DokumentCast(ident_cely="C-TX-000000001-D002", dokument=self.dokument_cast.dokument),
+            DokumentCast(ident_cely="C-TX-000000002-D001"),
+            DokumentacniJednotka(ident_cely="C-202400001A-D01"),
+        ]
+        LookupImportField.clear_cache()
+        LookupImportField.set_records(pending)
+        self.addCleanup(LookupImportField.clear_cache)
+        self.addCleanup(LookupImportField.clear_records)
+
+        for record in pending:
+            with self.subTest(record.ident_cely):
+                vazba = self._map_vazba(record.ident_cely)
+                self.assertIsInstance(vazba, KomponentaVazby)
+                self.assertIsNone(vazba.pk)
+
+    def test_komponenta_from_earlier_row_is_not_accepted_as_owner(self):
+        """Komponenta z téže dávky nemůže být vlastníkem jiné komponenty."""
+        LookupImportField.clear_cache()
+        LookupImportField.set_records([Komponenta(ident_cely="C-TX-000000001-K002")])
+        self.addCleanup(LookupImportField.clear_cache)
+        self.addCleanup(LookupImportField.clear_records)
+
+        with self.assertRaises(ImportDataMissingReferencedValueError):
+            self._map_vazba("C-TX-000000001-K002")

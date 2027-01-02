@@ -1117,7 +1117,8 @@ class DateImportField(BaseImportField):
 
         :param value: Vstupní hodnota.
         :return: Hodnota ``date`` nebo ``None`` pro prázdnou hodnotu.
-        :raises ImportDataError: Vyvolá se, pokud hodnota neodpovídá podporovanému formátu.
+        :raises ImportDataError: Vyvolá se, pokud hodnota neodpovídá podporovanému formátu nebo převod
+            do časové zóny aplikace přesáhne rozsah ``datetime`` (např. ``9999-12-31T23:30Z``).
         """
         if is_empty_import_value(value):
             return None
@@ -1148,7 +1149,7 @@ class DateImportField(BaseImportField):
                     return datetime.datetime.strptime(match.group(1), "%Y.%m.%d").date()
                 if match := self.pattern_localized.fullmatch(value):
                     return datetime.datetime.strptime(match.group(1).replace(" ", ""), "%d.%m.%Y").date()
-            except ValueError:
+            except (ValueError, OverflowError):
                 raise ImportDataError(_("core_admin.ImportDataError.message.invalid_date_value") + ": " + str(value))
         if isinstance(value, datetime.date):
             return value
@@ -1529,12 +1530,16 @@ class VazbaLookupImportField(LookupImportField):
 
     def _process_value(self, value):
         """
-               Provádí operaci process value.
+        Dohledá odkazovaný záznam podle identifikátoru a připraví jeho vazbu (``read_field_name``).
 
-               :param value: Parametr ``value`` předává se do volání ``get_record_from_ident()``, ``get()``, vstupuje do návratové hodnoty.
-        :return: Výstup funkce odpovídající implementované logice.
+        Identifikátor části dokumentu i komponenty dokumentu vrátí ``get_record_from_ident`` jako dokument,
+        proto se část dokumentu dohledává zvlášť. Záznam, který v databázi není, se hledá mezi dřívějšími
+        řádky téže dávky (``_get_relation_from_batch``).
 
-            :raises ImportDataMissingReferencedValueError: Vyvolá se v konkrétních chybových větvích této funkce.
+        :param value: Identifikátor odkazovaného záznamu, nebo ``None`` pro prázdnou buňku.
+        :return: Původní identifikátor, nebo ``None`` pro prázdnou buňku.
+        :raises ImportDataMissingReferencedValueError: Pokud odkazovaný záznam neexistuje nebo identifikátor
+            patří záznamu jiného typu (např. komponentě místo části dokumentu).
         """
         if value is None:
             return None
@@ -1548,7 +1553,10 @@ class VazbaLookupImportField(LookupImportField):
                     self._instance_value = record
                     return value
                 elif DokumentCast in self.lookup_model_class_list:
-                    dokument_cast = DokumentCast.objects.get(ident_cely=value)
+                    dokument_cast = DokumentCast.objects.filter(ident_cely=value).first()
+                    if dokument_cast is None:
+                        self._instance_value = self._get_relation_from_batch(value)
+                        return value
                     self._instance_value = (
                         getattr(dokument_cast, self.read_field_name)
                         if self.read_field_name and hasattr(dokument_cast, self.read_field_name)
@@ -1556,20 +1564,50 @@ class VazbaLookupImportField(LookupImportField):
                     )
                     return value
                 elif DokumentacniJednotka in self.lookup_model_class_list:
-                    self._instance_value = DokumentacniJednotka.objects.get(ident_cely=value)
+                    dokumentacni_jednotka = DokumentacniJednotka.objects.filter(ident_cely=value).first()
+                    self._instance_value = dokumentacni_jednotka or self._get_relation_from_batch(value)
                     return value
         if record and hasattr(record, self.read_field_name):
             self._instance_value = getattr(record, self.read_field_name)
             return value
-        filtered_records = [
-            record
-            for record in self.records
-            if getattr(record, self.lookup_field_name, None) == value and hasattr(record, self.read_field_name)
-        ]
-        if len(filtered_records) == 1:
-            self._instance_value = filtered_records[0].historie
-            return value
-        raise ImportDataMissingReferencedValueError(value, missing_field_name=self.lookup_field_name)
+        self._instance_value = self._get_relation_from_batch(value)
+        return value
+
+    def _get_relation_from_batch(self, value):
+        """
+        Vrátí vazbu záznamu, který v databázi není, ale vkládá ho dřívější řádek téže importní dávky.
+
+        Vazba takového záznamu vznikne až při jeho uložení v datové fázi. U pole s určenými modely
+        (``lookup_model_class_list``) ji proto zastoupí neuložená instance, jejíž chybějící primární klíč
+        validace modelu přeskočí; nikdy se neukládá, datová fáze řádek mapuje znovu podle identifikátoru.
+
+        :param value: Identifikátor odkazovaného záznamu.
+        :return: Vazba nalezeného záznamu, nebo její neuložený zástupce.
+        :raises ImportDataMissingReferencedValueError: Pokud záznam povoleného typu v dávce není nebo jeho vazba
+            ještě neexistuje a pole nemá určené modely.
+        """
+        allowed_models = tuple(model for model in self.lookup_model_class_list if model is not None)
+        lookup_cache = self.get_lookup_cache()
+        cache_key = self._get_cache_key(type(self), self.read_field_name, value)
+        record = lookup_cache.get(cache_key)
+        if record is None:
+            matching_records = [
+                record
+                for record in self.get_records()
+                if getattr(record, self.lookup_field_name, None) == value
+                and hasattr(record, self.read_field_name)
+                and (not allowed_models or isinstance(record, allowed_models))
+            ]
+            if len(matching_records) == 1:
+                record = lookup_cache[cache_key] = matching_records[0]
+        relation = getattr(record, self.read_field_name) if record is not None else None
+        if relation is None and record is not None and allowed_models:
+            relation = record._meta.get_field(self.read_field_name).related_model()
+        if relation is None:
+            raise ImportDataMissingReferencedValueError(
+                value, ", ".join(model.__name__ for model in allowed_models) or None, self.lookup_field_name
+            )
+        return relation
 
 
 class GeomImportField(BaseImportField):

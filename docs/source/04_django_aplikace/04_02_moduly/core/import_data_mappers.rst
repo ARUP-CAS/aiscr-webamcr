@@ -666,7 +666,8 @@ Třídy
 
       :param value: Vstupní hodnota.
       :return: Hodnota ``date`` nebo ``None`` pro prázdnou hodnotu.
-      :raises ImportDataError: Vyvolá se, pokud hodnota neodpovídá podporovanému formátu.
+      :raises ImportDataError: Vyvolá se, pokud hodnota neodpovídá podporovanému formátu nebo převod
+          do časové zóny aplikace přesáhne rozsah ``datetime`` (např. ``9999-12-31T23:30Z``).
 
 
 .. py:class:: DateTimeImportField
@@ -859,12 +860,29 @@ Třídy
 
    .. py:method:: _process_value()
 
-             Provádí operaci process value.
+      Dohledá odkazovaný záznam podle identifikátoru a připraví jeho vazbu (``read_field_name``).
 
-      :param value: Parametr ``value`` předává se do volání ``get_record_from_ident()``, ``get()``, vstupuje do návratové hodnoty.
-      :return: Výstup funkce odpovídající implementované logice.
+      Identifikátor části dokumentu i komponenty dokumentu vrátí ``get_record_from_ident`` jako dokument,
+      proto se část dokumentu dohledává zvlášť. Záznam, který v databázi není, se hledá mezi dřívějšími
+      řádky téže dávky (``_get_relation_from_batch``).
 
-      :raises ImportDataMissingReferencedValueError: Vyvolá se v konkrétních chybových větvích této funkce.
+      :param value: Identifikátor odkazovaného záznamu, nebo ``None`` pro prázdnou buňku.
+      :return: Původní identifikátor, nebo ``None`` pro prázdnou buňku.
+      :raises ImportDataMissingReferencedValueError: Pokud odkazovaný záznam neexistuje nebo identifikátor
+          patří záznamu jiného typu (např. komponentě místo části dokumentu).
+
+   .. py:method:: _get_relation_from_batch()
+
+      Vrátí vazbu záznamu, který v databázi není, ale vkládá ho dřívější řádek téže importní dávky.
+
+      Vazba takového záznamu vznikne až při jeho uložení v datové fázi. U pole s určenými modely
+      (``lookup_model_class_list``) ji proto zastoupí neuložená instance, jejíž chybějící primární klíč
+      validace modelu přeskočí; nikdy se neukládá, datová fáze řádek mapuje znovu podle identifikátoru.
+
+      :param value: Identifikátor odkazovaného záznamu.
+      :return: Vazba nalezeného záznamu, nebo její neuložený zástupce.
+      :raises ImportDataMissingReferencedValueError: Pokud záznam povoleného typu v dávce není nebo jeho vazba
+          ještě neexistuje a pole nemá určené modely.
 
 
 .. py:class:: GeomImportField

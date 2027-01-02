@@ -140,6 +140,13 @@ class DateImportFieldTest(SimpleTestCase):
 
         self.assertEqual(field.serialized_value, "2026-06-01")
 
+    def test_offset_shifting_date_out_of_datetime_range_raises_import_error(self):
+        """Posun za hranici rozsahu ``datetime`` je neplatné datum, ne ``OverflowError`` (issue #4656)."""
+        for value in ("9999-12-31T23:30Z", "0001-01-01T00:30+14:00"):
+            with self.subTest(value=value):
+                with self.assertRaises(ImportDataError):
+                    DateImportField().value = value
+
     def test_utc_instant_exactly_at_local_midnight_boundary(self):
         """``2026-05-31T22:00:00Z`` odpovídá přesně půlnoci v Europe/Prague (CEST, +02:00)."""
         field = DateImportField()
