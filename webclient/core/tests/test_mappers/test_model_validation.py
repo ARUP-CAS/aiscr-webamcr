@@ -437,6 +437,12 @@ class ValidateRecordDeletionTest(RunDataImportMapperTestBase):
         self._assert_import_deletes_predicted("az_akce", self.az, [odkaz])
         self.assertTrue(type(self.externi_zdroj).objects.filter(pk=self.externi_zdroj.pk).exists())
 
+    def test_import_of_deleted_archeologicky_zaznam_deletes_dokument_cast(self):
+        """Smazání akce smaže navázanou část dokumentu stejně jako aplikace, dokument zůstane."""
+        create_akce(self.az, specifikace_data=create_specifikace_data("rem"))
+        self._assert_import_deletes_predicted("az_akce", self.az, [self.dokument_cast])
+        self.assertTrue(Dokument.objects.filter(pk=self.dokument.pk).exists())
+
     def test_import_of_deleted_dokument_matches_validation(self):
         """Smazání dokumentu smaže komponenty jeho částí, soubory i jejich historii."""
         komponenta = Komponenta(

@@ -2690,14 +2690,16 @@ class ImportModelMapper(ABC):
     @staticmethod
     def _get_records_deleted_by_signals(deleted_instances: dict, deleted_keys: set) -> list:
         """
-        Vrátí záznamy, které při mazání smažou signály modelů, a ``Collector`` je proto nenajde.
+        Vrátí záznamy, které při mazání smažou signály modelů nebo import, a ``Collector`` je proto nenajde.
 
         Odpovídá signálům ``pre_delete``/``post_delete`` v aplikacích ``arch_z``, ``core``, ``dj``, ``dokument``,
-        ``ez``, ``pas``, ``pian`` a ``uzivatel``; při jejich změně je nutné upravit i tuto metodu.
+        ``ez``, ``pas``, ``pian`` a ``uzivatel`` a metodě ``before_record_delete`` mapperů (části dokumentů
+        archeologického záznamu); při jejich změně je nutné upravit i tuto metodu.
 
         :param deleted_instances: Mazané instance podle modelu (``Collector.data``).
         :param deleted_keys: Dvojice ``(model, pk)`` smazané tímto a dřívějšími řádky; rozhodují o osiření PIANu.
-        :return: Instance mazané signály (komponenty, soubory, osiřelé PIANy a vazby historie).
+        :return: Instance mazané signály nebo importem (části dokumentů, komponenty, soubory, osiřelé PIANy
+            a vazby historie).
         """
         related = []
         for model_class, instances in deleted_instances.items():
@@ -2711,6 +2713,8 @@ class ImportModelMapper(ABC):
                     dj_pks = DokumentacniJednotka.objects.filter(pian=pian).values_list("pk", flat=True)
                     if all((DokumentacniJednotka, pk) in deleted_keys for pk in dj_pks):
                         related.append(pian)
+            elif model_class is ArcheologickyZaznam:
+                related += DokumentCast.objects.filter(archeologicky_zaznam__in=instances)
             elif model_class is Dokument:
                 for dokument in instances:
                     related += Komponenta.objects.filter(ident_cely__startswith=dokument.ident_cely)
@@ -3639,13 +3643,32 @@ class SamostatnyNalezMapper(ImportModelMapper, GeometryTransformMixin):
         return record
 
 
+def _delete_dokument_cast(cast: DokumentCast, fedora_transaction) -> None:
+    """
+    Smaže část dokumentu s transakcí importu.
+
+    Neidentifikovaná akce části se maže s potlačeným signálem, který by jinak po commitu zapsal metadata dokumentu
+    mimo fáze importu.
+
+    :param cast: Mazaná část dokumentu.
+    :param fedora_transaction: Transakce Fedory pro mazání, do níž se zaznamenají navázané záznamy.
+    """
+    if hasattr(cast, "neident_akce"):
+        cast.neident_akce.suppress_signal = True
+        cast.neident_akce.delete()
+    cast.active_transaction = fedora_transaction
+    cast.delete()
+
+
 class ArcheologickyZaznamDeletionMixin:
     """Mixin pro mappery akcí a lokalit, který před smazáním archeologického záznamu smaže navázané záznamy."""
 
     @staticmethod
     def before_record_delete(record, fedora_transaction):
         """
-        Smaže dokumentační jednotky a externí odkazy záznamu s transakcí importu, stejně jako mazání v aplikaci.
+        Smaže záznamy navázané na archeologický záznam s transakcí importu, stejně jako mazání v aplikaci.
+
+        Maže dokumentační jednotky, externí odkazy a části dokumentů; samotné dokumenty zůstávají.
 
         Kaskádně mazané záznamy nemají transakci Fedory, kterou jejich signály potřebují. Signál dokumentační
         jednotky by navíc hledal vazbu komponent, kterou už smazal signál archeologického záznamu. Metadata
@@ -3661,6 +3684,9 @@ class ArcheologickyZaznamDeletionMixin:
             related.suppress_signal_arch_z = True
             related.active_transaction = fedora_transaction
             related.delete()
+        for cast in record.casti_dokumentu.all():
+            cast.suppress_signal_arch_z = True
+            _delete_dokument_cast(cast, fedora_transaction)
 
 
 @ImportModelMapper.register("az_akce")
@@ -4680,13 +4706,8 @@ class DokumentMapper(MultipleClassImportModelMapper, GeometryTransformMixin):
         if not isinstance(record, Dokument):
             return
         for cast in record.casti.all():
-            cast: DokumentCast
-            if hasattr(cast, "neident_akce"):
-                cast.neident_akce.suppress_signal = True
-                cast.neident_akce.delete()
             cast.suppress_dokument_signal = True
-            cast.active_transaction = fedora_transaction
-            cast.delete()
+            _delete_dokument_cast(cast, fedora_transaction)
 
 
 def _refresh_snapshots(parent, field_names: tuple) -> None:

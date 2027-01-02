@@ -1370,14 +1370,16 @@ Třídy
 
    .. py:method:: _get_records_deleted_by_signals()
 
-      Vrátí záznamy, které při mazání smažou signály modelů, a ``Collector`` je proto nenajde.
+      Vrátí záznamy, které při mazání smažou signály modelů nebo import, a ``Collector`` je proto nenajde.
 
       Odpovídá signálům ``pre_delete``/``post_delete`` v aplikacích ``arch_z``, ``core``, ``dj``, ``dokument``,
-      ``ez``, ``pas``, ``pian`` a ``uzivatel``; při jejich změně je nutné upravit i tuto metodu.
+      ``ez``, ``pas``, ``pian`` a ``uzivatel`` a metodě ``before_record_delete`` mapperů (části dokumentů
+      archeologického záznamu); při jejich změně je nutné upravit i tuto metodu.
 
       :param deleted_instances: Mazané instance podle modelu (``Collector.data``).
       :param deleted_keys: Dvojice ``(model, pk)`` smazané tímto a dřívějšími řádky; rozhodují o osiření PIANu.
-      :return: Instance mazané signály (komponenty, soubory, osiřelé PIANy a vazby historie).
+      :return: Instance mazané signály nebo importem (části dokumentů, komponenty, soubory, osiřelé PIANy
+          a vazby historie).
 
 
 .. py:class:: GeometryTransformMixin
@@ -1770,7 +1772,9 @@ Třídy
 
    .. py:method:: before_record_delete()
 
-      Smaže dokumentační jednotky a externí odkazy záznamu s transakcí importu, stejně jako mazání v aplikaci.
+      Smaže záznamy navázané na archeologický záznam s transakcí importu, stejně jako mazání v aplikaci.
+
+      Maže dokumentační jednotky, externí odkazy a části dokumentů; samotné dokumenty zůstávají.
 
       Kaskádně mazané záznamy nemají transakci Fedory, kterou jejich signály potřebují. Signál dokumentační
       jednotky by navíc hledal vazbu komponent, kterou už smazal signál archeologického záznamu. Metadata
@@ -3357,6 +3361,16 @@ Funkce
    :param prefix: Prefix klíče mapperu, např. ``hdtm``.
    :return: Číselná část klíče.
    :raises ImportDataIncorrectPrimaryKeyFormatError: Pokud text neodpovídá tvaru ``<prefix>-<číslo>``.
+
+.. py:function:: _delete_dokument_cast(cast, fedora_transaction)
+
+   Smaže část dokumentu s transakcí importu.
+
+   Neidentifikovaná akce části se maže s potlačeným signálem, který by jinak po commitu zapsal metadata dokumentu
+   mimo fáze importu.
+
+   :param cast: Mazaná část dokumentu.
+   :param fedora_transaction: Transakce Fedory pro mazání, do níž se zaznamenají navázané záznamy.
 
 .. py:function:: _refresh_snapshots(parent, field_names)
 
