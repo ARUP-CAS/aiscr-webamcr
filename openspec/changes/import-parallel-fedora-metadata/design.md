@@ -109,7 +109,7 @@ The connector is unchanged: `_create_container` creates the link with the contai
   - a new container is created together with its link;
   - an existing container without its link gets the link;
   - an existing container with its link sends neither request.
-- **Import:** the existing `TestCase` import harness with `FEDORA_IMPORT_WORKERS=2`, where the runner's `ThreadPoolExecutor` is replaced by a synchronous executor. Worker threads would not see the uncommitted `TestCase` data, so the parallel branch (batched submission, collection, stopping) runs in the main thread; real concurrency is covered by the runner tests. With a mocked connector it checks:
+- **Import:** the existing `TestCase` import harness with `FEDORA_IMPORT_WORKERS=2`, where the runner's `ThreadPoolExecutor` is replaced by a synchronous executor. Worker threads would not see the uncommitted `TestCase` data, so the parallel branch (batched submission, collection, stopping) runs in the main thread; real concurrency is covered by the runner tests. With `save_metadata` and `FedoraTransaction` mocked, it checks:
   - all targets are reported;
   - a failing target stops submission, with running targets finished and the rest unattempted;
   - a stop request leaves the remaining targets unattempted.
