@@ -1,0 +1,61 @@
+schema_version = 1
+
+[[scenario]]
+key = "pas-upload-foto-size-limit"
+kind = "feature"
+title = "PAS API photo upload size limit"
+features = ["PAS API photo upload size limit"]
+entities = ["samostatny_nalez"]
+surfaces = ["POST /api/pas/nalez/{ident_cely}/upload-foto", "nginx proxy", "PAS API documentation", "opt-in HTTP integration test"]
+issues = ["ARUP-CAS/aiscr-webamcr#4225", "ARUP-CAS/aiscr-webamcr#3196", "ARUP-CAS/aiscr-webamcr#4428"]
+last_verified = "2026-12-06"
+
+[[scenario]]
+key = "view-access-control"
+kind = "feature"
+title = "View access control outside the permission table"
+features = ["export temporary-value endpoints authorization", "Rosetta translation catalogue import authorization"]
+entities = []
+surfaces = ["GET /read-temp-value", "GET /delete-temp-value", "GET /abort-download-temp-value", "GET|POST /rosetta/files/import/<po_filter>/<lang_id>/<idx>/", "PermissionMiddleware", "uzivatelska_prava.csv"]
+issues = ["ARUP-CAS/aiscr-webamcr#4557", "ARUP-CAS/aiscr-webamcr#4542"]
+last_verified = "2026-12-20"
+
+[[scenario]]
+key = "http-500-input-hardening"
+kind = "feature"
+title = "HTTP 500 hardening of unvalidated request input"
+features = ["search list sort parameter validation", "list export parameter validation", "missing-record handling in document table and project announcement"]
+entities = ["projekt", "archeologicky_zaznam", "samostatny_nalez", "dokument", "externi_zdroj"]
+surfaces = ["search lists /<app>/vyber", "GET <list>?_export=<format>", "GET /dokument/dokumenty-tabulka/<typ_vazby>/<ident_cely>", "POST /oznameni/dokumentace/<ident_cely>"]
+issues = ["ARUP-CAS/aiscr-webamcr#4529"]
+last_verified = "2026-12-20"
+
+[[scenario]]
+key = "external-write-transaction-consistency"
+kind = "feature"
+title = "Consistency of DB transactions with Fedora and DataCite writes"
+features = ["Fedora transaction commit ordering", "Fedora commit failure handling", "Fedora request timeouts", "cron task locking against Fedora conflicts", "DataCite DOI/IGSN compensation on rollback", "Fedora integration test production guard"]
+entities = ["dokument", "samostatny_nalez", "archeologicky_zaznam", "projekt", "externi_zdroj", "uzivatel"]
+surfaces = ["GET /soubor/stahnout-nahled/<typ>/<ident_cely>/<id>", "archive/return/delete/detach views", "POST /oznameni/dokumentace/<ident_cely>", "PAS API record lock", "cron delete_personal_data_canceled_projects", "Kibana amcr-*", "Fedora integration tests"]
+issues = ["ARUP-CAS/aiscr-webamcr#4453", "ARUP-CAS/aiscr-webamcr#4473", "ARUP-CAS/aiscr-webamcr#4454", "ARUP-CAS/aiscr-webamcr#4500", "ARUP-CAS/aiscr-webamcr#4219", "ARUP-CAS/aiscr-webamcr#4427", "ARUP-CAS/aiscr-webamcr#4529"]
+last_verified = "2026-12-20"
+
+[[scenario]]
+key = "organization-hierarchy-ownership"
+kind = "feature"
+title = "Ownership inheritance between organisations"
+features = ["ownership inheritance through organizace.soucast", "organisation hierarchy cycle protection", "organisation snapshot in history"]
+entities = ["organizace", "projekt", "archeologicky_zaznam", "samostatny_nalez", "dokument", "pian", "uzivatel_spoluprace"]
+surfaces = ["search lists /<app>/vyber", "record details and actions", "/projekt/radek-tabulky-odkaz", "/pas/zapsat", "POST /mapa-list-data/<layer>", "POST /mapa-pian-pas", "POST /pian/mapa-connections/<pian>", "/admin/uzivatel/organizace/<pk>/change/", "organisation CSV import"]
+issues = ["ARUP-CAS/aiscr-webamcr#4340"]
+last_verified = "2026-12-22"
+
+[[scenario]]
+key = "pas-find-project-move"
+kind = "feature"
+title = "Moving a find to another project"
+features = ["moving a find between projects", "find identifier change and reuse", "IGSN reset after a move", "dcterms:replaces in Fedora"]
+entities = ["samostatny_nalez", "projekt", "uzivatel_spoluprace"]
+surfaces = ["GET|POST /pas/presunout/<ident>", "/pas/detail/<ident>", "/historie/pas/<ident>", "GET /id/<ident>", "OAI-PMH GetRecord", "Fedora record containers", "DataCite IGSN records"]
+issues = ["ARUP-CAS/aiscr-webamcr#3954"]
+last_verified = "2026-12-22"
