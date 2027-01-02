@@ -4,6 +4,7 @@ Kontrola a úprava shody pinů (tag/digest) u stejného container image v Docker
 
 - V jednom souboru: stejný image repozitář nesmí mít různé tagy/digesty (FROM nebo image:).
 - docker-compose.yml je zdroj pravdy pro literály; spotřebitelské compose soubory se při --fix srovnají na prod.
+- Služba s ``build:`` ve spotřebitelském compose nesmí mít v ``image:`` jméno základního image z ``FROM``.
 
 Výstup pro CI: řádky na stderr s prefixem ``[image-ref-parity]``.
 """
@@ -40,6 +41,7 @@ COMPOSE_CONSUMERS = [
     "docker-compose-dev-local-db.yml",
     "docker-compose-test.yml",
     "git_docker-compose.yml",
+    "git_docker-compose-proxy.yml",
 ]
 
 # Repozitáře image, které jsou záměrně jen v konkrétních spotřebitelských compose
@@ -47,7 +49,6 @@ COMPOSE_CONSUMERS = [
 COMPOSE_CROSS_FILE_WHITELIST: Dict[str, Set[str]] = {
     "docker-compose-dev-local-db-all-containers.yml": {
         "dpage/pgadmin4",
-        "fcrepo/fcrepo",
         "postgres",
     },
     "docker-compose-test.yml": {
@@ -58,10 +59,6 @@ COMPOSE_CROSS_FILE_WHITELIST: Dict[str, Set[str]] = {
     "git_docker-compose.yml": {
         "postgis/postgis",
     },
-}
-
-COMPOSE_DOCKERFILE_SOURCES: Dict[str, str] = {
-    "redis": "redis/Dockerfile",
 }
 
 FROM_LINE = re.compile(r"^FROM\s+(?P<rest>.+?)\s*(?:#.*)?$", re.IGNORECASE)
@@ -232,6 +229,8 @@ def scan_dockerfile(text: str) -> DockerfileScan:
     """
     Projde text Dockerfile a sejme externí base image (mimo ``scratch`` a odkazy na již definované stage).
 
+    Jména stage se stejně jako v Dockeru porovnávají bez ohledu na velikost písmen.
+
     :param text: Celý obsah Dockerfile.
     :return: Struktura s množinami pinů, mapou původních řetězců a ``line_info`` pro ``FROM_IMG_RE``.
     """
@@ -244,11 +243,11 @@ def scan_dockerfile(text: str) -> DockerfileScan:
         image_ref, as_name = parsed
         if image_ref.lower() == "scratch":
             if as_name:
-                stages.add(as_name)
+                stages.add(as_name.lower())
             continue
-        if image_ref in stages:
+        if image_ref.lower() in stages:
             if as_name:
-                stages.add(as_name)
+                stages.add(as_name.lower())
             continue
         repo_key, pin_key = repository_and_pin(image_ref)
         scan.pins_by_repo[repo_key].add(pin_key)
@@ -267,7 +266,7 @@ def scan_dockerfile(text: str) -> DockerfileScan:
                 }
             )
         if as_name:
-            stages.add(as_name)
+            stages.add(as_name.lower())
     return scan
 
 
@@ -437,38 +436,26 @@ def extract_prod_literal_map(data: Any) -> Dict[str, str]:
     return out
 
 
-def extract_dockerfile_repo_map(root: Path) -> Dict[str, str]:
+def extract_dockerfile_base_repos(root: Path) -> Set[str]:
     """
-    Vytvoří mapu ``repo_key`` -> display reference ze zdrojových lokálních Dockerfile.
-
-    Používá se pro případy, kdy konkrétní compose repo nemá být porovnáváno proti
-    produkčnímu compose literálu, ale proti základnímu ``FROM`` v lokálním Dockerfile.
+    Shromáždí repozitáře základních image ze všech lokálních Dockerfile.
 
     :param root: Kořen repozitáře.
-    :return: Mapa ``repo_key`` -> referenční image string.
+    :return: Množina ``repo_key`` z ``FROM`` v souborech ``DOCKERFILE_PATHS``.
     """
-    out: Dict[str, str] = {}
-    for repo_key, rel_path in COMPOSE_DOCKERFILE_SOURCES.items():
+    repos: Set[str] = set()
+    for rel_path in DOCKERFILE_PATHS:
         path = root / rel_path
-        if not path.is_file():
-            continue
-        scan = scan_dockerfile(path.read_text(encoding="utf-8"))
-        pins = scan.pins_by_repo.get(repo_key, set())
-        if not pins:
-            continue
-        win = choose_canonical_pin(set(pins))
-        out[repo_key] = pick_display_ref_for_pin(
-            {k: list(v) for k, v in scan.refs_by_repo_pin[repo_key].items()},
-            win,
-        )
-    return out
+        if path.is_file():
+            repos.update(scan_dockerfile(path.read_text(encoding="utf-8")).pins_by_repo)
+    return repos
 
 
 def apply_compose_cross_fix(
     consumer_data: Any,
     consumer_path: Path,
     prod_map: Dict[str, str],
-    dockerfile_source_map: Dict[str, str],
+    dockerfile_base_repos: Set[str],
     fix: bool,
     verbose: bool,
 ) -> Tuple[List[str], bool]:
@@ -477,16 +464,20 @@ def apply_compose_cross_fix(
 
     Repozitáře bez produkčního literálu jsou povolené jen tehdy, když jsou
     explicitně uvedené v ``COMPOSE_CROSS_FILE_WHITELIST`` pro daný consumer
-    compose, nebo když mají explicitní zdroj pravdy v ``COMPOSE_DOCKERFILE_SOURCES``.
-    Ostatní případy jsou chyba i bez ``--verbose``.
+    compose. Ostatní případy jsou chyba i bez ``--verbose``.
+
+    Chybou je i služba s ``build:``, jejíž ``image:`` nese jméno základního image
+    z lokálního Dockerfile. Compose pak pod tímto jménem stáhne oficiální image
+    místo sestavení, nebo další build použije předchozí výsledek jako základ.
+    Režim ``--fix`` tuto chybu neopravuje.
 
     :param consumer_data: Parsovaný compose spotřebitele (mění se in-place při ``fix=True``).
     :param consumer_path: Cesta k souboru spotřebitele (logy a chyby).
     :param prod_map: Výstup :func:`extract_prod_literal_map` z ``docker-compose.yml``.
-    :param dockerfile_source_map: Mapa ``repo_key`` -> referenční image z lokálního Dockerfile.
+    :param dockerfile_base_repos: Výstup :func:`extract_dockerfile_base_repos`.
     :param fix: Pokud True, přepíše ``image`` na hodnotu z prod při nesouladu pinu.
     :param verbose: Zapíná podrobné SKIP logy u neliterálních image (přes ``log_msg``).
-    :return: ``(seznam_chyb při fix=False, byl_proveden_zápis)``.
+    :return: ``(seznam_chyb, byl_proveden_zápis)``.
     """
     errors: List[str] = []
     modified = False
@@ -503,6 +494,14 @@ def apply_compose_cross_fix(
                 )
             continue
         repo_key, pin_key = repository_and_pin(img)
+        if "build" in spec and repo_key in dockerfile_base_repos:
+            msg = (
+                f"{consumer_path}: služba {svc_name!r} má build: a zároveň image: {img!r}, což je jméno základního "
+                "image z Dockerfile; image: odeberte, aby se sestavený image nepletl s oficiálním"
+            )
+            errors.append(msg)
+            log_msg(f"ERROR: {msg}")
+            continue
         if repo_key in prod_map:
             prod_ref = prod_map[repo_key]
             _, prod_pin = repository_and_pin(prod_ref)
@@ -514,21 +513,6 @@ def apply_compose_cross_fix(
                 else:
                     log_msg(f"FIX: {consumer_path} {svc_name!r}: {img!r} → {prod_ref!r} (prod)")
                     spec["image"] = prod_ref
-                    modified = True
-        elif repo_key in dockerfile_source_map:
-            source_ref = dockerfile_source_map[repo_key]
-            _, source_pin = repository_and_pin(source_ref)
-            if pin_key != source_pin:
-                msg = (
-                    f"{consumer_path}: služba {svc_name!r}: {img!r} != Dockerfile source {source_ref!r} "
-                    f"(repo {repo_key!r})"
-                )
-                if not fix:
-                    errors.append(msg)
-                    log_msg(f"ERROR: {msg}")
-                else:
-                    log_msg(f"FIX: {consumer_path} {svc_name!r}: {img!r} → {source_ref!r} (Dockerfile)")
-                    spec["image"] = source_ref
                     modified = True
         else:
             key = (repo_key, str(consumer_path))
@@ -618,7 +602,7 @@ def process_compose_files(root: Path, fix: bool, verbose: bool) -> Tuple[List[st
 
     prod_path = root / COMPOSE_PRODUCTION[0]
     prod_map: Dict[str, str] = {}
-    dockerfile_source_map = extract_dockerfile_repo_map(root)
+    dockerfile_base_repos = extract_dockerfile_base_repos(root)
     if prod_path in loaded:
         prod_map = extract_prod_literal_map(loaded[prod_path])
 
@@ -626,7 +610,7 @@ def process_compose_files(root: Path, fix: bool, verbose: bool) -> Tuple[List[st
         path = root / rel
         if path not in loaded:
             continue
-        errs, cross_mod = apply_compose_cross_fix(loaded[path], path, prod_map, dockerfile_source_map, fix, verbose)
+        errs, cross_mod = apply_compose_cross_fix(loaded[path], path, prod_map, dockerfile_base_repos, fix, verbose)
         errors.extend(errs)
         if cross_mod:
             compose_dirty.add(path)
