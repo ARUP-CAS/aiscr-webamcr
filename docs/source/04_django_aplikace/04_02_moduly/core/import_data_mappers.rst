@@ -1136,9 +1136,15 @@ Třídy
       :param include_primary_key: Parametr ``include_primary_key`` předává se do volání ``_check_column_structure()``, ``get_mapping()``.
       :return: Vrací výsledek operace.
 
+   .. py:method:: _derived_columns()
+
+      Vrátí sloupce, které mapper dopočítá sám, a proto v řádku nemusí být vyplněné.
+
+      :return: Množina názvů sloupců; výchozí implementace vrací prázdnou.
+
    .. py:method:: check_required_fields()
 
-      Ověří required fields.
+      Ověří required fields; sloupce z ``_derived_columns`` nevyžaduje.
 
       :param performed_action: Parametr ``performed_action`` slouží jako vstup pro logiku funkce ``check_required_fields``.
 
@@ -1854,13 +1860,11 @@ Třídy
       :param include_primary_key: Parametr ``include_primary_key`` předává se do volání ``map()``.
       :return: Výstup funkce odpovídající implementované logice.
 
-   .. py:method:: check_required_fields()
+   .. py:method:: _derived_columns()
 
-      Ověří povinná pole řádku. Geometrii v druhém systému, než určuje ``geom_system``, nevyžaduje,
-      protože ji dopočte ``transform_geometries``.
+      Vrátí sloupec geometrie v druhém systému, než určuje ``geom_system``; dopočte ho ``transform_geometries``.
 
-      :param performed_action: Prováděná akce importu.
-      :raises ImportDataError: Vyvolá se, pokud povinné pole (kromě odvozené geometrie) chybí.
+      :return: Množina s názvem odvozeného sloupce, prázdná pro chybějící nebo neznámý ``geom_system``.
 
    .. py:method:: get_record_history()
 

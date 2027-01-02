@@ -2172,16 +2172,25 @@ class ImportModelMapper(ABC):
                     )
         return mapping_dict
 
+    def _derived_columns(self) -> set:
+        """
+        Vrátí sloupce, které mapper dopočítá sám, a proto v řádku nemusí být vyplněné.
+
+        :return: Množina názvů sloupců; výchozí implementace vrací prázdnou.
+        """
+        return set()
+
     def check_required_fields(self, performed_action):
         """
-        Ověří required fields.
+        Ověří required fields; sloupce z ``_derived_columns`` nevyžaduje.
 
         :param performed_action: Parametr ``performed_action`` slouží jako vstup pro logiku funkce ``check_required_fields``.
 
             :raises ImportDataError: Vyvolá se, pokud je povinné pole prázdné (``is_empty_import_value``).
         """
+        derived_columns = self._derived_columns()
         for key, value in self.value_dict.items():
-            if self.is_field_required(key) and is_empty_import_value(value):
+            if key not in derived_columns and self.is_field_required(key) and is_empty_import_value(value):
                 raise ImportDataError(_("core_admin.ImportDataError.message.missing_required_field") + ": " + str(key))
 
     def map_column_name_to_field_name(self, column_name):
@@ -3887,19 +3896,14 @@ class PianMapper(ImportModelMapper, GeometryTransformMixin):
         mapping_dict = super().map(performed_action, instance_values, serialize, include_primary_key)
         return self.transform_geometries(mapping_dict, performed_action)
 
-    def check_required_fields(self, performed_action):
+    def _derived_columns(self) -> set:
         """
-        Ověří povinná pole řádku. Geometrii v druhém systému, než určuje ``geom_system``, nevyžaduje,
-        protože ji dopočte ``transform_geometries``.
+        Vrátí sloupec geometrie v druhém systému, než určuje ``geom_system``; dopočte ho ``transform_geometries``.
 
-        :param performed_action: Prováděná akce importu.
-        :raises ImportDataError: Vyvolá se, pokud povinné pole (kromě odvozené geometrie) chybí.
+        :return: Množina s názvem odvozeného sloupce, prázdná pro chybějící nebo neznámý ``geom_system``.
         """
         geom_system = str(self.value_dict.get("geom_system") or "").strip()
-        derived_geometry_column = {"4326": "geom_sjtsk", "5514": "geom"}.get(geom_system)
-        for key, value in self.value_dict.items():
-            if key != derived_geometry_column and self.is_field_required(key) and is_empty_import_value(value):
-                raise ImportDataError(_("core_admin.ImportDataError.message.missing_required_field") + ": " + str(key))
+        return {"4326": {"geom_sjtsk"}, "5514": {"geom"}}.get(geom_system, set())
 
     @staticmethod
     def get_record_history(record: Pian):
