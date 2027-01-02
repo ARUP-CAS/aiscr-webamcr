@@ -127,6 +127,14 @@ Třídy
    a ``vedo-013253`` jsou tentýž záznam.
 
 
+.. py:class:: ImportDataCascadeDeletedInBatchError
+
+   Výjimka vyvolaná, pokud mazaný záznam zmizí už s jiným záznamem, který maže dřívější řádek téže importní dávky.
+
+   Týká se databázové kaskády (předmět smazané komponenty) i mazání v signálech modelů (komponenta smazané
+   dokumentační jednotky). Opakovaný DELETE téhož záznamu hlásí ``ImportDataDuplicateInBatchError``.
+
+
 .. py:class:: SouborImportIntegrityError
 
    Výjimka vyvolaná při importu souboru, pokud porušuje předpoklad o existenci:
@@ -1253,14 +1261,18 @@ Třídy
       včetně délky (bez ``blank`` a ``choices``), check a unique constrainty proti DB (``validate_constraints``, ``validate_unique``)
       a unikátnost v rámci dávky. Constrainty se u UPDATE ověřují proti výslednému stavu záznamu.
       U DELETE odmítne záznam, na který odkazuje ``RESTRICT``/``PROTECT`` vazba, pokud odkazující záznam
-      nesmaže dřívější řádek dávky. Metoda jen čte, databázi nemění.
+      nesmaže dřívější řádek dávky, a záznam, který dřívější řádek smaže spolu s jeho rodičem.
+      Metoda jen čte, databázi nemění.
 
       :param records: Instance modelů vrácené ``create_records`` pro tento řádek.
       :param performed_action: Typ prováděné operace importu.
       :param batch_state: Stav sdílený řádky dávky: ``unique_keys`` (klíče unikátních hodnot s primárním klíčem
-          záznamu, který je nastavil), ``deleted`` (množina dvojic ``(model, pk)`` mazaných dřívějšími řádky)
-          a ``written_keys`` (poslední unikátní hodnoty existujících záznamů změněných dřívějšími řádky; chybí-li,
-          založí se).
+          záznamu, který je nastavil), ``deleted`` (množina dvojic ``(model, pk)`` mazaných dřívějšími řádky),
+          ``cascaded`` (ty z nich, které zmizí jen jako následek smazání jiného záznamu) a ``written_keys``
+          (poslední unikátní hodnoty existujících záznamů změněných dřívějšími řádky). Chybějící ``cascaded``
+          a ``written_keys`` se založí.
+      :raises ImportDataCascadeDeletedInBatchError: Vyvolá se u DELETE, pokud záznam smaže už dřívější řádek dávky
+          spolu s jeho rodičem; datová fáze by ho už nenašla.
       :raises ImportDataError: Vyvolá se, pokud záznam porušuje pravidlo modelu, opakuje unikátní hodnotu
           v dávce nebo ho nelze smazat kvůli odkazujícím záznamům.
 
@@ -1342,8 +1354,28 @@ Třídy
 
       :param record: Instance modelu, která se má smazat.
       :param batch_deleted: Dvojice ``(model, pk)`` mazané dřívějšími řádky; doplní se o záznamy tohoto řádku.
+      :param batch_cascaded: Dvojice ``(model, pk)`` smazané jen jako následek smazání jiného záznamu; doplní se
+          o záznamy, které databáze nebo signály smažou spolu s ``record``.
       :raises ImportDataError: Vyvolá se, pokud na záznam odkazuje ``RESTRICT``/``PROTECT`` vazba
           ze záznamu, který dávka dříve nesmaže.
+
+   .. py:method:: _get_collected_keys()
+
+      Vrátí záznamy, které smaže databázová kaskáda nasbíraná v ``collector``.
+
+      :param collector: Django ``Collector`` po volání ``collect``.
+      :return: Množina dvojic ``(model, pk)``.
+
+   .. py:method:: _get_records_deleted_by_signals()
+
+      Vrátí záznamy, které při mazání smažou signály modelů, a ``Collector`` je proto nenajde.
+
+      Odpovídá signálům ``pre_delete``/``post_delete`` v aplikacích ``arch_z``, ``core``, ``dj``, ``dokument``,
+      ``ez``, ``pas``, ``pian`` a ``uzivatel``; při jejich změně je nutné upravit i tuto metodu.
+
+      :param deleted_instances: Mazané instance podle modelu (``Collector.data``).
+      :param deleted_keys: Dvojice ``(model, pk)`` smazané tímto a dřívějšími řádky; rozhodují o osiření PIANu.
+      :return: Instance mazané signály (komponenty, soubory, osiřelé PIANy a vazby historie).
 
 
 .. py:class:: GeometryTransformMixin

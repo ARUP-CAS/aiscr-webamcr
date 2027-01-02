@@ -50,6 +50,10 @@ Funkce
 
    Funkce pro aktualizaci metadat archeologického záznamu.
 
+   Maže komponenty dokumentačních jednotek záznamu a jejich vazby.
+   Při změně mazání v tomto signálu je nutné upravit i ``ImportModelMapper._get_records_deleted_by_signals``
+   (``core.import_data_mappers``), podle které validace hromadného importu pozná záznamy smazané spolu s jiným.
+
    :param sender: Třída modelu, která vyslala signál (ArcheologickyZaznam).
    :param instance: Instance archeologického záznamu; před smazáním odstraňuje komponenty a jejich vazby dokumentačních jednotek.
    :param kwargs: Dodatečné argumenty předané signálem.

@@ -75,6 +75,10 @@ Funkce
 
    Signál pro zaslání emailu uživately o jeho smazání.
 
+   Maže vazbu historie uživatele.
+   Při změně mazání v tomto signálu je nutné upravit i ``ImportModelMapper._get_records_deleted_by_signals``
+   (``core.import_data_mappers``), podle které validace hromadného importu pozná záznamy smazané spolu s jiným.
+
    :param sender: Parametr ``sender`` slouží jako vstup pro logiku funkce ``delete_profile``.
    :param instance: Parametr ``instance`` předává se do volání ``debug()``, ``send_eu03()``, pracuje se s atributy ``ident_cely``, ``active_transaction``, ovlivňuje větvení podmínek.
    :param args: Parametr ``args`` slouží jako vstup pro logiku funkce ``delete_profile``.

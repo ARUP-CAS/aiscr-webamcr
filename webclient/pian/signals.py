@@ -77,6 +77,10 @@ def samostatny_nalez_okres_delete_repository_container(sender, instance: Pian, *
     """
     Provádí operaci samostatny nalez okres delete repository container.
 
+    Maže vazbu historie PIANu, a to i při nastaveném ``suppress_signal``.
+    Při změně mazání v tomto signálu je nutné upravit i ``ImportModelMapper._get_records_deleted_by_signals``
+    (``core.import_data_mappers``), podle které validace hromadného importu pozná záznamy smazané spolu s jiným.
+
     :param sender: Parametr ``sender`` slouží jako vstup pro logiku funkce ``samostatny_nalez_okres_delete_repository_container``.
     :param instance: Parametr ``instance`` předává se do volání ``debug()``, pracuje se s atributy ``ident_cely``, ``suppress_signal``, ovlivňuje větvení podmínek.
     :param kwargs: Parametr ``kwargs`` slouží jako vstup pro logiku funkce ``samostatny_nalez_okres_delete_repository_container``.

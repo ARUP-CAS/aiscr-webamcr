@@ -23,6 +23,10 @@ Funkce
 
    Zpracuje odpojení pianu a jeho případné smazání před smazáním dokumentační jednotky.
 
+   Maže nepotvrzený PIAN (``N-``), který už nepoužívá žádná jiná dokumentační jednotka.
+   Při změně mazání v tomto signálu je nutné upravit i ``ImportModelMapper._get_records_deleted_by_signals``
+   (``core.import_data_mappers``), podle které validace hromadného importu pozná záznamy smazané spolu s jiným.
+
    :param sender: Třída modelu, která signál vyslala.
    :param instance: Mazaná instance dokumentační jednotky.
    :param kwargs: Další parametry signálu.
@@ -30,6 +34,10 @@ Funkce
 .. py:function:: delete_dokumentacni_jednotka(sender, instance, **kwargs)
 
    Odstraní dokumentacni jednotka.
+
+   Maže komponenty dokumentační jednotky, jejich objekty, předměty a vazbu; ne při ``suppress_signal``.
+   Při změně mazání v tomto signálu je nutné upravit i ``ImportModelMapper._get_records_deleted_by_signals``
+   (``core.import_data_mappers``), podle které validace hromadného importu pozná záznamy smazané spolu s jiným.
 
    :param sender: Třída modelu, která signál vyslala.
    :param instance: Smazaná instance dokumentační jednotky.

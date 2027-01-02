@@ -1,25 +1,39 @@
 from unittest.mock import patch
 
 from arch_z.models import Akce
+from core.constants import DOKUMENT_RELATION_TYPE, SN_ZAPSANY
 from core.forms import ImportDataAdminForm
 from core.import_data_mappers import (
+    DistribuceMapper,
+    DokumentacniJednotkaMapper,
     DokumentMapper,
+    ImportDataCascadeDeletedInBatchError,
     ImportDataError,
     ImportModelMapper,
+    KomponentaMapper,
+    NalezPredmetMapper,
+    SouborMapper,
     UzivatelNotifikaceMapper,
     UzivatelOpravneniMapper,
 )
+from core.models import Soubor, SouborVazby
+from cron.tests._import_test_fixtures import create_akce
 from cron.tests._run_data_import_mapper_base import RunDataImportMapperTestBase
 from django.db import models
 from dokument.models import Dokument, DokumentCast, DokumentExtraData
 from heslar.models import Heslar
-from historie.models import Historie
-from komponenta.models import KomponentaVazby
+from historie.models import Historie, HistorieVazby
+from komponenta.models import Komponenta, KomponentaVazby
+from nalez.models import NalezPredmet
+from pas.models import SamostatnyNalez
 from projekt.models import Projekt
 from uzivatel.models import Organizace, Osoba, User
+from xml_generator.models import ModelWithMetadata
 
 UPDATE = ImportDataAdminForm.PERFORMED_ACTION_UPDATE
 DELETE = ImportDataAdminForm.PERFORMED_ACTION_DELETE
+# Skutečná metoda uložená dřív, než ji základ testů nahradí patchem.
+RECORD_DELETION = ModelWithMetadata.record_deletion
 
 
 class ValidateRecordFieldsTest(RunDataImportMapperTestBase):
@@ -282,6 +296,154 @@ class ValidateRecordDeletionTest(RunDataImportMapperTestBase):
             [self.dokument], DELETE, {"unique_keys": {}, "deleted": batch_deleted}
         )
         self.assertIn((DokumentExtraData, extra_data.pk), batch_deleted)
+
+    def _validate_deletion(self, mapper_class, value_dict, batch_state):
+        """
+        Zvaliduje DELETE řádek dávky stejně jako validační úloha.
+
+        :param mapper_class: Mapper souboru, ze kterého řádek pochází.
+        :param value_dict: Hodnoty řádku.
+        :param batch_state: Stav sdílený řádky dávky.
+        """
+        mapper = mapper_class(value_dict)
+        mapper.validate_model_records(mapper.create_records(DELETE), DELETE, batch_state)
+
+    def _create_predmet(self, komponenta):
+        """
+        Vytvoří předmět komponenty bez volání signálů.
+
+        :param komponenta: Komponenta, ke které předmět patří.
+        :return: Uložený předmět.
+        """
+        heslar = self.extra_heslars["obdobi"]
+        return NalezPredmet.objects.bulk_create(
+            [NalezPredmet(komponenta=komponenta, druh=heslar, specifikace=heslar, pocet="1")]
+        )[0]
+
+    def test_child_deleted_with_parent_by_earlier_row_is_rejected(self):
+        """Předmět smazaný kaskádou komponenty se odmítne, předmět jiné komponenty projde (#4656, 3c)."""
+        other = self._create_predmet(self._create_komponenta("C-202399001A-K009"))
+        cascaded = self._create_predmet(self.komponenta)
+        batch_state = {"unique_keys": {}, "deleted": set()}
+        self._validate_deletion(KomponentaMapper, {"ident_cely": self.komponenta.ident_cely}, batch_state)
+        with self.assertRaises(ImportDataCascadeDeletedInBatchError):
+            self._validate_deletion(NalezPredmetMapper, {"id": f"nalp-{cascaded.pk}"}, batch_state)
+        self._validate_deletion(NalezPredmetMapper, {"id": f"nalp-{other.pk}"}, batch_state)
+
+    def test_child_listed_before_parent_passes(self):
+        """Potomek smazaný dřívějším řádkem než rodič projde, oba řádky import zpracuje."""
+        predmet = self._create_predmet(self.komponenta)
+        batch_state = {"unique_keys": {}, "deleted": set()}
+        self._validate_deletion(NalezPredmetMapper, {"id": f"nalp-{predmet.pk}"}, batch_state)
+        self._validate_deletion(KomponentaMapper, {"ident_cely": self.komponenta.ident_cely}, batch_state)
+
+    def test_komponenta_deleted_by_signal_of_dokumentacni_jednotka_is_rejected(self):
+        """Komponentu smaže signál dokumentační jednotky, ne kaskáda; validace i skutečný import se musí shodnout."""
+        predmet = self._create_predmet(self.komponenta)
+        batch_state = {"unique_keys": {}, "deleted": set()}
+        self._validate_deletion(DokumentacniJednotkaMapper, {"ident_cely": self.dj.ident_cely}, batch_state)
+        with self.assertRaises(ImportDataCascadeDeletedInBatchError):
+            self._validate_deletion(KomponentaMapper, {"ident_cely": self.komponenta.ident_cely}, batch_state)
+        with self.assertRaises(ImportDataCascadeDeletedInBatchError):
+            self._validate_deletion(NalezPredmetMapper, {"id": f"nalp-{predmet.pk}"}, batch_state)
+
+        fake_redis, _ = self.run_import("az_dokumentacni_jednotky", {"ident_cely": self.dj.ident_cely}, DELETE)
+        self.assert_import_success(fake_redis)
+        self.assertFalse(Komponenta.objects.filter(pk=self.komponenta.pk).exists())
+        self.assertFalse(NalezPredmet.objects.filter(pk=predmet.pk).exists())
+
+    def test_soubor_is_deleted_by_dokument_but_not_by_distribution_row(self):
+        """DELETE distribuce soubor nemaže, takže další řádky téhož souboru projdou; DELETE dokumentu ho smaže."""
+        vazba = SouborVazby.objects.create(typ_vazby=DOKUMENT_RELATION_TYPE)
+        Dokument.objects.filter(pk=self.dokument.pk).update(soubory=vazba)
+        soubor = Soubor.objects.bulk_create(
+            [Soubor(vazba=vazba, nazev="test.pdf", mimetype="application/pdf", size_mb=1)]
+        )[0]
+        batch_state = {"unique_keys": {}, "deleted": set()}
+        for distribution in ("thumb", "jina"):
+            self._validate_deletion(
+                DistribuceMapper, {"id": f"soub-{soubor.pk}", "distribution": distribution}, batch_state
+            )
+        self._validate_deletion(SouborMapper, {"id": f"soub-{soubor.pk}"}, batch_state)
+
+        batch_state = {"unique_keys": {}, "deleted": set()}
+        self._validate_deletion(DokumentMapper, {"ident_cely": self.dokument.ident_cely}, batch_state)
+        with self.assertRaises(ImportDataCascadeDeletedInBatchError):
+            self._validate_deletion(SouborMapper, {"id": f"soub-{soubor.pk}"}, batch_state)
+
+    def _create_soubor(self, vazba):
+        """
+        Vytvoří soubor s vazbou na historii bez volání signálů.
+
+        :param vazba: Vazba souborů nadřazeného záznamu.
+        :return: Uložený soubor.
+        """
+        historie = HistorieVazby.objects.create(typ_vazby="soubor")
+        return Soubor.objects.bulk_create(
+            [Soubor(vazba=vazba, nazev="test.png", mimetype="image/png", size_mb=1, historie=historie)]
+        )[0]
+
+    def _assert_import_deletes_predicted(self, file_key, parent, expected, extra_patches=None):
+        """
+        Ověří, že validace předpoví záznamy smazané signály rodiče a skutečný import je opravdu smaže.
+
+        :param file_key: Klíč importního souboru s rodičem.
+        :param parent: Mazaný rodič.
+        :param expected: Záznamy, které mají zmizet spolu s rodičem.
+        :param extra_patches: Další patche pro běh importu.
+        """
+        keys = {(record.__class__, record.pk) for record in expected}
+        mapper_class = ImportModelMapper.get_import_data_mapper_dict()[file_key]
+        batch_state = {"unique_keys": {}, "deleted": set()}
+        self._validate_deletion(mapper_class, {"ident_cely": parent.ident_cely}, batch_state)
+        self.assertLessEqual(keys, batch_state["cascaded"])
+
+        fake_redis, _ = self.run_import(
+            file_key, {"ident_cely": parent.ident_cely}, DELETE, extra_patches=extra_patches
+        )
+        self.assert_import_success(fake_redis)
+        for model_class, pk in keys:
+            self.assertFalse(model_class.objects.filter(pk=pk).exists(), model_class.__name__)
+
+    def test_import_of_deleted_archeologicky_zaznam_matches_validation(self):
+        """Smazání akce smaže i komponenty a předměty jejích dokumentačních jednotek."""
+        create_akce(self.az)
+        predmet = self._create_predmet(self.komponenta)
+        self._assert_import_deletes_predicted("az_akce", self.az, [self.dj, self.komponenta, predmet])
+
+    def test_import_of_deleted_dokument_matches_validation(self):
+        """Smazání dokumentu smaže komponenty jeho částí, soubory i jejich historii."""
+        komponenta = Komponenta(
+            ident_cely=f"{self.dokument.ident_cely}-K001", komponenta_vazby=self.dokument_cast.komponenty
+        )
+        komponenta.suppress_signal = True
+        komponenta.save()
+        soubor = self._create_soubor(self.dokument.soubory)
+        # Soubory dokumentu maže ``record_deletion``, které základ testů nahrazuje; zde běží skutečné, bez Fedory.
+        patches = [
+            patch("xml_generator.models.ModelWithMetadata.record_deletion", RECORD_DELETION),
+            patch("xml_generator.models.ModelWithMetadata._get_fedora_transaction", lambda record, value=None: value),
+            patch("core.repository_connector.FedoraRepositoryConnector"),
+        ]
+        self._assert_import_deletes_predicted(
+            "dokumenty", self.dokument, [self.dokument_cast, komponenta, soubor, soubor.historie], patches
+        )
+
+    def test_import_of_deleted_samostatny_nalez_matches_validation(self):
+        """Smazání samostatného nálezu smaže jeho soubory a historii nálezu i souborů."""
+        nalez = SamostatnyNalez(
+            ident_cely="C-202399001-N00009",
+            stav=SN_ZAPSANY,
+            projekt=self.projekt,
+            pristupnost=self.base_heslars["pristupnost"],
+            katastr=self.katastr,
+            nalezce=self.osoba,
+        )
+        nalez.suppress_signal = True
+        nalez.save()
+        nalez.refresh_from_db()
+        soubor = self._create_soubor(nalez.soubory)
+        self._assert_import_deletes_predicted("samostatne_nalezy", nalez, [nalez.historie, soubor, soubor.historie])
 
     def test_user_relation_delete_does_not_validate_user_deletion(self):
         """DELETE vazby uživatele maže jen M2M řádek: historie uživatele (RESTRICT) ho neodmítne."""

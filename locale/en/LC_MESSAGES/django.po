@@ -3199,6 +3199,11 @@ msgstr ""
 "Database integrity error while processing record {record} in model {model} "
 "(operation: {action})."
 
+msgid "core_admin.ImportDataCascadeDeletedInBatchError.message"
+msgstr ""
+"Record {record} in model {model} is already deleted by an earlier row of "
+"this batch together with another record. Remove this row from the batch."
+
 msgid "core_admin.ImportDataDuplicateInBatchError.message"
 msgstr ""
 "Record {record} in model {model} is already processed by an earlier row of "

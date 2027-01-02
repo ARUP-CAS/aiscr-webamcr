@@ -153,6 +153,10 @@ def dokument_delete_repository_container(sender, instance: Dokument, **kwargs):
     """
     Po smazání dokumentu odstraní repozitářové vazby a přegeneruje metadata.
 
+    Maže komponenty částí dokumentu a přes ``record_deletion`` i soubory dokumentu.
+    Při změně mazání v tomto signálu je nutné upravit i ``ImportModelMapper._get_records_deleted_by_signals``
+    (``core.import_data_mappers``), podle které validace hromadného importu pozná záznamy smazané spolu s jiným.
+
     :param sender: Model, který signal vyvolal.
     :param instance: Smazaná instance dokumentu.
     :param kwargs: Dodatečné argumenty předané Django signalem.

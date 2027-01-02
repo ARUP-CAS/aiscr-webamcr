@@ -303,6 +303,17 @@ class ImportDataDuplicateInBatchError(ImportDataIntegrityError):
     message_id = gettext_noop("core_admin.ImportDataDuplicateInBatchError.message")
 
 
+class ImportDataCascadeDeletedInBatchError(ImportDataIntegrityError):
+    """
+    Výjimka vyvolaná, pokud mazaný záznam zmizí už s jiným záznamem, který maže dřívější řádek téže importní dávky.
+
+    Týká se databázové kaskády (předmět smazané komponenty) i mazání v signálech modelů (komponenta smazané
+    dokumentační jednotky). Opakovaný DELETE téhož záznamu hlásí ``ImportDataDuplicateInBatchError``.
+    """
+
+    message_id = gettext_noop("core_admin.ImportDataCascadeDeletedInBatchError.message")
+
+
 class SouborImportIntegrityError(ImportDataError):
     """
     Výjimka vyvolaná při importu souboru, pokud porušuje předpoklad o existenci:
@@ -1742,6 +1753,8 @@ class ImportModelMapper(ABC):
     historie_typ_vazby = None
     soubory_typ_vazby = None
     komponenty_vazba = False
+    # DELETE řádek maže záznam vrácený ``create_records``; mappery, které ho jen dohledávají, nastaví ``False``.
+    deletes_record = True
     require_primary_key_value = None
     primary_key_prefix = None
     allow_update = True
@@ -2359,22 +2372,31 @@ class ImportModelMapper(ABC):
         včetně délky (bez ``blank`` a ``choices``), check a unique constrainty proti DB (``validate_constraints``, ``validate_unique``)
         a unikátnost v rámci dávky. Constrainty se u UPDATE ověřují proti výslednému stavu záznamu.
         U DELETE odmítne záznam, na který odkazuje ``RESTRICT``/``PROTECT`` vazba, pokud odkazující záznam
-        nesmaže dřívější řádek dávky. Metoda jen čte, databázi nemění.
+        nesmaže dřívější řádek dávky, a záznam, který dřívější řádek smaže spolu s jeho rodičem.
+        Metoda jen čte, databázi nemění.
 
         :param records: Instance modelů vrácené ``create_records`` pro tento řádek.
         :param performed_action: Typ prováděné operace importu.
         :param batch_state: Stav sdílený řádky dávky: ``unique_keys`` (klíče unikátních hodnot s primárním klíčem
-            záznamu, který je nastavil), ``deleted`` (množina dvojic ``(model, pk)`` mazaných dřívějšími řádky)
-            a ``written_keys`` (poslední unikátní hodnoty existujících záznamů změněných dřívějšími řádky; chybí-li,
-            založí se).
+            záznamu, který je nastavil), ``deleted`` (množina dvojic ``(model, pk)`` mazaných dřívějšími řádky),
+            ``cascaded`` (ty z nich, které zmizí jen jako následek smazání jiného záznamu) a ``written_keys``
+            (poslední unikátní hodnoty existujících záznamů změněných dřívějšími řádky). Chybějící ``cascaded``
+            a ``written_keys`` se založí.
+        :raises ImportDataCascadeDeletedInBatchError: Vyvolá se u DELETE, pokud záznam smaže už dřívější řádek dávky
+            spolu s jeho rodičem; datová fáze by ho už nenašla.
         :raises ImportDataError: Vyvolá se, pokud záznam porušuje pravidlo modelu, opakuje unikátní hodnotu
             v dávce nebo ho nelze smazat kvůli odkazujícím záznamům.
         """
         model_records = [record for record in records if isinstance(record, models.Model)]
         if performed_action == ImportDataAdminForm.PERFORMED_ACTION_DELETE:
+            batch_cascaded = batch_state.setdefault("cascaded", set())
+            if any((record.__class__, record.pk) in batch_cascaded for record in model_records):
+                raise ImportDataCascadeDeletedInBatchError(
+                    self._get_filter_kwargs_primary_key(), self.model_class.__name__, performed_action
+                )
             for record in model_records:
-                if record.pk is not None:
-                    self._validate_record_deletion(record, batch_state["deleted"])
+                if self.deletes_record and record.pk is not None:
+                    self._validate_record_deletion(record, batch_state["deleted"], batch_cascaded)
             return
         row_fields = {self.map_column_name_to_field_name(column) for column in self.value_dict}
         batch_written_keys = batch_state.setdefault("written_keys", {})
@@ -2588,7 +2610,7 @@ class ImportModelMapper(ABC):
         return True
 
     @staticmethod
-    def _validate_record_deletion(record, batch_deleted: set) -> None:
+    def _validate_record_deletion(record, batch_deleted: set, batch_cascaded: set | None = None) -> None:
         """
         Simuluje smazání záznamu (Django ``Collector``) a odmítne ho, pokud mu brání odkazující záznamy.
 
@@ -2597,6 +2619,8 @@ class ImportModelMapper(ABC):
 
         :param record: Instance modelu, která se má smazat.
         :param batch_deleted: Dvojice ``(model, pk)`` mazané dřívějšími řádky; doplní se o záznamy tohoto řádku.
+        :param batch_cascaded: Dvojice ``(model, pk)`` smazané jen jako následek smazání jiného záznamu; doplní se
+            o záznamy, které databáze nebo signály smažou spolu s ``record``.
         :raises ImportDataError: Vyvolá se, pokud na záznam odkazuje ``RESTRICT``/``PROTECT`` vazba
             ze záznamu, který dávka dříve nesmaže.
         """
@@ -2618,12 +2642,77 @@ class ImportModelMapper(ABC):
             raise ImportDataMessageError(
                 gettext_noop("core_admin.ImportDataError.message.delete_restricted"), referencing=referencing
             )
-        batch_deleted.add((record.__class__, record.pk))
-        for model_class, instances in collector.data.items():
-            batch_deleted.update((model_class, instance.pk) for instance in instances)
+        record_key = (record.__class__, record.pk)
+        removed = ImportModelMapper._get_collected_keys(collector) | {record_key}
+        # Smazání souboru datová fáze odkládá až za ostatní řádky, jeho historie proto zatím nezmizí.
+        pending = [] if isinstance(record, Soubor) else [collector]
+        while pending:
+            for related in ImportModelMapper._get_records_deleted_by_signals(
+                pending.pop().data, batch_deleted | removed
+            ):
+                if (related.__class__, related.pk) in removed:
+                    continue
+                related_collector = Collector(using=collector.using, origin=related)
+                try:
+                    related_collector.collect([related])
+                except (ProtectedError, RestrictedError):
+                    pass
+                removed |= ImportModelMapper._get_collected_keys(related_collector)
+                removed.add((related.__class__, related.pk))
+                pending.append(related_collector)
+        batch_deleted |= removed
+        if batch_cascaded is not None:
+            batch_cascaded |= removed - {record_key}
+
+    @staticmethod
+    def _get_collected_keys(collector) -> set:
+        """
+        Vrátí záznamy, které smaže databázová kaskáda nasbíraná v ``collector``.
+
+        :param collector: Django ``Collector`` po volání ``collect``.
+        :return: Množina dvojic ``(model, pk)``.
+        """
+        keys = {(model_class, obj.pk) for model_class, instances in collector.data.items() for obj in instances}
         # Záznamy mazané hromadně (fast delete) nejsou v ``collector.data``, jen jako querysety.
         for queryset in collector.fast_deletes:
-            batch_deleted.update((queryset.model, pk) for pk in queryset.values_list("pk", flat=True))
+            keys.update((queryset.model, pk) for pk in queryset.values_list("pk", flat=True))
+        return keys
+
+    @staticmethod
+    def _get_records_deleted_by_signals(deleted_instances: dict, deleted_keys: set) -> list:
+        """
+        Vrátí záznamy, které při mazání smažou signály modelů, a ``Collector`` je proto nenajde.
+
+        Odpovídá signálům ``pre_delete``/``post_delete`` v aplikacích ``arch_z``, ``core``, ``dj``, ``dokument``,
+        ``ez``, ``pas``, ``pian`` a ``uzivatel``; při jejich změně je nutné upravit i tuto metodu.
+
+        :param deleted_instances: Mazané instance podle modelu (``Collector.data``).
+        :param deleted_keys: Dvojice ``(model, pk)`` smazané tímto a dřívějšími řádky; rozhodují o osiření PIANu.
+        :return: Instance mazané signály (komponenty, soubory, osiřelé PIANy a vazby historie).
+        """
+        related = []
+        for model_class, instances in deleted_instances.items():
+            instances = list(instances)
+            if model_class is DokumentacniJednotka:
+                related += Komponenta.objects.filter(komponenta_vazby__dokumentacni_jednotka__in=instances)
+                # Nepotvrzený PIAN zanikne s poslední dokumentační jednotkou, která ho používá.
+                for pian in Pian.objects.filter(
+                    dokumentacni_jednotky_pianu__in=instances, ident_cely__startswith="N-"
+                ).distinct():
+                    dj_pks = DokumentacniJednotka.objects.filter(pian=pian).values_list("pk", flat=True)
+                    if all((DokumentacniJednotka, pk) in deleted_keys for pk in dj_pks):
+                        related.append(pian)
+            elif model_class is Dokument:
+                for dokument in instances:
+                    related += Komponenta.objects.filter(ident_cely__startswith=dokument.ident_cely)
+            if model_class in (Dokument, SamostatnyNalez):
+                soubory_pks = [obj.soubory_id for obj in instances if obj.soubory_id is not None]
+                related += Soubor.objects.filter(vazba__in=soubory_pks)
+            if model_class in (ExterniZdroj, Pian, SamostatnyNalez, Soubor, User, UzivatelSpoluprace):
+                historie_field = "history_vazba" if model_class is User else "historie"
+                historie_pks = [getattr(obj, f"{historie_field}_id") for obj in instances]
+                related += HistorieVazby.objects.filter(pk__in=[pk for pk in historie_pks if pk is not None])
+        return related
 
 
 class GeometryTransformMixin:
@@ -6018,6 +6107,8 @@ class DistribuceMapper(DistributionColumnsMixin, ImportModelMapper):
     """
 
     model_class = Soubor
+    # DELETE odebere jen kontejner ve Fedoře, soubor v databázi zůstává.
+    deletes_record = False
     primary_key = "id"
     primary_key_prefix = "soub"
     KEY_COLUMN = "id"
