@@ -56,7 +56,7 @@ In the import's Fedora metadata phase, a target's `/model/{model}/member` link, 
 - **THEN** the restore, the metadata and the link are written and committed in one transaction
 
 #### Scenario: Parallel INSERTs do not deadlock
-- **GIVEN** an INSERT import with many new records of the same model and 20 workers
+- **GIVEN** a Fedora not affected by FCREPO-4109, and an INSERT import with many new records of the same model and 20 workers
 - **WHEN** the phase runs
 - **THEN** no target fails with a Fedora containment deadlock
 

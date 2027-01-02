@@ -10,7 +10,7 @@ This change affects **application behavior** only. It doesn't touch governance, 
 
 - **Parallel Fedora metadata phase:** the metadata update of each import target runs on a bounded pool of worker threads, one target per task, instead of in a serial loop.
 - **Configurable worker count:** a new setting, `FEDORA_IMPORT_WORKERS`, defaults to 20 in every environment and to 10 in `dev`. The admin import settings can override it. A value of 1 gives today's serial behavior.
-- **Link of a record in the record's transaction:** a missing `/model/{model}/member` link is created in the same Fedora transaction as the record's container and metadata, as in every other save. The import doesn't work around the Fedora 7.0.0 containment deadlock (FCREPO-4109), because that release isn't deployed.
+- **Link of a record in the record's transaction:** a missing `/model/{model}/member` link is created in the same Fedora transaction as the record's container and metadata, as in every other save. The import doesn't work around the containment deadlock of Fedora 7.0.0 (FCREPO-4109); design D3 gives the reason and what to do on an affected Fedora.
 - **Shared code-table cache:** rows of shared code tables (heslář, RÚIAN, users, persons, organizations) are cached across documents while the phase generates XML. `generate_metadata_fast` measured about 32–46 % fewer SQL queries with this cache.
 - **Unchanged:**
   - the data phase, the file phase, the owner metadata regeneration after files, and the distribution phase;

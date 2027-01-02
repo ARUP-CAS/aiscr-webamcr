@@ -16,7 +16,7 @@ See proposal.md (Why) for motivation and `specs/data-import-fedora-sync/spec.md`
   - On a container marked deleted, it calls `_connect_deleted_container`, which writes to `/model/deleted/member`.
   - Finally it creates a missing link (`if not self.link_exists(): self.create_link()`).
 
-  All of this runs in one transaction, and the import keeps it that way. Fedora 7.0.0 can deadlock when two such transactions commit at once (FCREPO-4109, observed in the `generate_metadata_fast` run of #3967). That release isn't deployed, so the import doesn't work around it.
+  All of this runs in one transaction, and the import keeps it that way. Fedora 7.0.0 can deadlock when two such transactions commit at once (FCREPO-4109, observed in the `generate_metadata_fast` run of #3967). The import doesn't work around it. The local dev stack pins Fedora 7.1.0; the versions on the test and production servers are set outside this repository. Whether 7.1.0 is affected hasn't been verified (tasks 5.2).
 - **PERF4:** `run_data_import` runs under `@defer_digiarchiv_update()`, which is a `ContextVar`. `ThreadPoolExecutor` threads start with an empty context.
 - **`sdilena_fk_cache()`** (`xml_generator/generator.py:69`) caches code-table rows across documents. It's shared across threads by design and not synchronised: threads that miss the same row at the same time each load it, so the worst case is one load per running thread, not one per document. The XSD tree is already per thread.
 - **Celery** uses the prefork pool, so threads inside the import task are fine.
@@ -26,7 +26,7 @@ See proposal.md (Why) for motivation and `specs/data-import-fedora-sync/spec.md`
 **Goals:**
 
 - Run the Fedora metadata phase on a bounded thread pool, with all Redis, report and progress writes kept in the main thread.
-- No deadlock between parallel targets, for INSERT and UPDATE imports alike.
+- No deadlock between parallel targets, for INSERT and UPDATE imports alike, on a Fedora not affected by FCREPO-4109 (D3).
 - With `FEDORA_IMPORT_WORKERS = 1`, behavior identical to today's.
 
 **Non-Goals:**
@@ -82,7 +82,7 @@ def run_parallel(items, task, *, workers, should_stop) -> Iterator[tuple[int, it
 
 The connector is unchanged: `_create_container` creates the link with the container, and `_check_container` creates a missing link of an existing or restored container. No record attribute and no connector flag is added, and a second transaction is never opened for a link.
 
-*Why not split the link into its own transaction:* the split only avoids FCREPO-4109, a containment-index deadlock in Fedora 7.0.0 between concurrent transactions that each write two shared parents. That release isn't deployed. The split also leaves a window between the two commits: a hard stop there leaves a committed record without its link, with no marker to resume from.
+*Why not split the link into its own transaction:* the split leaves a window between the two commits: a hard stop there leaves a committed record without its link, with no marker to resume from. The price is FCREPO-4109, a containment-index deadlock between concurrent transactions that each write two shared parents: on an affected Fedora (7.0.0 is), a parallel INSERT import can fail on it. Setting `FEDORA_IMPORT_WORKERS` to 1 in the admin import settings avoids parallel commits.
 
 ### D4. Shared code-table cache
 
