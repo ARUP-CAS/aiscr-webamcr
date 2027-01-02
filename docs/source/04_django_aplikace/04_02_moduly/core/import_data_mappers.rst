@@ -903,7 +903,8 @@ Třídy
 
       Inicializuje instanci třídy.
 
-      :param srid: Parametr ``srid`` slouží jako vstup pro logiku funkce ``__init__``.
+      :param srid: Souřadnicový systém, ve kterém je geometrie uložena.
+      :param dim: Počet rozměrů sloupce v databázi; 3 má jen výškový bod (``VyskovyBod.geom``).
 
    .. py:method:: serialized_value()
 
@@ -915,7 +916,8 @@ Třídy
 
              Provádí operaci process value.
 
-             Převede řetězec na objekt GEOSGeometry. Pokud převod selže, vyvolá ImportDataError.
+             Převede řetězec na objekt GEOSGeometry. Pokud převod selže, nebo geometrie nemá stejný počet rozměrů
+             jako sloupec v databázi, vyvolá ImportDataError.
 
       :param value: Parametr ``value`` předává se do volání ``isinstance()``, ``GEOSGeometry()``, ovlivňuje větvení podmínek, vstupuje do návratové hodnoty.
       :return: Výstup funkce odpovídající implementované logice.

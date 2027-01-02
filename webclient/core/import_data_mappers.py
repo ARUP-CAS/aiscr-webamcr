@@ -1624,14 +1624,16 @@ class VazbaLookupImportField(LookupImportField):
 class GeomImportField(BaseImportField):
     """Importní pole pro geometrické hodnoty."""
 
-    def __init__(self, srid):
+    def __init__(self, srid, dim=2):
         """
         Inicializuje instanci třídy.
 
-        :param srid: Parametr ``srid`` slouží jako vstup pro logiku funkce ``__init__``.
+        :param srid: Souřadnicový systém, ve kterém je geometrie uložena.
+        :param dim: Počet rozměrů sloupce v databázi; 3 má jen výškový bod (``VyskovyBod.geom``).
         """
         super().__init__()
         self.srid = srid
+        self.dim = dim
 
     @property
     def serialized_value(self):
@@ -1646,7 +1648,8 @@ class GeomImportField(BaseImportField):
         """
                Provádí operaci process value.
 
-               Převede řetězec na objekt GEOSGeometry. Pokud převod selže, vyvolá ImportDataError.
+               Převede řetězec na objekt GEOSGeometry. Pokud převod selže, nebo geometrie nemá stejný počet rozměrů
+               jako sloupec v databázi, vyvolá ImportDataError.
 
                :param value: Parametr ``value`` předává se do volání ``isinstance()``, ``GEOSGeometry()``, ovlivňuje větvení podmínek, vstupuje do návratové hodnoty.
         :return: Výstup funkce odpovídající implementované logice.
@@ -1664,6 +1667,14 @@ class GeomImportField(BaseImportField):
             if value.srid != self.srid:
                 raise ImportDataError(
                     _("core_admin.GeomImportField.message.srid_mismatch") + f": {value.srid} != {self.srid}"
+                )
+            dimension = 3 if value.hasz else 2
+            if dimension != self.dim:
+                raise ImportDataMessageError(
+                    gettext_noop("core_admin.GeomImportField.message.invalid_dimension"),
+                    value=value.wkt,
+                    dimension=dimension,
+                    expected=self.dim,
                 )
             return value
         raise ImportDataError(_("core_admin.GeomImportField.message.invalid_date_value") + ": " + str(value))
@@ -1982,10 +1993,8 @@ class ImportModelMapper(ABC):
             return DateImportField()
         if isinstance(model_field, models.BooleanField):
             return BooleanImportField()
-        if isinstance(model_field, pgmodels.PointField):
-            return GeomImportField(model_field.srid)
         if isinstance(model_field, pgmodels.GeometryField):
-            return GeomImportField(model_field.srid)
+            return GeomImportField(model_field.srid, model_field.dim)
         if isinstance(model_field, DateRangeField):
             return DateRangeImportField()
         if isinstance(model_field, models.ForeignKey):

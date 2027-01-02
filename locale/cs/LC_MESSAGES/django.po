@@ -3348,6 +3348,10 @@ msgstr "Chyba při zpracování hodnoty typu datum."
 msgid "core_admin.GeomImportField.message.invalid_geometry_value"
 msgstr "Neplatná geometrie"
 
+#: core/import_data_mappers.py
+msgid "core_admin.GeomImportField.message.invalid_dimension"
+msgstr "Geometrie {value} má {dimension} rozměry, pole vyžaduje {expected}."
+
 msgid "core_admin.RuianLookupImportField.message.invalid_ruian_value"
 msgstr "Neplatný kód RÚIAN"
 

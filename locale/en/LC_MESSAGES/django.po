@@ -3352,6 +3352,10 @@ msgstr "Error in processing of a date value."
 msgid "core_admin.GeomImportField.message.invalid_geometry_value"
 msgstr "Invalid geometry"
 
+#: core/import_data_mappers.py
+msgid "core_admin.GeomImportField.message.invalid_dimension"
+msgstr "Geometry {value} has {dimension} dimensions, the field requires {expected}."
+
 msgid "core_admin.RuianLookupImportField.message.invalid_ruian_value"
 msgstr "Invalid RÚIAN code"
 
