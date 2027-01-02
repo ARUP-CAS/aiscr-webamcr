@@ -2,7 +2,7 @@ import logging
 
 from arch_z.signals import invalidate_arch_z_related_models
 from core.constants import PIAN_NEPOTVRZEN
-from core.repository_connector import FedoraTransaction
+from core.repository_connector import DryRunFedoraTransaction, FedoraTransaction
 from dj.models import DokumentacniJednotka
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import transaction
@@ -90,9 +90,14 @@ def save_dokumentacni_jednotka(sender, instance: DokumentacniJednotka, created, 
                         "dj.signals.save_dokumentacni_jednotka.delete_initial_pian",
                         extra={"transaction": fedora_transaction.uid, "pian": initial_pian.ident_cely},
                     )
-                    initial_pian.active_transaction = fedora_transaction
-                    initial_pian.skip_container_check = True
-                    initial_pian.delete()
+                    if isinstance(fedora_transaction, DryRunFedoraTransaction):
+                        # Import: dry-run transakce nesmí zapisovat do Fedory, PIAN smaže import po zpracování
+                        # řádku ve vlastní transakci mazání.
+                        fedora_transaction.pending_deletions.append(initial_pian)
+                    else:
+                        initial_pian.active_transaction = fedora_transaction
+                        initial_pian.skip_container_check = True
+                        initial_pian.delete()
                     instance.initial_pian_id = None
         except ValueError as err:
             logger.debug(
@@ -130,6 +135,10 @@ def save_dokumentacni_jednotka(sender, instance: DokumentacniJednotka, created, 
 def pre_delete_dokumentacni_jednotka(sender, instance: DokumentacniJednotka, **kwargs):
     """
     Zpracuje odpojení pianu a jeho případné smazání před smazáním dokumentační jednotky.
+
+    Maže nepotvrzený PIAN (``N-``), který už nepoužívá žádná jiná dokumentační jednotka.
+    Při změně mazání v tomto signálu je nutné upravit i ``ImportModelMapper._get_records_deleted_by_signals``
+    (``core.import_data_mappers``), podle které validace hromadného importu pozná záznamy smazané spolu s jiným.
 
     :param sender: Třída modelu, která signál vyslala.
     :param instance: Mazaná instance dokumentační jednotky.
@@ -174,6 +183,10 @@ def pre_delete_dokumentacni_jednotka(sender, instance: DokumentacniJednotka, **k
 def delete_dokumentacni_jednotka(sender, instance: DokumentacniJednotka, **kwargs):
     """
     Odstraní dokumentacni jednotka.
+
+    Maže komponenty dokumentační jednotky, jejich objekty, předměty a vazbu; ne při ``suppress_signal``.
+    Při změně mazání v tomto signálu je nutné upravit i ``ImportModelMapper._get_records_deleted_by_signals``
+    (``core.import_data_mappers``), podle které validace hromadného importu pozná záznamy smazané spolu s jiným.
 
     :param sender: Třída modelu, která signál vyslala.
     :param instance: Smazaná instance dokumentační jednotky.

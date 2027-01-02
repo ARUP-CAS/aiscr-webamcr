@@ -81,9 +81,9 @@ class OsobaMapperInsertValidTest(TestCase):
         self.assertIsNone(result["wikidata"])
 
     def test_map_rok_narozeni_nan_treated_as_none(self):
-        """map() převede 'nan' v rok_narozeni na None."""
+        """map() převede prázdnou hodnotu ``NaN`` v rok_narozeni na None."""
         row = VALID_ROW.copy()
-        row["rok_narozeni"] = "nan"
+        row["rok_narozeni"] = float("nan")
         mapper = OsobaMapper(row)
         result = mapper.map(INSERT, serialize=True, include_primary_key=True)
         self.assertIsNone(result["rok_narozeni"])
@@ -283,18 +283,17 @@ class OsobaMapperCheckRequiredFieldsTest(TestCase):
         with self.assertRaises(ImportDataError):
             mapper.check_required_fields(INSERT)
 
-    def test_required_field_empty_string_raises_error(self):
-        """check_required_fields() vyvolá ImportDataError, pokud je povinné pole prijmeni prázdný řetězec."""
+    def test_required_field_empty_string_is_not_missing(self):
+        """check_required_fields() nepovažuje prázdný řetězec v poli prijmeni za chybějící hodnotu; prázdné buňky CSV jsou ``None``."""
         row = VALID_ROW.copy()
         row["prijmeni"] = ""
         mapper = OsobaMapper(row)
-        with self.assertRaises(ImportDataError):
-            mapper.check_required_fields(INSERT)
+        mapper.check_required_fields(INSERT)
 
     def test_required_field_nan_string_raises_error(self):
-        """check_required_fields() vyvolá ImportDataError, pokud je povinné pole vypis_cely 'nan'."""
+        """check_required_fields() vyvolá ImportDataError, pokud je povinné pole vypis_cely prázdná hodnota ``NaN``."""
         row = VALID_ROW.copy()
-        row["vypis_cely"] = "nan"
+        row["vypis_cely"] = float("nan")
         mapper = OsobaMapper(row)
         with self.assertRaises(ImportDataError):
             mapper.check_required_fields(INSERT)

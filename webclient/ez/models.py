@@ -231,13 +231,13 @@ class ExterniZdroj(ExportModelOperationsMixin("externi_zdroj"), ModelWithMetadat
             self.autori_snapshot = None
         else:
             self.autori_snapshot = "; ".join(
-                [x.autor.vypis_cely for x in self.externizdrojautor_set.order_by("poradi").all()]
+                [x.autor.vypis_cely for x in self.externizdrojautor_set.select_related("autor").order_by("poradi")]
             )
         if not self.externizdrojeditor_set.all():
             self.editori_snapshot = None
         else:
             self.editori_snapshot = "; ".join(
-                [x.editor.vypis_cely for x in self.externizdrojeditor_set.order_by("poradi").all()]
+                [x.editor.vypis_cely for x in self.externizdrojeditor_set.select_related("editor").order_by("poradi")]
             )
 
     @property

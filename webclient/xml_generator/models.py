@@ -304,6 +304,10 @@ class ModelWithMetadata(BaseAmcrModel):
         """
         Provádí operaci record deletion.
 
+        U dokumentu a samostatného nálezu maže i jejich soubory. Volají ji signály mazání, při změně mazání
+        je proto nutné upravit i ``ImportModelMapper._get_records_deleted_by_signals``
+        (``core.import_data_mappers``).
+
         :param fedora_transaction: Parametr ``fedora_transaction`` předává se do volání ``_get_fedora_transaction()``, ``FedoraRepositoryConnector()``, pracuje se s atributy ``mark_transaction_as_closed``.
         :param close_transaction: Parametr ``close_transaction`` ovlivňuje větvení podmínek.
         """
@@ -359,6 +363,9 @@ class ModelWithMetadata(BaseAmcrModel):
         """
         Provádí operaci record ident change.
 
+        Pod ``DryRunFedoraTransaction`` (datová fáze importu) u záznamu bez původního identifikátoru jen zařadí nový
+        ``ident_cely`` do ``updated_ident_cely`` transakce; zápis do Fedory proběhne ve fázi Fedory.
+
         :param old_ident_cely: Identifikátor ``old_ident_cely`` používaný pro dohledání cílového záznamu.
         :param fedora_transaction: Parametr ``fedora_transaction`` předává se do volání ``debug()``, ``isinstance()``, pracuje se s atributy ``uid``, ``post_commit_tasks``, ovlivňuje větvení podmínek.
         :param new_ident_cely: Identifikátor ``new_ident_cely`` používaný pro dohledání cílového záznamu.
@@ -379,8 +386,13 @@ class ModelWithMetadata(BaseAmcrModel):
                 "ident_cely": new_ident_cely,
             },
         )
-        from core.repository_connector import FedoraTransaction
+        from core.repository_connector import DryRunFedoraTransaction, FedoraTransaction
 
+        if isinstance(fedora_transaction, DryRunFedoraTransaction) and not old_ident_cely:
+            # Nový záznam bez původního kontejneru (např. PIAN založený při importu): ve Fedoře se nic
+            # nepřesouvá, identifikátor se jen zařadí mezi cíle, jejichž metadata zapíše fáze Fedory.
+            fedora_transaction.add_updated_ident_cely(new_ident_cely)
+            return
         if not isinstance(fedora_transaction, FedoraTransaction):
             raise ValueError("fedora_transaction must be a FedoraTransaction class object")
         if (

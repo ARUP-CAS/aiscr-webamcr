@@ -8,7 +8,6 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from decimal import Decimal
 
-import pandas as pd
 from adb.models import Adb, Kladysm5, VyskovyBod
 from arch_z.models import Akce, AkceVedouci, ArcheologickyZaznam, ArcheologickyZaznamKatastr, ExterniOdkaz
 from core.constants import DOKUMENT_RELATION_TYPE
@@ -28,11 +27,13 @@ from dj.models import DokumentacniJednotka
 from django.contrib.auth.models import Group
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.gis.db import models as pgmodels
-from django.contrib.gis.geos import GEOSGeometry
+from django.contrib.gis.gdal import GDALException
+from django.contrib.gis.geos import GEOSException, GEOSGeometry
 from django.contrib.postgres.fields import DateRangeField
-from django.core.exceptions import FieldDoesNotExist
-from django.db import models
+from django.core.exceptions import FieldDoesNotExist, ValidationError
+from django.db import models, router
 from django.db.backends.postgresql.psycopg_any import DateRange
+from django.db.models.deletion import Collector, ProtectedError, RestrictedError
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import gettext_noop
@@ -151,9 +152,39 @@ class ImportDataValidationResult:
 
 
 class ImportDataError(Exception):
-    """Základní výjimka pro chyby při importu dat."""
+    """
+    Základní výjimka pro chyby při importu dat.
 
-    pass
+    Výjimky se zprávou z ``format_message`` si pamatují překladové ID a parametry (``message_id``,
+    ``message_params``), aby se zpráva do Redis ukládala jako ID a přeložila až při zobrazení.
+    """
+
+    message_id = None
+    message_params: dict = {}
+
+    def _init_message(self, message_id, **params) -> None:
+        """
+        Uloží překladové ID a parametry zprávy a nastaví přeložený text výjimky.
+
+        :param message_id: Překladové ID zprávy označené ``gettext_noop``.
+        :param params: Hodnoty pro zástupné znaky ve zprávě.
+        """
+        self.message_id = message_id
+        self.message_params = params
+        super().__init__(format_message(message_id, **params))
+
+
+class ImportDataMessageError(ImportDataError):
+    """Chyba dat řádku bez vlastní třídy, určená překladovým ID a parametry zprávy."""
+
+    def __init__(self, message_id, **params):
+        """
+        Inicializuje instanci třídy.
+
+        :param message_id: Překladové ID zprávy označené ``gettext_noop``.
+        :param params: Hodnoty pro zástupné znaky ve zprávě.
+        """
+        self._init_message(message_id, **params)
 
 
 class ImportDataIncorrectStructureError(ImportDataError):
@@ -198,12 +229,10 @@ class ImportDataIncorrectStructureContentObjectError(ImportDataError):
         :param columns: Parametr ``columns`` se předává do volání ``__init__()``, ``join()``.
         :param expected_colummns_options: Parametr ``expected_colummns_options`` se předává do volání ``__init__()``, ``join()``.
         """
-        super().__init__(
-            format_message(
-                gettext_noop("core_admin.ImportDataIncorrectStructureContentObjectError.message"),
-                columns=", ".join(columns),
-                options="; ".join([str(op) for op in expected_colummns_options]),
-            )
+        self._init_message(
+            gettext_noop("core_admin.ImportDataIncorrectStructureContentObjectError.message"),
+            columns=", ".join(columns),
+            options="; ".join([str(op) for op in expected_colummns_options]),
         )
 
 
@@ -231,9 +260,7 @@ class ImportDataMissingReferencedValueError(ImportDataError):
             message_id = gettext_noop("core_admin.ImportDataMissingReferencedValueError.message.field")
         else:
             message_id = gettext_noop("core_admin.ImportDataMissingReferencedValueError.message")
-        super().__init__(
-            format_message(message_id, value=missing_value_id, model=missing_model_name, field=missing_field_name)
-        )
+        self._init_message(message_id, value=missing_value_id, model=missing_model_name, field=missing_field_name)
 
 
 class ImportDataIntegrityError(ImportDataError):
@@ -257,13 +284,11 @@ class ImportDataIntegrityError(ImportDataError):
         self.record_id = record_id
         self.model_name = model_name
         self.performed_action = performed_action
-        super().__init__(
-            format_message(
-                self.message_id,
-                record=record_id,
-                model=model_name,
-                action=performed_action,
-            )
+        self._init_message(
+            self.message_id,
+            record=record_id,
+            model=model_name,
+            action=performed_action,
         )
 
 
@@ -276,6 +301,17 @@ class ImportDataDuplicateInBatchError(ImportDataIntegrityError):
     """
 
     message_id = gettext_noop("core_admin.ImportDataDuplicateInBatchError.message")
+
+
+class ImportDataCascadeDeletedInBatchError(ImportDataIntegrityError):
+    """
+    Výjimka vyvolaná, pokud mazaný záznam zmizí už s jiným záznamem, který maže dřívější řádek téže importní dávky.
+
+    Týká se databázové kaskády (předmět smazané komponenty) i mazání v signálech modelů (komponenta smazané
+    dokumentační jednotky). Opakovaný DELETE téhož záznamu hlásí ``ImportDataDuplicateInBatchError``.
+    """
+
+    message_id = gettext_noop("core_admin.ImportDataCascadeDeletedInBatchError.message")
 
 
 class SouborImportIntegrityError(ImportDataError):
@@ -295,9 +331,7 @@ class SouborImportIntegrityError(ImportDataError):
         """
         self.vazba = vazba
         self.nazev = nazev
-        super().__init__(
-            format_message(gettext_noop("core_admin.SouborImportIntegrityError.message"), nazev=nazev, vazba=vazba)
-        )
+        self._init_message(gettext_noop("core_admin.SouborImportIntegrityError.message"), nazev=nazev, vazba=vazba)
 
 
 class ImportDataFileExtensionNotAllowedError(ImportDataError):
@@ -318,10 +352,8 @@ class ImportDataFileExtensionNotAllowedError(ImportDataError):
         """
         self.nazev = nazev
         self.vazba = vazba
-        super().__init__(
-            format_message(
-                gettext_noop("core_admin.ImportDataFileExtensionNotAllowedError.message"), nazev=nazev, vazba=vazba
-            )
+        self._init_message(
+            gettext_noop("core_admin.ImportDataFileExtensionNotAllowedError.message"), nazev=nazev, vazba=vazba
         )
 
 
@@ -340,10 +372,8 @@ class ImportDataReservedDistributionError(ImportDataError):
         :param distribution: Vyhrazený název distribuce, který nelze použít.
         """
         self.distribution = distribution
-        super().__init__(
-            format_message(
-                gettext_noop("core_admin.ImportDataReservedDistributionError.message"), distribution=distribution
-            )
+        self._init_message(
+            gettext_noop("core_admin.ImportDataReservedDistributionError.message"), distribution=distribution
         )
 
 
@@ -363,10 +393,8 @@ class ImportDataInvalidDistributionError(ImportDataError):
         :param distribution: Neplatný název distribuce, který nelze použít.
         """
         self.distribution = distribution
-        super().__init__(
-            format_message(
-                gettext_noop("core_admin.ImportDataInvalidDistributionError.message"), distribution=distribution
-            )
+        self._init_message(
+            gettext_noop("core_admin.ImportDataInvalidDistributionError.message"), distribution=distribution
         )
 
 
@@ -447,9 +475,7 @@ class DistribuceMissingRepositoryUuidError(ImportDataError):
         :param soubor_id: Identifikace dotčeného souboru z importu (``id`` nebo ``path``).
         """
         self.soubor_id = soubor_id
-        super().__init__(
-            format_message(gettext_noop("core_admin.DistribuceMissingRepositoryUuidError.message"), soubor_id=soubor_id)
-        )
+        self._init_message(gettext_noop("core_admin.DistribuceMissingRepositoryUuidError.message"), soubor_id=soubor_id)
 
 
 class DistribuceMissingVazbaError(ImportDataError):
@@ -468,13 +494,44 @@ class DistribuceMissingVazbaError(ImportDataError):
         :param soubor_id: Identifikace dotčeného souboru z importu (``id`` nebo ``path``).
         """
         self.soubor_id = soubor_id
-        super().__init__(
-            format_message(gettext_noop("core_admin.DistribuceMissingVazbaError.message"), soubor_id=soubor_id)
-        )
+        self._init_message(gettext_noop("core_admin.DistribuceMissingVazbaError.message"), soubor_id=soubor_id)
+
+
+def is_empty_import_value(value) -> bool:
+    """
+    Určí, zda hodnota buňky importu znamená prázdnou hodnotu.
+
+    Které texty jsou prázdné, rozhoduje jen admin v poli ``null_values`` formuláře importu: čtení CSV
+    (``cron.tasks.run_data_import_validation``) takové buňky, prázdné buňky i buňky jen s mezerami převede
+    na ``None``. Mappery proto žádný text nepovažují za prázdný; ``NaN`` se kontroluje jen pro hodnoty,
+    které nepřišly z načteného CSV.
+
+    :param value: Hodnota buňky.
+    :return: ``True`` pro ``None`` a ``NaN``, jinak ``False``.
+    """
+    return value is None or (isinstance(value, float) and math.isnan(value))
 
 
 # Path separators would escape the import directory; quotes and line breaks would break Content-Disposition.
 UNSAFE_IMPORT_FILENAME_CHARS = ("/", "\\", '"', "\r", "\n")
+
+
+def validate_import_filename(value: str | None) -> bool:
+    """
+    Ověří, že název souboru z importu je prostý a bezpečný název.
+
+    Jediné pravidlo pro všechny importní cesty (``FileNameImportField`` u souborů i
+    ``DistributionColumnsMixin`` u distribucí a paradat), aby se kontroly nerozcházely.
+    Odmítne prázdný název, název s oddělovačem cesty, uvozovkami nebo koncem řádku
+    (``UNSAFE_IMPORT_FILENAME_CHARS``) a název začínající tečkou – tím vyloučí i ``.`` a ``..``.
+    Výjimku nevyvolává; volající ji obalí výjimkou odpovídající své fázi importu.
+
+    :param value: Název souboru z importu.
+    :return: ``True``, pokud je název bezpečný, jinak ``False``.
+    """
+    if not value or value.startswith("."):
+        return False
+    return not any(char in value for char in UNSAFE_IMPORT_FILENAME_CHARS)
 
 
 class DistribuceUnsafeFilenameError(ImportDataError):
@@ -494,7 +551,7 @@ class DistribuceUnsafeFilenameError(ImportDataError):
         :param nazev: Neplatný název souboru z importu.
         """
         self.nazev = nazev
-        super().__init__(format_message(gettext_noop("core_admin.DistribuceUnsafeFilenameError.message"), nazev=nazev))
+        self._init_message(gettext_noop("core_admin.DistribuceUnsafeFilenameError.message"), nazev=nazev)
 
 
 class DistribuceImportIntegrityError(ImportDataError):
@@ -516,13 +573,11 @@ class DistribuceImportIntegrityError(ImportDataError):
         self.soubor_id = soubor_id
         self.distribution = distribution
         self.performed_action = performed_action
-        super().__init__(
-            format_message(
-                gettext_noop("core_admin.DistribuceImportIntegrityError.message"),
-                distribution=distribution,
-                soubor_id=soubor_id,
-                performed_action=performed_action,
-            )
+        self._init_message(
+            gettext_noop("core_admin.DistribuceImportIntegrityError.message"),
+            distribution=distribution,
+            soubor_id=soubor_id,
+            performed_action=performed_action,
         )
 
 
@@ -542,13 +597,11 @@ class ImportDataLimitChoicesError(ImportDataError):
         self.limit_choices_to = limit_choices_to
         self.target_field_verbose_name = target_field_verbose_name
         self.import_field_verbose_name = import_field_verbose_name
-        super().__init__(
-            format_message(
-                gettext_noop("core_admin.ImportDataLimitChoicesError.message"),
-                record=record_id,
-                import_field=import_field_verbose_name,
-                heslar=target_field_verbose_name,
-            )
+        self._init_message(
+            gettext_noop("core_admin.ImportDataLimitChoicesError.message"),
+            record=record_id,
+            import_field=import_field_verbose_name,
+            heslar=target_field_verbose_name,
         )
 
 
@@ -572,14 +625,12 @@ class ImportDataMissingHeslarValueError(ImportDataError):
         self.value = value
         self.target_field_verbose_name = target_field_verbose_name
         self.import_field_verbose_name = import_field_verbose_name
-        super().__init__(
-            format_message(
-                gettext_noop("core_admin.ImportDataMissingHeslarValueError.message"),
-                value=value,
-                import_field=import_field_verbose_name,
-                heslar=target_field_verbose_name,
-                field_name=field_name,
-            )
+        self._init_message(
+            gettext_noop("core_admin.ImportDataMissingHeslarValueError.message"),
+            value=value,
+            import_field=import_field_verbose_name,
+            heslar=target_field_verbose_name,
+            field_name=field_name,
         )
 
 
@@ -593,11 +644,9 @@ class ImportDataUnsupportedFileError(ImportDataError):
         :param file_name: Parametr ``file_name`` se předává do volání ``__init__()``, ``format()``.
         """
         self.file_name = file_name
-        super().__init__(
-            format_message(
-                gettext_noop("core_admin.ImportDataUnsupportedFileError.message"),
-                file=file_name,
-            )
+        self._init_message(
+            gettext_noop("core_admin.ImportDataUnsupportedFileError.message"),
+            file=file_name,
         )
 
 
@@ -613,12 +662,46 @@ class ImportDataUnsupportedFilesError(ImportDataError):
         :param file_names: Parametr ``file_names`` se předává do volání ``__init__()``, ``format()``.
         """
         self.file_names = file_names
-        super().__init__(
-            format_message(
-                gettext_noop("core_admin.ImportDataUnsupportedFilesError.message"),
-                files=", ".join(file_names),
-            )
+        self._init_message(
+            gettext_noop("core_admin.ImportDataUnsupportedFilesError.message"),
+            files=", ".join(file_names),
         )
+
+
+class ImportDataInvalidCsvError(ImportDataError):
+    """Výjimka vyvolaná, pokud soubor z importního archivu nejde načíst jako CSV (kódování nebo formát)."""
+
+    def __init__(self, message_id, file_name, **params):
+        """
+        Inicializuje instanci třídy; volající používají ``encoding`` nebo ``parse``.
+
+        :param message_id: Překladové ID zprávy.
+        :param file_name: Název souboru v archivu.
+        :param params: Další parametry zprávy.
+        """
+        self.file_name = file_name
+        self._init_message(message_id, file=file_name, **params)
+
+    @classmethod
+    def encoding(cls, file_name):
+        """
+        Vytvoří chybu pro soubor, který není v kódování UTF-8.
+
+        :param file_name: Název souboru v archivu.
+        :return: Instance výjimky.
+        """
+        return cls(gettext_noop("core_admin.ImportDataInvalidCsvError.message.encoding"), file_name)
+
+    @classmethod
+    def parse(cls, file_name, reason):
+        """
+        Vytvoří chybu pro soubor, který není platný CSV (prázdný nebo poškozený).
+
+        :param file_name: Název souboru v archivu.
+        :param reason: Popis chyby z knihovny pandas (např. řádek a počet polí).
+        :return: Instance výjimky.
+        """
+        return cls(gettext_noop("core_admin.ImportDataInvalidCsvError.message.parse"), file_name, reason=reason)
 
 
 class ImportDataIncorrectPrimaryKeyFormatError(ImportDataError):
@@ -704,13 +787,11 @@ class ImportDataBatchOrderingError(ImportDataError):
         self.child_ident_cely = child_ident_cely
         self.parent_ident_cely = parent_ident_cely
         self.field_name = field_name
-        super().__init__(
-            format_message(
-                gettext_noop("core_admin.ImportDataBatchOrderingError.message"),
-                child=child_ident_cely,
-                field=field_name,
-                parent=parent_ident_cely,
-            )
+        self._init_message(
+            gettext_noop("core_admin.ImportDataBatchOrderingError.message"),
+            child=child_ident_cely,
+            field=field_name,
+            parent=parent_ident_cely,
         )
 
 
@@ -725,11 +806,9 @@ class ImportDataOrganizationCycleError(ImportDataError):
             ``soucast``; první uzel je zopakován na konci.
         """
         self.cycle = cycle
-        super().__init__(
-            format_message(
-                gettext_noop("core_admin.ImportDataOrganizationCycleError.message"),
-                organizations=" -> ".join(cycle),
-            )
+        self._init_message(
+            gettext_noop("core_admin.ImportDataOrganizationCycleError.message"),
+            organizations=" -> ".join(cycle),
         )
 
 
@@ -773,22 +852,14 @@ class BaseImportField:
     @value.setter
     def value(self, value):
         """
-        Provádí operaci value.
+        Uloží hodnotu převedenou přes ``_process_value``.
 
-        :param value: Parametr ``value`` předává se do volání ``str()``, ``_process_value()``, pracuje se s atributy ``setter``, ovlivňuje větvení podmínek.
+        Žádný text (ani ``nan``) se tu nepřevádí na prázdnou hodnotu; prázdné hodnoty určuje načtení CSV
+        (prázdná buňka a hodnota zvolená ve formuláři importu se načtou jako ``None``).
+
+        :param value: Hodnota z CSV, případně ``None`` pro prázdnou buňku.
         """
-        if str(value).lower() == "nan":
-            value = None
         self._value = self._process_value(value)
-
-    @property
-    def is_null(self):
-        """
-        Určí, zda null.
-
-        :return: Vrací ``True`` nebo ``False`` podle vyhodnocení podmínek.
-        """
-        return self._value is None or str(self._value).lower() == "nan"
 
     @property
     def instance_value(self):
@@ -819,21 +890,20 @@ class BaseImportField:
 
 
 class FileNameImportField(BaseImportField):
-    """Importní pole pro název souboru bez adresářových oddělovačů a skrytého prefixu."""
-
-    forbidden_separators = ("/", "\\")
+    """Importní pole pro název souboru bez cesty, skrytého prefixu a znaků poškozujících hlavičky."""
 
     def _process_value(self, value) -> str | None:
         """
         Ověří a normalizuje název souboru pro import.
 
         Hodnotu typu ``bytes`` dekóduje jako UTF-8, ostatní ne-řetězcové typy převede na ``str``.
-        Odmítne názvy obsahující adresářové oddělovače (``/``, ``\\``) nebo začínající tečkou,
-        protože takové hodnoty by mohly vést k průchodu adresáři nebo skrytým souborům.
+        Název ověří funkcí ``validate_import_filename``: odmítne prázdný název, adresářové oddělovače
+        (``/``, ``\\``), uvozovky, konce řádků a úvodní tečku, protože by vedly k průchodu adresáři,
+        skrytým souborům nebo poškozené hlavičce ``Content-Disposition`` ve Fedoře.
 
         :param value: Název souboru k ověření; může být ``str``, ``bytes`` nebo jiný typ.
         :return: Ověřený název souboru jako řetězec, nebo ``None`` pokud je vstup ``None``.
-        :raises ImportDataError: Vyvolá se, pokud název obsahuje ``/`` nebo ``\\``, nebo začíná tečkou.
+        :raises ImportDataError: Vyvolá se, pokud název nevyhoví ``validate_import_filename``.
         """
         if value is None:
             return None
@@ -841,7 +911,7 @@ class FileNameImportField(BaseImportField):
             value = value.decode("utf-8")
         elif not isinstance(value, str):
             value = str(value)
-        if any(separator in value for separator in self.forbidden_separators) or value.startswith("."):
+        if not validate_import_filename(value):
             raise ImportDataError(f"Invalid file name value: {value}")
         return value
 
@@ -849,19 +919,18 @@ class FileNameImportField(BaseImportField):
 class IntegerImportField(BaseImportField):
     """Importní pole pro hodnoty datového typu integer."""
 
-    pattern = re.compile(r"-?\d+")
-
     def _process_value(self, value) -> int | None:
         """
-               Provádí operaci process value.
+        Převede hodnotu na celé číslo; celá hodnota musí být číslo, číslice se z textu nevybírají.
 
-               :param value: Parametr ``value`` předává se do volání ``isinstance()``, ``str()``, pracuje se s atributy ``decode``, ovlivňuje větvení podmínek, vstupuje do návratové hodnoty.
-        :return: Výstup funkce odpovídající implementované logice.
+        Přijme i zápis s nulovou desetinnou částí (``2010.0``), který vzniká exportem z tabulkových programů.
 
-            :raises ImportDataError: Vyvolá se při splnění podmínky ``value``.
+        :param value: Hodnota buňky nebo už převedené číslo.
+        :return: Celé číslo, nebo ``None`` pro prázdnou hodnotu.
+        :raises ImportDataError: Pokud hodnota není celé číslo (např. ``12.7``, ``1e2``, ``1,923`` nebo ``19x23``).
         """
 
-        if value is None or str(value).strip() == "" or str(value).lower() == "nan":
+        if is_empty_import_value(value):
             return None
         if isinstance(value, float):
             if not value.is_integer():
@@ -874,9 +943,6 @@ class IntegerImportField(BaseImportField):
         stripped = str(value).strip()
         if re.fullmatch(r"-?\d+(?:\.0+)?", stripped):
             return int(stripped.split(".")[0])
-        match = self.pattern.search(stripped)
-        if match:
-            return int(match.group())
         raise ImportDataError(_("core_admin.ImportDataError.message.invalid_integer_value") + ": " + str(value))
 
 
@@ -904,6 +970,57 @@ class PositiveIntegerImportField(IntegerImportField):
                 _("core_admin.ImportDataError.message.invalid_positive_integer_value") + ": " + str(value)
             )
         return value
+
+
+def parse_prefixed_primary_key(value: str, prefix: str) -> int:
+    """
+    Převede text ``<prefix>-<číslo>`` (např. ``hdtm-769``) na číslo klíče; mezery kolem textu se ignorují.
+
+    Jediné místo, kde se čte tvar prefixovaného primárního klíče: používá ho importní pole
+    ``PrefixedPrimaryKeyImportField`` i validační parsery ``ImportModelMapper``, takže stejná buňka dopadne
+    ve všech stejně.
+
+    :param value: Text primárního klíče z importního souboru.
+    :param prefix: Prefix klíče mapperu, např. ``hdtm``.
+    :return: Číselná část klíče.
+    :raises ImportDataIncorrectPrimaryKeyFormatError: Pokud text neodpovídá tvaru ``<prefix>-<číslo>``.
+    """
+    match = re.fullmatch(rf"{re.escape(prefix)}-(\d+)", value.strip())
+    if not match:
+        raise ImportDataIncorrectPrimaryKeyFormatError(value)
+    return int(match.group(1))
+
+
+class PrefixedPrimaryKeyImportField(IntegerImportField):
+    """
+    Importní pole pro číselný primární klíč ve tvaru ``<prefix>-<číslo>`` (např. ``hdtm-769``).
+
+    Text parsuje stejně jako ``ImportModelMapper._parse_primary_key`` při validaci, takže řádek uložený pro datovou
+    fázi nese tentýž klíč. Obecný ``IntegerImportField`` by ``hdtm-769`` odmítl.
+    """
+
+    def __init__(self, prefix):
+        """
+        Inicializuje pole pro daný prefix klíče.
+
+        :param prefix: Prefix primárního klíče mapperu, např. ``hdtm``.
+        """
+        super().__init__()
+        self.prefix = prefix
+
+    def _process_value(self, value) -> int | None:
+        """
+        Převede klíč ``<prefix>-<číslo>`` na číslo; číselnou hodnotu (už převedený klíč) zpracuje jako celé číslo.
+
+        :param value: Hodnota primárního klíče z importního souboru nebo z uloženého řádku.
+        :return: Číselná hodnota primárního klíče, nebo ``None`` pro prázdnou hodnotu.
+        :raises ImportDataIncorrectPrimaryKeyFormatError: Pokud text neodpovídá tvaru ``<prefix>-<číslo>``.
+        """
+        if isinstance(value, bytes):
+            value = value.decode("utf-8")
+        if isinstance(value, str):
+            return parse_prefixed_primary_key(value, self.prefix)
+        return super()._process_value(value)
 
 
 class DecimalImportField(BaseImportField):
@@ -937,16 +1054,18 @@ class BooleanImportField(BaseImportField):
 
     def _process_value(self, value) -> bool | None:
         """
-               Provádí operaci process value.
+        Převede hodnotu na bool; prázdnou hodnotu vrátí jako ``None``.
 
-                Převede řetězec na bool. Pokud hodnota není "true"/"1" ani "false"/"0", vyvolá ImportDataError.
+        Zda pole prázdnou hodnotu dovoluje, tady není známo: u polí bez ``null`` ji odmítne
+        ``check_required_fields`` nebo ``validate_model_records`` mapperu.
 
-               :param value: Parametr ``value`` předává se do volání ``isinstance()``, ``ImportDataError()``, pracuje se s atributy ``lower``, ovlivňuje větvení podmínek, vstupuje do návratové hodnoty.
-        :return: Výstup funkce odpovídající implementované logice.
-
-            :raises ImportDataError: Vyvolá se v konkrétních chybových větvích této funkce.
+        :param value: Hodnota buňky nebo už převedená hodnota.
+        :return: ``True``, ``False``, nebo ``None`` pro prázdnou hodnotu.
+        :raises ImportDataError: Pokud hodnota není ``true``/``1``/``-1``/``1.0`` ani ``false``/``0``/``0.0``.
         """
 
+        if is_empty_import_value(value):
+            return None
         if isinstance(value, bool):
             return value
         if isinstance(value, bytes):
@@ -1009,9 +1128,10 @@ class DateImportField(BaseImportField):
 
         :param value: Vstupní hodnota.
         :return: Hodnota ``date`` nebo ``None`` pro prázdnou hodnotu.
-        :raises ImportDataError: Vyvolá se, pokud hodnota neodpovídá podporovanému formátu.
+        :raises ImportDataError: Vyvolá se, pokud hodnota neodpovídá podporovanému formátu nebo převod
+            do časové zóny aplikace přesáhne rozsah ``datetime`` (např. ``9999-12-31T23:30Z``).
         """
-        if not value or str(value).lower() == "nan":
+        if is_empty_import_value(value):
             return None
         if isinstance(value, str):
             # fullmatch (not match): the optional time suffix must consume the rest of the string,
@@ -1040,7 +1160,7 @@ class DateImportField(BaseImportField):
                     return datetime.datetime.strptime(match.group(1), "%Y.%m.%d").date()
                 if match := self.pattern_localized.fullmatch(value):
                     return datetime.datetime.strptime(match.group(1).replace(" ", ""), "%d.%m.%Y").date()
-            except ValueError:
+            except (ValueError, OverflowError):
                 raise ImportDataError(_("core_admin.ImportDataError.message.invalid_date_value") + ": " + str(value))
         if isinstance(value, datetime.date):
             return value
@@ -1072,9 +1192,9 @@ class DateTimeImportField(BaseImportField):
     """
 
     patterns = (
-        (re.compile(r"(\d{4}-\d{1,2}-\d{1,2} \d{1,2}:\d{1,2}:\d{1,2}).*"), "%Y-%m-%d %H:%M:%S"),
-        (re.compile(r"(\d{4}\.\d{1,2}\.\d{1,2} \d{1,2}:\d{1,2}:\d{1,2}).*"), "%Y.%m.%d %H:%M:%S"),
-        (re.compile(r"(\d{1,2}\.\d{1,2}\.\d{4} \d{1,2}:\d{1,2}:\d{1,2}).*"), "%d.%m.%Y %H:%M:%S"),
+        (re.compile(r"(\d{4}-\d{1,2}-\d{1,2} \d{1,2}:\d{1,2}:\d{1,2})"), "%Y-%m-%d %H:%M:%S"),
+        (re.compile(r"(\d{4}\.\d{1,2}\.\d{1,2} \d{1,2}:\d{1,2}:\d{1,2})"), "%Y.%m.%d %H:%M:%S"),
+        (re.compile(r"(\d{1,2}\.\d{1,2}\.\d{4} \d{1,2}:\d{1,2}:\d{1,2})"), "%d.%m.%Y %H:%M:%S"),
     )
 
     @property
@@ -1112,12 +1232,12 @@ class DateTimeImportField(BaseImportField):
         :return: Hodnota ``datetime`` s časovou zónou, nebo ``None`` pro prázdnou hodnotu.
         :raises ImportDataError: Vyvolá se, pokud hodnota neodpovídá žádnému podporovanému formátu.
         """
-        if not value or str(value).lower() == "nan":
+        if is_empty_import_value(value):
             return None
         if isinstance(value, str):
             try:
                 for pattern, datetime_format in self.patterns:
-                    if match := pattern.match(value):
+                    if match := pattern.fullmatch(value):
                         parsed_value = datetime.datetime.strptime(match.group(1), datetime_format)
                         return timezone.make_aware(parsed_value)
             except ValueError:
@@ -1160,7 +1280,7 @@ class DateRangeImportField(BaseImportField):
             není platné datum nebo dolní mez není menší než horní mez.
         """
 
-        if not value or str(value).lower() == "nan":
+        if is_empty_import_value(value):
             return None
         if isinstance(value, str) and self.pattern.fullmatch(value):
             start, end = value.strip("[)").split(",")
@@ -1340,7 +1460,7 @@ class LookupImportField(BaseImportField):
         """
 
         self._instance_value = None
-        if str(value).lower() == "nan" or value is None or len(str(value)) == 0:
+        if is_empty_import_value(value):
             return None
         lookup_cache = self.get_lookup_cache()
         records = self.get_records()
@@ -1392,12 +1512,15 @@ class RuianLookupImportField(LookupImportField):
     @LookupImportField.value.setter
     def value(self, value):
         """
-        Provádí operaci value.
+        Převede textovou hodnotu ve tvaru ``ruian-<kód>`` na číselný kód RÚIAN.
 
-        :param value: Parametr ``value`` předává se do volání ``isinstance()``, ``match()``, ovlivňuje větvení podmínek.
+        :param value: Kód RÚIAN; textová hodnota musí mít přesně tvar ``ruian-<číslice>``.
+        :raises ImportDataError: Vyvolá se, pokud textová hodnota nemá tvar ``ruian-<číslice>``.
         """
         if isinstance(value, str):
-            match = re.match(r"ruian-(\d+)", value)
+            match = re.fullmatch(r"ruian-(\d+)", value.strip())
+            if match is None:
+                raise ImportDataError(_("core_admin.RuianLookupImportField.message.invalid_ruian_value") + ": " + value)
             value = int(match.group(1))
         LookupImportField.value.fset(self, value)
 
@@ -1418,12 +1541,16 @@ class VazbaLookupImportField(LookupImportField):
 
     def _process_value(self, value):
         """
-               Provádí operaci process value.
+        Dohledá odkazovaný záznam podle identifikátoru a připraví jeho vazbu (``read_field_name``).
 
-               :param value: Parametr ``value`` předává se do volání ``get_record_from_ident()``, ``get()``, vstupuje do návratové hodnoty.
-        :return: Výstup funkce odpovídající implementované logice.
+        Identifikátor části dokumentu i komponenty dokumentu vrátí ``get_record_from_ident`` jako dokument,
+        proto se část dokumentu dohledává zvlášť. Záznam, který v databázi není, se hledá mezi dřívějšími
+        řádky téže dávky (``_get_relation_from_batch``).
 
-            :raises ImportDataMissingReferencedValueError: Vyvolá se v konkrétních chybových větvích této funkce.
+        :param value: Identifikátor odkazovaného záznamu, nebo ``None`` pro prázdnou buňku.
+        :return: Původní identifikátor, nebo ``None`` pro prázdnou buňku.
+        :raises ImportDataMissingReferencedValueError: Pokud odkazovaný záznam neexistuje nebo identifikátor
+            patří záznamu jiného typu (např. komponentě místo části dokumentu).
         """
         if value is None:
             return None
@@ -1437,7 +1564,10 @@ class VazbaLookupImportField(LookupImportField):
                     self._instance_value = record
                     return value
                 elif DokumentCast in self.lookup_model_class_list:
-                    dokument_cast = DokumentCast.objects.get(ident_cely=value)
+                    dokument_cast = DokumentCast.objects.filter(ident_cely=value).first()
+                    if dokument_cast is None:
+                        self._instance_value = self._get_relation_from_batch(value)
+                        return value
                     self._instance_value = (
                         getattr(dokument_cast, self.read_field_name)
                         if self.read_field_name and hasattr(dokument_cast, self.read_field_name)
@@ -1445,33 +1575,65 @@ class VazbaLookupImportField(LookupImportField):
                     )
                     return value
                 elif DokumentacniJednotka in self.lookup_model_class_list:
-                    self._instance_value = DokumentacniJednotka.objects.get(ident_cely=value)
+                    dokumentacni_jednotka = DokumentacniJednotka.objects.filter(ident_cely=value).first()
+                    self._instance_value = dokumentacni_jednotka or self._get_relation_from_batch(value)
                     return value
         if record and hasattr(record, self.read_field_name):
             self._instance_value = getattr(record, self.read_field_name)
             return value
-        filtered_records = [
-            record
-            for record in self.records
-            if getattr(record, self.lookup_field_name, None) == value and hasattr(record, self.read_field_name)
-        ]
-        if len(filtered_records) == 1:
-            self._instance_value = filtered_records[0].historie
-            return value
-        raise ImportDataMissingReferencedValueError(value, missing_field_name=self.lookup_field_name)
+        self._instance_value = self._get_relation_from_batch(value)
+        return value
+
+    def _get_relation_from_batch(self, value):
+        """
+        Vrátí vazbu záznamu, který v databázi není, ale vkládá ho dřívější řádek téže importní dávky.
+
+        Vazba takového záznamu vznikne až při jeho uložení v datové fázi. U pole s určenými modely
+        (``lookup_model_class_list``) ji proto zastoupí neuložená instance, jejíž chybějící primární klíč
+        validace modelu přeskočí; nikdy se neukládá, datová fáze řádek mapuje znovu podle identifikátoru.
+
+        :param value: Identifikátor odkazovaného záznamu.
+        :return: Vazba nalezeného záznamu, nebo její neuložený zástupce.
+        :raises ImportDataMissingReferencedValueError: Pokud záznam povoleného typu v dávce není nebo jeho vazba
+            ještě neexistuje a pole nemá určené modely.
+        """
+        allowed_models = tuple(model for model in self.lookup_model_class_list if model is not None)
+        lookup_cache = self.get_lookup_cache()
+        cache_key = self._get_cache_key(type(self), self.read_field_name, value)
+        record = lookup_cache.get(cache_key)
+        if record is None:
+            matching_records = [
+                record
+                for record in self.get_records()
+                if getattr(record, self.lookup_field_name, None) == value
+                and hasattr(record, self.read_field_name)
+                and (not allowed_models or isinstance(record, allowed_models))
+            ]
+            if len(matching_records) == 1:
+                record = lookup_cache[cache_key] = matching_records[0]
+        relation = getattr(record, self.read_field_name) if record is not None else None
+        if relation is None and record is not None and allowed_models:
+            relation = record._meta.get_field(self.read_field_name).related_model()
+        if relation is None:
+            raise ImportDataMissingReferencedValueError(
+                value, ", ".join(model.__name__ for model in allowed_models) or None, self.lookup_field_name
+            )
+        return relation
 
 
 class GeomImportField(BaseImportField):
     """Importní pole pro geometrické hodnoty."""
 
-    def __init__(self, srid):
+    def __init__(self, srid, dim=2):
         """
         Inicializuje instanci třídy.
 
-        :param srid: Parametr ``srid`` slouží jako vstup pro logiku funkce ``__init__``.
+        :param srid: Souřadnicový systém, ve kterém je geometrie uložena.
+        :param dim: Počet rozměrů sloupce v databázi; 3 má jen výškový bod (``VyskovyBod.geom``).
         """
         super().__init__()
         self.srid = srid
+        self.dim = dim
 
     @property
     def serialized_value(self):
@@ -1486,7 +1648,8 @@ class GeomImportField(BaseImportField):
         """
                Provádí operaci process value.
 
-               Převede řetězec na objekt GEOSGeometry. Pokud převod selže, vyvolá ImportDataError.
+               Převede řetězec na objekt GEOSGeometry. Pokud převod selže, nebo geometrie nemá stejný počet rozměrů
+               jako sloupec v databázi, vyvolá ImportDataError.
 
                :param value: Parametr ``value`` předává se do volání ``isinstance()``, ``GEOSGeometry()``, ovlivňuje větvení podmínek, vstupuje do návratové hodnoty.
         :return: Výstup funkce odpovídající implementované logice.
@@ -1496,11 +1659,22 @@ class GeomImportField(BaseImportField):
         if not value:
             return None
         if isinstance(value, str):
-            value = GEOSGeometry(value, srid=self.srid)
+            try:
+                value = GEOSGeometry(value, srid=self.srid)
+            except (ValueError, GEOSException, GDALException):
+                raise ImportDataError(_("core_admin.GeomImportField.message.invalid_geometry_value") + ": " + value)
         if isinstance(value, GEOSGeometry):
             if value.srid != self.srid:
                 raise ImportDataError(
                     _("core_admin.GeomImportField.message.srid_mismatch") + f": {value.srid} != {self.srid}"
+                )
+            dimension = 3 if value.hasz else 2
+            if dimension != self.dim:
+                raise ImportDataMessageError(
+                    gettext_noop("core_admin.GeomImportField.message.invalid_dimension"),
+                    value=value.wkt,
+                    dimension=dimension,
+                    expected=self.dim,
                 )
             return value
         raise ImportDataError(_("core_admin.GeomImportField.message.invalid_date_value") + ": " + str(value))
@@ -1547,9 +1721,13 @@ class GenericForeignKeyImportField(LookupImportField):
         :param value: Identifikátor záznamu — string ve formátu ``"<prefix>-<číslo>"`` nebo číslo.
         :return: Původní identifikátor po případné konverzi na int.
         :raises ImportDataMissingReferencedValueError: Vyvolá se, pokud hodnota není nalezena v žádném z modelů.
+        :raises ImportDataError: Vyvolá se, pokud textová hodnota nemá tvar ``<prefix>-<číslice>`` nebo ``<číslice>``.
         """
-        if isinstance(value, str) and (match := re.match(r"(?:\w+-)?(\d+)", value)):
-            value = int(match.group(1))
+        if isinstance(value, str):
+            if match := re.fullmatch(r"(?:\w+-)?(\d+)", value.strip()):
+                value = int(match.group(1))
+            else:
+                raise ImportDataError(_("core_admin.ImportDataError.message.invalid_integer_value") + ": " + value)
 
         for current_class in self.lookup_model_class_list:
             try:
@@ -1586,6 +1764,8 @@ class ImportModelMapper(ABC):
     historie_typ_vazby = None
     soubory_typ_vazby = None
     komponenty_vazba = False
+    # DELETE řádek maže záznam vrácený ``create_records``; mappery, které ho jen dohledávají, nastaví ``False``.
+    deletes_record = True
     require_primary_key_value = None
     primary_key_prefix = None
     allow_update = True
@@ -1671,7 +1851,10 @@ class ImportModelMapper(ABC):
             field_mapping[item] = cls.map_field(item)
         if include_primary_key:
             if isinstance(cls.primary_key, str) and cls.primary_key not in field_mapping:
-                field_mapping[cls.primary_key] = cls.map_field(cls.primary_key)
+                if isinstance(cls.primary_key_prefix, str):
+                    field_mapping[cls.primary_key] = PrefixedPrimaryKeyImportField(cls.primary_key_prefix)
+                else:
+                    field_mapping[cls.primary_key] = cls.map_field(cls.primary_key)
             elif isinstance(cls.primary_key, tuple):
                 for primary_key in cls.primary_key:
                     if primary_key not in field_mapping:
@@ -1683,12 +1866,15 @@ class ImportModelMapper(ABC):
         """
         Načte aktuální podobu záznamu z databáze podle jeho primárního klíče.
 
+        Načítá model záznamu, ne ``model_class`` mapperu: doplňkový záznam (např. ``Akce``) sdílí primární
+        klíč s hlavním záznamem a podle ``model_class`` by se načetl hlavní záznam.
+
         :param record: Instance modelu, jejíž aktuální stav má být z databáze znovu načten.
         :return: Nalezený záznam z databáze, jinak ``None`` při chybě nebo nepodporovaném primárním klíči.
         """
         if isinstance(cls.primary_key, str):
             try:
-                return cls.model_class.objects.get(pk=record.pk)
+                return type(record).objects.get(pk=record.pk)
             except Exception:
                 return None
 
@@ -1748,11 +1934,7 @@ class ImportModelMapper(ABC):
             :raises ImportDataIncorrectPrimaryKeyFormatError: Vyvolá se při splnění podmínky ``match``.
         """
         if isinstance(value, str) and cls.primary_key_prefix:
-            match = re.match(f"{cls.primary_key_prefix}-(.*)", value)
-            if match:
-                return int(match.group(1))
-            else:
-                raise ImportDataIncorrectPrimaryKeyFormatError(value)
+            return parse_prefixed_primary_key(value, cls.primary_key_prefix)
         return value
 
     @staticmethod
@@ -1767,10 +1949,7 @@ class ImportModelMapper(ABC):
             :raises ImportDataIncorrectPrimaryKeyFormatError: Vyvolá se, pokud ``value`` neodpovídá formátu ``{prefix}-<číslo>``.
         """
         if isinstance(value, str) and prefix:
-            match = re.match(f"{prefix}-(.*)", value)
-            if not match:
-                raise ImportDataIncorrectPrimaryKeyFormatError(value)
-            return int(match.group(1))
+            return parse_prefixed_primary_key(value, prefix)
         return value
 
     @classmethod
@@ -1814,10 +1993,8 @@ class ImportModelMapper(ABC):
             return DateImportField()
         if isinstance(model_field, models.BooleanField):
             return BooleanImportField()
-        if isinstance(model_field, pgmodels.PointField):
-            return GeomImportField(model_field.srid)
         if isinstance(model_field, pgmodels.GeometryField):
-            return GeomImportField(model_field.srid)
+            return GeomImportField(model_field.srid, model_field.dim)
         if isinstance(model_field, DateRangeField):
             return DateRangeImportField()
         if isinstance(model_field, models.ForeignKey):
@@ -1929,6 +2106,8 @@ class ImportModelMapper(ABC):
 
         při updatu a mazání musí existovat. Při insertu a mazání se navíc nesmí týž záznam opakovat
         v jedné dávce. Vrátí slovník s primárními klíči, nebo vyvolá ImportDataIntegrityError.
+        Při insertu se existence ověřuje jen u klíče, který insert zapisuje (složený klíč nebo pole
+        v ``get_mapping``); umělý klíč (např. ``id``) insert ignoruje a databáze přidělí nový.
 
         :param performed_action: Parametr ``performed_action`` předává se do volání ``ImportDataIntegrityError()``, ovlivňuje větvení podmínek.
         :param args: Dodatečné poziční argumenty zachované kvůli jednotné signatuře, metoda je nepoužívá.
@@ -1944,6 +2123,7 @@ class ImportModelMapper(ABC):
         if self.primary_key and self._get_filter_kwargs_primary_key():
             if (
                 performed_action == ImportDataAdminForm.PERFORMED_ACTION_INSERT
+                and (isinstance(self.primary_key, tuple) or self.primary_key in self.get_mapping())
                 and self.model_class.objects.filter(**self._get_filter_kwargs_primary_key()).exists()
             ):
                 raise ImportDataIntegrityError(
@@ -2050,17 +2230,25 @@ class ImportModelMapper(ABC):
                     )
         return mapping_dict
 
+    def _derived_columns(self) -> set:
+        """
+        Vrátí sloupce, které mapper dopočítá sám, a proto v řádku nemusí být vyplněné.
+
+        :return: Množina názvů sloupců; výchozí implementace vrací prázdnou.
+        """
+        return set()
+
     def check_required_fields(self, performed_action):
         """
-        Ověří required fields.
+        Ověří required fields; sloupce z ``_derived_columns`` nevyžaduje.
 
         :param performed_action: Parametr ``performed_action`` slouží jako vstup pro logiku funkce ``check_required_fields``.
 
-            :raises ImportDataError: Vyvolá se při splnění podmínky ``required and (value is None or str(value).lower().strip() in ('nan', '') or pd.isna(value))``.
+            :raises ImportDataError: Vyvolá se, pokud je povinné pole prázdné (``is_empty_import_value``).
         """
+        derived_columns = self._derived_columns()
         for key, value in self.value_dict.items():
-            required = self.is_field_required(key)
-            if required and (value is None or str(value).lower().strip() in ("nan", "") or pd.isna(value)):
+            if key not in derived_columns and self.is_field_required(key) and is_empty_import_value(value):
                 raise ImportDataError(_("core_admin.ImportDataError.message.missing_required_field") + ": " + str(key))
 
     def map_column_name_to_field_name(self, column_name):
@@ -2147,6 +2335,397 @@ class ImportModelMapper(ABC):
         :return: ``None``, pokud mapper nemá definovaný konkrétní cílový objekt historie.
         """
         return None
+
+    @staticmethod
+    def get_related_update_targets(record) -> list:
+        """
+        Vrátí další záznamy, kterých se import záznamu dotkl mimo ``get_record_history``.
+
+        Datová fáze je zařadí mezi cíle historie i Fedory, např. původní archeologický záznam
+        při přesunu ADB na dokumentační jednotku jiného záznamu.
+
+        :param record: Záznam zpracovaný importem (instance po ``record_postprocessing``).
+        :return: Seznam dotčených záznamů, výchozí implementace vrací prázdný seznam.
+        """
+        return []
+
+    @staticmethod
+    def before_record_delete(record, fedora_transaction):
+        """
+        Připraví smazání záznamu v datové fázi importu těsně před voláním ``record.delete()``.
+
+        Slouží mapperům, jejichž záznam kaskádně maže objekty se signály volajícími Fedoru; takové objekty
+        je nutné smazat explicitně s transakcí importu. Výchozí implementace nedělá nic.
+
+        :param record: Záznam, který se bude mazat.
+        :param fedora_transaction: Transakce Fedory pro mazání, kterou datová fáze nastaví i mazanému záznamu.
+        """
+        pass
+
+    @staticmethod
+    def after_record_change(record) -> None:
+        """
+        Zpracuje důsledky uložení nebo smazání záznamu v datové fázi importu, hned po ``save()``/``delete()``.
+
+        Výchozí implementace nedělá nic.
+
+        :param record: Uložený nebo smazaný záznam.
+        """
+        pass
+
+    def validate_model_records(self, records, performed_action, batch_state: dict) -> None:
+        """
+        Ověří záznamy řádku sestavené ``create_records`` proti pravidlům modelu a databáze.
+
+        U INSERT a UPDATE kontroluje jen pole, která řádek nastavuje: ``null`` u povinných polí a validátory pole
+        včetně délky (bez ``blank`` a ``choices``), check a unique constrainty proti DB (``validate_constraints``, ``validate_unique``)
+        a unikátnost v rámci dávky. Constrainty se u UPDATE ověřují proti výslednému stavu záznamu.
+        U DELETE odmítne záznam, na který odkazuje ``RESTRICT``/``PROTECT`` vazba, pokud odkazující záznam
+        nesmaže dřívější řádek dávky, a záznam, který dřívější řádek smaže spolu s jeho rodičem.
+        Metoda jen čte, databázi nemění.
+
+        :param records: Instance modelů vrácené ``create_records`` pro tento řádek.
+        :param performed_action: Typ prováděné operace importu.
+        :param batch_state: Stav sdílený řádky dávky: ``unique_keys`` (klíče unikátních hodnot s primárním klíčem
+            záznamu, který je nastavil), ``deleted`` (množina dvojic ``(model, pk)`` mazaných dřívějšími řádky),
+            ``cascaded`` (ty z nich, které zmizí jen jako následek smazání jiného záznamu) a ``written_keys``
+            (poslední unikátní hodnoty existujících záznamů změněných dřívějšími řádky). Chybějící ``cascaded``
+            a ``written_keys`` se založí.
+        :raises ImportDataCascadeDeletedInBatchError: Vyvolá se u DELETE, pokud záznam smaže už dřívější řádek dávky
+            spolu s jeho rodičem; datová fáze by ho už nenašla.
+        :raises ImportDataError: Vyvolá se, pokud záznam porušuje pravidlo modelu, opakuje unikátní hodnotu
+            v dávce nebo ho nelze smazat kvůli odkazujícím záznamům.
+        """
+        model_records = [record for record in records if isinstance(record, models.Model)]
+        if performed_action == ImportDataAdminForm.PERFORMED_ACTION_DELETE:
+            batch_cascaded = batch_state.setdefault("cascaded", set())
+            if any((record.__class__, record.pk) in batch_cascaded for record in model_records):
+                raise ImportDataCascadeDeletedInBatchError(
+                    self._get_filter_kwargs_primary_key(), self.model_class.__name__, performed_action
+                )
+            for record in model_records:
+                if self.deletes_record and record.pk is not None:
+                    self._validate_record_deletion(record, batch_state["deleted"], batch_cascaded)
+            return
+        row_fields = {self.map_column_name_to_field_name(column) for column in self.value_dict}
+        batch_written_keys = batch_state.setdefault("written_keys", {})
+        for record in model_records:
+            self._validate_record_fields(record, row_fields, batch_state["unique_keys"], batch_written_keys)
+
+    @staticmethod
+    def _validate_record_fields(
+        record, row_fields: set, batch_unique_keys: dict, batch_written_keys: dict | None = None
+    ) -> None:
+        """
+        Spustí validaci modelu na polích, která nastavuje importovaný řádek.
+
+        Vazební pole se kontrolují jen na povinnost (existenci odkazovaného záznamu ověřují importní pole
+        a záznam vytvářený v téže dávce ještě nemá primární klíč). Primární klíč ověřuje ``import_validation``.
+        Pravidla modelu nad vazbou na záznam z téže dávky se přeskočí: jeho chybějící primární klíč by se
+        vyhodnotil jako NULL (např. ``akce_typ_check`` u projektové akce s projektem z dávky). Hlídá je
+        databáze při uložení.
+        U existujícího záznamu se check a unique constrainty, jejichž některé pole řádek nastavuje, ověřují celé:
+        pole, která v řádku chybí, mají hodnotu z databáze (částečný UPDATE). U nového záznamu se constraint
+        s chybějícím polem přeskočí, protože hodnotu může doplnit až datová fáze.
+
+        :param record: Instance modelu sestavená z řádku.
+        :param row_fields: Názvy polí modelu, které řádek nastavuje.
+        :param batch_unique_keys: Klíče unikátních hodnot z dřívějších řádků dávky s primárním klíčem záznamu, který
+            je nastavil; doplní se o klíče záznamu. Tentýž existující záznam může hodnotu v dávce zopakovat.
+        :param batch_written_keys: Poslední unikátní hodnoty existujících záznamů změněných dřívějšími řádky dávky,
+            klíčované ``(model, pole, pk)``; doplní se o hodnoty záznamu. Hodnota v DB, kterou její držitel
+            dřívějším řádkem změnil na jinou, se nepočítá jako obsazená, protože datová fáze ukládá řádky
+            ve stejném pořadí.
+        :raises ImportDataError: Vyvolá se, pokud záznam porušuje pravidlo modelu nebo opakuje unikátní hodnotu.
+        """
+        concrete_fields = [field for field in record._meta.concrete_fields if not field.primary_key]
+        checked_fields = [field for field in concrete_fields if field.name in row_fields]
+        if not checked_fields:
+            return
+        errors = {}
+        unsaved_relations = set()
+        for field in checked_fields:
+            if not field.is_relation:
+                continue
+            try:
+                related = getattr(record, field.name)
+            except field.related_model.DoesNotExist:
+                related = None
+            if related is None:
+                if not field.null:
+                    errors.setdefault(field.name, []).append(str(field.error_messages["null"]))
+            elif related.pk is None:
+                unsaved_relations.add(field.name)
+        # Bez kontroly ``choices``: uložená data obsahují kódy, které v choices modelu chybí (např. typ_zmeny
+        # ``DEL`` a ``IMP`` zapisuje sama aplikace), takže by se odmítaly platné řádky.
+        # Bez kontroly ``blank``: jde o omezení formulářů aplikace, DB prázdný řetězec přijme; hlídá se jen ``null``.
+        for field in checked_fields:
+            if field.is_relation:
+                continue
+            value = getattr(record, field.attname)
+            if value is None and not field.null:
+                errors.setdefault(field.name, []).append(str(field.error_messages["null"]))
+            else:
+                try:
+                    field.run_validators(value)
+                except ValidationError as err:
+                    errors.setdefault(field.name, []).extend(err.messages)
+        if batch_written_keys is None:
+            batch_written_keys = {}
+        constraint_fields = {field.name for field in checked_fields}
+        if not record._state.adding:
+            constraint_fields |= ImportModelMapper._get_fields_sharing_constraint(
+                record.__class__, frozenset(constraint_fields)
+            )
+        constraint_exclude = {field.name for field in record._meta.concrete_fields} - constraint_fields
+        check_exclude = constraint_exclude | unsaved_relations | {record._meta.pk.name}
+        checks = (
+            (record.validate_constraints, ImportModelMapper._constraints_conflict_only_with_released_values),
+            (record.validate_unique, ImportModelMapper._conflicts_only_with_released_values),
+        )
+        for check, conflicts_only_with_released_values in checks:
+            try:
+                check(exclude=check_exclude)
+            except ValidationError as err:
+                if conflicts_only_with_released_values(record, check_exclude, batch_written_keys):
+                    continue
+                for field_name, messages in err.message_dict.items():
+                    errors.setdefault(field_name, []).extend(messages)
+        if errors:
+            details = "; ".join(f"{field_name}: {' '.join(messages)}" for field_name, messages in errors.items())
+            raise ImportDataMessageError(
+                gettext_noop("core_admin.ImportDataError.message.invalid_model_values"),
+                model=record._meta.model_name,
+                details=details,
+            )
+        unique_checks, _date_checks = record._get_unique_checks(
+            exclude=constraint_exclude | {record._meta.pk.name}, include_meta_constraints=True
+        )
+        record_keys = []
+        for model_class, field_names in unique_checks:
+            values = tuple(getattr(record, record._meta.get_field(name).attname) for name in field_names)
+            if any(value is None for value in values):
+                continue
+            key = (model_class._meta.label, field_names, values)
+            if key in batch_unique_keys and (record.pk is None or batch_unique_keys[key] != record.pk):
+                raise ImportDataMessageError(
+                    gettext_noop("core_admin.ImportDataError.message.duplicate_in_batch"),
+                    model=model_class._meta.model_name,
+                    values=", ".join(f"{name}={value}" for name, value in zip(field_names, values)),
+                )
+            record_keys.append(key)
+        batch_unique_keys.update(dict.fromkeys(record_keys, record.pk))
+        if record.pk is not None:
+            for label, field_names, values in record_keys:
+                batch_written_keys[(label, field_names, record.pk)] = values
+
+    @staticmethod
+    @functools.lru_cache(maxsize=256)
+    def _get_fields_sharing_constraint(model_class, field_names: frozenset) -> frozenset:
+        """
+        Vrátí pole všech check a unique constraintů modelu, které obsahují některé ze zadaných polí.
+
+        :param model_class: Model, jehož ``unique_together`` a ``constraints`` se procházejí.
+        :param field_names: Názvy polí, která nastavuje importovaný řádek.
+        :return: Názvy polí dotčených constraintů včetně těch zadaných, která v nich jsou.
+        """
+        constraints_fields = [set(fields) for fields in model_class._meta.unique_together]
+        for constraint in model_class._meta.constraints:
+            fields = set(getattr(constraint, "fields", ()))
+            condition = getattr(constraint, "condition", None)
+            if isinstance(condition, models.Q):
+                fields |= condition.referenced_base_fields
+            constraints_fields.append(fields)
+        return frozenset().union(*(fields for fields in constraints_fields if fields & field_names))
+
+    @staticmethod
+    def _held_only_by_released_values(record, model_class, field_names: tuple, batch_written_keys: dict) -> bool:
+        """
+        Zjistí, zda unikátní hodnotu záznamu v DB nedrží nikdo, koho dřívější řádek dávky nezměnil na jinou hodnotu.
+
+        Držitel hodnoty se nepočítá, pokud ``batch_written_keys`` ukazuje, že ho dřívější řádek změnil na jinou
+        hodnotu. Sám validovaný záznam se mezi držiteli nehledá.
+
+        :param record: Validovaná instance modelu.
+        :param model_class: Model, ve kterém platí unikátnost (u zděděných polí rodič ``record``).
+        :param field_names: Názvy polí unikátní kontroly.
+        :param batch_written_keys: Poslední unikátní hodnoty existujících záznamů změněných dřívějšími řádky dávky.
+        :return: ``True``, pokud hodnotu v DB drží jen záznamy uvolněné dřívějšími řádky nebo nikdo, jinak ``False``.
+        """
+        attnames = [record._meta.get_field(name).attname for name in field_names]
+        values = tuple(getattr(record, attname) for attname in attnames)
+        if any(value is None for value in values):
+            return True
+        holders = model_class._default_manager.filter(**dict(zip(attnames, values)))
+        if record.pk is not None:
+            holders = holders.exclude(pk=record.pk)
+        label = model_class._meta.label
+        for holder_pk in holders.values_list("pk", flat=True):
+            if batch_written_keys.get((label, field_names, holder_pk), values) == values:
+                return False
+        return True
+
+    @staticmethod
+    def _conflicts_only_with_released_values(record, exclude: set, batch_written_keys: dict) -> bool:
+        """
+        Zjistí, zda unikátní hodnoty záznamu v DB drží jen záznamy, které dřívější řádek dávky změnil na jinou hodnotu.
+
+        Volá se jen po chybě ``validate_unique``. Prochází stejné kontroly jako ``validate_unique``; kontroly
+        ``unique_for_date`` neumí posoudit, proto u nich vrací ``False``.
+
+        :param record: Validovaná instance modelu.
+        :param exclude: Pole vyloučená z kontrol, stejná jako u ``validate_unique``.
+        :param batch_written_keys: Poslední unikátní hodnoty existujících záznamů změněných dřívějšími řádky dávky.
+        :return: ``True``, pokud každou kolizi s DB uvolnil dřívější řádek dávky, jinak ``False``.
+        """
+        unique_checks, date_checks = record._get_unique_checks(exclude=exclude)
+        if date_checks:
+            return False
+        return all(
+            ImportModelMapper._held_only_by_released_values(record, model_class, field_names, batch_written_keys)
+            for model_class, field_names in unique_checks
+        )
+
+    @staticmethod
+    def _constraints_conflict_only_with_released_values(record, exclude: set, batch_written_keys: dict) -> bool:
+        """
+        Zjistí, zda všechny porušené constrainty záznamu jsou unikátní a drží je jen uvolněné hodnoty.
+
+        Volá se jen po chybě ``validate_constraints``, která hlásí i check a podmíněné či výrazové constrainty.
+        Proto se constrainty ověří jednotlivě a vynechá se jen ``UniqueConstraint`` nad poli bez podmínky; každé
+        jiné porušení (včetně ``CheckConstraint``) znamená ``False``.
+
+        :param record: Validovaná instance modelu.
+        :param exclude: Pole vyloučená z kontrol, stejná jako u ``validate_constraints``.
+        :param batch_written_keys: Poslední unikátní hodnoty existujících záznamů změněných dřívějšími řádky dávky.
+        :return: ``True``, pokud každý porušený constraint je unikátní a jeho kolizi uvolnil dřívější řádek dávky.
+        """
+        using = router.db_for_write(record.__class__, instance=record)
+        for model_class, constraints in record.get_constraints():
+            for constraint in constraints:
+                try:
+                    constraint.validate(model_class, record, exclude=exclude, using=using)
+                except ValidationError:
+                    if not (
+                        isinstance(constraint, models.UniqueConstraint)
+                        and constraint.fields
+                        and constraint.condition is None
+                        and not constraint.expressions
+                        and ImportModelMapper._held_only_by_released_values(
+                            record, model_class, tuple(constraint.fields), batch_written_keys
+                        )
+                    ):
+                        return False
+        return True
+
+    @staticmethod
+    def _validate_record_deletion(record, batch_deleted: set, batch_cascaded: set | None = None) -> None:
+        """
+        Simuluje smazání záznamu (Django ``Collector``) a odmítne ho, pokud mu brání odkazující záznamy.
+
+        Odkazující záznam nevadí, pokud ho smaže dřívější řádek dávky (přímo nebo kaskádou); datová fáze
+        zpracovává řádky ve stejném pořadí jako validace.
+
+        :param record: Instance modelu, která se má smazat.
+        :param batch_deleted: Dvojice ``(model, pk)`` mazané dřívějšími řádky; doplní se o záznamy tohoto řádku.
+        :param batch_cascaded: Dvojice ``(model, pk)`` smazané jen jako následek smazání jiného záznamu; doplní se
+            o záznamy, které databáze nebo signály smažou spolu s ``record``.
+        :raises ImportDataError: Vyvolá se, pokud na záznam odkazuje ``RESTRICT``/``PROTECT`` vazba
+            ze záznamu, který dávka dříve nesmaže.
+        """
+        collector = Collector(using=router.db_for_write(record.__class__), origin=record)
+        blocking = ()
+        try:
+            collector.collect([record])
+        except ProtectedError as err:
+            blocking = err.protected_objects
+        except RestrictedError as err:
+            blocking = err.restricted_objects
+        remaining = [obj for obj in blocking if (obj.__class__, obj.pk) not in batch_deleted]
+        if remaining:
+            referencing = ", ".join(
+                f"{obj._meta.model_name} {getattr(obj, 'ident_cely', None) or obj.pk}" for obj in remaining[:10]
+            )
+            if len(remaining) > 10:
+                referencing += f" (+{len(remaining) - 10})"
+            raise ImportDataMessageError(
+                gettext_noop("core_admin.ImportDataError.message.delete_restricted"), referencing=referencing
+            )
+        record_key = (record.__class__, record.pk)
+        removed = ImportModelMapper._get_collected_keys(collector) | {record_key}
+        # Smazání souboru datová fáze odkládá až za ostatní řádky, jeho historie proto zatím nezmizí.
+        pending = [] if isinstance(record, Soubor) else [collector]
+        while pending:
+            for related in ImportModelMapper._get_records_deleted_by_signals(
+                pending.pop().data, batch_deleted | removed
+            ):
+                if (related.__class__, related.pk) in removed:
+                    continue
+                related_collector = Collector(using=collector.using, origin=related)
+                try:
+                    related_collector.collect([related])
+                except (ProtectedError, RestrictedError):
+                    pass
+                removed |= ImportModelMapper._get_collected_keys(related_collector)
+                removed.add((related.__class__, related.pk))
+                pending.append(related_collector)
+        batch_deleted |= removed
+        if batch_cascaded is not None:
+            batch_cascaded |= removed - {record_key}
+
+    @staticmethod
+    def _get_collected_keys(collector) -> set:
+        """
+        Vrátí záznamy, které smaže databázová kaskáda nasbíraná v ``collector``.
+
+        :param collector: Django ``Collector`` po volání ``collect``.
+        :return: Množina dvojic ``(model, pk)``.
+        """
+        keys = {(model_class, obj.pk) for model_class, instances in collector.data.items() for obj in instances}
+        # Záznamy mazané hromadně (fast delete) nejsou v ``collector.data``, jen jako querysety.
+        for queryset in collector.fast_deletes:
+            keys.update((queryset.model, pk) for pk in queryset.values_list("pk", flat=True))
+        return keys
+
+    @staticmethod
+    def _get_records_deleted_by_signals(deleted_instances: dict, deleted_keys: set) -> list:
+        """
+        Vrátí záznamy, které při mazání smažou signály modelů nebo import, a ``Collector`` je proto nenajde.
+
+        Odpovídá signálům ``pre_delete``/``post_delete`` v aplikacích ``arch_z``, ``core``, ``dj``, ``dokument``,
+        ``ez``, ``pas``, ``pian`` a ``uzivatel`` a metodě ``before_record_delete`` mapperů (části dokumentů
+        archeologického záznamu); při jejich změně je nutné upravit i tuto metodu.
+
+        :param deleted_instances: Mazané instance podle modelu (``Collector.data``).
+        :param deleted_keys: Dvojice ``(model, pk)`` smazané tímto a dřívějšími řádky; rozhodují o osiření PIANu.
+        :return: Instance mazané signály nebo importem (části dokumentů, komponenty, soubory, osiřelé PIANy
+            a vazby historie).
+        """
+        related = []
+        for model_class, instances in deleted_instances.items():
+            instances = list(instances)
+            if model_class is DokumentacniJednotka:
+                related += Komponenta.objects.filter(komponenta_vazby__dokumentacni_jednotka__in=instances)
+                # Nepotvrzený PIAN zanikne s poslední dokumentační jednotkou, která ho používá.
+                for pian in Pian.objects.filter(
+                    dokumentacni_jednotky_pianu__in=instances, ident_cely__startswith="N-"
+                ).distinct():
+                    dj_pks = DokumentacniJednotka.objects.filter(pian=pian).values_list("pk", flat=True)
+                    if all((DokumentacniJednotka, pk) in deleted_keys for pk in dj_pks):
+                        related.append(pian)
+            elif model_class is ArcheologickyZaznam:
+                related += DokumentCast.objects.filter(archeologicky_zaznam__in=instances)
+            elif model_class is Dokument:
+                for dokument in instances:
+                    related += Komponenta.objects.filter(ident_cely__startswith=dokument.ident_cely)
+            if model_class in (Dokument, SamostatnyNalez):
+                soubory_pks = [obj.soubory_id for obj in instances if obj.soubory_id is not None]
+                related += Soubor.objects.filter(vazba__in=soubory_pks)
+            if model_class in (ExterniZdroj, Pian, SamostatnyNalez, Soubor, User, UzivatelSpoluprace):
+                historie_field = "history_vazba" if model_class is User else "historie"
+                historie_pks = [getattr(obj, f"{historie_field}_id") for obj in instances]
+                related += HistorieVazby.objects.filter(pk__in=[pk for pk in historie_pks if pk is not None])
+        return related
 
 
 class GeometryTransformMixin:
@@ -2285,6 +2864,8 @@ class MultipleClassImportModelMapper(ImportModelMapper):
     foreign_key_fields = tuple()
     classes = tuple()
     lookup_fields_mapping: dict = {}
+    # Zda při UPDATE a DELETE musí existovat i záznam druhé třídy (``classes[1]``).
+    class_1_required = True
 
     @classmethod
     def _field_to_model(cls):
@@ -2356,13 +2937,14 @@ class MultipleClassImportModelMapper(ImportModelMapper):
             # does too (e.g. an ArcheologickyZaznam whose typ_zaznamu does not match this mapper's
             # specialization) — without this check, create_records()'s classes[1][1].objects.get()
             # would raise an unguarded DoesNotExist instead of a per-row ImportDataIntegrityError.
-            class_1_alias, class_1_model, class_1_fk_field = self.classes[1]
-            if not class_1_model.objects.filter(
-                **{"{}__ident_cely".format(class_1_fk_field): self.value_dict["ident_cely"]}
-            ).exists():
-                raise ImportDataIntegrityError(
-                    self._get_filter_kwargs_primary_key(), class_1_model.__name__, performed_action
-                )
+            if self.class_1_required:
+                class_1_alias, class_1_model, class_1_fk_field = self.classes[1]
+                if not class_1_model.objects.filter(
+                    **{"{}__ident_cely".format(class_1_fk_field): self.value_dict["ident_cely"]}
+                ).exists():
+                    raise ImportDataIntegrityError(
+                        self._get_filter_kwargs_primary_key(), class_1_model.__name__, performed_action
+                    )
         self._check_duplicate_key_in_batch(performed_action, self._get_filter_kwargs_primary_key(), seen_in_batch)
         return self._get_filter_kwargs_primary_key()
 
@@ -2581,7 +3163,7 @@ class HeslarHierarchieMapper(ImportModelMapper):
             row_label = "{}/{}".format(row.get("heslo_nadrazene"), row.get("heslo_podrazene"))
             for field_name in ("heslo_nadrazene", "heslo_podrazene"):
                 value = row.get(field_name)
-                if value is None or str(value).lower() in ("nan", "none", ""):
+                if is_empty_import_value(value):
                     continue
                 value_str = str(value)
                 if value_str in in_batch_ident_cely:
@@ -2667,11 +3249,8 @@ class OrganizaceMapper(ImportModelMapper):
 
     @staticmethod
     def _normalize_organization_identifier(value):
-        """Vrátí prázdné identifikátory organizací jako ``None`` bez úpravy platného textu."""
-        if value is None or pd.isna(value):
-            return None
-        value = str(value)
-        return None if value.strip().lower() in ("nan", "none", "") else value
+        """Vrátí prázdný identifikátor organizace jako ``None``, jinak text beze změny."""
+        return None if is_empty_import_value(value) else str(value)
 
     def __init__(self, value_dict):
         """Normalizuje explicitní prázdnou vazbu ``soucast`` před zpracováním lookup pole."""
@@ -3064,8 +3643,54 @@ class SamostatnyNalezMapper(ImportModelMapper, GeometryTransformMixin):
         return record
 
 
+def _delete_dokument_cast(cast: DokumentCast, fedora_transaction) -> None:
+    """
+    Smaže část dokumentu s transakcí importu.
+
+    Neidentifikovaná akce části se maže s potlačeným signálem, který by jinak po commitu zapsal metadata dokumentu
+    mimo fáze importu.
+
+    :param cast: Mazaná část dokumentu.
+    :param fedora_transaction: Transakce Fedory pro mazání, do níž se zaznamenají navázané záznamy.
+    """
+    if hasattr(cast, "neident_akce"):
+        cast.neident_akce.suppress_signal = True
+        cast.neident_akce.delete()
+    cast.active_transaction = fedora_transaction
+    cast.delete()
+
+
+class ArcheologickyZaznamDeletionMixin:
+    """Mixin pro mappery akcí a lokalit, který před smazáním archeologického záznamu smaže navázané záznamy."""
+
+    @staticmethod
+    def before_record_delete(record, fedora_transaction):
+        """
+        Smaže záznamy navázané na archeologický záznam s transakcí importu, stejně jako mazání v aplikaci.
+
+        Maže dokumentační jednotky, externí odkazy a části dokumentů; samotné dokumenty zůstávají.
+
+        Kaskádně mazané záznamy nemají transakci Fedory, kterou jejich signály potřebují. Signál dokumentační
+        jednotky by navíc hledal vazbu komponent, kterou už smazal signál archeologického záznamu. Metadata
+        mazaného archeologického záznamu se neaktualizují.
+
+        :param record: Mazaný ``ArcheologickyZaznam``, ``Akce`` nebo ``Lokalita``; navázané záznamy se mažou
+            jen u archeologického záznamu.
+        :param fedora_transaction: Transakce Fedory pro mazání, do níž se zaznamenají navázané záznamy.
+        """
+        if not isinstance(record, ArcheologickyZaznam):
+            return
+        for related in (*record.dokumentacni_jednotky_akce.all(), *record.externi_odkazy.all()):
+            related.suppress_signal_arch_z = True
+            related.active_transaction = fedora_transaction
+            related.delete()
+        for cast in record.casti_dokumentu.all():
+            cast.suppress_signal_arch_z = True
+            _delete_dokument_cast(cast, fedora_transaction)
+
+
 @ImportModelMapper.register("az_akce")
-class ArcheologickyZaznamAkceMapper(MultipleClassImportModelMapper):
+class ArcheologickyZaznamAkceMapper(ArcheologickyZaznamDeletionMixin, MultipleClassImportModelMapper):
     """Mapovač pro modely ArcheologickyZaznam a Akce."""
 
     fields = (
@@ -3156,16 +3781,6 @@ class ArcheologickyZaznamAkceMapper(MultipleClassImportModelMapper):
         field_mapping = field_mapping | cls.lookup_fields_mapping
         return field_mapping
 
-    @staticmethod
-    def _is_import_null(value) -> bool:
-        """
-        Určí, zda importovaná hodnota reprezentuje prázdnou hodnotu.
-
-        :param value: Hodnota z importovaného řádku.
-        :return: ``True``, pokud hodnota odpovídá prázdné hodnotě.
-        """
-        return value is None or pd.isna(value) or str(value).strip().lower() in ("", "nan", "none", "null")
-
     def import_validation(self, performed_action, *args, **kwargs):
         """
         Ověří existenci archeologického záznamu a konzistenci typu akce s projektem.
@@ -3194,12 +3809,12 @@ class ArcheologickyZaznamAkceMapper(MultipleClassImportModelMapper):
                     typ = existing_akce.typ
                 if "projekt" not in self.value_dict:
                     projekt_value = existing_akce.projekt_id
-        projekt_is_null = self._is_import_null(projekt_value)
+        projekt_is_null = is_empty_import_value(projekt_value)
         if typ == Akce.TYP_AKCE_SAMOSTATNA and not projekt_is_null:
             raise ImportDataError(_("core_admin.ImportDataError.message.akce_typ_check.typ_n_requires_empty_projekt"))
         if typ == Akce.TYP_AKCE_PROJEKTOVA and projekt_is_null:
             raise ImportDataError(_("core_admin.ImportDataError.message.akce_typ_check.typ_r_requires_filled_projekt"))
-        if not self._is_import_null(typ) and typ not in (Akce.TYP_AKCE_SAMOSTATNA, Akce.TYP_AKCE_PROJEKTOVA):
+        if not is_empty_import_value(typ) and typ not in (Akce.TYP_AKCE_SAMOSTATNA, Akce.TYP_AKCE_PROJEKTOVA):
             raise ImportDataError(
                 format_message(gettext_noop("core_admin.ImportDataError.message.akce_typ_check.invalid_typ"), typ=typ)
             )
@@ -3252,7 +3867,7 @@ class ArcheologickyZaznamAkceMapper(MultipleClassImportModelMapper):
 
 
 @ImportModelMapper.register("az_lokality")
-class LokalitaMapper(MultipleClassImportModelMapper):
+class LokalitaMapper(ArcheologickyZaznamDeletionMixin, MultipleClassImportModelMapper):
     """Mapovač pro modely ArcheologickyZaznam a Lokalita."""
 
     fields = (
@@ -3491,6 +4106,15 @@ class PianMapper(ImportModelMapper, GeometryTransformMixin):
         mapping_dict = super().map(performed_action, instance_values, serialize, include_primary_key)
         return self.transform_geometries(mapping_dict, performed_action)
 
+    def _derived_columns(self) -> set:
+        """
+        Vrátí sloupec geometrie v druhém systému, než určuje ``geom_system``; dopočte ho ``transform_geometries``.
+
+        :return: Množina s názvem odvozeného sloupce, prázdná pro chybějící nebo neznámý ``geom_system``.
+        """
+        geom_system = str(self.value_dict.get("geom_system") or "").strip()
+        return {"4326": {"geom_sjtsk"}, "5514": {"geom"}}.get(geom_system, set())
+
     @staticmethod
     def get_record_history(record: Pian):
         """
@@ -3613,6 +4237,106 @@ class AdbMapper(ImportModelMapper):
         field_mapping["autor_revize"] = LookupImportField(Osoba)
         field_mapping["sm5"] = LookupImportField(Kladysm5, "mapno")
         return field_mapping
+
+    def import_validation(self, performed_action, *args, seen_in_batch: set | None = None, **kwargs):
+        """
+        Ověří existenci záznamu a při UPDATE přesun ADB na jinou dokumentační jednotku.
+
+        Cílová dokumentační jednotka nesmí mít ADB v databázi ani být cílem přesunu jiného řádku dávky.
+
+        :param performed_action: Požadovaná importní akce.
+        :param seen_in_batch: Množina klíčů již zpracovaných řádků dávky; ukládají se do ní cílové
+            dokumentační jednotky přesunů ve tvaru ``("dokumentacni_jednotka", ident_cely)``.
+        :param args: Další poziční argumenty předané bázové validaci.
+        :param kwargs: Další pojmenované argumenty předané bázové validaci.
+        :return: Slovník s podmínkou pro dohledání záznamu z bázové validace.
+        :raises ImportDataError: Vyvolá se, pokud cílová dokumentační jednotka přesunu už ADB má.
+        """
+        filter_kwargs = super().import_validation(performed_action, *args, seen_in_batch=seen_in_batch, **kwargs)
+        target = self.value_dict.get("dokumentacni_jednotka")
+        if performed_action != ImportDataAdminForm.PERFORMED_ACTION_UPDATE or not filter_kwargs or target is None:
+            return filter_kwargs
+        target = str(target).strip()
+        current = (
+            Adb.objects.filter(**filter_kwargs).values_list("dokumentacni_jednotka__ident_cely", flat=True).first()
+        )
+        if current is None or target == current:
+            return filter_kwargs
+        batch_key = ("dokumentacni_jednotka", target)
+        if Adb.objects.filter(dokumentacni_jednotka__ident_cely=target).exists() or (
+            seen_in_batch is not None and batch_key in seen_in_batch
+        ):
+            raise ImportDataMessageError(
+                gettext_noop("core_admin.ImportDataError.message.adb.target_dokumentacni_jednotka_has_adb"),
+                target=target,
+            )
+        if seen_in_batch is not None:
+            seen_in_batch.add(batch_key)
+        return filter_kwargs
+
+    def validate_model_records(self, records, performed_action, batch_state: dict) -> None:
+        """
+        Ověří záznamy řádku; přesouvaný ADB ověří pod jeho původní dokumentační jednotkou.
+
+        Dokumentační jednotka je primární klíč ADB. Po přiřazení cílové jednotky by kontrola unikátnosti
+        nevyloučila původní řádek ADB a jeho ``ident_cely`` by hlásila jako duplicitní. Po dobu bázové
+        validace se proto přesouvanému ADB vrátí původní jednotka a poté znovu cílová. Zda cílová jednotka
+        nemá ADB, ověřuje ``import_validation``.
+
+        :param records: Instance modelů vrácené ``create_records`` pro tento řádek.
+        :param performed_action: Typ prováděné operace importu.
+        :param batch_state: Stav sdílený řádky dávky, viz ``ImportModelMapper.validate_model_records``.
+        :raises ImportDataError: Vyvolá se, pokud záznam porušuje pravidlo modelu nebo opakuje unikátní hodnotu.
+        """
+        moved = []
+        for record in records:
+            initial_dj = getattr(record, "initial_dokumentacni_jednotka", None) if isinstance(record, Adb) else None
+            if initial_dj is not None and record.dokumentacni_jednotka_id != initial_dj.pk:
+                moved.append((record, record.dokumentacni_jednotka))
+                record.dokumentacni_jednotka = initial_dj
+        try:
+            super().validate_model_records(records, performed_action, batch_state)
+        finally:
+            for record, target_dj in moved:
+                record.dokumentacni_jednotka = target_dj
+
+    @classmethod
+    def record_postprocessing(cls, record: Adb, performed_action, fedora_transaction):
+        """
+        Při UPDATE se změnou dokumentační jednotky přesune ADB i jeho výškové body na novou jednotku.
+
+        Dokumentační jednotka je primární klíč ADB, takže ``save()`` by místo přesunu vložil nový řádek.
+        Klíč se proto změní hromadnou aktualizací (ADB i ``VyskovyBod.adb``) a ``save()`` pak aktualizuje
+        přesunutý řádek. Původní archeologický záznam se uloží do ``previous_archeologicky_zaznam``.
+
+        :param record: Importovaný záznam ``Adb`` načtený z databáze a doplněný hodnotami z importu.
+        :param performed_action: Typ prováděné operace importu.
+        :param fedora_transaction: Transakce Fedory datové fáze (nepoužívá se).
+        :return: Záznam ``record``.
+        """
+        previous_dj = getattr(record, "initial_dokumentacni_jednotka", None)
+        if (
+            performed_action == ImportDataAdminForm.PERFORMED_ACTION_UPDATE
+            and previous_dj is not None
+            and record.dokumentacni_jednotka_id != previous_dj.pk
+        ):
+            Adb.objects.filter(pk=previous_dj.pk).update(dokumentacni_jednotka=record.dokumentacni_jednotka)
+            VyskovyBod.objects.filter(adb_id=previous_dj.pk).update(adb=record)
+            record.previous_archeologicky_zaznam = previous_dj.archeologicky_zaznam
+        return record
+
+    @staticmethod
+    def get_related_update_targets(record: Adb) -> list:
+        """
+        Vrátí původní archeologický záznam přesunutého ADB, jinak prázdný seznam.
+
+        :param record: Záznam ``Adb`` po ``record_postprocessing``.
+        :return: Seznam s původním archeologickým záznamem, pokud se ADB přesunul na jiný záznam.
+        """
+        previous_az = getattr(record, "previous_archeologicky_zaznam", None)
+        if previous_az is None or previous_az.pk == record.dokumentacni_jednotka.archeologicky_zaznam_id:
+            return []
+        return [previous_az]
 
     @staticmethod
     def _get_updated_ident_cely_record_list(record: Adb) -> list:
@@ -3737,6 +4461,9 @@ class DokumentLetMapper(ImportModelMapper):
 @ImportModelMapper.register("dokumenty")
 class DokumentMapper(MultipleClassImportModelMapper, GeometryTransformMixin):
     """Mapovač pro modely Dokument a DokumentExtraData."""
+
+    # DokumentExtraData je volitelná; create_records ji při UPDATE podle potřeby založí a DELETE se bez ní obejde.
+    class_1_required = False
 
     fields = (
         ("dokument", "ident_cely"),
@@ -3964,6 +4691,37 @@ class DokumentMapper(MultipleClassImportModelMapper, GeometryTransformMixin):
         else:
             return record.dokument
 
+    @staticmethod
+    def before_record_delete(record, fedora_transaction):
+        """
+        Před smazáním dokumentu smaže jeho části s transakcí importu, stejně jako mazání v aplikaci.
+
+        Kaskádně mazaná část dokumentu nemá transakci Fedory a její signál by při aktualizaci navázaného
+        archeologického záznamu nebo projektu selhal. Neidentifikovaná akce části se maže s potlačeným
+        signálem, který by jinak po commitu zapsal metadata mazaného dokumentu.
+
+        :param record: Mazaný ``Dokument`` nebo ``DokumentExtraData``; části se mažou jen u dokumentu.
+        :param fedora_transaction: Transakce Fedory pro mazání, do níž se zaznamenají navázané záznamy.
+        """
+        if not isinstance(record, Dokument):
+            return
+        for cast in record.casti.all():
+            cast.suppress_dokument_signal = True
+            _delete_dokument_cast(cast, fedora_transaction)
+
+
+def _refresh_snapshots(parent, field_names: tuple) -> None:
+    """
+    Přepočítá snapshoty nadřazeného záznamu po změně jeho vazeb a uloží jen tato pole.
+
+    Ukládá přes ``QuerySet.update``, aby se nespustily signály nadřazeného záznamu (Fedoru aktualizuje import).
+
+    :param parent: Nadřazený záznam s metodou ``set_snapshots`` (``Dokument`` nebo ``ExterniZdroj``).
+    :param field_names: Názvy polí snapshotů, která se mají uložit.
+    """
+    parent.set_snapshots()
+    type(parent).objects.filter(pk=parent.pk).update(**{name: getattr(parent, name) for name in field_names})
+
 
 @ImportModelMapper.register("dokumenty_autori")
 class DokumentAutorMapper(ImportModelMapper):
@@ -3998,6 +4756,15 @@ class DokumentAutorMapper(ImportModelMapper):
         :return: Seznam s navázaným dokumentem.
         """
         return [record.dokument]
+
+    @staticmethod
+    def after_record_change(record: DokumentAutor) -> None:
+        """
+        Po uložení nebo smazání vazby přepočítá snapshoty dokumentu.
+
+        :param record: Uložená nebo smazaná vazba ``DokumentAutor``.
+        """
+        _refresh_snapshots(record.dokument, ("autori_snapshot", "osoby_snapshot"))
 
     @staticmethod
     def get_record_history(record: DokumentAutor):
@@ -4090,6 +4857,15 @@ class DokumentOsobaMapper(ImportModelMapper):
         :return: Seznam s navázaným dokumentem.
         """
         return [record.dokument]
+
+    @staticmethod
+    def after_record_change(record: DokumentOsoba) -> None:
+        """
+        Po uložení nebo smazání vazby přepočítá snapshoty dokumentu.
+
+        :param record: Uložená nebo smazaná vazba ``DokumentOsoba``.
+        """
+        _refresh_snapshots(record.dokument, ("autori_snapshot", "osoby_snapshot"))
 
     @staticmethod
     def get_record_history(record: DokumentOsoba):
@@ -4366,23 +5142,59 @@ class KomponentaMapper(ImportModelMapper):
         return field_mapping
 
     @staticmethod
+    def _owner(komponenta_vazby: KomponentaVazby):
+        """
+        Vrátí vlastníka komponent podle typu objektu, na který vazba komponent patří.
+
+        :param komponenta_vazby: Vazba komponent (``KomponentaVazby``).
+        :return: Dokument části dokumentu, archeologický záznam dokumentační jednotky, jinak ``None``.
+        """
+        navazany_objekt = komponenta_vazby.navazany_objekt
+        if isinstance(navazany_objekt, DokumentCast):
+            return navazany_objekt.dokument
+        if isinstance(navazany_objekt, DokumentacniJednotka):
+            return navazany_objekt.archeologicky_zaznam
+        return None
+
+    @classmethod
+    def record_postprocessing(cls, record: Komponenta, performed_action, fedora_transaction):
+        """
+        Při UPDATE se změnou vazby uloží původního vlastníka komponenty do ``previous_owner``.
+
+        Vazba je v ``record`` už změněná, původní se proto načte z databáze před uložením.
+
+        :param record: Importovaný záznam ``Komponenta`` načtený z databáze a doplněný hodnotami z importu.
+        :param performed_action: Typ prováděné operace importu.
+        :param fedora_transaction: Transakce Fedory datové fáze (nepoužívá se).
+        :return: Záznam ``record``.
+        """
+        if performed_action == ImportDataAdminForm.PERFORMED_ACTION_UPDATE:
+            previous = Komponenta.objects.select_related("komponenta_vazby").get(pk=record.pk)
+            if previous.komponenta_vazby_id != record.komponenta_vazby_id:
+                record.previous_owner = cls._owner(previous.komponenta_vazby)
+        return record
+
+    @staticmethod
+    def get_related_update_targets(record: Komponenta) -> list:
+        """
+        Vrátí původního vlastníka přesunuté komponenty, jinak prázdný seznam.
+
+        :param record: Záznam ``Komponenta`` po ``record_postprocessing``.
+        :return: Seznam s původním vlastníkem, pokud se komponenta přesunula k jinému vlastníkovi.
+        """
+        previous_owner = getattr(record, "previous_owner", None)
+        return [previous_owner] if previous_owner is not None else []
+
+    @staticmethod
     def _get_updated_ident_cely_record_list(record: Komponenta) -> list:
         """
         Vrátí záznamy dotčené změnou komponenty podle typu navázaného objektu.
 
         :param record: Záznam ``Komponenta`` po importu.
-        :return: Seznam archeologických záznamů nebo dokumentů odvozených z vazby komponenty.
+        :return: Seznam s dokumentem části dokumentu, nebo s archeologickým záznamem dokumentační jednotky.
         """
-        record_list = []
-        navazany_objekt = record.komponenta_vazby.navazany_objekt
-        if isinstance(navazany_objekt, DokumentCast):
-            if navazany_objekt.archeologicky_zaznam:
-                record_list.append(navazany_objekt.archeologicky_zaznam)
-            elif navazany_objekt.dokument:
-                record_list.append(navazany_objekt.dokument)
-        elif isinstance(navazany_objekt, DokumentacniJednotka):
-            record_list.append(navazany_objekt.archeologicky_zaznam)
-        return record_list
+        owner = KomponentaMapper._owner(record.komponenta_vazby)
+        return [owner] if owner is not None else []
 
     @staticmethod
     def get_record_history(record: Komponenta):
@@ -4390,16 +5202,9 @@ class KomponentaMapper(ImportModelMapper):
         Vrátí objekt, do jehož historie se má změna komponenty propsat.
 
         :param record: Záznam ``Komponenta`` po importu.
-        :return: Archeologický záznam nebo dokument odvozený z vazby komponenty.
+        :return: Dokument části dokumentu, nebo archeologický záznam dokumentační jednotky.
         """
-        navazany_objekt = record.komponenta_vazby.navazany_objekt
-        if isinstance(navazany_objekt, DokumentCast):
-            if navazany_objekt.archeologicky_zaznam:
-                return navazany_objekt.archeologicky_zaznam
-            elif navazany_objekt.dokument:
-                return navazany_objekt.dokument
-        elif isinstance(navazany_objekt, DokumentacniJednotka):
-            return navazany_objekt.archeologicky_zaznam
+        return KomponentaMapper._owner(record.komponenta_vazby)
 
 
 @ImportModelMapper.register("komponenty_aktivity")
@@ -4638,6 +5443,15 @@ class ExterniZdrojAutorMapper(ImportModelMapper):
         return [record.externi_zdroj]
 
     @staticmethod
+    def after_record_change(record: ExterniZdrojAutor) -> None:
+        """
+        Po uložení nebo smazání vazby přepočítá snapshoty externího zdroje.
+
+        :param record: Uložená nebo smazaná vazba ``ExterniZdrojAutor``.
+        """
+        _refresh_snapshots(record.externi_zdroj, ("autori_snapshot", "editori_snapshot"))
+
+    @staticmethod
     def get_record_history(record: ExterniZdrojAutor):
         """
         Vrátí externí zdroj jako cíl pro historii vazby autora.
@@ -4681,6 +5495,15 @@ class ExterniZdrojEditorMapper(ImportModelMapper):
         :return: Seznam s navázaným externím zdrojem.
         """
         return [record.externi_zdroj]
+
+    @staticmethod
+    def after_record_change(record: ExterniZdrojEditor) -> None:
+        """
+        Po uložení nebo smazání vazby přepočítá snapshoty externího zdroje.
+
+        :param record: Uložená nebo smazaná vazba ``ExterniZdrojEditor``.
+        """
+        _refresh_snapshots(record.externi_zdroj, ("autori_snapshot", "editori_snapshot"))
 
     @staticmethod
     def get_record_history(record: ExterniZdrojEditor):
@@ -4915,13 +5738,22 @@ class UzivatelNotifikaceProjektMapper(ImportModelMapper):
                :param serialize: Parametr ``serialize`` předává se do volání ``map()``.
                :param include_primary_key: Parametr ``include_primary_key`` předává se do volání ``map()``.
         :return: Výstup funkce odpovídající implementované logice.
+        :raises ImportDataError: Pokud zadaný ``content_type`` neodpovídá typu objektu podle kódu RÚIAN.
         """
         mapping_dict = super().map(performed_action, instance_values, serialize, include_primary_key)
         content_object = self._ruian_content_object
         content_type: ContentType = ContentType.objects.get_for_model(content_object)
+        derived_content_type = f"{content_type.app_label}.{content_type.model}"
+        supplied_content_type = self.value_dict.get("content_type")
+        if supplied_content_type is not None and str(supplied_content_type).strip().lower() != derived_content_type:
+            raise ImportDataMessageError(
+                gettext_noop("core_admin.ImportDataError.message.content_type_mismatch"),
+                supplied=supplied_content_type,
+                derived=derived_content_type,
+            )
         return {
             "uzivatel": mapping_dict["uzivatel"],
-            "content_type": f"{content_type.app_label}.{content_type.model}",
+            "content_type": derived_content_type,
             "object_id": content_object.kod,
         }
 
@@ -5046,6 +5878,24 @@ class UserRelationMapperMixin:
         except User.DoesNotExist:
             record_id, label = self._get_relation_error_identity()
             raise ImportDataIntegrityError(record_id, label, performed_action)
+
+    def validate_model_records(self, records, performed_action, batch_state: dict) -> None:
+        """
+        Ověří záznamy řádku; u DELETE se maže jen vazba uživatele, ne uživatel.
+
+        DELETE odebere pouze řádek M2M vazby (skupinu nebo typ notifikace), na který nic neodkazuje, a existenci
+        vazby ověřuje ``import_validation``. Simulace smazání celého uživatele by řádek chybně odmítla kvůli
+        ``RESTRICT`` vazbě ``Historie.uzivatel`` a zapsala by uživatele mezi záznamy mazané dávkou, proto se
+        u DELETE přeskočí.
+
+        :param records: Instance modelů vrácené ``create_records`` pro tento řádek.
+        :param performed_action: Typ prováděné operace importu.
+        :param batch_state: Stav sdílený řádky dávky, viz ``ImportModelMapper.validate_model_records``.
+        :raises ImportDataError: Vyvolá se u INSERT, pokud záznam porušuje pravidlo modelu.
+        """
+        if performed_action == ImportDataAdminForm.PERFORMED_ACTION_DELETE:
+            return
+        super().validate_model_records(records, performed_action, batch_state)
 
     def import_validation(self, performed_action, *args, **kwargs) -> dict:
         """Ověří, že import relace uživatele způsobí skutečnou změnu.
@@ -5197,7 +6047,8 @@ class SouborMapper(ImportModelMapper):
             pokud je předána, detekuje duplicity v rámci jednoho importu.
         :param args: Nepoužité poziční argumenty zachované kvůli sjednocenému rozhraní mapperů.
         :param kwargs: Nepoužité pojmenované argumenty zachované kvůli sjednocenému rozhraní mapperů.
-        :return: Slovník s podmínkou pro dohledání souboru, případně výsledek bázové validace.
+        :return: Při INSERT slovník s názvem souboru a identifikátorem vlastníka z importu (pro report),
+            jinak výsledek bázové validace.
         :raises SouborImportIntegrityError: Při INSERT, pokud soubor stejného jména už existuje v DB nebo v dávce.
         :raises ImportDataFileExtensionNotAllowedError: Při INSERT a UPDATE, pokud přípona souboru
             neodpovídá žádnému MIME typu povolenému pro navázaný záznam.
@@ -5219,7 +6070,7 @@ class SouborMapper(ImportModelMapper):
             if key in seen_in_batch:
                 raise SouborImportIntegrityError(self.value_dict.get("vazba"), nazev)
             seen_in_batch.add(key)
-        return {"nazev": nazev, "vazba": vazba_instance}
+        return {"nazev": nazev, "vazba": self.value_dict.get("vazba")}
 
     @staticmethod
     def get_related_history_targets(record: Soubor) -> list:
@@ -5310,6 +6161,8 @@ class DistribuceMapper(DistributionColumnsMixin, ImportModelMapper):
     """
 
     model_class = Soubor
+    # DELETE odebere jen kontejner ve Fedoře, soubor v databázi zůstává.
+    deletes_record = False
     primary_key = "id"
     primary_key_prefix = "soub"
     KEY_COLUMN = "id"
@@ -5418,13 +6271,15 @@ class DistribuceMapper(DistributionColumnsMixin, ImportModelMapper):
         absolutní cestu. Kontroluje se už při validaci, aby se neplatný řádek označil jako
         neplatný místo pádu celé dávky ve fázi zápisu. Odmítnou se i uvozovky a konce řádků,
         protože se název zapisuje do hlavičky ``Content-Disposition`` ve Fedoře, odkud se pak
-        čte název pro stažení. DELETE se nevyhodnocuje, protože nemaže soubor z importního adresáře.
+        čte název pro stažení. Pravidla sdílí s ``FileNameImportField`` přes ``validate_import_filename``,
+        takže se odmítne i název začínající tečkou. DELETE se nevyhodnocuje, protože nemaže soubor
+        z importního adresáře.
 
-        :raises DistribuceUnsafeFilenameError: Pokud název souboru chybí, obsahuje cestu, ``..``,
-            uvozovky nebo konec řádku.
+        :raises DistribuceUnsafeFilenameError: Pokud název souboru chybí, obsahuje cestu, uvozovky
+            nebo konec řádku, nebo začíná tečkou (včetně ``.`` a ``..``).
         """
         nazev = self.value_dict.get(self.NAZEV_COLUMN)
-        if not nazev or any(char in nazev for char in UNSAFE_IMPORT_FILENAME_CHARS) or nazev in (".", ".."):
+        if not validate_import_filename(nazev):
             raise DistribuceUnsafeFilenameError(nazev)
 
     @classmethod
@@ -5566,10 +6421,10 @@ class DistribuceMapper(DistributionColumnsMixin, ImportModelMapper):
 class ParadataMapper(DistribuceMapper):
     """Mapovač pro paradata existujících souborů (``paradata.csv``).
 
-    Paradata jsou čistě fedorovská operace – ukládají se jako kontejner
-    ``…/file/{uuid}/paradata/{distribution}`` a nemění databázi ani metadatové XML. Mapper proto
-    nezapisuje historii ani neoznačuje záznam k aktualizaci metadat; pouze ověří vstup a předá
-    hodnoty fázi importu.
+    Paradata se ukládají do Fedory jako kontejner ``…/file/{uuid}/paradata/{distribution}`` a nemají
+    vlastní řádek v databázi. Mapper sám nic nezapisuje, jen ověří vstup a předá hodnoty fázi importu;
+    ta zapíše paradata do historie souboru (poznámka ``paradata/{distribution}``, F37) a ve stejné
+    transakci přegeneruje metadata navázaného záznamu.
 
     Oproti ``DistribuceMapper`` se soubor dohledává podle ``path`` (nikoli ``id``) a sloupec
     ``distribution`` neoznačuje zakládanou distribuci, ale distribuci, ke které paradata patří.

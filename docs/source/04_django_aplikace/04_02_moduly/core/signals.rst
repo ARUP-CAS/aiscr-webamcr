@@ -61,6 +61,10 @@ Funkce
 
    Odstraní historii záznamu spojené se souborem před jeho fyzickým smazáním.
 
+   Maže vazbu historie souboru, a to i při nastaveném ``suppress_signal``.
+   Při změně mazání v tomto signálu je nutné upravit i ``ImportModelMapper._get_records_deleted_by_signals``
+   (``core.import_data_mappers``), podle které validace hromadného importu pozná záznamy smazané spolu s jiným.
+
    :param sender: Model ``Soubor``, který signál vyslal.
    :param instance: Instancia ``Soubor`` určená ke smazání.
    :param kwargs: Dodatečné argumenty signálu.

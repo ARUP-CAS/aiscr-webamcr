@@ -284,9 +284,7 @@ Třídy
 
    .. py:method:: _create_container()
 
-      Vytvoří container.
-
-      :return: Nově vytvořená hodnota připravená touto funkcí.
+      Vytvoří kontejner záznamu v ``/record`` a s ním i link v ``/model/{model}/member``.
 
    .. py:method:: create_link()
 
@@ -329,9 +327,9 @@ Třídy
 
    .. py:method:: _check_container()
 
-      Ověří container.
+      Ověří kontejner záznamu: chybějící založí, smazaný obnoví a doplní chybějící link.
 
-      :return: Vrací výsledek ověření nebo validačního pravidla.
+      Link se zakládá ve stejné transakci jako zbytek zápisu záznamu.
 
    .. py:method:: _create_binary_file_container()
 
@@ -1203,3 +1201,20 @@ Funkce
    :param read_only: ``True`` pro GET mimo transakci (čtení pro zobrazení nebo stažení),
        kde se použije kratší ``FEDORA_GET_READ_TIMEOUT``. Jinak platí ``FEDORA_READ_TIMEOUT``.
    :return: Dvojice ``(connect, read)`` v sekundách pro parametr ``timeout`` knihovny ``requests``.
+
+.. py:function:: defer_digiarchiv_update()
+
+   Odloží aktualizaci DigiArchivu z commitů Fedora transakcí v bloku a po bloku ji spustí jednou.
+
+   Commit se změnou (``FedoraTransaction.mark_transaction_as_closed``) v bloku jen zaznamená, že se něco
+   změnilo, místo aby při každém commitu kontroloval fronty Celery a spouštěl aktualizaci. Používá ho
+   import dat, který provádí tisíce commitů.
+
+   Selhání spuštění aktualizace po bloku (např. nedostupný broker Celery) se jen zaloguje: data bloku
+   jsou už potvrzená a výjimka by nahradila výsledek nebo chybu bloku. Zmeškanou aktualizaci dožene
+   další commit se změnou, protože DigiArchiv aktualizuje všechny změny najednou.
+
+   Pokud proces během bloku zanikne (worker ukončený signálem ``SIGKILL`` nebo kvůli nedostatku paměti),
+   závěrečná část se neprovede a aktualizace se nespustí za celý blok, ne jen za poslední commity. Nic
+   zmeškanou aktualizaci nezaznamená a žádná periodická úloha ji nespouští. DigiArchiv zůstane zastaralý
+   do dalšího commitu se změnou, nebo do ručního spuštění ``cron.tasks.call_digiarchiv_update_task``.

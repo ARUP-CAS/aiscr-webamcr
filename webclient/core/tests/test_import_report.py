@@ -229,6 +229,20 @@ class SaveImportReportToDiskTest(TestCase):
             saved_flag = fake_redis.get("import_data_report_saved_path_{}".format(JOB_ID))
             self.assertEqual(saved_flag.decode("utf-8") if isinstance(saved_flag, bytes) else saved_flag, result_path)
 
+    def test_value_starting_with_equals_sign_is_saved_as_text(self):
+        """Hodnota z CSV začínající ``=`` se uloží beze změny jako text, ne jako vzorec."""
+        fake_redis = FakeRedis(decode_responses=False)
+        _populate_report_redis(fake_redis)
+        fake_redis.set(
+            "import_fedora_target_results_tr_{}".format(JOB_ID),
+            json.dumps([{"ident_cely": "=1+1", "transaction_uid": "tx-1", "record_ids": [0], "result": "success"}]),
+        )
+        with tempfile.TemporaryDirectory() as reports_dir:
+            workbook = openpyxl.load_workbook(save_import_report_to_disk(JOB_ID, fake_redis, reports_dir))
+        cell = workbook["Fedora"]["A2"]
+        self.assertEqual(cell.value, "=1+1")
+        self.assertEqual(cell.data_type, "s")
+
     def test_save_upserts_report_index_entry(self):
         """Uložení reportu musí zapsat/aktualizovat záznam v JSON indexu adresáře reportů."""
         fake_redis = FakeRedis(decode_responses=False)

@@ -1,5 +1,6 @@
 """Jednotkové testy pro ``cron.tasks.run_data_import`` — mapper ``DistribuceMapper``."""
 
+import json
 import uuid
 from unittest.mock import patch
 
@@ -162,6 +163,28 @@ class RunDataImportDistribuceTest(RunDataImportDistributionTestBase):
         self.assert_no_connector_method_called("save_distribution", "delete_distribution")
         self.assert_history_created(soubor, UPDATE_DISTRIBUCE, "ocr")
 
+    def fedora_target_results(self, fake_redis):
+        """
+        Vrátí cíle listu Fedora v reportu.
+
+        :param fake_redis: Testovací Redis po importu.
+        :return: Seznam cílů listu Fedora.
+        """
+        return json.loads(fake_redis.get(f"import_fedora_target_results_tr_{JOB_ID}"))
+
+    def test_record_refreshed_by_distribution_is_listed_on_fedora_sheet(self):
+        """Záznam, jehož metadata přegenerovala fáze distribucí, je na listu Fedora i s řádkem a transakcí (O5)."""
+        soubor = self._create_existing_soubor()
+
+        fake_redis, _ = self._run_distribution_import([self._insert_payload(soubor)])
+
+        self.assert_import_success(fake_redis)
+        targets = [target for target in self.fedora_target_results(fake_redis) if target["record_ids"] == [0]]
+        self.assertEqual(len(targets), 1, self.fedora_target_results(fake_redis))
+        self.assertEqual(targets[0]["ident_cely"], self.dokument.ident_cely)
+        self.assertIsNotNone(targets[0]["transaction_uid"])
+        self.assertEqual(targets[0]["result"], "cron.tasks.run_data_import.fedora_target_success")
+
     def test_delete_calls_delete_distribution_and_writes_dist10_history(self):
         """DELETE volá ``delete_distribution``, nečte binární obsah a zapisuje historii DIST10."""
         soubor = self._create_existing_soubor()
@@ -177,6 +200,7 @@ class RunDataImportDistribuceTest(RunDataImportDistributionTestBase):
         self.assertEqual(calls[0].args[:2], (soubor.repository_uuid, "ocr"))
         self.assert_no_connector_method_called("save_distribution", "update_distribution")
         self.assert_history_created(soubor, SMAZANI_DISTRIBUCE, "ocr")
+        self.assertEqual(self.progress_details(fake_redis), ["cron.tasks.run_data_import.file_removed"])
 
     def test_delete_skips_paradata_already_removed_with_the_distribution(self):
         """DELETE paradat téže distribuce v jedné dávce se přeskočí — smazal je už ``delete_distribution``."""
@@ -343,6 +367,42 @@ class RunDataImportDistribuceTest(RunDataImportDistributionTestBase):
         self.assertEqual(file_results[0]["file_name"], "chybi.txt")
         self.assertIn("file_not_found_in_directory", file_results[0]["additional_info_tr"])
         self.assert_no_connector_method_called("save_distribution")
+        self.assertEqual(self.progress_details(fake_redis), ["cron.tasks.run_data_import.file_not_found_in_directory"])
+        fedora_results = json.loads(fake_redis.get(f"import_fedora_result_tr_{JOB_ID}"))
+        self.assertEqual(fedora_results["0"], ["cron.tasks.run_data_import.file_not_found_in_directory"])
+        self.assertEqual(
+            [(target["record_ids"], target["result"]) for target in self.fedora_target_results(fake_redis)],
+            [([0], "cron.tasks.run_data_import.fedora_target_error")],
+        )
+
+    def test_group_metadata_failure_marks_every_row_of_the_group(self):
+        """Selhání metadat záznamu vrátí celou skupinu, proto se chyba zapíše ke všem jejím řádkům."""
+        soubor = self._create_existing_soubor()
+
+        def failing_save_metadata(record, *args, **kwargs):
+            if getattr(record, "ident_cely", None) == self.dokument.ident_cely:
+                raise RuntimeError("Simulované selhání metadat záznamu.")
+
+        fake_redis, _ = self._run_distribution_import(
+            [
+                self._insert_payload(soubor, distribution="ocr", nazev="ocr.txt"),
+                self._insert_payload(soubor, distribution="preview", nazev="preview.txt"),
+            ],
+            save_metadata_side_effect=failing_save_metadata,
+        )
+
+        self.assert_import_failed(fake_redis)
+        row_statuses = [json.loads(status) for status in self.progress_details(fake_redis)]
+        self.assertEqual(len(row_statuses), 2)
+        for status in row_statuses:
+            self.assertIn("Simulované selhání metadat záznamu.", status["params"]["message"])
+        fedora_results = json.loads(fake_redis.get(f"import_fedora_result_tr_{JOB_ID}"))
+        self.assertEqual(fedora_results["0"], fedora_results["1"])
+        self.assertIn("Simulované selhání metadat záznamu.", json.loads(fedora_results["0"][0])["params"]["message"])
+        self.assertEqual(
+            [(target["record_ids"], target["result"]) for target in self.fedora_target_results(fake_redis)],
+            [([0, 1], "cron.tasks.run_data_import.fedora_target_error")],
+        )
 
     def test_fedora_write_failure_marks_import_as_failed(self):
         """Selhání ``save_distribution`` ve Fedoře musí import označit jako selhalý."""
@@ -361,6 +421,12 @@ class RunDataImportDistribuceTest(RunDataImportDistributionTestBase):
             Historie.objects.filter(vazba=soubor.historie, typ_zmeny=NAHRANI_DISTRIBUCE).exists(),
             "Po selhání zápisu do Fedory nesmí v historii zůstat záznam o nahrání distribuce.",
         )
+        row_status = json.loads(self.progress_details(fake_redis)[0])
+        self.assertIn(
+            "cron.tasks.run_data_import.fedora_target_error",
+            [target["result"] for target in self.fedora_target_results(fake_redis)],
+        )
+        self.assertIn("Simulované selhání zápisu distribuce.", row_status["params"]["message"])
 
     def test_history_save_failure_marks_import_as_failed(self):
         """Selhání zápisu historie distribuce musí import označit jako selhalý."""

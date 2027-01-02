@@ -13,6 +13,7 @@ from core.import_data_mappers import (
 from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
+from django.utils import translation
 from django.utils.translation import gettext_lazy as _
 from heslar.forms import OrganizaceAdminForm
 from heslar.hesla import HESLAR_LICENCE, HESLAR_ORGANIZACE_TYP, HESLAR_PRISTUPNOST
@@ -158,6 +159,7 @@ class OrganizaceMapperInsertValidTest(TestCase):
         self.assertIsInstance(result["typ_organizace"], Heslar)
         self.assertEqual(result["typ_organizace"].ident_cely, HESLAR_ORGTYP_IDENT)
 
+    @translation.override(None)
     def test_map_typ_organizace_wrong_heslar_message_uses_verbose_name(self):
         """ImportDataLimitChoicesError pro typ_organizace vypíše verbose_name pole místo ID hesláře."""
         wrong_heslar_nazev = HeslarNazev.objects.create(nazev="Jiný heslář")
@@ -189,13 +191,13 @@ class OrganizaceMapperInsertValidTest(TestCase):
         self.assertEqual(result["zverejneni_pristupnost"], HESLAR_PRISTUPNOST_IDENT)
         self.assertEqual(result["licence"], HESLAR_LICENCE_IDENT)
 
-    def test_map_nan_text_field_treated_as_none(self):
-        """map() převede 'nan' v textovém poli na None."""
+    def test_map_nan_text_field_kept_as_text(self):
+        """map() nechá text 'nan' v textovém poli beze změny; prázdné hodnoty určuje až načtení CSV."""
         row = VALID_ROW.copy()
         row["nazev_en"] = "nan"
         mapper = OrganizaceMapper(row)
         result = mapper.map(INSERT, serialize=True, include_primary_key=True)
-        self.assertIsNone(result["nazev_en"])
+        self.assertEqual(result["nazev_en"], "nan")
 
     def test_map_includes_all_expected_keys(self):
         """map() vrátí přesně klíče definované v fields plus FK pole z get_mapping()."""
@@ -435,18 +437,17 @@ class OrganizaceMapperCheckRequiredFieldsTest(TestCase):
         with self.assertRaises(ImportDataError):
             mapper.check_required_fields(INSERT)
 
-    def test_required_field_empty_string_raises_error(self):
-        """check_required_fields() vyvolá ImportDataError, pokud je povinné pole nazev prázdný řetězec."""
+    def test_required_field_empty_string_is_not_missing(self):
+        """check_required_fields() nepovažuje prázdný řetězec v poli nazev za chybějící hodnotu; prázdné buňky CSV jsou ``None``."""
         row = VALID_ROW.copy()
         row["nazev"] = ""
         mapper = OrganizaceMapper(row)
-        with self.assertRaises(ImportDataError):
-            mapper.check_required_fields(INSERT)
+        mapper.check_required_fields(INSERT)
 
     def test_required_field_nan_string_raises_error(self):
-        """check_required_fields() vyvolá ImportDataError, pokud je povinné pole nazev_zkraceny 'nan'."""
+        """check_required_fields() vyvolá ImportDataError, pokud je povinné pole nazev_zkraceny prázdná hodnota ``NaN``."""
         row = VALID_ROW.copy()
-        row["nazev_zkraceny"] = "nan"
+        row["nazev_zkraceny"] = float("nan")
         mapper = OrganizaceMapper(row)
         with self.assertRaises(ImportDataError):
             mapper.check_required_fields(INSERT)
@@ -533,13 +534,17 @@ class OrganizaceMapperValidateBatchOrderingTest(TestCase):
             OrganizaceMapper.validate_batch_ordering(payloads, UPDATE)
         mock_objects.values_list.assert_not_called()
 
-    def test_organization_blank_identifier_normalization_is_scoped_and_preserves_nonblank_text(self):
-        """Normalizace organizací rozpozná prázdné sentinely bez úpravy platných identifikátorů."""
-        for value in (None, float("nan"), "", "   ", "  NaN ", " nOnE "):
+    def test_organization_identifier_normalization_keeps_every_text(self):
+        """Normalizace organizací vrátí ``None`` jen pro prázdnou hodnotu; texty (i ``nan``) nemění.
+
+        Které texty jsou prázdné, rozhoduje admin ve formuláři importu a převádí je už čtení CSV."""
+        for value in (None, float("nan")):
             with self.subTest(value=value):
                 self.assertIsNone(OrganizaceMapper._normalize_organization_identifier(value))
-        self.assertEqual(OrganizaceMapper._normalize_organization_identifier(" ORG-PARENT "), " ORG-PARENT ")
-        self.assertIsNone(OrganizaceMapper({"soucast": "  nAn "}).value_dict["soucast"])
+        for value in (" ORG-PARENT ", "nan", " nOnE "):
+            with self.subTest(value=value):
+                self.assertEqual(OrganizaceMapper._normalize_organization_identifier(value), value)
+        self.assertIsNone(OrganizaceMapper({"soucast": None}).value_dict["soucast"])
         self.assertNotIn("soucast", OrganizaceMapper({"ident_cely": "ORG-000001"}).value_dict)
 
     def test_soucast_none_passes(self):
@@ -552,9 +557,9 @@ class OrganizaceMapperValidateBatchOrderingTest(TestCase):
         payloads = [self._row("ORG-000001", soucast=float("nan")), self._row("ORG-000002")]
         OrganizaceMapper.validate_batch_ordering(payloads)
 
-    def test_padded_blank_sentinels_pass_without_database_parent_lookup(self):
-        """Obalené prázdné sentinely se shodně rozpoznají jako chybějící rodič."""
-        for value in ("  ", "  NaN ", " nOnE "):
+    def test_empty_parent_passes_without_database_parent_lookup(self):
+        """Prázdná hodnota ``soucast`` (``None`` i ``NaN``) se rozpozná jako chybějící rodič bez dotazu do DB."""
+        for value in (None, float("nan")):
             with self.subTest(value=value), patch("core.import_data_mappers.Organizace.objects") as mock_objects:
                 OrganizaceMapper.validate_batch_ordering([self._row("ORG-000001", soucast=value)])
                 mock_objects.filter.assert_not_called()

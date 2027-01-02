@@ -82,9 +82,9 @@ class HeslarMapperInsertValidTest(TestCase):
         self.assertIsNone(result["razeni"])
 
     def test_map_razeni_nan_treated_as_none(self):
-        """map() převede 'nan' v razeni na None."""
+        """map() převede prázdnou hodnotu ``NaN`` v razeni na None."""
         row = VALID_ROW.copy()
-        row["razeni"] = "nan"
+        row["razeni"] = float("nan")
         mapper = HeslarMapper(row)
         result = mapper.map(INSERT, serialize=True, include_primary_key=True)
         self.assertIsNone(result["razeni"])
@@ -320,18 +320,17 @@ class HeslarMapperCheckRequiredFieldsTest(TestCase):
         with self.assertRaises(ImportDataError):
             mapper.check_required_fields(INSERT)
 
-    def test_required_field_empty_string_raises_error(self):
-        """check_required_fields() vyvolá ImportDataError, pokud je povinné pole prázdný řetězec."""
+    def test_required_field_empty_string_is_not_missing(self):
+        """check_required_fields() nepovažuje prázdný řetězec v poli heslo za chybějící hodnotu; prázdné buňky CSV jsou ``None``."""
         row = VALID_ROW.copy()
         row["heslo"] = ""
         mapper = HeslarMapper(row)
-        with self.assertRaises(ImportDataError):
-            mapper.check_required_fields(INSERT)
+        mapper.check_required_fields(INSERT)
 
     def test_required_field_nan_string_raises_error(self):
-        """check_required_fields() vyvolá ImportDataError, pokud je povinné pole 'nan'."""
+        """check_required_fields() vyvolá ImportDataError, pokud je povinné pole prázdná hodnota ``NaN``."""
         row = VALID_ROW.copy()
-        row["heslo_en"] = "nan"
+        row["heslo_en"] = float("nan")
         mapper = HeslarMapper(row)
         with self.assertRaises(ImportDataError):
             mapper.check_required_fields(INSERT)

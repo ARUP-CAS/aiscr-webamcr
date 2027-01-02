@@ -731,3 +731,31 @@ class ImportDataAdminForm(forms.Form):
             ]
         ),
     )
+
+    # Texty oddělené čárkou, které se v CSV načtou jako prázdná hodnota (např. ``NA, null``); jediný seznam
+    # prázdných hodnot importu. Výchozí hodnoty jsou jen předvyplněním pole: smaže-li je admin, je prázdná
+    # jen buňka bez textu nebo s mezerami. Kód importu žádný vlastní seznam nemá.
+    null_values = forms.CharField(
+        required=False,
+        max_length=200,
+        initial="nan, NaN, none, None, null, NULL",
+        label=_("core.forms.ImportDataAdminForm.null_values.label"),
+        help_text=_("core.forms.ImportDataAdminForm.null_values.help_text"),
+    )
+
+    # Zaškrtnuté pole: import po chybě záznamu pokračuje dalšími záznamy, místo aby skončil.
+    continue_on_error = forms.BooleanField(
+        required=False,
+        label=_("core.forms.ImportDataAdminForm.continue_on_error.label"),
+    )
+
+    def clean_null_values(self):
+        """
+        Rozdělí text pole ``null_values`` podle čárek na jednotlivé hodnoty pro prázdnou buňku.
+
+        Hodnoty se ořežou o okolní mezery a prázdné položky se vynechají, takže ``"NA, null,"``
+        dá ``["NA", "null"]``.
+
+        :return: Seznam hodnot, které se v CSV načtou jako prázdná hodnota; prázdný, pokud pole není vyplněné.
+        """
+        return [value.strip() for value in self.cleaned_data["null_values"].split(",") if value.strip()]

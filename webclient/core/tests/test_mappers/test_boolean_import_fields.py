@@ -16,6 +16,7 @@ from dokument.models import DokumentCast
 from komponenta.models import KomponentaVazby
 
 INSERT = ImportDataAdminForm.PERFORMED_ACTION_INSERT
+UPDATE = ImportDataAdminForm.PERFORMED_ACTION_UPDATE
 
 BOOLEAN_MAPPER_CASES = (
     (OrganizaceMapper, ("oao", "zanikla", "cteni_dokumentu")),
@@ -35,7 +36,7 @@ BOOLEAN_VALUE_CASES = (
     (-1, True),
 )
 
-INVALID_BOOLEAN_VALUES = ("", None, "2", 2, "yes", "no")
+INVALID_BOOLEAN_VALUES = ("", "2", 2, "yes", "no")
 
 
 def _boolean_fields_for_mapper(mapper_class):
@@ -159,6 +160,21 @@ class BooleanImportFieldsTest(TestCase):
                         )
                         with self.assertRaises(ImportDataError):
                             mapper.map(INSERT, serialize=True, include_primary_key=True)
+
+    def test_empty_boolean_is_null_only_for_nullable_fields(self):
+        """Prázdná hodnota se načte jako NULL; u polí bez ``null`` ji odmítne kontrola povinných polí (issue #4656)."""
+        for mapper_class, boolean_fields in BOOLEAN_MAPPER_CASES:
+            for boolean_field in boolean_fields:
+                with self.subTest(mapper=mapper_class.__name__, field=boolean_field):
+                    # Řádek jen s klíčem a testovaným polem, aby kontrolu neukončilo jiné prázdné povinné pole.
+                    mapper = mapper_class({mapper_class.primary_key: "BOOL-001", boolean_field: None})
+                    self.assertIsNone(mapper.map(UPDATE, serialize=True, include_primary_key=True)[boolean_field])
+                    model_field_name = mapper_class.column_to_field_mapping.get(boolean_field, boolean_field)
+                    if mapper_class.model_class._meta.get_field(model_field_name).null:
+                        mapper.check_required_fields(UPDATE)
+                    else:
+                        with self.assertRaises(ImportDataError):
+                            mapper.check_required_fields(UPDATE)
 
 
 class BooleanImportFieldPandasCoercionTest(SimpleTestCase):

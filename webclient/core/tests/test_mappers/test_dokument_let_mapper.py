@@ -257,13 +257,12 @@ class DokumentLetMapperCheckRequiredFieldsTest(TestCase):
         with self.assertRaises(ImportDataError):
             mapper.check_required_fields(INSERT)
 
-    def test_ident_cely_empty_string_raises_error(self):
-        """check_required_fields() vyvolá ImportDataError, pokud je ident_cely prázdný řetězec."""
+    def test_required_field_empty_string_is_not_missing(self):
+        """check_required_fields() nepovažuje prázdný řetězec v poli ident_cely za chybějící hodnotu; prázdné buňky CSV jsou ``None``."""
         row = VALID_ROW.copy()
         row["ident_cely"] = ""
         mapper = DokumentLetMapper(row)
-        with self.assertRaises(ImportDataError):
-            mapper.check_required_fields(INSERT)
+        mapper.check_required_fields(INSERT)
 
     def test_optional_fields_none_passes(self):
         """check_required_fields() projde bez výjimky, pokud jsou volitelná pole None."""

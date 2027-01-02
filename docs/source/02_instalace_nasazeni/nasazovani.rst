@@ -164,6 +164,10 @@ Skript podporuje tyto volby.
    Před aktualizací aplikace musí správce ověřit, že neběží žádná validace
    ani import dat.
 
+   Volba ``-u`` neaktualizuje služby ``celery_worker`` a ``celery_beat``. Vydání,
+   které mění úlohy Celery (například hromadný import dat), proto nasazujte
+   i vracejte přes ``-t <tag_name>``.
+
 **Předpoklady**: existující definice docker secrets, tyto secrets musejí být vytvořené přes příkaz ``docker secrets create <název secretu> <cesta k souboru s obsahem ze kterého se secret má vytvořit>``
 
 * db_conf - přihlašovací údaje a nastavení pro připojení k databázi

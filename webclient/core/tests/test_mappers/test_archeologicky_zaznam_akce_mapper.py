@@ -17,6 +17,7 @@ from cron.tests._import_test_fixtures import (
     create_specifikace_data,
 )
 from django.test import TestCase
+from django.utils import translation
 from projekt.models import Projekt
 
 INSERT = ImportDataAdminForm.PERFORMED_ACTION_INSERT
@@ -171,6 +172,7 @@ class ArcheologickyZaznamAkceMapperMapValidTest(TestCase):
 class ArcheologickyZaznamAkceMapperImportValidationTest(TestCase):
     """Testy pro ArcheologickyZaznamAkceMapper.import_validation."""
 
+    @translation.override(None)
     def test_import_validation_rejects_samostatna_akce_with_project(self):
         """import_validation() odmítne ``typ=N`` s vyplněným projektem."""
         row = MAP_SAFE_ROW.copy()
@@ -183,6 +185,7 @@ class ArcheologickyZaznamAkceMapperImportValidationTest(TestCase):
         ):
             mapper.import_validation(INSERT)
 
+    @translation.override(None)
     def test_import_validation_rejects_projektova_akce_without_project(self):
         """import_validation() odmítne ``typ=R`` bez projektu."""
         row = MAP_SAFE_ROW.copy()
@@ -227,6 +230,7 @@ class ArcheologickyZaznamAkceMapperPartialUpdateValidationTest(TestCase):
 
         mapper.import_validation(UPDATE)  # must not raise
 
+    @translation.override(None)
     def test_omitted_typ_merges_existing_value_and_rejects_inconsistent_projekt(self):
         """UPDATE s ``ident_cely,projekt=...`` (bez typ) na existující typ=N musí selhat na akce_typ_check."""
         row = {"ident_cely": self.az_n.ident_cely, "projekt": self.projekt.ident_cely}

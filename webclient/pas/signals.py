@@ -88,6 +88,10 @@ def dokument_delete_container_soubor_vazby(sender, instance: SamostatnyNalez, **
     zápisu jiné transakce) vedla k rollbacku smazání v DB. Metadata projektu se zapisují až
     v ``samostatny_nalez_delete_update_projekt`` po smazání řádku, aby už nález neobsahovala.
 
+    Maže soubory nálezu, jejich vazbu a vazbu historie nálezu.
+    Při změně mazání v tomto signálu je nutné upravit i ``ImportModelMapper._get_records_deleted_by_signals``
+    (``core.import_data_mappers``), podle které validace hromadného importu pozná záznamy smazané spolu s jiným.
+
     :param sender: Model, který signál vyvolal (``SamostatnyNalez``).
     :param instance: Mazaný samostatný nález; používá se jeho ``active_transaction``, ``soubory`` a ``historie``.
     :param kwargs: Dodatečné argumenty předané Django signálem.
@@ -174,6 +178,10 @@ def save_uzivatel_spoluprce(sender, instance: UzivatelSpoluprace, **kwargs):
 def delete_uzivatel_spoluprce_connections(sender, instance: UzivatelSpoluprace, **kwargs):
     """
     Odstraní uzivatel spoluprce connections.
+
+    Maže vazbu historie spolupráce.
+    Při změně mazání v tomto signálu je nutné upravit i ``ImportModelMapper._get_records_deleted_by_signals``
+    (``core.import_data_mappers``), podle které validace hromadného importu pozná záznamy smazané spolu s jiným.
 
     :param sender: Parametr ``sender`` slouží jako vstup pro logiku funkce ``delete_uzivatel_spoluprce_connections``.
     :param instance: Parametr ``instance`` předává se do volání ``debug()``, pracuje se s atributy ``pk``, ``active_transaction``, ovlivňuje větvení podmínek.

@@ -392,7 +392,21 @@ def generate_signals_rst() -> bool:
     vprint("\n  Generating signals documentation")
     vprint(f"  Output: {output_file}")
 
-    rst_lines = ["Signály", "=======", "", "Dokumentace všech signálů v aplikaci.", ""]
+    rst_lines = [
+        "Signály",
+        "=======",
+        "",
+        "Dokumentace všech signálů v aplikaci.",
+        "",
+        ".. note::",
+        "",
+        "   Pokud signál nově maže další záznamy (nebo je maže jinak než dosud), zvažte i úpravu metody",
+        "   ``ImportModelMapper._get_records_deleted_by_signals`` v modulu ``core.import_data_mappers``.",
+        "   Validace hromadného importu podle ní pozná záznamy, které zmizí spolu s jiným mazaným záznamem.",
+        "   Metoda se se signály nesynchronizuje automaticky: bez úpravy validace schválí řádek DELETE,",
+        "   jehož záznam už signál smazal, a import na něm selže, nebo naopak odmítne platný řádek.",
+        "",
+    ]
 
     # Get all modules
     modules = []

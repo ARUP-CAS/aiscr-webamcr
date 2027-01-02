@@ -30,6 +30,10 @@ Funkce
 
    Odstraní externi zdroj repository container.
 
+   Maže externí odkazy a vazbu historie externího zdroje.
+   Při změně mazání v tomto signálu je nutné upravit i ``ImportModelMapper._get_records_deleted_by_signals``
+   (``core.import_data_mappers``), podle které validace hromadného importu pozná záznamy smazané spolu s jiným.
+
    :param sender: Třída modelu, který signál vyslal (ExterniZdroj).
    :param instance: Instance externího zdroje, který je před smazáním odstraněn z úložiště Fedora spolu s jeho externími odkazy a historií.
    :param kwargs: Dodatečné argumenty předávané signálem Django.

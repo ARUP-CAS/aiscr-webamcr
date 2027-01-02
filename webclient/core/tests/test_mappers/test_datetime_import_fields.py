@@ -140,6 +140,13 @@ class DateImportFieldTest(SimpleTestCase):
 
         self.assertEqual(field.serialized_value, "2026-06-01")
 
+    def test_offset_shifting_date_out_of_datetime_range_raises_import_error(self):
+        """Posun za hranici rozsahu ``datetime`` je neplatné datum, ne ``OverflowError`` (issue #4656)."""
+        for value in ("9999-12-31T23:30Z", "0001-01-01T00:30+14:00"):
+            with self.subTest(value=value):
+                with self.assertRaises(ImportDataError):
+                    DateImportField().value = value
+
     def test_utc_instant_exactly_at_local_midnight_boundary(self):
         """``2026-05-31T22:00:00Z`` odpovídá přesně půlnoci v Europe/Prague (CEST, +02:00)."""
         field = DateImportField()
@@ -210,6 +217,13 @@ class DateTimeImportFieldTest(SimpleTestCase):
         with self.assertRaises(ImportDataError):
             field.value = "2026.13.31 13:45:59"
 
+    def test_value_setter_rejects_trailing_text(self):
+        """Ověřuje, že datetime s textem navíc vyvolá chybu místo oříznutí."""
+        field = DateTimeImportField()
+
+        with self.assertRaises(ImportDataError):
+            field.value = "2020-01-02 10:20:30junk"
+
 
 class IntegerImportFieldTest(SimpleTestCase):
     """Testy chování importního pole ``IntegerImportField``."""
@@ -243,6 +257,14 @@ class IntegerImportFieldTest(SimpleTestCase):
         field = IntegerImportField()
         with self.assertRaises(ImportDataError):
             field.value = "abc"
+
+    def test_text_containing_digits_is_not_shortened_to_integer(self):
+        """Text, který není celé číslo, se odmítne místo zkrácení na první skupinu číslic (issue #4656)."""
+        for field_class in (IntegerImportField, PositiveIntegerImportField):
+            for value in ("12.7", "1e2", "1923.5", "1,923", "1e3", "19x23", "19 23"):
+                with self.subTest(field=field_class.__name__, value=value):
+                    with self.assertRaises(ImportDataError):
+                        field_class().value = value
 
     def test_plain_integer_string_parsed(self):
         """Řetězec bez desetinné tečky (např. '4') se přijme jako int."""

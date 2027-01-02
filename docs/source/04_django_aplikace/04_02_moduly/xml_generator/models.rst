@@ -101,12 +101,19 @@ Třídy
 
       Provádí operaci record deletion.
 
+      U dokumentu a samostatného nálezu maže i jejich soubory. Volají ji signály mazání, při změně mazání
+      je proto nutné upravit i ``ImportModelMapper._get_records_deleted_by_signals``
+      (``core.import_data_mappers``).
+
       :param fedora_transaction: Parametr ``fedora_transaction`` předává se do volání ``_get_fedora_transaction()``, ``FedoraRepositoryConnector()``, pracuje se s atributy ``mark_transaction_as_closed``.
       :param close_transaction: Parametr ``close_transaction`` ovlivňuje větvení podmínek.
 
    .. py:method:: record_ident_change()
 
       Provádí operaci record ident change.
+
+      Pod ``DryRunFedoraTransaction`` (datová fáze importu) u záznamu bez původního identifikátoru jen zařadí nový
+      ``ident_cely`` do ``updated_ident_cely`` transakce; zápis do Fedory proběhne ve fázi Fedory.
 
       :param old_ident_cely: Identifikátor ``old_ident_cely`` používaný pro dohledání cílového záznamu.
       :param fedora_transaction: Parametr ``fedora_transaction`` předává se do volání ``debug()``, ``isinstance()``, pracuje se s atributy ``uid``, ``post_commit_tasks``, ovlivňuje větvení podmínek.

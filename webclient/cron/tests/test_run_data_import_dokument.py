@@ -1,12 +1,14 @@
 """Jednotkové testy pro ``cron.tasks.run_data_import`` — mapper ``DokumentMapper``."""
 
+import json
 from unittest.mock import patch
 
 from core.constants import D_STAV_ZAPSANY
 from core.forms import ImportDataAdminForm
 from cron.tests._run_data_import_mapper_base import JOB_ID, RunDataImportMapperTestBase
-from dokument.models import Dokument, DokumentExtraData
+from dokument.models import Dokument, DokumentCast, DokumentExtraData
 from historie.models import Historie
+from neidentakce.models import NeidentAkce
 
 FILE_KEY = "dokumenty"
 
@@ -62,6 +64,14 @@ class RunDataImportDokumentTest(RunDataImportMapperTestBase):
         self.assertTrue(Dokument.objects.filter(ident_cely="C-FD-991000002").exists())
         self.assertTrue(DokumentExtraData.objects.filter(dokument__ident_cely="C-FD-991000002").exists())
 
+    def test_history_result_of_own_record_has_no_identifier(self):
+        """Historie zapsaná k vlastnímu záznamu řádku se v reportu hlásí bez identifikátoru."""
+        fake_redis, _ = self.run_import(FILE_KEY, self._base_payload())
+
+        self.assert_import_success(fake_redis)
+        result = json.loads(self.history_record_result(fake_redis)["0"])
+        self.assertEqual(result["id"], "cron.tasks.run_data_import.history_record_created")
+
     def test_delete_removes_dokument(self):
         """Ověřuje, že DELETE import smaže záznam dokument."""
         dokument = self._create_dokument("C-FD-991000003")
@@ -73,6 +83,36 @@ class RunDataImportDokumentTest(RunDataImportMapperTestBase):
 
         self.assert_import_success(fake_redis)
         self.assertFalse(Dokument.objects.filter(pk=dokument.pk).exists())
+
+    def test_delete_dokument_with_cast_linked_to_az_updates_az(self):
+        """DELETE dokumentu s částí navázanou na AZ smaže části s transakcí importu a AZ zařadí do Fedory."""
+        dokument = self._create_dokument("C-FD-991000006")
+        cast = DokumentCast(ident_cely="C-FD-991000006-D01", dokument=dokument, archeologicky_zaznam=self.az)
+        cast.suppress_signal = True
+        cast.save()
+        neident_akce = NeidentAkce(dokument_cast=cast)
+        neident_akce.suppress_signal = True
+        neident_akce.save()
+        save_metadata_calls = []
+
+        def save_metadata_requiring_transaction(record, fedora_transaction=None, *args, **kwargs):
+            # Stejná podmínka jako ModelWithMetadata._get_fedora_transaction.
+            if fedora_transaction is None and record.active_transaction is None:
+                raise ValueError("No Fedora transaction")
+            save_metadata_calls.append(record)
+
+        fake_redis, _ = self.run_import(
+            FILE_KEY,
+            {"ident_cely": dokument.ident_cely},
+            ImportDataAdminForm.PERFORMED_ACTION_DELETE,
+            save_metadata_side_effect=save_metadata_requiring_transaction,
+        )
+
+        self.assert_import_success(fake_redis)
+        self.assertFalse(Dokument.objects.filter(pk=dokument.pk).exists())
+        self.assertFalse(DokumentCast.objects.filter(pk=cast.pk).exists())
+        self.assertFalse(NeidentAkce.objects.filter(pk=cast.pk).exists())
+        self.assertIn(self.az.ident_cely, {getattr(record, "ident_cely", None) for record in save_metadata_calls})
 
     def test_delete_commits_fedora_only_after_the_database_commit(self):
         """Mazání dokumentu se ve Fedoře nesmí potvrdit dřív, než je potvrzená databázová transakce."""

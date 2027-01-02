@@ -68,6 +68,16 @@ Třídy
 
       :return: ``True``, pokud je ``DIRECTORY_PATH`` nastavený a ukazuje na existující adresář.
 
+   .. py:method:: _import_data_form()
+
+      Vytvoří prázdný formulář importu s výchozími hodnotami pro prázdné buňky z nastavení importu.
+
+      Výchozí hodnoty jsou v klíči ``NULL_VALUES`` v ``import_directory_settings`` jako text oddělený
+      čárkou (např. ``"NA, null"``); prázdný text znamená, že prázdná je jen buňka bez textu. Bez klíče
+      pole předvyplní výchozí hodnoty samotného pole formuláře (``ImportDataAdminForm.null_values``).
+
+      :return: Instance ``ImportDataAdminForm``.
+
    .. py:method:: _render_lock_busy()
 
       Vykreslí stránku s hláškou ``import_is_running`` — globální lock drží jiný admin.
@@ -83,7 +93,8 @@ Třídy
 
       Vykreslí polling UI navázané na běžící nebo terminální importní úlohu ``job_id``.
 
-      Do kontextu vkládá pouze ne-datové položky (URL, popisek akce, konfigurace adresáře);
+      Do kontextu vkládá pouze ne-datové položky (URL, popisek akce, volbu pokračování po chybě,
+      hodnotu pro prázdné buňky, konfigurace adresáře);
       veškerá importní a validační data si stránka tahá z progress endpointu.
 
       :param request: HTTP požadavek.

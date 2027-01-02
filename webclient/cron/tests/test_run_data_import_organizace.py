@@ -289,12 +289,12 @@ class RunDataImportOrganizaceTest(TestCase):
             "save_metadata mělo být zavoláno i při UPDATE.",
         )
 
-    def test_update_with_padded_blank_parent_clears_existing_relationship(self):
-        """Import UPDATE převede obalený prázdný sentinel na odstranění vazby soucast."""
+    def test_update_with_empty_parent_clears_existing_relationship(self):
+        """Import UPDATE s prázdnou hodnotou (``None`` z čtení CSV) odstraní vazbu soucast."""
         organization = self._create_existing_organizace()
         Organizace.objects.filter(pk=organization.pk).update(soucast=self.user_organizace)
         payload = self._build_insert_payload(ORG_IDENT, ORG_NAZEV_ZKRACENY)
-        payload["soucast"] = "  nOnE  "
+        payload["soucast"] = None
         fake_redis = self._build_multi_record_redis([payload])
         fake_redis.set(f"import_performed_action_{JOB_ID}", ImportDataAdminForm.PERFORMED_ACTION_UPDATE)
 
@@ -432,11 +432,11 @@ class RunDataImportOrganizaceTest(TestCase):
         self.assertIn("0", fedora_result)
         self.assertEqual(len(fedora_result["0"]), 1)
         # Chyba Fedora fáze se ukládá jako ``translation_value`` obálka ``{"id", "params": {...}}``;
-        # traceback je v ``params.message`` (JSON escapuje diakritiku, proto obálku rozbalíme).
+        # zpráva je v ``params.message`` (JSON escapuje diakritiku, proto obálku rozbalíme), traceback jen v logu.
         error_envelope = json.loads(fedora_result["0"][0])
         self.assertEqual(error_envelope["id"], "cron.tasks.run_data_import.fedora_error")
-        self.assertIn("Traceback (most recent call last)", error_envelope["params"]["message"])
-        self.assertIn("RuntimeError: Simulované selhání Fedora repozitáře.", error_envelope["params"]["message"])
+        self.assertIn("Simulované selhání Fedora repozitáře.", error_envelope["params"]["message"])
+        self.assertNotIn("Traceback", error_envelope["params"]["message"])
 
     def _build_multi_record_redis(self, records: list[dict]) -> FakeRedis:
         """Sestaví FakeRedis s několika serializovanými záznamy."""
