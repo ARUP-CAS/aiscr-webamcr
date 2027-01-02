@@ -17,7 +17,7 @@ from django.test import TestCase, override_settings
 from heslar.hesla import HESLAR_LICENCE, HESLAR_ORGANIZACE_TYP, HESLAR_PRISTUPNOST
 from heslar.models import Heslar, HeslarNazev, RuianKatastr, RuianKraj, RuianOkres
 from notifikace_projekty.models import Pes
-from uzivatel.models import Organizace, User
+from uzivatel.models import Organizace, Osoba, User
 
 JOB_ID = "test-job-validation"
 LOCK_TOKEN = "test-lock-token-validation"
@@ -614,6 +614,52 @@ class RunDataImportValidationTest(TestCase):
         stored = json.loads(result["validation_result"])
         self.assertTrue(stored["id"].startswith("core_admin.ImportDataMissingReferencedValueError.message"))
         self.assertEqual(stored["params"]["value"], "ORG-DOES-NOT-EXIST")
+
+    def test_update_with_empty_length_limited_cells_reports_every_row(self):
+        """Prázdné buňky v polích s omezenou délkou neukončí validaci výjimkou (issue #4656, případ 1c).
+
+        Prázdná buňka dříve dorazila do kontroly délky jako ``NaN`` a validace skončila na
+        ``TypeError: object of type 'float' has no len()`` bez výsledků řádků. Neplatný rok v posledním řádku
+        ověřuje, že validace dojde až na konec dávky a odmítne jen tento řádek.
+        """
+        # bulk_create nevolá signály, takže se nezapisuje do Fedory.
+        Osoba.objects.bulk_create(
+            Osoba(
+                ident_cely=f"OS-VAL-{number}",
+                jmeno="Jan",
+                prijmeni=f"Testovací {number}",
+                vypis=f"Testovací {number}, J.",
+                vypis_cely=f"Testovací {number}, Jan",
+            )
+            for number in (1, 2, 3)
+        )
+        csv_text = (
+            "ident_cely,rodne_prijmeni,rok_narozeni,orcid,wikidata\n"
+            "OS-VAL-1,,1950,,\n"
+            "OS-VAL-2,Rodná,,0000-0000-0000-0001,\n"
+            "OS-VAL-3,,abc,,\n"
+        )
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("osoby.csv", csv_text)
+        fake_redis = self._build_redis(
+            blob=archive.getvalue(), performed_action=ImportDataAdminForm.PERFORMED_ACTION_UPDATE
+        )
+
+        self._run_validation(fake_redis, performed_action=ImportDataAdminForm.PERFORMED_ACTION_UPDATE)
+
+        self._assert_phase(fake_redis, cron_tasks.IMPORT_PHASE_FAILED)
+        self.assertEqual(
+            fake_redis.get(f"import_data_failure_reason_{JOB_ID}").decode("utf-8"),
+            cron_tasks.IMPORT_FAILURE_REASON_VALIDATION_REJECTED,
+        )
+        results = [
+            json.loads(item)["validation_result"]
+            for item in fake_redis.lrange(f"import_data_validation_details_{JOB_ID}", 0, -1)
+        ]
+        self.assertEqual(len(results), 3)
+        self.assertEqual(results[:2], ["core.admin.import_data.record_valid"] * 2)
+        self.assertIn("abc", results[2])
 
     def test_nonexistent_user_insert_in_uzivatele_opravneni_is_rejected_per_row(self):
         """INSERT s neexistujícím uživatelem v uzivatele_opravneni.csv odmítne konkrétní řádek.
