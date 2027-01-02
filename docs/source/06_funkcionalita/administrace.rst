@@ -164,6 +164,35 @@ Správa PID
 
 Obsahuje možnost hromadné změny DOI a IGSN. Jako vstup slouží CSV soubor s identifikátory záznamů.
 
+Hromadný import
+---------------
+
+Nastavení importu popisuje :doc:`../04_django_aplikace/04_01_core/settings`.
+
+Každý záznam historie (model ``Historie``) popisuje jednu změnu záznamu: typ změny
+(``typ_zmeny``), uživatele (``uzivatel``) a datum a čas, kdy ke změně došlo (``datum_zmeny``).
+Při změně v aplikaci se datum vyplní automaticky aktuálním časem; při importu historie se
+převezme ze sloupce ``datum_zmeny`` v CSV souboru, například ``2026-05-31 13:45:59``.
+
+.. warning::
+
+   Naplánované úlohy pracují s importovaným datem změny stejně jako s datem změny provedené
+   v aplikaci. Staré datum proto může vést k nevratné změně hned při nejbližším spuštění úlohy
+   po importu. Import na to neupozorní; data je potřeba zkontrolovat při přípravě dávky.
+
+Podle stáří záznamu v historii se řídí tyto úlohy:
+
+* ``delete_unsubmited_projects`` smaže projekt ve stavu -1, který má v historii jakýkoli záznam
+  starší než 12 hodin
+* ``delete_personal_data_canceled_projects`` u zrušeného projektu přepíše údaje oznamovatele
+  (kromě jeho jména nebo označení) a odstraní projektovou dokumentaci, pokud od posledního
+  zrušení uplynul více než rok
+* ``cancel_old_projects`` zruší záchranný projekt ve stavu P1, který byl zapsán nebo jehož oznámení
+  bylo schváleno před více než třemi lety, pokud je jeho plánované zahájení více než rok v minulosti
+* ``delete_reporter_data_ten_years`` u záchranného projektu smaže oznamovatele a odstraní
+  projektovou dokumentaci, pokud byl projekt zapsán nebo jeho oznámení schváleno před více než
+  deseti lety
+
 .. _rosetta-catalog-publications:
 
 Rosetta (Translations)
