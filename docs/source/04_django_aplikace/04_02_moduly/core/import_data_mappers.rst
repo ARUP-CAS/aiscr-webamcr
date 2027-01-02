@@ -1760,6 +1760,25 @@ Třídy
       :return: Přímo předaný nález.
 
 
+.. py:class:: ArcheologickyZaznamDeletionMixin
+
+   Mixin pro mappery akcí a lokalit, který před smazáním archeologického záznamu smaže navázané záznamy.
+
+   **Metody:**
+
+   .. py:method:: before_record_delete()
+
+      Smaže dokumentační jednotky a externí odkazy záznamu s transakcí importu, stejně jako mazání v aplikaci.
+
+      Kaskádně mazané záznamy nemají transakci Fedory, kterou jejich signály potřebují. Signál dokumentační
+      jednotky by navíc hledal vazbu komponent, kterou už smazal signál archeologického záznamu. Metadata
+      mazaného archeologického záznamu se neaktualizují.
+
+      :param record: Mazaný ``ArcheologickyZaznam``, ``Akce`` nebo ``Lokalita``; navázané záznamy se mažou
+          jen u archeologického záznamu.
+      :param fedora_transaction: Transakce Fedory pro mazání, do níž se zaznamenají navázané záznamy.
+
+
 .. py:class:: ArcheologickyZaznamAkceMapper
 
    Mapovač pro modely ArcheologickyZaznam a Akce.

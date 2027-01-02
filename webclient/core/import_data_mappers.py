@@ -3630,8 +3630,32 @@ class SamostatnyNalezMapper(ImportModelMapper, GeometryTransformMixin):
         return record
 
 
+class ArcheologickyZaznamDeletionMixin:
+    """Mixin pro mappery akcí a lokalit, který před smazáním archeologického záznamu smaže navázané záznamy."""
+
+    @staticmethod
+    def before_record_delete(record, fedora_transaction):
+        """
+        Smaže dokumentační jednotky a externí odkazy záznamu s transakcí importu, stejně jako mazání v aplikaci.
+
+        Kaskádně mazané záznamy nemají transakci Fedory, kterou jejich signály potřebují. Signál dokumentační
+        jednotky by navíc hledal vazbu komponent, kterou už smazal signál archeologického záznamu. Metadata
+        mazaného archeologického záznamu se neaktualizují.
+
+        :param record: Mazaný ``ArcheologickyZaznam``, ``Akce`` nebo ``Lokalita``; navázané záznamy se mažou
+            jen u archeologického záznamu.
+        :param fedora_transaction: Transakce Fedory pro mazání, do níž se zaznamenají navázané záznamy.
+        """
+        if not isinstance(record, ArcheologickyZaznam):
+            return
+        for related in (*record.dokumentacni_jednotky_akce.all(), *record.externi_odkazy.all()):
+            related.suppress_signal_arch_z = True
+            related.active_transaction = fedora_transaction
+            related.delete()
+
+
 @ImportModelMapper.register("az_akce")
-class ArcheologickyZaznamAkceMapper(MultipleClassImportModelMapper):
+class ArcheologickyZaznamAkceMapper(ArcheologickyZaznamDeletionMixin, MultipleClassImportModelMapper):
     """Mapovač pro modely ArcheologickyZaznam a Akce."""
 
     fields = (
@@ -3808,7 +3832,7 @@ class ArcheologickyZaznamAkceMapper(MultipleClassImportModelMapper):
 
 
 @ImportModelMapper.register("az_lokality")
-class LokalitaMapper(MultipleClassImportModelMapper):
+class LokalitaMapper(ArcheologickyZaznamDeletionMixin, MultipleClassImportModelMapper):
     """Mapovač pro modely ArcheologickyZaznam a Lokalita."""
 
     fields = (

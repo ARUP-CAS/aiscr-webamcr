@@ -1,6 +1,6 @@
 from unittest.mock import patch
 
-from arch_z.models import Akce
+from arch_z.models import Akce, ExterniOdkaz
 from core.constants import DOKUMENT_RELATION_TYPE, SN_ZAPSANY
 from core.forms import ImportDataAdminForm
 from core.import_data_mappers import (
@@ -21,9 +21,11 @@ from cron.tests._import_test_fixtures import create_akce, create_specifikace_dat
 from cron.tests._run_data_import_mapper_base import RunDataImportMapperTestBase
 from django.db import models
 from dokument.models import Dokument, DokumentCast, DokumentExtraData
+from heslar.hesla import HESLAR_LOKALITA_DRUH, HESLAR_LOKALITA_TYP
 from heslar.models import Heslar
 from historie.models import Historie, HistorieVazby
 from komponenta.models import Komponenta, KomponentaVazby
+from lokalita.models import Lokalita
 from nalez.models import NalezPredmet
 from pas.models import SamostatnyNalez
 from projekt.models import Projekt
@@ -410,6 +412,30 @@ class ValidateRecordDeletionTest(RunDataImportMapperTestBase):
         create_akce(self.az, specifikace_data=create_specifikace_data("rem"))
         predmet = self._create_predmet(self.komponenta)
         self._assert_import_deletes_predicted("az_akce", self.az, [self.dj, self.komponenta, predmet])
+
+    def test_import_of_deleted_lokalita_deletes_dokumentacni_jednotky(self):
+        """Smazání lokality smaže její dokumentační jednotky i s komponentami stejně jako u akce."""
+        # bulk_create nevolá signály, takže se nezapisuje do Fedory.
+        lokalita = Lokalita.objects.bulk_create(
+            [
+                Lokalita(
+                    archeologicky_zaznam=self.az,
+                    nazev="Mazaná lokalita",
+                    druh=self._create_heslar(HESLAR_LOKALITA_DRUH, "LDR"),
+                    typ_lokality=self._create_heslar(HESLAR_LOKALITA_TYP, "LTY"),
+                )
+            ]
+        )[0]
+        self._assert_import_deletes_predicted("az_lokality", self.az, [lokalita, self.dj, self.komponenta])
+
+    def test_import_of_archeologicky_zaznam_with_externi_odkaz_deletes_link(self):
+        """Smazání akce smaže její externí odkaz, jehož signál potřebuje transakci importu, zdroj zůstane."""
+        create_akce(self.az, specifikace_data=create_specifikace_data("rem"))
+        odkaz = ExterniOdkaz.objects.bulk_create(
+            [ExterniOdkaz(externi_zdroj=self.externi_zdroj, archeologicky_zaznam=self.az, paginace="5")]
+        )[0]
+        self._assert_import_deletes_predicted("az_akce", self.az, [odkaz])
+        self.assertTrue(type(self.externi_zdroj).objects.filter(pk=self.externi_zdroj.pk).exists())
 
     def test_import_of_deleted_dokument_matches_validation(self):
         """Smazání dokumentu smaže komponenty jeho částí, soubory i jejich historii."""
