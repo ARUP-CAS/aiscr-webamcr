@@ -174,6 +174,19 @@ class ImportDataError(Exception):
         super().__init__(format_message(message_id, **params))
 
 
+class ImportDataMessageError(ImportDataError):
+    """Chyba dat řádku bez vlastní třídy, určená překladovým ID a parametry zprávy."""
+
+    def __init__(self, message_id, **params):
+        """
+        Inicializuje instanci třídy.
+
+        :param message_id: Překladové ID zprávy označené ``gettext_noop``.
+        :param params: Hodnoty pro zástupné znaky ve zprávě.
+        """
+        self._init_message(message_id, **params)
+
+
 class ImportDataIncorrectStructureError(ImportDataError):
     """
     Výjimka vyvolaná při nesouladu struktury importovaných dat s očekávanou strukturou (chybějící nebo přebývající sloupce).
@@ -2397,9 +2410,10 @@ class ImportModelMapper(ABC):
                     errors.setdefault(field_name, []).extend(messages)
         if errors:
             details = "; ".join(f"{field_name}: {' '.join(messages)}" for field_name, messages in errors.items())
-            raise ImportDataError(
-                _("core_admin.ImportDataError.message.invalid_model_values")
-                + f" ({record._meta.model_name}): {details}"
+            raise ImportDataMessageError(
+                gettext_noop("core_admin.ImportDataError.message.invalid_model_values"),
+                model=record._meta.model_name,
+                details=details,
             )
         unique_checks, _date_checks = record._get_unique_checks(
             exclude=constraint_exclude | {record._meta.pk.name}, include_meta_constraints=True
@@ -2411,10 +2425,10 @@ class ImportModelMapper(ABC):
                 continue
             key = (model_class._meta.label, field_names, values)
             if key in batch_unique_keys and (record.pk is None or batch_unique_keys[key] != record.pk):
-                raise ImportDataError(
-                    _("core_admin.ImportDataError.message.duplicate_in_batch")
-                    + f" ({model_class._meta.model_name}): "
-                    + ", ".join(f"{name}={value}" for name, value in zip(field_names, values))
+                raise ImportDataMessageError(
+                    gettext_noop("core_admin.ImportDataError.message.duplicate_in_batch"),
+                    model=model_class._meta.model_name,
+                    values=", ".join(f"{name}={value}" for name, value in zip(field_names, values)),
                 )
             record_keys.append(key)
         batch_unique_keys.update(dict.fromkeys(record_keys, record.pk))
@@ -2528,10 +2542,10 @@ class ImportModelMapper(ABC):
             referencing = ", ".join(
                 f"{obj._meta.model_name} {getattr(obj, 'ident_cely', None) or obj.pk}" for obj in remaining[:10]
             )
-            raise ImportDataError(
-                _("core_admin.ImportDataError.message.delete_restricted")
-                + f": {referencing}"
-                + (f" (+{len(remaining) - 10})" if len(remaining) > 10 else "")
+            if len(remaining) > 10:
+                referencing += f" (+{len(remaining) - 10})"
+            raise ImportDataMessageError(
+                gettext_noop("core_admin.ImportDataError.message.delete_restricted"), referencing=referencing
             )
         batch_deleted.add((record.__class__, record.pk))
         for model_class, instances in collector.data.items():
@@ -4038,8 +4052,9 @@ class AdbMapper(ImportModelMapper):
         if Adb.objects.filter(dokumentacni_jednotka__ident_cely=target).exists() or (
             seen_in_batch is not None and batch_key in seen_in_batch
         ):
-            raise ImportDataError(
-                _("core_admin.ImportDataError.message.adb.target_dokumentacni_jednotka_has_adb") + ": " + target
+            raise ImportDataMessageError(
+                gettext_noop("core_admin.ImportDataError.message.adb.target_dokumentacni_jednotka_has_adb"),
+                target=target,
             )
         if seen_in_batch is not None:
             seen_in_batch.add(batch_key)
@@ -5522,12 +5537,10 @@ class UzivatelNotifikaceProjektMapper(ImportModelMapper):
         derived_content_type = f"{content_type.app_label}.{content_type.model}"
         supplied_content_type = self.value_dict.get("content_type")
         if supplied_content_type is not None and str(supplied_content_type).strip().lower() != derived_content_type:
-            raise ImportDataError(
-                format_message(
-                    gettext_noop("core_admin.ImportDataError.message.content_type_mismatch"),
-                    supplied=supplied_content_type,
-                    derived=derived_content_type,
-                )
+            raise ImportDataMessageError(
+                gettext_noop("core_admin.ImportDataError.message.content_type_mismatch"),
+                supplied=supplied_content_type,
+                derived=derived_content_type,
             )
         return {
             "uzivatel": mapping_dict["uzivatel"],

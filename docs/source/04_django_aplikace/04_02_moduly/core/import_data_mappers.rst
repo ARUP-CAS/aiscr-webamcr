@@ -44,6 +44,20 @@ Třídy
       :param params: Hodnoty pro zástupné znaky ve zprávě.
 
 
+.. py:class:: ImportDataMessageError
+
+   Chyba dat řádku bez vlastní třídy, určená překladovým ID a parametry zprávy.
+
+   **Metody:**
+
+   .. py:method:: __init__()
+
+      Inicializuje instanci třídy.
+
+      :param message_id: Překladové ID zprávy označené ``gettext_noop``.
+      :param params: Hodnoty pro zástupné znaky ve zprávě.
+
+
 .. py:class:: ImportDataIncorrectStructureError
 
    Výjimka vyvolaná při nesouladu struktury importovaných dat s očekávanou strukturou (chybějící nebo přebývající sloupce).

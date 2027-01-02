@@ -406,7 +406,10 @@ class RunDataImportValidationTest(TestCase):
             cron_tasks.IMPORT_FAILURE_REASON_VALIDATION_REJECTED,
         )
         result = json.loads(fake_redis.lrange(f"import_data_validation_details_{JOB_ID}", 0, -1)[0])
-        self.assertIn("email:", result["validation_result"])
+        stored = json.loads(result["validation_result"])
+        self.assertEqual(stored["id"], "core_admin.ImportDataError.message.invalid_model_values")
+        self.assertEqual(stored["params"]["model"], "user")
+        self.assertIn("email:", stored["params"]["details"])
 
     def test_all_valid_sets_awaiting_approval_and_holds_lock(self):
         """Úspěšná validace všech řádků nastaví ``awaiting_approval``, ``valid=1`` a lock se NEuvolní."""

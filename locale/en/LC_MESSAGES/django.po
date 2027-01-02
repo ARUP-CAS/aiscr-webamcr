@@ -3450,19 +3450,19 @@ msgid ""
 msgstr "Individual fieldwork event (type N) must not have a project."
 
 msgid "core_admin.ImportDataError.message.adb.target_dokumentacni_jednotka_has_adb"
-msgstr "The target documentation unit already has an ADB"
+msgstr "The target documentation unit already has an ADB: {target}"
 
 msgid "core_admin.ImportDataError.message.invalid_model_values"
-msgstr "The values violate the record's rules"
+msgstr "The values violate the record's rules ({model}): {details}"
 
 msgid "core_admin.ImportDataError.message.duplicate_in_batch"
-msgstr "A unique value is repeated in the import"
+msgstr "A unique value is repeated in the import ({model}): {values}"
 
 msgid "core_admin.ImportDataError.message.content_type_mismatch"
 msgstr "Object type {supplied} doesn't match the RÚIAN code (expected {derived})."
 
 msgid "core_admin.ImportDataError.message.delete_restricted"
-msgstr "The record can't be deleted because other records reference it"
+msgstr "The record can't be deleted because other records reference it: {referencing}"
 
 #: core/import_data_mappers.py:3121
 msgid ""
