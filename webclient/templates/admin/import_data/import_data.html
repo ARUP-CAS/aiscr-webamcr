@@ -2,6 +2,7 @@
 {% load crispy_forms_tags %}
 {% load i18n %}
 {% load static %}
+{% load template_filters %}
 
 {% block extrastyle %}
   {{ block.super }}
@@ -89,7 +90,7 @@
         </p>
         <p style="width: 100%;">
           <b>{% trans "core.forms.ImportDataAdminForm.continue_on_error.label" %}:</b>
-          <span id="continueOnError">{% if continue_on_error %}{% trans "Yes" %}{% else %}{% trans "No" %}{% endif %}</span>
+          <span id="continueOnError">{{ continue_on_error|true_false }}</span>
         </p>
         <p style="width: 100%;">
           <b>{% trans "core.forms.ImportDataAdminForm.null_values.label" %}:</b>

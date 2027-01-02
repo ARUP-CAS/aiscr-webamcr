@@ -91,8 +91,10 @@ class ImportDataTemplateBranchOrderTest(SimpleTestCase):
         with translation.override("en"):
             continued = self._render(continue_on_error=True, **polling_context)
             stopped = self._render(continue_on_error=False, **polling_context)
-        self.assertIn('<span id="continueOnError">Yes</span>', continued)
-        self.assertIn('<span id="continueOnError">No</span>', stopped)
+            yes_label = translation.gettext("core.template_filters.true_false.true.label")
+            no_label = translation.gettext("core.template_filters.true_false.false.label")
+        self.assertIn(f'<span id="continueOnError">{yes_label}</span>', continued)
+        self.assertIn(f'<span id="continueOnError">{no_label}</span>', stopped)
 
     def test_polling_ui_shows_null_values_choice(self):
         """Stránka běžící úlohy ukáže hodnoty pro prázdnou buňku, nebo že prázdná je jen prázdná buňka."""
