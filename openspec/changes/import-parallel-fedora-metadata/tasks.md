@@ -2,8 +2,8 @@
 
 ## 1. Settings
 
-- [x] 1.1 Add `FEDORA_IMPORT_WORKERS = int(get_secret("FEDORA_IMPORT_WORKERS", 20))` with a short Czech comment next to the Fedora timeouts in `webclient/webclient/settings/base.py`, and force it to 1 when `"test" in sys.argv` (design D5). Verify: `python manage.py shell -c "from django.conf import settings; print(settings.FEDORA_IMPORT_WORKERS)"` prints 20 with `webclient.settings.production`-derived settings.
-- [x] 1.2 Set `FEDORA_IMPORT_WORKERS = int(get_secret("FEDORA_IMPORT_WORKERS", 10))` in `webclient/webclient/settings/dev.py`, keeping the test override effective. Verify: the same command prints 10 with `webclient.settings.dev`, and a test that reads the setting gets 1.
+- [x] 1.1 Add `FEDORA_IMPORT_WORKERS = get_positive_int_secret("FEDORA_IMPORT_WORKERS", 20)` with a short Czech comment next to the Fedora timeouts in `webclient/webclient/settings/base.py`, and force it to 1 when `"test" in sys.argv` (design D5). Verify: `python manage.py shell -c "from django.conf import settings; print(settings.FEDORA_IMPORT_WORKERS)"` prints 20 with `webclient.settings.production`-derived settings.
+- [x] 1.2 Set `FEDORA_IMPORT_WORKERS = get_positive_int_secret("FEDORA_IMPORT_WORKERS", 10)` in `webclient/webclient/settings/dev.py`, keeping the test override effective. Verify: the same command prints 10 with `webclient.settings.dev`, and a test that reads the setting gets 1.
 - [x] 1.3 Document `FEDORA_IMPORT_WORKERS` in `docs/source/02_instalace_nasazeni/secrets.rst`: its meaning, the defaults 20 and 10 in dev, `1` for serial, and the PostgreSQL connection impact. Verify: the docs build shows no new warnings for that page.
 
 ## 2. Link in the record transaction (spec: Record link in the record's transaction)

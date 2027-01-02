@@ -21,7 +21,7 @@ The import SHALL write the Fedora metadata of its targets concurrently, one targ
 - **THEN** each target's result (success, created, failed, unattempted) is recorded under that target, as in a serial run
 
 ### Requirement: Configurable worker count
-The number of concurrent tasks in the Fedora metadata phase SHALL come from the `FEDORA_IMPORT_WORKERS` setting. Its default SHALL be 20, and 10 in the `dev` settings. A deployment SHALL be able to override it. A value of 1 SHALL give the serial behavior.
+The number of concurrent tasks in the Fedora metadata phase SHALL come from the `FEDORA_IMPORT_WORKERS` setting. Its default SHALL be 20, and 10 in the `dev` settings. A deployment SHALL be able to override it. A worker count set in the admin import settings SHALL take precedence over the setting. A value of 1 SHALL give the serial behavior.
 
 #### Scenario: Default outside dev
 - **WHEN** the import runs with `base`- or `production`-derived settings and no override

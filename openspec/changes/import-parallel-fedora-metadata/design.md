@@ -62,12 +62,12 @@ def run_parallel(items, task, *, workers, should_stop) -> Iterator[tuple[int, it
 
 ### D2. Target task and main-thread handling
 
-- **Worker task** (`_write_fedora_target(item)` in `cron/tasks.py`, a closure over `transaction_user`):
+- **Worker task** (`write_fedora_target(item)` in `cron/tasks.py`, a closure over `transaction_user`; it writes through the helper `save_record_metadata`):
   1. Load the record as today.
   2. Open `FedoraTransaction(transaction_user=…)`, call `record.save_metadata(tx)` and `tx.mark_transaction_as_closed()`. The container, the missing link and the metadata are all written in this one transaction.
-  3. Return `ident_cely` and the record transaction's `uid`.
+  3. Return the record and its committed transaction.
 
-  On an error, it rolls back the open transaction with the existing `rollback_transaction()` inside the existing `try/except` and log message, then re-raises the original error.
+  On an error, it rolls back the open transaction with the existing `rollback_transaction()` inside the existing `try/except` and log message, then raises `FedoraTargetWriteError`, which carries the original error, the record and the failed transaction.
 - **Main thread:** it does with each outcome what the loop body does today:
   - `fedora_target_results[index]` (`fedora_target_created` or `success`, chosen by `created_fedora_targets`);
   - `import_fedora_result` per affected record id;
@@ -86,13 +86,14 @@ The connector is unchanged: `_create_container` creates the link with the contai
 
 ### D4. Shared code-table cache
 
-`sdilena_fk_cache()` is used unchanged around the parallel Fedora phase only. Code tables the import changes (heslář, organizations, persons, users) are committed before the phase starts, so they're final for the rest of the run. The cache isn't used in the data phase, which writes them.
+`sdilena_fk_cache()` is used unchanged around the parallel Fedora phase. The later phases that generate metadata (the refresh after files, and the distributions and paradata) use it the same way. Code tables the import changes (heslář, organizations, persons, users) are committed before the phase starts, so they're final for the rest of the run. The cache isn't used in the data phase, which writes them.
 
 ### D5. Settings
 
-- `base.py`: `FEDORA_IMPORT_WORKERS = int(get_secret("FEDORA_IMPORT_WORKERS", 20))`, next to the Fedora timeouts, with a short Czech comment (concurrency, PostgreSQL connections, `1` = serial).
+- `base.py`: `FEDORA_IMPORT_WORKERS = get_positive_int_secret("FEDORA_IMPORT_WORKERS", 20)`, next to the Fedora timeouts, with a short Czech comment (concurrency, PostgreSQL connections, `1` = serial).
 - **Test runs:** `manage.py test` forces `FEDORA_IMPORT_WORKERS = 1` in `base.py`, following the existing `"test" in sys.argv` pattern. That way the existing import tests keep running inline inside their `TestCase` transaction.
-- `dev.py`: `FEDORA_IMPORT_WORKERS = int(get_secret("FEDORA_IMPORT_WORKERS", 10))`, placed so the test override still applies. `local_test.py` inherits from `dev.py`.
+- `dev.py`: `FEDORA_IMPORT_WORKERS = get_positive_int_secret("FEDORA_IMPORT_WORKERS", 10)`, placed so the test override still applies. `local_test.py` inherits from `dev.py`.
+- **Admin override:** the phase reads the worker count from `get_import_tuning()` (`core/import_settings.py`): the value in the admin import settings, or `settings.FEDORA_IMPORT_WORKERS` when none is set.
 
 ### D6. Tests
 
@@ -104,13 +105,12 @@ The connector is unchanged: `_create_container` creates the link with the contai
   - a stop cancels tasks still queued in the executor and reports them as unattempted, with real threads;
   - `ContextVar` propagation into workers;
   - inline mode in the calling thread.
-- **Connector:** with a mocked `_send_request`, check the following for a new container, an existing container with its link, an existing container without its link, and a restored container:
+- **Connector:** with a mocked `_send_request`, check the following for a new container, an existing container with its link, and an existing container without its link:
   - a new container is created together with its link;
   - an existing container without its link gets the link;
   - an existing container with its link sends neither request.
 - **Import:** the existing `TestCase` import harness with `FEDORA_IMPORT_WORKERS=2`, where the runner's `ThreadPoolExecutor` is replaced by a synchronous executor. Worker threads would not see the uncommitted `TestCase` data, so the parallel branch (batched submission, collection, stopping) runs in the main thread; real concurrency is covered by the runner tests. With a mocked connector it checks:
   - all targets are reported;
-  - a record's link is written in the record's own transaction, with no second transaction;
   - a failing target stops submission, with running targets finished and the rest unattempted;
   - a stop request leaves the remaining targets unattempted.
 
@@ -124,7 +124,7 @@ The connector is unchanged: `_create_container` creates the link with the contai
 - **[Short turns on shared rows]** Commits of new records take turns briefly on the `/record` and `/model/{model}/member` rows. That limits the speed-up for INSERT imports. → Measure it (tasks 5.2).
 - **[More database connections]** Up to `FEDORA_IMPORT_WORKERS + 1` PostgreSQL connections per running import. → Document it with the setting, and check `max_connections` for each deployment.
 - **[Fedora on the same server]** CPU and disk are shared with Fedora, so the gain is bounded by Fedora's capacity. → The setting can be tuned per deployment.
-- **[Thread identity]** The phase passes `transaction_user` explicitly for both transactions, so the creator is correct in worker threads.
+- **[Thread identity]** The phase passes `transaction_user` explicitly to each record's transaction, so the creator is correct in worker threads.
 - **[Ordering]** Completion order is arbitrary. Results are keyed by target index and record id.
 
 ## Migration Plan
