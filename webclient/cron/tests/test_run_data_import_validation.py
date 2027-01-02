@@ -662,6 +662,47 @@ class RunDataImportValidationTest(TestCase):
         self.assertEqual(results[:2], ["core.admin.import_data.record_valid"] * 2)
         self.assertIn("abc", results[2])
 
+    def test_partial_update_breaking_composite_unique_key_is_rejected_per_row(self):
+        """Změna samotného příjmení se ověří s uloženým jménem proti DB i proti dávce (issue #4656, případ 3a)."""
+        osoby = (
+            ("OS-VAL-1", "Alexandr", "Debnar"),
+            ("OS-VAL-2", "Alexandr", "Novák"),
+            ("OS-VAL-3", "Cyril", "Ambros"),
+            ("OS-VAL-4", "Cyril", "Merhaut"),
+        )
+        # bulk_create nevolá signály, takže se nezapisuje do Fedory.
+        Osoba.objects.bulk_create(
+            Osoba(
+                ident_cely=ident_cely,
+                jmeno=jmeno,
+                prijmeni=prijmeni,
+                vypis=f"{prijmeni}, {jmeno[0]}.",
+                vypis_cely=f"{prijmeni}, {jmeno}",
+            )
+            for ident_cely, jmeno, prijmeni in osoby
+        )
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr(
+                "osoby.csv",
+                "ident_cely,prijmeni\nOS-VAL-2,Debnar\nOS-VAL-3,Ambros-Merhaut\nOS-VAL-4,Ambros-Merhaut\n",
+            )
+        fake_redis = self._build_redis(
+            blob=archive.getvalue(), performed_action=ImportDataAdminForm.PERFORMED_ACTION_UPDATE
+        )
+
+        self._run_validation(fake_redis, performed_action=ImportDataAdminForm.PERFORMED_ACTION_UPDATE)
+
+        self._assert_phase(fake_redis, cron_tasks.IMPORT_PHASE_FAILED)
+        results = [
+            json.loads(item)["validation_result"]
+            for item in fake_redis.lrange(f"import_data_validation_details_{JOB_ID}", 0, -1)
+        ]
+        self.assertEqual(len(results), 3)
+        self.assertIn("invalid_model_values", results[0])
+        self.assertEqual(results[1], "core.admin.import_data.record_valid")
+        self.assertIn("duplicate_in_batch", results[2])
+
     def test_komponenta_may_reference_dokument_cast_from_same_batch(self):
         """Komponenta smí odkazovat na část dokumentu z téže dávky, i když je její soubor v ZIPu první.
 

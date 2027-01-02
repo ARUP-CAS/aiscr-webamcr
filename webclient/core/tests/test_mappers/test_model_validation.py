@@ -11,7 +11,8 @@ from core.import_data_mappers import (
 )
 from cron.tests._run_data_import_mapper_base import RunDataImportMapperTestBase
 from django.db import models
-from dokument.models import Dokument, DokumentExtraData
+from dokument.models import Dokument, DokumentCast, DokumentExtraData
+from heslar.models import Heslar
 from historie.models import Historie
 from komponenta.models import KomponentaVazby
 from projekt.models import Projekt
@@ -192,6 +193,40 @@ class ValidateRecordFieldsTest(RunDataImportMapperTestBase):
     def test_constraint_over_empty_reference_is_rejected(self):
         """Projektová akce bez projektu dál porušuje ``akce_typ_check``."""
         self.assert_rejected(Akce(typ=Akce.TYP_AKCE_PROJEKTOVA, projekt=None), {"typ", "projekt"})
+
+    def test_partial_update_violating_check_constraint_is_rejected(self):
+        """Projekt přidaný části dokumentu, která už má AZ, poruší ``dokument_cast_vazba_check`` (#4656, 3b)."""
+        self.dokument_cast.refresh_from_db()
+        self.dokument_cast.projekt = self.projekt
+        self.assert_rejected(self.dokument_cast, {"projekt"})
+
+        DokumentCast.objects.filter(pk=self.dokument_cast.pk).update(archeologicky_zaznam=None)
+        self.dokument_cast.refresh_from_db()
+        self.dokument_cast.projekt = self.projekt
+        ImportModelMapper._validate_record_fields(self.dokument_cast, {"projekt"}, {})
+
+    def test_partial_update_violating_unique_together_is_rejected(self):
+        """Změna samotného hesla na hodnotu z téhož hesláře poruší ``unique_together`` (#4656, 3a)."""
+        taken = self.extra_heslars["obdobi"]
+        heslar = Heslar(ident_cely="HES-VAL-3A", heslo="volné", heslo_en="free", zkratka="3A")
+        heslar.nazev_heslare = taken.nazev_heslare
+        Heslar.objects.bulk_create([heslar])
+        heslar = Heslar.objects.get(ident_cely="HES-VAL-3A")
+        heslar.heslo = taken.heslo
+        self.assert_rejected(heslar, {"heslo"})
+
+        heslar.heslo = "jiné volné"
+        ImportModelMapper._validate_record_fields(heslar, {"heslo"}, {})
+
+    def test_partial_update_may_take_pair_released_by_earlier_row(self):
+        """Dvojici uvolněnou změnou samotného příjmení může převzít řádek, který také mění jen příjmení."""
+        other = self._create_other_osoba()
+        Osoba.objects.filter(pk=other.pk).update(jmeno=self.osoba.jmeno)
+        batch_unique_keys, batch_written_keys = {}, {}
+        for pk, prijmeni in ((self.osoba.pk, "Uvolnene"), (other.pk, self.osoba.prijmeni)):
+            osoba = Osoba.objects.get(pk=pk)
+            osoba.prijmeni = prijmeni
+            ImportModelMapper._validate_record_fields(osoba, {"prijmeni"}, batch_unique_keys, batch_written_keys)
 
     def test_fields_not_set_by_row_are_not_checked(self):
         """Neplatná hodnota v poli, které řádek nenastavuje, řádek neodmítne."""

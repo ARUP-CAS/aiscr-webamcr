@@ -1251,8 +1251,9 @@ Třídy
 
       U INSERT a UPDATE kontroluje jen pole, která řádek nastavuje: ``null`` u povinných polí a validátory pole
       včetně délky (bez ``blank`` a ``choices``), check a unique constrainty proti DB (``validate_constraints``, ``validate_unique``)
-      a unikátnost v rámci dávky. U DELETE odmítne záznam, na který odkazuje ``RESTRICT``/``PROTECT`` vazba,
-      pokud odkazující záznam nesmaže dřívější řádek dávky. Metoda jen čte, databázi nemění.
+      a unikátnost v rámci dávky. Constrainty se u UPDATE ověřují proti výslednému stavu záznamu.
+      U DELETE odmítne záznam, na který odkazuje ``RESTRICT``/``PROTECT`` vazba, pokud odkazující záznam
+      nesmaže dřívější řádek dávky. Metoda jen čte, databázi nemění.
 
       :param records: Instance modelů vrácené ``create_records`` pro tento řádek.
       :param performed_action: Typ prováděné operace importu.
@@ -1272,6 +1273,9 @@ Třídy
       Pravidla modelu nad vazbou na záznam z téže dávky se přeskočí: jeho chybějící primární klíč by se
       vyhodnotil jako NULL (např. ``akce_typ_check`` u projektové akce s projektem z dávky). Hlídá je
       databáze při uložení.
+      U existujícího záznamu se check a unique constrainty, jejichž některé pole řádek nastavuje, ověřují celé:
+      pole, která v řádku chybí, mají hodnotu z databáze (částečný UPDATE). U nového záznamu se constraint
+      s chybějícím polem přeskočí, protože hodnotu může doplnit až datová fáze.
 
       :param record: Instance modelu sestavená z řádku.
       :param row_fields: Názvy polí modelu, které řádek nastavuje.
@@ -1282,6 +1286,14 @@ Třídy
           dřívějším řádkem změnil na jinou, se nepočítá jako obsazená, protože datová fáze ukládá řádky
           ve stejném pořadí.
       :raises ImportDataError: Vyvolá se, pokud záznam porušuje pravidlo modelu nebo opakuje unikátní hodnotu.
+
+   .. py:method:: _get_fields_sharing_constraint()
+
+      Vrátí pole všech check a unique constraintů modelu, které obsahují některé ze zadaných polí.
+
+      :param model_class: Model, jehož ``unique_together`` a ``constraints`` se procházejí.
+      :param field_names: Názvy polí, která nastavuje importovaný řádek.
+      :return: Názvy polí dotčených constraintů včetně těch zadaných, která v nich jsou.
 
    .. py:method:: _held_only_by_released_values()
 
