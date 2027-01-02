@@ -4231,63 +4231,67 @@ def run_data_import(job_id, user_id, lock_token):
                         # ``running`` set of ``run_parallel``, so ``on_abandoned`` cannot recover them). The
                         # first error is raised after all of them are processed.
                         report_write_error = None
-                        for result in outcome.value:
-                            record_id = result["record_id"]
-                            filename = result["filename"]
-                            if result.get("stops_import"):
-                                # An error outside a single file always stops the import.
-                                stop_when_error = True
-                            else:
-                                files_done += 1
-                            if result["status"] == "skipped":
-                                try:
-                                    skip_file(ident_cely, filename, result["reason_tr"])
-                                except Exception as err:
-                                    report_write_error = report_write_error or err
-                                if record_id is not None:
-                                    record_reasons = skipped_file_reasons.setdefault(record_id, [])
-                                    if result["reason_tr"] not in record_reasons:
-                                        record_reasons.append(result["reason_tr"])
-                            elif result["status"] == "failed":
-                                # The worker has already rolled back the file's Fedora transaction.
-                                fedora_transaction = None
-                                report_file_phase_error(result["error"], result["traceback"])
-                            else:
-                                if record_id is not None:
-                                    import_history_record_result[record_id] = translation_value(
-                                        "cron.tasks.run_data_import.history_record_created", pk=result["history_pk"]
-                                    )
-                                for related_class, related_pk, related_ident_cely in result["related_metadata"]:
-                                    related_entry = pending_related_metadata.setdefault(
-                                        (related_class, related_pk),
-                                        {"ident_cely": related_ident_cely, "record_ids": set()},
-                                    )
+                        try:
+                            for result in outcome.value:
+                                record_id = result["record_id"]
+                                filename = result["filename"]
+                                if result.get("stops_import"):
+                                    # An error outside a single file always stops the import.
+                                    stop_when_error = True
+                                else:
+                                    files_done += 1
+                                if result["status"] == "skipped":
+                                    try:
+                                        skip_file(ident_cely, filename, result["reason_tr"])
+                                    except Exception as err:
+                                        report_write_error = report_write_error or err
                                     if record_id is not None:
-                                        related_entry["record_ids"].add(record_id)
-                                try:
-                                    redis_connector.rpush(
-                                        job_key("import_data_files"),
-                                        json.dumps(
-                                            {
-                                                "ident_cely": ident_cely,
-                                                "file_name": filename,
-                                                "size_mb": round(result["size_mb"], 3),
-                                                "additional_info_tr": translation_value(
-                                                    "cron.tasks.run_data_import.file_mime_type",
-                                                    message=result["mimetype"],
-                                                ),
-                                            }
-                                        ),
-                                    )
-                                except Exception as err:
-                                    report_write_error = report_write_error or err
+                                        record_reasons = skipped_file_reasons.setdefault(record_id, [])
+                                        if result["reason_tr"] not in record_reasons:
+                                            record_reasons.append(result["reason_tr"])
+                                elif result["status"] == "failed":
+                                    # The worker has already rolled back the file's Fedora transaction.
+                                    fedora_transaction = None
+                                    report_file_phase_error(result["error"], result["traceback"])
+                                else:
+                                    if record_id is not None:
+                                        import_history_record_result[record_id] = translation_value(
+                                            "cron.tasks.run_data_import.history_record_created", pk=result["history_pk"]
+                                        )
+                                    for related_class, related_pk, related_ident_cely in result["related_metadata"]:
+                                        related_entry = pending_related_metadata.setdefault(
+                                            (related_class, related_pk),
+                                            {"ident_cely": related_ident_cely, "record_ids": set()},
+                                        )
+                                        if record_id is not None:
+                                            related_entry["record_ids"].add(record_id)
+                                    try:
+                                        redis_connector.rpush(
+                                            job_key("import_data_files"),
+                                            json.dumps(
+                                                {
+                                                    "ident_cely": ident_cely,
+                                                    "file_name": filename,
+                                                    "size_mb": round(result["size_mb"], 3),
+                                                    "additional_info_tr": translation_value(
+                                                        "cron.tasks.run_data_import.file_mime_type",
+                                                        message=result["mimetype"],
+                                                    ),
+                                                }
+                                            ),
+                                        )
+                                    except Exception as err:
+                                        report_write_error = report_write_error or err
+                        finally:
+                            # A later error outside a single file must not be written to this file's row.
+                            record_id = filename = None
                         if report_write_error is not None:
                             raise report_write_error
+                        last_filename = outcome.value[-1]["filename"] if outcome.value else None
                         # A failed stop check has no file name; a stopping import (error with "stop after error",
                         # lost lock, user stop) keeps its status message instead of a progress message over it.
                         if (
-                            outcome.value
-                            and filename is not None
+                            last_filename is not None
                             and lock_lost_error is None
                             and not stop_after_error()
                             and not stopped
@@ -4298,7 +4302,7 @@ def run_data_import(job_id, user_id, lock_token):
                                     "cron.tasks.run_data_import.importing_file",
                                     n=files_done,
                                     total=len(import_files_list),
-                                    filename=filename,
+                                    filename=last_filename,
                                     ident_cely=ident_cely,
                                 ),
                             )

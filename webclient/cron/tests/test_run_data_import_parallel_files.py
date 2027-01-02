@@ -245,7 +245,8 @@ class RunDataImportParallelFilesTest(RunDataImportMapperTestBase):
 
         Synchronní exekutor dokončí oba vlastníky hned při odeslání. Při zpracování výsledku prvního z nich
         selže jednou zápis průběhu do Redisu, takže výsledek druhého vlastníka už iterátor nevrátí; přesto
-        musí být jeho nahraný soubor ve výsledcích importu.
+        musí být jeho nahraný soubor ve výsledcích importu. Chyba zápisu průběhu nepatří žádnému souboru,
+        takže se nesmí zapsat k řádku žádného z nich.
         """
         progress_key = f"import_data_files_progress_{JOB_ID}"
         failed_progress_writes = []
@@ -269,3 +270,4 @@ class RunDataImportParallelFilesTest(RunDataImportMapperTestBase):
         self.assertEqual(failed_progress_writes, [True])
         self.assert_import_failed(fake_redis)
         self.assertCountEqual(self.uploaded_files(fake_redis), ["a1.txt", "b1.txt"])
+        self.assertNotIn("redis unavailable", str(self._fedora_update_result(fake_redis)))
