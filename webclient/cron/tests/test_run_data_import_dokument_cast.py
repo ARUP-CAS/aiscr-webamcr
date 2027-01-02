@@ -3,9 +3,11 @@
 from unittest.mock import patch
 
 from core.forms import ImportDataAdminForm
-from cron.tests._run_data_import_mapper_base import JOB_ID, RunDataImportMapperTestBase
-from dokument.models import DokumentCast
+from cron.tests._run_data_import_mapper_base import JOB_ID, RunDataImportMapperTestBase, patched_fedora
+from dokument.models import Dokument, DokumentCast
 from historie.models import Historie
+from komponenta.models import Komponenta, KomponentaVazby
+from nalez.models import NalezPredmet
 
 FILE_KEY = "dokumenty_casti"
 
@@ -52,6 +54,56 @@ class RunDataImportDokumentCastTest(RunDataImportMapperTestBase):
 
         self.assert_import_success(fake_redis)
         self.assertFalse(DokumentCast.objects.filter(pk=cast.pk).exists())
+
+    def _create_cast_komponenta(self):
+        """
+        Vytvoří komponentu části dokumentu s předmětem bez volání signálů.
+
+        :return: Trojice ``(vazba, komponenta, předmět)``.
+        """
+        vazba = self.dokument_cast.komponenty
+        komponenta = Komponenta(ident_cely=f"{self.dokument.ident_cely}-K001", komponenta_vazby=vazba)
+        komponenta.suppress_signal = True
+        komponenta.save()
+        heslar = self.extra_heslars["obdobi"]
+        predmet = NalezPredmet.objects.bulk_create(
+            [NalezPredmet(komponenta=komponenta, druh=heslar, specifikace=heslar, pocet="1")]
+        )[0]
+        return vazba, komponenta, predmet
+
+    def _assert_cast_deleted_with_komponenty(self, vazba, komponenta, predmet):
+        """
+        Ověří, že s částí dokumentu zmizely její komponenty a dokument zůstal.
+
+        :param vazba: Vazba komponent smazané části.
+        :param komponenta: Komponenta smazané části.
+        :param predmet: Předmět komponenty.
+        """
+        self.assertFalse(DokumentCast.objects.filter(pk=self.dokument_cast.pk).exists())
+        self.assertFalse(KomponentaVazby.objects.filter(pk=vazba.pk).exists())
+        self.assertFalse(Komponenta.objects.filter(pk=komponenta.pk).exists())
+        self.assertFalse(NalezPredmet.objects.filter(pk=predmet.pk).exists())
+        self.assertTrue(Dokument.objects.filter(pk=self.dokument.pk).exists())
+
+    def test_delete_removes_komponenty(self):
+        """DELETE import části dokumentu smaže i její komponenty, nálezy a vazbu (#4720)."""
+        records = self._create_cast_komponenta()
+        fake_redis, _ = self.run_import(
+            FILE_KEY,
+            {"ident_cely": self.dokument_cast.ident_cely},
+            ImportDataAdminForm.PERFORMED_ACTION_DELETE,
+        )
+
+        self.assert_import_success(fake_redis)
+        self._assert_cast_deleted_with_komponenty(*records)
+
+    def test_model_delete_removes_komponenty(self):
+        """Smazání instance, jak ho volá smazání akce a odpojení dokumentu, smaže i komponenty (#4720)."""
+        records = self._create_cast_komponenta()
+        with patched_fedora():
+            self.dokument_cast.delete()
+
+        self._assert_cast_deleted_with_komponenty(*records)
 
     def test_duplicate_insert_fails(self):
         """Ověřuje, že duplicitní INSERT import záznamu dokument cast skončí selháním."""
