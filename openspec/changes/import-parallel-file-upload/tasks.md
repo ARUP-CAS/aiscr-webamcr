@@ -2,7 +2,7 @@
 
 ## 1. Settings
 
-- [x] 1.1 Add `FEDORA_IMPORT_FILE_WORKERS = int(get_secret("FEDORA_IMPORT_FILE_WORKERS", 4))` with a short Czech comment next to `FEDORA_IMPORT_WORKERS` in `webclient/webclient/settings/base.py`, forced to 1 when `"test" in sys.argv` (design D6). Verify: `python manage.py shell -c "from django.conf import settings; print(settings.FEDORA_IMPORT_FILE_WORKERS)"` prints 4 with `webclient.settings.dev`.
+- [x] 1.1 Add `FEDORA_IMPORT_FILE_WORKERS = get_positive_int_secret("FEDORA_IMPORT_FILE_WORKERS", 4)` with a short Czech comment next to `FEDORA_IMPORT_WORKERS` in `webclient/webclient/settings/base.py`, forced to 1 when `"test" in sys.argv` (design D6). Verify: `python manage.py shell -c "from django.conf import settings; print(settings.FEDORA_IMPORT_FILE_WORKERS)"` prints 4 with `webclient.settings.dev`.
 - [x] 1.2 Document `FEDORA_IMPORT_FILE_WORKERS` in `docs/source/02_instalace_nasazeni/secrets.rst`: its meaning, the default 4, `1` for serial, files held in memory, and the PostgreSQL connection impact. Verify: the row renders in the secrets table next to `FEDORA_IMPORT_WORKERS`.
 
 ## 2. Shared stop check (spec: User stop and lock loss in the parallel file phase)
@@ -23,7 +23,7 @@
 ## 5. Integration checks
 
 - [ ] 5.1 Run the import test suites (`cron/tests/test_run_data_import_*`, `core/tests/test_fedora_parallel.py`) in the Docker test stack. Verify: no new failures compared with the known pre-existing ones.
-- [ ] 5.2 Run one INSERT import with files of several owners against the local Fedora with `FEDORA_IMPORT_FILE_WORKERS` 1 and 4, recording the file phase duration. Verify: the reports match between the two runs and the timings are noted in the PR description.
+- [ ] 5.2 Run one INSERT import with files of several owners against the local Fedora with `FEDORA_IMPORT_FILE_WORKERS` 1 and 4, recording the file phase duration. Verify: the reports match between the two runs, ignoring row order, and the timings are noted in the PR description.
 - [x] 5.3 Run `openspec validate import-parallel-file-upload --strict` after any edit to these artifacts. Verify: validation passes.
 
 ## Workflow follow-up

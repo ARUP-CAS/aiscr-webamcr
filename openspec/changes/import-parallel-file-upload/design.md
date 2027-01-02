@@ -25,7 +25,7 @@ See proposal.md (Why) for motivation and `specs/data-import-fedora-sync/spec.md`
 **Goals:**
 
 - All Redis, report and progress writes stay in the main thread, as in the metadata phase.
-- With `FEDORA_IMPORT_FILE_WORKERS = 1`, behavior identical to today's, apart from progress being written per owner.
+- With one file worker, the same per-file steps and results as today. Two things differ: files are processed grouped by owner instead of in import order (so a stopped import may have processed different files), and progress is written per owner.
 - One shared stop check for every parallel phase instead of a copy per phase.
 
 **Non-Goals:**
@@ -55,7 +55,7 @@ The per-file body moves from the loop into a helper used by the task. `report_fi
 
 ### D3. Main thread
 
-The main thread iterates `run_parallel(groups, upload_owner_files, workers=settings.FEDORA_IMPORT_FILE_WORKERS, should_stop=…, abort_event=…)`. For each owner's outcome it walks the per-file results in order and does what today's loop does per file:
+The main thread iterates `run_parallel(groups, upload_owner_files, workers=import_tuning.fedora_file_workers, should_stop=…, abort_event=…)`. The worker count comes from `get_import_tuning()`: the value in the admin import settings, or `settings.FEDORA_IMPORT_FILE_WORKERS` when none is set. For each owner's outcome it walks the per-file results in order and does what today's loop does per file:
 
 - `skipped`: today's `skip_file` writes;
 - `uploaded`: the `import_data_files` entry, history result, and the related-metadata entries;
@@ -73,7 +73,7 @@ The refresh loop over `pending_related_metadata` becomes `run_parallel` with one
 
 ### D6. Settings
 
-`base.py`: `FEDORA_IMPORT_FILE_WORKERS = int(get_secret("FEDORA_IMPORT_FILE_WORKERS", 4))`, next to `FEDORA_IMPORT_WORKERS`, with a short Czech comment (files in memory, PostgreSQL connections, `1` = serial), forced to 1 under `"test" in sys.argv`. `dev.py` needs no override, because 4 fits the shared dev machine.
+`base.py`: `FEDORA_IMPORT_FILE_WORKERS = get_positive_int_secret("FEDORA_IMPORT_FILE_WORKERS", 4)`, next to `FEDORA_IMPORT_WORKERS`, with a short Czech comment (files in memory, PostgreSQL connections, `1` = serial), forced to 1 under `"test" in sys.argv`. `dev.py` needs no override, because 4 fits the shared dev machine. The admin import settings can override the value (`core/import_settings.py`).
 
 ### D7. Tests
 
