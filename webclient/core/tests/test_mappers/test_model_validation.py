@@ -17,7 +17,7 @@ from core.import_data_mappers import (
     UzivatelOpravneniMapper,
 )
 from core.models import Soubor, SouborVazby
-from cron.tests._import_test_fixtures import create_akce
+from cron.tests._import_test_fixtures import create_akce, create_specifikace_data
 from cron.tests._run_data_import_mapper_base import RunDataImportMapperTestBase
 from django.db import models
 from dokument.models import Dokument, DokumentCast, DokumentExtraData
@@ -407,7 +407,7 @@ class ValidateRecordDeletionTest(RunDataImportMapperTestBase):
 
     def test_import_of_deleted_archeologicky_zaznam_matches_validation(self):
         """Smazání akce smaže i komponenty a předměty jejích dokumentačních jednotek."""
-        create_akce(self.az)
+        create_akce(self.az, specifikace_data=create_specifikace_data("rem"))
         predmet = self._create_predmet(self.komponenta)
         self._assert_import_deletes_predicted("az_akce", self.az, [self.dj, self.komponenta, predmet])
 
